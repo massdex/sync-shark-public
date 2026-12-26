@@ -11,6 +11,7 @@ internal static class ExplorerIcon
         foreach (var folder in new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.LocalApplicationData })
             if (Environment.GetFolderPath(folder) is { Length: > 0 } root) yield return Path.Combine(root, "Dropbox", "Client", "Dropbox.exe");
     }
+    // A check passes candidates to stand in for an installed Dropbox; the product looks for it.
     internal static string Resource(bool dropbox, IEnumerable<string>? candidates = null)
     {
         var executable = dropbox ? (candidates ?? DropboxExecutables()).FirstOrDefault(path => Path.IsPathFullyQualified(path) && File.Exists(path)) : null;

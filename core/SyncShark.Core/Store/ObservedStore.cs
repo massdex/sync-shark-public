@@ -21,6 +21,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         c.Connection.CreateFunction<long, string, bool, bool>("observed", (side, path, folder) => !scope.Hides(side == (int)Side.Local ? path : null, side == (int)Side.Remote ? path : null, folder), isDeterministic: true);
         c.Connection.CreateFunction<string, string?>("range_owner", key => scope.Range(key) is { } range ? PathNames.Key(range.Path) : null, isDeterministic: true);
         // An item is decided only when no ancestor is unread; the ancestors are looked up by key, never by scanning unread rows.
+        // Nor is one whose new place, or that of a folder above it, cannot be read: moved is not deleted, whatever has the old name now.
+        // The row of the moved item itself waits too: recording what has its name now would drop the number that tells where it went.
         c.Connection.CreateFunction<string, string>("key_ancestors", key => System.Text.Json.JsonSerializer.Serialize(PathNames.Ancestors(key)), isDeterministic: true);
         // Rows owned by a pending range are decided only after that range's scan has completed (its record says Scanned).
         c.Connection.CreateFunction<string, bool>("held", key => scope.Range(key) is { Scanned: false }, isDeterministic: true);
@@ -30,8 +32,16 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         return scope;
     }
 
+    // An item whose name the device's rule refuses is still there. It is recorded, under a spelling every device refuses when no stored path
+    // may hold the name, so it alone fails where it is used. No folder holds an item called "", "." or "..": that path stays refused.
+    private string LocalPath(string path)
+    {
+        try { return db.LocalPath(path); }
+        catch (ArgumentException) when (!path.Split('/').Any(part => part is "" or "." or "..")) { return RelativePaths.StoredPath(path); }
+    }
+
     // An absence is the place's next change: it clears that side's unread or skipped mark, as a readable observation does.
-    private static int MarkAbsent(StoreConnection c, string p, string key, Side side, Microsoft.Data.Sqlite.SqliteCommand? deletedNames = null)
+    internal static int MarkAbsent(StoreConnection c, string p, string key, Side side, Microsoft.Data.Sqlite.SqliteCommand? deletedNames = null)
     {
         // A folder tombstone can be the only evidence for its children. Capture them before clearing their facts.
         if (deletedNames != null)
@@ -46,6 +56,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     }
 
     private const string Skipped = nameof(TextKey.FailSkipped), LocalUnread = nameof(TextKey.FailLocalUnreadable), RemoteUnread = nameof(TextKey.FailRemoteUnreadable);
+    private static readonly string AnySkip = SavedNotice.Of(Skipped, "*"); // The SQL pattern of a skip with any detail.
     private int Apply(StoreConnection c, Microsoft.Data.Sqlite.SqliteCommand cmd, string p, PathScope scope, string path, LocalFacts? l, RemoteFacts? r, Side side, bool stage,
         bool needsMark = false, Microsoft.Data.Sqlite.SqliteCommand? deletedNames = null)
     {
@@ -53,7 +64,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         if (path.Length == 0)
             return l != null || r != null || stage ? 0 : MarkAbsent(c, p, path, side);
         var local = side == Side.Local;
-        path = PathNames.Composed(local ? db.LocalPath(path) : PathNames.NormalizeInventoryPath(path));
+        path = PathNames.Composed(local ? LocalPath(path) : PathNames.NormalizeInventoryPath(path));
         var leaf = PathNames.Name(path);
         if (StageNames.IsStage(leaf) || scope.Hides(local ? path : null, local ? null : path, l?.IsFolder ?? r?.IsFolder))
             return 0;
@@ -69,8 +80,10 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         var k = PathNames.Fold(path);
         if (l is null && r is null)
             return stage ? 0 : MarkAbsent(c, p, k, side, deletedNames);
-        if (!stage && l is { Size: >= 0 } &&
-            (l.IsFolder ? c.Find(p, k)?.Local is { } previous && previous.FileId != l.FileId
+        // Another folder at the place clears the old tree at once, also while its own content is unread: a listing adds to what is left here.
+        if (!stage && l is { Size: >= 0 } or { IsFolder: true, FileId: not 0 } &&
+            // An unread folder can have the number 0; only its last sync then tells whether another folder took the place.
+            (l.IsFolder ? c.Find(p, k) is { Local: { } previous } row && (previous.FileId == 0 ? row.Base?.LocalFileId ?? l.FileId : previous.FileId) != l.FileId
                         : c.Find(p, k)?.Local is not { IsFolder: false, Size: >= 0 }))
             MarkAbsent(c, p, k, side);
         if (!stage && l is { Size: < 0 } &&
@@ -95,13 +108,13 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         StoreConnection.Bind(cmd, "use", InUse);
         StoreConnection.Bind(cmd, "amb", Ambiguous);
         StoreConnection.Bind(cmd, "unread", l?.SkipReason is { } why && why != TextKey.SkipUnreadable
-            ? Skipped + "\t" + Text.Get(why, (TextArg.Path, path))
+            ? SavedNotice.Of(Skipped, Text.Get(why, (TextArg.Path, path)))
             : l?.Size == -1 ? LocalUnread : r?.Size == -1 ? RemoteUnread : null);
         if (stage && local)
             StoreConnection.Bind(cmd, "mark", needsMark);
         BindUnreadKeys(cmd, side);
         if (l?.SkipReason is not null)
-            l = LocalFacts.Unread(l.IsFolder); // An unread object is never a rename identity.
+            l = LocalFacts.Unread(l.IsFolder, listedId: l.FileId);
         StoreConnection.Facts(cmd, l, r, local ? leaf : null, local ? null : leaf);
     }
 
@@ -109,43 +122,88 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     internal static void BindUnreadKeys(Microsoft.Data.Sqlite.SqliteCommand cmd, Side side)
     {
         StoreConnection.Bind(cmd, "skipped", Skipped);
-        StoreConnection.Bind(cmd, "skipDetail", Skipped + "\t*");
+        StoreConnection.Bind(cmd, "skipDetail", AnySkip);
         StoreConnection.Bind(cmd, "remoteUnread", RemoteUnread);
         bool local = side == Side.Local; // A skip reason is a PC fact; Dropbox clears only its own unread mark.
         StoreConnection.Bind(cmd, "clearUnread", local ? LocalUnread : RemoteUnread);
         StoreConnection.Bind(cmd, "clearSkipped", local ? Skipped : null);
-        StoreConnection.Bind(cmd, "clearSkipDetail", local ? Skipped + "\t*" : null);
+        StoreConnection.Bind(cmd, "clearSkipDetail", local ? AnySkip : null);
     }
 
-    // Only a rule or its ancestors can carry an exclusion. Snapshot their identities before tombstones clear them.
-    private Action ObserveRenames(StoreConnection c, string p, PathScope scope, Side side, Func<object, bool>? arrived = null)
+    // Only a rule or its ancestors can carry an exclusion. Snapshot their identities before tombstones clear them. The action tells whether a rule moved.
+    private Func<bool> ObserveRenames(StoreConnection c, string p, PathScope scope, Side side, IEnumerable<(string Path, object? Id)>? arriving = null)
     {
         bool local = side == Side.Local;
-        object? Id(ItemRow row) => local ? row.Local?.FileId : row.Remote?.Id;
-        string? Name(ItemRow row) => local ? row.LocalName : row.RemoteName;
-        var watched = scope.Exclusions.SelectMany(e => PathNames.Ancestors(e.Path).Prepend(e.Path))
-            .Select(PathNames.Key).Distinct().Select(k => c.Find(p, k)).OfType<ItemRow>().ToArray();
+        // The number 0 of an unread item is not known: its last sync answers, as for one that is gone. A file stored unread, with a
+        // number or without, is followed only to a name that arrives in the same write.
+        object? Id(ItemRow row) => !local ? row.Remote?.Id : row.Local is { FileId: not 0 and var id } ? id : null;
+        // One statement for all rules, before the write and after it: the work of a page must not grow by a statement for each rule.
+        Dictionary<string, ItemRow> Read(IEnumerable<string> keys) => c.Rows(SqlKey.ReadRows, StoreConnection.Row,
+            ("p", p), ("keys", System.Text.Json.JsonSerializer.Serialize(keys))).ToDictionary(r => r.Key);
+        var rules = scope.Exclusions.SelectMany(e => PathNames.Ancestors(e.Path).Prepend(e.Path)).Select(PathNames.Key).Distinct().ToArray();
+        ItemRow[] watched = rules.Length == 0 ? [] : [.. Read(rules).Values];
         return () =>
         {
+            var arrived = new Lazy<HashSet<object?>?>(() => arriving?.Select(a => a.Id).ToHashSet());
+            // A phone gives the number of a deleted item to the next one it makes, so the number is followed with the kind it was read with.
+            var followed = new List<(ItemRow Old, object Id, bool Folder)>();
             foreach (var old in watched)
             {
                 var id = Id(old) ?? (local ? (object?)old.Base?.LocalFileId : old.Base?.RemoteId);
-                if (id is null or 0L or "" || Id(old) == null && arrived != null && !arrived(id)) continue;
-                var now = c.Find(p, old.Key);
-                if (now != null && Equals(id, Id(now)))
+                if (id is null or 0L or "" || (Id(old) == null || local && old.Local is { IsFolder: false, Size: < 0 }) && arrived.Value?.Contains(id) == false) continue;
+                followed.Add((old, id, Id(old) == null ? old.Base!.IsFolder : local ? old.Local!.IsFolder : old.Remote!.IsFolder));
+            }
+            if (followed.Count == 0) return false;
+            var current = Read(followed.Select(f => f.Old.Key));
+            var moves = new List<(string From, string To, bool Copy)>(); var there = new List<ItemRow>();
+            foreach (var (old, id, folder) in followed)
+            {
+                var now = current.GetValueOrDefault(old.Key);
+                // An item stored unread before and after this write has not gone, whatever other name has its number.
+                if (local && old.Local is { FileId: 0 } && now?.Local is { FileId: 0 }) continue;
+                // In Dropbox the new name is due, whatever it held before, as no turn runs between two pages; once settled, its last sync has the number.
+                List<string> Elsewhere() => c.Rows(local ? SqlKey.LocalRenameDestination : SqlKey.RemoteRenameDestination,
+                    r => PathNames.Folder(r.GetString(PathColumn)) + r.GetString(NameColumn), ("p", p), ("id", id), ("folder", folder), ("k", old.Key));
+                // The number an unread folder keeps is what was known last: a folder that was read with it elsewhere is where the item went.
+                if (now != null && Equals(id, Id(now)) && !(local && now.Local is { IsFolder: true, Size: < 0 } &&
+                    Elsewhere().Any(d => c.Find(p, PathNames.Key(d))?.Local is { Size: >= 0 })))
                 {
-                    var name = Name(now);
-                    var previous = Name(old) ?? PathNames.Name(old.Path);
-                    if (name != null && PathNames.CaseOnly(previous, name))
-                        PairStore.MoveExclusions(c, p, PathNames.Folder(old.Path) + previous, PathNames.Folder(old.Path) + name);
+                    there.Add(old);
                     continue;
                 }
-                var destinations = c.Rows(local ? SqlKey.LocalRenameDestination : SqlKey.RemoteRenameDestination,
-                    r => PathNames.Folder(r.GetString(PathColumn)) + r.GetString(NameColumn), ("p", p), ("id", id));
+                var destinations = Elsewhere();
                 // A rule root renamed on one side while the other side still holds the old path keeps its rule there too.
                 var copy = scope.IsRuleRoot(old.Key) && (local ? now?.Remote : (object?)now?.Local) != null;
-                if (destinations.Count == 1) PairStore.MoveExclusions(c, p, old.Path, destinations[0], copy);
+                if (destinations.Count == 1) moves.Add((old.Path, destinations[0], copy));
             }
+            if (moves.Count == 0) return false;
+            // What this write names in its place, or a scan finds there, did not go with a folder above it. A row can also stand for what is no
+            // longer there: Dropbox names another folder at a name without its old content, below an unread folder nothing is known, and a scan does
+            // not enter what is left out.
+            var named = arriving?.Select(a => PathNames.Key(a.Path)).ToHashSet();
+            bool Unread(string key) => current.GetValueOrDefault(key) is { } above && (local ? above.Local?.Size : above.Remote?.Size) < 0;
+            moves.AddRange(there.Where(old => named?.Contains(old.Key) ?? !scope.HidesKey(side, old.Key) && !PathNames.Ancestors(old.Key).Any(Unread)).Select(old => (old.Path, old.Path, false)));
+            // What the other side still has at a left-out name stays left out there when a folder above it moves here. If that folder is moved there as a
+            // whole, the record of that move takes the rule along.
+            moves.AddRange(watched.Where(old => scope.IsRuleRoot(old.Key) && (local ? old.Remote : (object?)old.Local) != null).Select(old => (old.Path, old.Path, true)));
+            // Together: one item can take the name another one left in the same write.
+            if (!PairStore.MoveExclusions(c, p, moves)) return false;
+            // The old names of left-out items that the other side does not have there any more, also when a folder above them was renamed.
+            // Below such a name stands what was known when it was left out: on this side it went along, and the other has nothing there. So what is
+            // found there from now on is new. Only what has the name itself was read; what a rule still covers stays.
+            var after = Scope(c, p);
+            var freed = watched.Select(old => old.Key).Where(key => scope.IsRuleRoot(key) && !after.CoversKey(Side.Remote, key));
+            using var cmd = c.Cmd(local ? SqlKey.ObserveLocal : SqlKey.ObserveRemote);
+            foreach (var key in freed)
+            {
+                var root = c.Find(p, key);
+                MarkAbsent(c, p, key, Side.Local);
+                MarkAbsent(c, p, key, Side.Remote);
+                BaseStore.ClearBase(c, p, key, all: true, k => after.CoversKey(Side.Remote, k));
+                if (root != null && (local ? root.LocalName : root.RemoteName) is { } name)
+                    Apply(c, cmd, p, after, PathNames.Folder(root.Path) + name, local ? root.Local : null, local ? null : root.Remote, side, false);
+            }
+            return true;
         };
     }
 
@@ -175,10 +233,18 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     public IAsyncEnumerable<ItemRow> OnlineOnlyListAsync(string pairId, CancellationToken ct, string after = "") =>
         db.Stream(SqlKey.OnlineOnlyList, StoreConnection.Row, [("p", pairId),("after",after)], ct);
 
-    public Task ApplyLocalAsync(string pairId, IReadOnlyList<LocalSeen> seen, JournalPosition? cursor, CancellationToken ct) => db.Write(c =>
+    public Task ApplyLocalAsync(string pairId, IReadOnlyList<LocalSeen> seen, JournalPosition? cursor, CancellationToken ct) => db.Write(c => StoreLocal(c, pairId, seen, cursor, ct), ct);
+    public Task<PathScope> ApplyLocalAsync(string pairId, IReadOnlyList<LocalSeen> seen, JournalPosition? cursor, PathScope before, CancellationToken ct) => db.Write(c => StoreLocal(c, pairId, seen, cursor, ct), ct);
+    public Task<IReadOnlySet<string>> ApplyLocalAsync(string pairId, IReadOnlyList<(ItemRow Read, LocalSeen Seen)> looks, CancellationToken ct) => db.Write<IReadOnlySet<string>>(c =>
+    {
+        var same = looks.Where(look => c.Find(pairId, look.Read.Key) is { } now && (now.LocalName, now.Local) == (look.Read.LocalName, look.Read.Local)).ToArray();
+        StoreLocal(c, pairId, [.. same.Select(look => look.Seen)], null, ct);
+        return same.Select(look => look.Read.Key).ToHashSet();
+    }, ct);
+    private PathScope StoreLocal(StoreConnection c, string pairId, IReadOnlyList<LocalSeen> seen, JournalPosition? cursor, CancellationToken ct)
     {
         var scope = Scope(c, pairId);
-        var carry = seen.Count == 0 ? null : ObserveRenames(c, pairId, scope, Side.Local, id => seen.Any(s => Equals(s.Facts?.FileId, id)));
+        var carry = seen.Count == 0 ? null : ObserveRenames(c, pairId, scope, Side.Local, seen.Select(s => (s.Path, (object?)s.Facts?.FileId)));
         using var cmd = c.Cmd(SqlKey.ObserveLocal);
         foreach (var s in seen)
         {
@@ -186,26 +252,51 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
             Apply(c, cmd, pairId, scope, s.Path, s.Facts, null, Side.Local, false);
         }
 
-        carry?.Invoke();
-        return cursor == null ? 0 : c.Exec(SqlKey.SaveLocal, ("p", pairId), ("j", unchecked((long)cursor.JournalId)), ("u", unchecked((long)cursor.NextUsn)));
-    }, ct);
+        if (carry?.Invoke() == true)
+        {
+            var before = scope;
+            scope = Scope(c, pairId);
+            // What has the old name of a left-out item now is not left out any more, so its reason is stored after all.
+            foreach (var s in seen.Where(s => s.Facts is { Size: < 0 } && before.IsRuleRoot(PathNames.Key(s.Path))))
+                Apply(c, cmd, pairId, scope, s.Path, s.Facts, null, Side.Local, false);
+        }
+        if (cursor != null) SaveLocalCursor(c, pairId, cursor);
+        return scope;
+    }
+    private static void SaveLocalCursor(StoreConnection c, string p, JournalPosition at) =>
+        c.Exec(SqlKey.SaveLocal, ("p", p), ("j", unchecked((long)at.JournalId)), ("u", unchecked((long)at.NextUsn)));
+    private static JournalPosition? LocalCursor(StoreConnection c, string p) =>
+        c.Rows(SqlKey.CursorLocal, r => new JournalPosition(unchecked((ulong)r.GetInt64(JournalColumn)), unchecked((ulong)r.GetInt64(UsnColumn))), ("p", p)).SingleOrDefault();
     public Task ApplyRemoteAsync(string pairId, IReadOnlyList<RemoteSeen> seen, string? cursor, CancellationToken ct) => db.Write(c =>
     {
         var pair = PairStore.One(c, pairId);
         var scope = Scope(c, pair);
         using var deletedNames = pair.Rules.FirstSyncs.Count != 0 && seen.Any(s => s.Facts == null) && c.Scalar(SqlKey.DeletedTable) is 1L
             ? c.Cmd(SqlKey.AbsentRemoteNames, ("p", pairId), ("k", null)) : null;
-        var carry = seen.Count == 0 ? null : ObserveRenames(c, pairId, scope, Side.Remote, id => seen.Any(s => Equals(s.Facts?.Id, id)));
+        // What a rule hides says nothing about where a left-out item is.
+        var shown = seen.Where(s => !scope.Hides(null, s.Path, s.Facts?.IsFolder)).ToArray();
+        var carry = shown.Length == 0 ? null : ObserveRenames(c, pairId, scope, Side.Remote, shown.Select(s => (s.Path, (object?)s.Facts?.Id)));
         using var cmd = c.Cmd(SqlKey.ObserveRemote);
-        foreach (var s in seen)
+        foreach (var s in shown)
         {
             ct.ThrowIfCancellationRequested();
             Apply(c, cmd, pairId, scope, s.Path, null, s.Facts, Side.Remote, false, deletedNames: deletedNames);
         }
 
-        carry?.Invoke();
+        if (carry?.Invoke() == true)
+        {
+            var after = Scope(c, pairId);
+            // What this page names below the old name of a left-out item is not left out any more, so it is stored after all, in the page's order.
+            foreach (var s in seen.Where(s => scope.CoversKey(Side.Remote, PathNames.Key(s.Path))))
+                Apply(c, cmd, pairId, after, s.Path, null, s.Facts, Side.Remote, false);
+        }
+        if (seen.Any(s => s.Facts == null)) RefusedNameGone(c, pairId);
         return cursor == null ? 0 : c.Exec(SqlKey.SaveRemote, ("p", pairId), ("v", cursor));
     }, ct);
+
+    // An item whose new name in Dropbox this device refused waits for that name alone, and a deleted folder above it waits for the item. Once
+    // Dropbox no longer has the item there, both are due.
+    private static void RefusedNameGone(StoreConnection c, string p) => c.Exec(SqlKey.RefusedNameGone, ("p", p), ("reason", nameof(TextKey.FailNameForbidden)));
 
     public async IAsyncEnumerable<DirtyKey> DirtyKeysAsync(string pairId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
@@ -226,6 +317,15 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         }
     }
 
+    public Task<IReadOnlyList<string>> UnreadFoldersAsync(string pairId, CancellationToken ct)
+    {
+        lock (lookupLock)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult<IReadOnlyList<string>>(Lookup.Rows(SqlKey.UnreadFolders, r => r.GetString(PathColumn), ("p", pairId)));
+        }
+    }
+
     // Closing the last WAL connection creates journal events that wake the volume feed again.
     private StoreConnection Lookup { get { ObjectDisposedException.ThrowIf(disposed, this); return lookup ??= db.Connect(); } }
 
@@ -243,7 +343,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     {
         ct.ThrowIfCancellationRequested();
         using var c = db.Connect();
-        return Task.FromResult(c.Rows(SqlKey.CursorLocal, r => new JournalPosition(unchecked((ulong)r.GetInt64(JournalColumn)), unchecked((ulong)r.GetInt64(UsnColumn))), ("p", pairId)).SingleOrDefault());
+        return Task.FromResult(LocalCursor(c, pairId));
     }
 
     public Task<string?> RemoteCursorAsync(string pairId, CancellationToken ct)
@@ -261,16 +361,36 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         using var c = db.Connect();
         using var tx = c.Connection.BeginTransaction(deferred: true);
         c.Transaction = tx;
-        DueBatch.SetMoveReadiness(c, pairId, db.NowMs, ct, Scope(c, pairId));
-        return Task.FromResult(c.Scalar(SqlKey.NextDue, ("p", pairId), ("after", long.MinValue)) as long? );
+        Scope(c, pairId);
+        return Task.FromResult(DueBatch.NextDue(c, pairId, long.MinValue).DueMs);
+    }
+
+    public Task<IReadOnlySet<string>> MovedOutAsync(string pairId, IReadOnlyList<string> keys, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var c = db.Connect();
+        Scope(c, pairId);
+        return Task.FromResult<IReadOnlySet<string>>(c.Rows(SqlKey.MovedOut, r => r.GetString(PathColumn), ("p", pairId), ("keys", System.Text.Json.JsonSerializer.Serialize(keys))).ToHashSet());
+    }
+
+    public Task<IReadOnlyDictionary<string, long>> MovedInDropboxAsync(string pairId, string key, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var c = db.Connect();
+        Scope(c, pairId);
+        return Task.FromResult<IReadOnlyDictionary<string, long>>(c.Rows(SqlKey.MovedInDropbox, r => ((string)r["key"], (long)r["next_try"]), ("p", pairId), ("k", key)).ToDictionary());
     }
 
     public Task<bool> IsDeletedNameAsync(string pairId, string key, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        using var c = db.Connect();
-        using var tx = c.Connection.BeginTransaction(deferred: true);
-        c.Transaction = tx;
-        return Task.FromResult(c.Scalar(SqlKey.DeletedTable)is 1L && c.Scalar(SqlKey.HasName, ("p", pairId), ("k", key))is 1L);
+        lock (lookupLock)
+        {
+            ct.ThrowIfCancellationRequested();
+            var c = Lookup;
+            using var tx = c.Connection.BeginTransaction(deferred: true);
+            c.Transaction = tx;
+            try { return Task.FromResult(c.Scalar(SqlKey.DeletedTable)is 1L && c.Scalar(SqlKey.HasName, ("p", pairId), ("k", key))is 1L); }
+            finally { c.Transaction = null; }
+        }
     }
 }

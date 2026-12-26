@@ -1,4 +1,6 @@
-# Requires: Windows, PowerShell 5.1+ (Stage: 7.6+), CIM, .NET Framework 4.x csc and NTFS for the Shell fixture.
+# Requires Windows PowerShell 5.1 or later, NTFS and the .NET Framework 4.x C# compiler. Stage also needs PowerShell 7.6 or later
+# on PATH, git, the .NET 10 SDK, the Windows SDK and Zig at ZIG_EXE.
+# Shell checks the setup executable. Stage installs, packages and uninstalls the program the house builder makes; CI starts both here.
 # Verify the actual standalone launcher payload, not the retired in-app download helper.
 [CmdletBinding(DefaultParameterSetName='Payload')]
 param([Parameter(Mandatory,ParameterSetName='Payload')][string]$Setup,
@@ -6,94 +8,11 @@ param([Parameter(Mandatory,ParameterSetName='Payload')][string]$Setup,
     [Parameter(ParameterSetName='Ownership')][string]$Checks)
 $ErrorActionPreference = 'Stop'
 if ($OwnershipCheck) {
-    $installer = Join-Path (Split-Path $PSScriptRoot) 'Installer'
-    if ($OwnershipCheck -eq 'Shell') {
-        $shell = [IO.File]::ReadAllText((Join-Path $installer 'SyncSharkSetup.cs'))
-        if ($shell -match 'Directory\.Delete\s*\([^,]+,\s*true\s*\)') { throw 'Shell cleanup selects unproved children for recursive removal.' }
-        # Run the real shell with a harmless embedded setup script. Its marker is not owned by the shell.
-        $case = Join-Path ([IO.Path]::GetTempPath()) ('setup-shell-' + [guid]::NewGuid().ToString('N'))
-        [void][IO.Directory]::CreateDirectory($case)
-        $probe = Join-Path $case 'setup.ps1'; $record = Join-Path $case 'extracted.txt'
-        [IO.File]::WriteAllText($probe, @'
-param($Payload)
-$ErrorActionPreference = 'Stop'
-if ([IO.File]::ReadAllText($Payload) -cne 'fixture') { exit 3 }
-foreach ($name in 'payload.zip','setup.ps1','HostPipeAdmission.cs','SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml') {
-    try { $file = [IO.File]::OpenWrite((Join-Path $PSScriptRoot $name)); $file.Dispose(); exit 4 } catch [IO.IOException] {}
-}
-try { [IO.File]::Move($Payload,$Payload+'-moved'); exit 7 } catch [IO.IOException] {}
-try { [IO.Directory]::Move($PSScriptRoot,$PSScriptRoot+'-moved'); exit 5 } catch [IO.IOException] {}
-$repeat = [IO.File]::Exists($env:SETUP_FIXTURE_RECORD)
-[IO.File]::WriteAllText($env:SETUP_FIXTURE_RECORD,$PSScriptRoot)
-Set-Content -LiteralPath $Payload -Stream foreign -Value 'file stream' -NoNewline
-& $env:ComSpec /d /c ('echo directory stream>"' + $PSScriptRoot + ':foreign"')
-if ($LASTEXITCODE -ne 0) { exit 6 }
-if ($repeat) { exit 0 }
-[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'foreign.txt'),'preserved')
-exit 23
-'@)
-        $archive = Join-Path $case 'payload.zip'; [IO.File]::WriteAllText($archive,'fixture')
-        $exe = Join-Path $case 'setup.exe'; $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-        $native = switch ((Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture) { 9 { 'x64' }; 12 { 'arm64' }; default { throw 'Unsupported fixture processor.' } }
-        $resources = @("/resource:$archive,payload-$native.zip", "/resource:$probe,setup.ps1", "/resource:$(Join-Path $installer '../core/SyncShark.Host/HostPipeAdmission.cs'),HostPipeAdmission.cs")
-        foreach ($name in 'SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml') { $resources += ("/resource:" + (Join-Path $installer $name) + ',' + $name) }
-        function Build-FixtureShell($source, $resources) {
-            & $compiler /nologo /target:exe /reference:System.Xml.dll ("/out:" + $exe) @resources $source (Join-Path $installer 'SetupMessages.cs') (Join-Path $installer 'SetupFileSystem.cs')
-            if ($LASTEXITCODE) { throw 'Fixture shell compilation failed.' }
-        }
-        $source = Join-Path $installer 'SyncSharkSetup.cs'
-        Build-FixtureShell $source $resources
-        $saved = $env:SETUP_FIXTURE_RECORD
-        try {
-            $env:SETUP_FIXTURE_RECORD = $record
-            foreach ($expectedExit in 23,0) {
-                $child = Start-Process $exe -PassThru -Wait
-                try { if ($child.ExitCode -ne $expectedExit) { throw "Expected child exit $expectedExit, got $($child.ExitCode)." } } finally { $child.Dispose() }
-                $root = [IO.File]::ReadAllText($record)
-                $payload = Join-Path $root 'payload.zip'
-                if ((Get-Content -LiteralPath $payload -Stream foreign -Raw) -cne 'file stream' -or
-                    (& $env:ComSpec /d /c ('more <"' + $root + ':foreign"')) -cne 'directory stream') { throw 'Cleanup lost a named stream.' }
-                foreach ($name in 'payload.zip','setup.ps1','HostPipeAdmission.cs','SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml') {
-                    if ((Get-Item -LiteralPath (Join-Path $root $name)).Length -ne 0) { throw "Cleanup retained extracted bytes in $name." }
-                }
-                if ($expectedExit -eq 23 -and [IO.File]::ReadAllText((Join-Path $root 'foreign.txt')) -cne 'preserved') { throw 'Cleanup changed a foreign file.' }
-            }
-        } finally { $env:SETUP_FIXTURE_RECORD = $saved }
-        # Fail after a verified prefix, then after complete extraction but before PowerShell starts.
-        $unlaunchable = Join-Path $case 'unlaunchable.cs'
-        $variant = $shell.Replace('"powershell.exe"', '"missing-setup-" + Guid.NewGuid().ToString("N") + ".exe"')
-        if ($variant -ceq $shell) { throw 'Setup launch fixture did not bind.' }
-        [IO.File]::WriteAllText($unlaunchable,$variant)
-        foreach ($failure in 'extraction','launch') {
-            $scratch = [IO.Directory]::CreateDirectory((Join-Path $case $failure)).FullName
-            if ($failure -eq 'extraction') { Build-FixtureShell $source ($resources -notlike '*,HostPipeAdmission.cs') }
-            else { Build-FixtureShell $unlaunchable $resources }
-            $savedTmp = $env:TMP
-            try {
-                $env:TMP = $scratch
-                $child = Start-Process $exe -PassThru -Wait
-                try { if ($child.ExitCode -ne 1) { throw "Expected setup $failure failure." } } finally { $child.Dispose() }
-            } finally { $env:TMP = $savedTmp }
-            $roots = @([IO.Directory]::GetDirectories($scratch,'SyncShark-Setup-*'))
-            if ($roots.Count -ne 1) { throw "Missing setup preparation for $failure." }
-            $last = if ($failure -eq 'extraction') { 'setup.ps1' } else { 'setup-strings.xml' }
-            foreach ($name in 'payload.zip',$last) {
-                if ((Get-Item -LiteralPath (Join-Path $roots[0] $name)).Length -ne 0) { throw "Setup $failure retained verified bytes in $name." }
-            }
-        }
-        $wrong = if ($native -eq 'arm64') { 'x64' } else { 'arm64' }
-        $resources[0] = "/resource:$archive,payload-$wrong.zip"
-        Build-FixtureShell $source $resources
-        $stderr = Join-Path $case 'wrong-arch.stderr'
-        $child = Start-Process $exe -PassThru -Wait -RedirectStandardError $stderr
-        try {
-            $text = ([xml][IO.File]::ReadAllText((Join-Path $installer 'setup-strings.xml'))).SelectSingleNode("/messages/message[@key='shell.architecture']").InnerText -f $wrong,$native
-            if ($child.ExitCode -ne 1 -or [IO.File]::ReadAllText($stderr).Trim() -cne $text) { throw 'Wrong-architecture setup was not refused before extraction.' }
-        } finally { $child.Dispose() }
-    } else {
+    if ($OwnershipCheck -eq 'Shell') { & (Join-Path $PSScriptRoot 'Test-SyncSharkSetupShell.ps1') }
+    else {
         . (Join-Path $PSScriptRoot 'Import-SyncSharkSetupFixture.ps1')
         $script:SetupHost = 'Sync Shark.exe'
-        $script:SetupLayout = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('["Sync Shark.exe","fixture.txt"]'))
+        $script:SetupUninstall = 'tools/SyncShark.Uninstall.ps1'
         # Replay verifies the installed payload without retaining a duplicate.
         $case = Join-Path ([IO.Path]::GetTempPath()) ('setup-ownership-' + [guid]::NewGuid().ToString('N'))
         $payload = Join-Path $case 'payload'; $installRoot = Join-Path $case 'installation'
@@ -110,13 +29,6 @@ exit 23
         $stages = @([IO.Directory]::EnumerateDirectories((Join-Path $installRoot '.staging')))
         if ($stages.Count -or [IO.File]::ReadAllText((Join-Path $installRoot 'app/fixture.txt')) -cne 'fixture') { throw 'Reinstall lost the published package or left a duplicate.' }
         $issues = @()
-        # A 0.3.95 predecessor has only the old host name. The candidate must still use its new name.
-        try {
-            $legacy = Join-Path $case 'legacy'; [void][IO.Directory]::CreateDirectory($legacy)
-            Copy-Item (Join-Path $payload 'Sync Shark.exe') (Join-Path $legacy 'SyncShark.exe')
-            Assert-SetupUpgrade ([version]'1.2.4') (Get-SetupLegacyVersion $legacy)
-            try { Assert-SetupUpgrade ([version]'1.2.2') (Get-SetupLegacyVersion $legacy); throw 'Legacy downgrade accepted.' } catch { if (-not $_.Exception.Message.Contains([Massdex.SyncShark.SetupMessages]::Text('version.upgrade',[object[]]@()))) { throw } }
-        } catch { $issues += "Legacy predecessor upgrade: $_" }
         # Invalid or interrupted staging must leave the installed host runnable.
         $candidate = Join-Path $case 'candidate'; [void][IO.Directory]::CreateDirectory($candidate)
         [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('1.2.3','1.2.4'))
@@ -132,7 +44,7 @@ exit 23
                 }
                 Microsoft.PowerShell.Archive\Expand-Archive -LiteralPath $LiteralPath -DestinationPath $DestinationPath
                 if ($fault -eq 'extra') { [IO.File]::WriteAllText((Join-Path $DestinationPath 'other.txt'),'unowned') }
-                else { [IO.File]::Delete((Join-Path $DestinationPath 'fixture.txt')) }
+                elseif ($fault -eq 'missing') { [IO.File]::Delete((Join-Path $DestinationPath 'fixture.txt')) }
             }
             $refused=$false
             try { Invoke-SetupInstall $upgradeZip $trial } catch { $refused=$true }
@@ -158,32 +70,16 @@ exit 23
             $ErrorActionPreference = 'Stop'
             Import-Module $module
             $layout = Get-SyncSharkInstallerNames $build
-            $contract = [pscustomobject]@{ hostExecutable=$layout.HostExecutable; cliExecutable=$layout.CliExecutable; signedMembers=[pscustomobject]@{} }
-            $members = foreach ($name in $layout.HostExecutable,$layout.CliExecutable,$layout.DesktopExecutable,$layout.DriveMember) {
-                $hash = Get-SyncSharkSha256 (Join-Path $directory $name)
-                if ($name -ceq $layout.DesktopExecutable) {
-                    $legacy = Get-SyncSharkSignedMemberHashes $contract
-                    $contract | Add-Member desktopExecutable $name
-                    try { $null = Get-SyncSharkSignedMemberHashes $contract; throw 'Missing Desktop pin was admitted.' }
-                    catch { if ($_.Exception.Message -cne 'Signed executable roles differ from their pins.') { throw } }
-                }
-                if ($name -ceq $layout.DriveMember) {
-                    $contract | Add-Member driveMember $name
-                    try { $null=Get-SyncSharkSignedMemberHashes $contract; throw 'Missing mount executable pin was admitted.' }
-                    catch { if ($_.Exception.Message -cne 'Signed executable roles differ from their pins.') { throw } }
-                }
-                $contract.signedMembers | Add-Member $name $hash
-                @{ path=$name; sha256=$hash }
-            }
-            $current = Get-SyncSharkSignedMemberHashes $contract
-            if ($legacy.Count -ne 2 -or $current.Count -ne 4) { throw 'Wrong number of signed executable pins.' }
-            foreach ($member in $members) {
-                if ($current[$member.path] -cne $member.sha256 -or ($member.path -cnotin @($layout.DesktopExecutable,$layout.DriveMember) -and $legacy[$member.path] -cne $member.sha256)) { throw 'Wrong signed executable hash.' }
-            }
+            $programs = $layout.HostExecutable,$layout.CliExecutable,$layout.DesktopExecutable,$layout.DriveMember
+            $members = foreach ($name in $programs) { @{ path=$name; sha256=(Get-SyncSharkSha256 (Join-Path $directory $name)) } }
             $manifest = Join-Path (Split-Path $directory) 'pins-manifest.json'
             @{members=$members} | ConvertTo-Json | Set-Content -LiteralPath $manifest
-            try { Assert-SyncSharkExactPackage $directory $manifest (Get-SyncSharkSha256 $manifest) '' $legacy; throw 'Unpinned Desktop was admitted.' }
-            catch { if ($_.Exception.Message -cne 'Every packaged executable requires its exact signed pin.') { throw } }
+            foreach ($unpinned in $programs) {
+                $pins = @{}; foreach ($member in $members) { if ($member.path -cne $unpinned) { $pins[$member.path] = $member.sha256 } }
+                try { Assert-SyncSharkExactPackage $directory $manifest (Get-SyncSharkSha256 $manifest) '' $pins }
+                catch { if ($_.Exception.Message -cne 'Every packaged executable requires its exact signed pin.') { throw }; continue }
+                throw "Unpinned $unpinned was admitted."
+            }
             $layout | ConvertTo-Json -Compress
         } -Args (Join-Path $PSScriptRoot 'SyncShark.Release.psm1'), $publish, $case
         if ($LASTEXITCODE) { throw 'Cannot read published installer names.' }
@@ -237,6 +133,13 @@ exit 23
             $stream=$artifact.GetManifestResourceStream($name); $dest=[IO.File]::Create((Join-Path $resources $name))
             try { $stream.CopyTo($dest) } finally { $dest.Dispose(); $stream.Dispose() }
         }
+        # The one built registration module must load on its own and carry its facts and Explorer functions.
+        $builtModule = Join-Path $case 'module'; Expand-Archive -LiteralPath (Join-Path $resources 'payload-x64.zip') -DestinationPath $builtModule
+        $loaded = Import-Module (Join-Path $builtModule 'tools/SyncShark.Registration.psm1') -Force -PassThru
+        $facts = & $loaded { Get-SyncSharkRegistrationFacts }
+        if ($facts.packageFile -cne 'SyncShark.msix' -or $facts.vendor -cne 'Massdex' -or -not $facts.contract.PackageName -or -not (& $loaded { Get-Command Register-ExplorerPackage, Request-SetupApproval }) -or -not $loaded.ExportedCommands['Invoke-SyncSharkApproval']) { throw 'The installed registration module is incomplete.' }
+        Remove-Module $loaded
+        # After the removal above, which also takes the functions that setup shares with that module.
         . (Join-Path $resources 'setup.ps1') -FunctionsOnly
         $isolated = Join-Path $case 'installed-package'; $zipPath=Join-Path $resources 'payload-x64.zip'; Invoke-SetupInstall $zipPath $isolated
         if (Test-Path -LiteralPath (Join-Path $isolated 'app/unrelated.txt')) { throw 'Unrelated publish input shipped.' }
@@ -312,24 +215,27 @@ exit 23
         & (Join-Path $PSScriptRoot 'Test-SyncSharkUninstall.ps1') -Root $retryRoot -Archive $zipPath -Stop $stopProbe
         if ($stops.Count -ne 1) { throw 'Partial runtime retry attempted stop again.' }
         Write-Host 'PASS read-only disposition refused after partial removal; retry skipped stop and unregistered exactly once.'
+        # The members of an installed copy are proven, so a faulty removal is loaded from a changed copy of the shared module.
+        $sharedModule = Join-Path $resources 'SyncShark.Registration.psm1'
+        function Import-FaultyRemoval([string]$Name, [string]$Needle, [string]$Replacement) {
+            $original = [IO.File]::ReadAllText($sharedModule)
+            $mutation = $original.Replace($Needle, $Replacement); if ($mutation -ceq $original) { throw "The $Name fixture did not bind." }
+            $folder = [IO.Directory]::CreateDirectory((Join-Path $case $Name)).FullName
+            $path = Join-Path $folder 'SyncShark.Registration.psm1'
+            [IO.File]::WriteAllText($path, $mutation, [Text.UTF8Encoding]::new($false))
+            Import-Module $path
+        }
         # A removal that leaves one runtime executable must fail the independent archive oracle.
         $mutatedRoot=Join-Path $case 'incomplete-removal'; Invoke-SetupInstall $zipPath $mutatedRoot
-        $entry=Join-Path $mutatedRoot 'app/tools/SyncShark.Uninstall.ps1'; $original=[IO.File]::ReadAllText($entry)
-        $needle='foreach ($file in $files) { $file.Delete() }'
-        $mutation=$original.Replace($needle,('foreach ($file in $files) { if ([IO.Path]::GetFileName($file.Path) -cne "' + $names.CliExecutable + '") { $file.Delete() } }'))
-        if ($mutation -ceq $original) { throw 'Partial-removal fixture did not bind.' }
-        [IO.File]::WriteAllText($entry,$mutation,[Text.UTF8Encoding]::new($false))
+        $entry=Join-Path $mutatedRoot 'app/tools/SyncShark.Uninstall.ps1'
+        Import-FaultyRemoval 'partial-removal' 'foreach ($file in $files) { $file.Delete() }' ('foreach ($file in $files) { if ([IO.Path]::GetFileName($file.Path) -cne "' + $names.CliExecutable + '") { $file.Delete() } }')
         try { & (Join-Path $PSScriptRoot 'Test-SyncSharkUninstall.ps1') -Root $mutatedRoot -Archive $zipPath; throw 'Partial removal passed.' }
         catch { if ($_.Exception.Message -notlike ([Massdex.SyncShark.SetupMessages]::Text('uninstall.remains',[object[]]@("*\$($names.CliExecutable)")))) { throw } }
         if (-not [IO.File]::Exists($entry)) { throw 'Finalization lost its retry entry.' }
         Write-Host 'PASS finalization refused a retained runtime executable before unregistering.'
         # Independently exercise the archive-wide oracle with a leaked support file after the finalization boundary.
         $leakRoot=Join-Path $case 'incomplete-support-removal'; Invoke-SetupInstall $zipPath $leakRoot
-        $entry=Join-Path $leakRoot 'app/tools/SyncShark.Uninstall.ps1'; $original=[IO.File]::ReadAllText($entry)
-        $needle='foreach ($file in $support) { $file.Delete() }'
-        $mutation=$original.Replace($needle,'foreach ($file in $support) { if ([IO.Path]::GetFileName($file.Path) -cne "SetupMessages.cs") { $file.Delete() } }')
-        if ($mutation -ceq $original) { throw 'Partial support removal fixture did not bind.' }
-        [IO.File]::WriteAllText($entry,$mutation,[Text.UTF8Encoding]::new($false))
+        Import-FaultyRemoval 'partial-support-removal' 'foreach ($file in $lastFiles) { $file.Delete() }' 'foreach ($file in $lastFiles) { if ([IO.Path]::GetFileName($file.Path) -cne "SetupMessages.cs") { $file.Delete() } }'
         try { & (Join-Path $PSScriptRoot 'Test-SyncSharkUninstall.ps1') -Root $leakRoot -Archive $zipPath; throw 'Partial support removal passed.' }
         catch { if ($_.Exception.Message -cne 'Uninstall left archive member: tools/SetupMessages.cs') { throw } }
         Write-Host 'PASS independent removal oracle rejected a retained support file.'

@@ -1,10 +1,6 @@
 using Xunit.Abstractions;
-using System.Windows;
-using System.Windows.Controls;
 using Massdex.SyncShark.Desktop.Tests.ViewModels;
 using Massdex.SyncShark.Desktop.Views.Notices;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Notices;
 
 namespace Massdex.SyncShark.Desktop.Tests.Views;
@@ -31,7 +27,7 @@ public sealed class NoticeScaleTests(WpfTestApp wpf, ITestOutputHelper output)
             var host = new ReleasedCommandHost([pair]);
             for (int i = 0; i < count; i++)
                 host.Items("p").Add((new($"Folder/{i % 2}/file{i}", Text: "Rename the file.", Actions: ["retry", "ignore"]), false));
-            var vm = new NoticesViewModel(host, new RecordingDialogService());
+            var vm = new NoticesViewModel(host, new RecordingDialogService(), new RecordingExternalActions());
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             host.HoldReplies = release.Task;
             try { wpf.Run(_ => { vm.Refresh(); Assert.True(vm.Reading, $"Refresh returned with {vm.ActivityRows.Count} rows already loaded."); }); }
@@ -70,9 +66,43 @@ public sealed class NoticeScaleTests(WpfTestApp wpf, ITestOutputHelper output)
         }
         var host = new NoticeRenameTests.RenamingHost(inner);
         var dialogs = new RecordingDialogService();
-        var vm = new NoticesViewModel(host, dialogs); vm.Refresh(); await vm.Load;
+        var vm = new NoticesViewModel(host, dialogs, new RecordingExternalActions()); vm.Refresh(); await vm.Load;
         var opened = await NoticeRenameTests.OpenHeldSwap(vm, host, dialogs, lines, form => wpf.Run(_ => Box(form)));
         Assert.Equal(lines.Select(l => (l.Target!, l.NewName!)), opened.Lines.Select(l => (l.Target, l.NewName)));
+    }
+
+    /// <summary>The name box being typed in is the same control after the preview its text started.</summary>
+    [Fact]
+    public Task Typing_a_name_keeps_its_box()
+    {
+        Task run = Task.CompletedTask;
+        wpf.Run(_ => run = Type());
+        return run;
+
+        static async Task Type()
+        {
+            var host = new NoticeRenameTests.RenamingHost(new([]))
+            {
+                Preview = input => new(ApiResult.Ok, new Page<RenameLine>([.. new[] { "a:", "b:" }.Select((path, i) =>
+                    new RenameLine(path, Names, path, "id:" + path, input.Rows.ElementAtOrDefault(i)?.NewName ?? "name"))], null)),
+            };
+            var form = new RenameForm(host, new("p", [new("a:", Names), new("b:", Names)], true));
+            await form.Preview();
+            var window = new RenameWindow { DataContext = form, ShowActivated = false };
+            try
+            {
+                window.Show(); window.UpdateLayout();
+                TextBox Box() => XamlSmokeTests.FindVisualChildren<TextBox>(window).Single(b => b.DataContext == form.Lines[0]);
+                var box = Box();
+                box.Text = "n"; await form.Previewing; window.UpdateLayout();
+                Assert.Same(box, Box());
+                Assert.True(box.IsVisible);
+                box.Text = "ne"; await form.Previewing; window.UpdateLayout();
+                Assert.Same(box, Box());
+                Assert.Equal("ne", form.Lines[0].NewName);
+            }
+            finally { window.Close(); }
+        }
     }
 
     // The box's content laid out at its own size, without showing a window.

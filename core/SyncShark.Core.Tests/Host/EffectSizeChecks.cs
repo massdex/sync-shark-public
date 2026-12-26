@@ -7,6 +7,10 @@ namespace SyncShark.Core.Tests.Host;
 
 internal static class EffectSizeChecks
 {
+    // One read buffer of path per line, and just enough such lines that one reply frame cannot hold them.
+    private static readonly string Wide = new('x',SettingsParser.Load().LogReadBufferBytes);
+    private static readonly int PastOneReply = PipeFrame.MaximumPayload/Wide.Length+1;
+
     public static async Task Run()
     {
         var folder = Directory.CreateTempSubdirectory();
@@ -20,8 +24,7 @@ internal static class EffectSizeChecks
             }
             var host = new SyncShark.Host.Host(_ => throw new InvalidOperationException());
             host.Attach(null,null,"",folder.FullName,()=>{});
-            await HistoryWindow(host,folder.FullName,2);
-            await HistoryWindow(host,folder.FullName,12);
+            foreach (var closed in new[] { 1, 2 }) await HistoryWindow(host,folder.FullName,closed);
             var stamp=DateTimeOffset.UtcNow;
             var earlier=stamp.AddDays(-2);
             var completed=new RunHistory(RunHistory.Repair,LogLine.Automatic,earlier,RunHistory.Completed);
@@ -36,7 +39,7 @@ internal static class EffectSizeChecks
             Check.Require(!rows[0].GetProperty("event").TryGetProperty("size",out _) &&
                 rows[3].GetProperty("event").GetProperty("size").GetInt64() == 0, "wire size must distinguish absent from zero");
             using (var log=new RunLog(new LogFiles(),path,SettingsParser.Load().LogBufferCharacters)) {
-                for(int i=0;i<10000;i++) log.Line(LogLine.Effect("Upload",i.ToString(),"","Remote",i));
+                for(int i=0;i<PastOneReply;i++) log.Line(LogLine.Effect("Upload",Wide+i,"","Remote",i));
             }
             long position=0;long? cut=null; int count=0,pages=0;
             while(true) {
@@ -51,29 +54,27 @@ internal static class EffectSizeChecks
                 }
                 count+=page.Items.Count; if(page.Next is not {} next) break; position=next;
             }
-            Check.Require(pages>1 && count==10005,"lost continuation rows");
-            await ScopedHistory(host,folder.FullName,10000);
-            await ScopedHistory(host,folder.FullName,50000);
+            Check.Require(pages>1 && count==PastOneReply+5,"lost continuation rows");
+            await ScopedHistory(host,folder.FullName);
         } finally { folder.Delete(true); }
     }
 
-    private static async Task ScopedHistory(SyncShark.Host.Host host,string folder,int unrelated)
+    private static async Task ScopedHistory(SyncShark.Host.Host host,string folder)
     {
         var log=ResourceNames.NewId();var path=new LogFiles().Resolve(folder,"pair",log)!;
         using(var writer=new RunLog(new LogFiles(),path,SettingsParser.Load().LogBufferCharacters)) {
-            for(int i=0;i<unrelated;i++) writer.Line(LogLine.Effect("Upload","Projects-old/file","","Remote",i));
+            for(int i=0;i<PastOneReply;i++) writer.Line(LogLine.Effect("Upload","Projects-old/"+Wide,"","Remote",i));
             foreach(var dest in new[]{"Projects","projects/File","Projects/File/child"}) writer.Line(LogLine.Effect("Upload",dest,"","Remote",1));
         }
         foreach(var scope in new HistoryPath?[]{null,new("Projects",true),new("PROJECTS/file",false),new("missing",true)}) {
-            var timer=System.Diagnostics.Stopwatch.StartNew();long bytes=0,position=0;int pages=0,rows=0;
+            long position=0;int pages=0,rows=0;
             while(true) {
                 var reply=await host.RunReader.Lines(new("pair",log,position,ShowFiles:true,Scope:scope),default);
-                var page=(LinePage)reply.Value!;bytes+=ApiWire.Frame(PipeFrame.Result,reply).Length;pages++;rows+=page.Items.Count;
+                var page=(LinePage)reply.Value!;pages++;rows+=page.Items.Count;
                 if(page.Next is not {} next) break;position=next;
             }
-            Check.Require(rows==(scope==null?unrelated+3:scope.Path=="missing"?0:scope.Folder?3:1),"wrong scoped rows");
-            Check.Require(scope==null || pages==1,"sparse query sent unrelated pages");
-            Console.WriteLine($"entries={unrelated+3} scope={scope?.Path??"all"} rows={rows} pages={pages} bytes={bytes} ms={timer.ElapsedMilliseconds}");
+            Check.Require(rows==(scope==null?PastOneReply+3:scope.Path=="missing"?0:scope.Folder?3:1),"wrong scoped rows");
+            Check.Require(scope==null ? pages>1 : pages==1,"sparse query sent unrelated pages, or the whole log fitted one page");
         }
     }
 
@@ -84,7 +85,7 @@ internal static class EffectSizeChecks
         string Record(DateTimeOffset at)=>at.ToString(LogLine.TimestampFormat,System.Globalization.CultureInfo.InvariantCulture)+LogLine.FieldSeparator+LogLine.Effect("Upload","sample","","Remote",10);
         for(int i=0;i<closed;i++) {
             var path=files.Resolve(folder,pair,ResourceNames.NewId())!;
-            File.WriteAllLines(path,Enumerable.Repeat(Record(since.AddHours(-1)),4096));
+            File.WriteAllLines(path,Enumerable.Repeat(Record(since.AddHours(-1)),host.Settings.StoragePageSize));
             File.SetLastWriteTimeUtc(path,since.AddMinutes(-1).UtcDateTime);
         }
         var overlap=files.Resolve(folder,pair,ResourceNames.NewId())!;
@@ -115,7 +116,7 @@ internal static class EffectSizeChecks
             return (opens,wire.Length,rows);
         }
         var before=await Read(null);var after=await Read(since);
-        Check.Require(before.Opens==closed+1 && before.Rows==closed*4096+3 && after.Opens==1 && after.Rows==1 && after.Bytes<before.Bytes,"Today still reads closed history or sends old rows");
+        Check.Require(before.Opens==closed+1 && before.Rows==closed*host.Settings.StoragePageSize+3 && after.Opens==1 && after.Rows==1 && after.Bytes<before.Bytes,"Today still reads closed history or sends old rows");
         Console.WriteLine($"Today ({closed} closed + 1 overlap): {before.Opens} -> {after.Opens} opens; {before.Bytes} -> {after.Bytes} framed reply bytes");
 
         var start=since.AddMilliseconds(486);

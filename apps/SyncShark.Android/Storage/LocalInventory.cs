@@ -1,13 +1,12 @@
-#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Enumeration;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Android.Systems;
-using SyncShark.Core.Contracts;
 
 namespace SyncShark.Android.Storage;
 
@@ -37,7 +36,8 @@ public static class LocalInventory
         DateTimeOffset.FromUnixTimeSeconds(seconds).UtcTicks + nanoseconds / TimeSpan.NanosecondsPerTick;
 
     /// <summary>Reads identity, size and modification time; only a missing path means absence.</summary>
-    public static LocalFacts? Read(PairDef pair, string path) => LookupComposed(pair, path).Facts;
+    public static LocalFacts? Read(PairDef pair, string path) => !RelativePaths.IsRespelled(path) ? LookupComposed(pair, path).Facts :
+        ResolveRange(pair, PathNames.Key(path), out _) is { } name ? Read(Path.Combine(pair.LocalRoot, name)) : null; // No device holds the recorded spelling.
 
     // An inotify name can be distinct from both its composed and decomposed spellings.
     internal static LocalSeen Lookup(PairDef pair, string path) =>
@@ -55,8 +55,8 @@ public static class LocalInventory
     {
         if (!StatxMetadata.TryRead(fullPath, out var stat)) return null;
         if (OsConstants.S_ISDIR(stat.Mode)) return new(true, stat.Inode, 0, 0);
-        if (!OsConstants.S_ISREG(stat.Mode)) return LocalFacts.Unread(false);
-        stat.RequireFileData();
+        if (!OsConstants.S_ISREG(stat.Mode)) return LocalFacts.Unread(false, OsConstants.S_ISLNK(stat.Mode) ? TextKey.SkipLink : TextKey.SkipSpecial);
+        stat.RequireFileData(fullPath);
         return new(false, stat.Inode, stat.Length, MtimeTicks(stat.Modified, stat.ModifiedNanos));
     }
 
@@ -69,9 +69,9 @@ public static class LocalInventory
         {
             facts = path == null ? null : Read(Path.Combine(pair.LocalRoot, path));
         }
-        catch (ErrnoException) { facts = LocalFacts.Unread(folder); }
+        catch (Exception e) when (LocalErrors.IsManagedIoFailure(e)) { facts = LocalFacts.Unread(folder); }
         CheckRoot(pair);
-        path ??= requested;
+        path = RelativePaths.StoredPath(path ?? requested);
         return scope.Hides(path, null, facts?.IsFolder) ? null : new(path, facts);
     }
 
@@ -85,27 +85,41 @@ public static class LocalInventory
             if (!folder) return null;
             var entry = Match(Path.Combine(pair.LocalRoot, parent), segment);
             if (entry == null) return null;
-            folder = entry is DirectoryInfo;
-            parent = PathNames.Child(parent, entry.Name);
+            (var name, folder) = entry.Value;
+            parent = PathNames.Child(parent, name);
         }
         return parent;
     }
 
-    internal static FileSystemInfo? Match(string parent, string key)
+    // The spelling on the device of a folder recorded under one that no device can hold. When it cannot be found, its listing fails.
+    private static string OnDevice(PairDef pair, string path)
     {
-        foreach (var entry in new DirectoryInfo(parent).EnumerateFileSystemInfos())
-            if (PathNames.Key(entry.Name) == key) return entry;
+        if (!RelativePaths.IsRespelled(path)) return path;
+        try { return ResolveRange(pair, PathNames.Key(path), out _) ?? path; }
+        catch (Exception e) when (LocalErrors.IsManagedIoFailure(e)) { return path; }
+    }
+
+    // What a folder lists, each name with its kind. A DirectoryInfo looks up every name too, so one refused look-up ends its whole listing.
+    private static FileSystemEnumerable<(string Name, bool IsFolder)> Items(string folder) => new(folder,
+        static (ref FileSystemEntry entry) => (entry.FileName.ToString(), entry.IsDirectory), new() { AttributesToSkip = default, IgnoreInaccessible = false });
+
+    private static (string Name, bool IsFolder)? Match(string parent, string key)
+    {
+        foreach (var entry in Items(parent))
+            if (PathNames.Key(RelativePaths.StoredPath(entry.Name)) == key) return entry;
         return null;
     }
 
-    internal static async IAsyncEnumerable<WalkBatch> Walk(PairDef pair, PathScope scope, string? range,
-        Action<string> watch, int batchSize, [EnumeratorCancellation] CancellationToken ct, bool exact = false)
+    /// <summary>Walks the range in batches. <paramref name="named"/> gives the name an item now has, from its folder, name and facts;
+    /// <paramref name="unlisted"/> takes each folder that cannot be listed, with the reason.</summary>
+    internal static async IAsyncEnumerable<WalkBatch> Walk(PairDef pair, PathScope scope, LocalSeen? range, Func<string, string, LocalFacts, CancellationToken, Task<string>> named,
+        Func<string, bool> watch, int batchSize, [EnumeratorCancellation] CancellationToken ct, bool exact = false,
+        Action<string, Exception>? unlisted = null)
     {
-        await Task.CompletedTask;
         CheckRoot(pair);
-        var start = range ?? string.Empty;
+        var start = OnDevice(pair, range?.Path ?? string.Empty);
         var rows = new List<LocalSeen>();
-        foreach (var row in Entries(pair, scope, start, start, exact, watch, ct))
+        await foreach (var row in Entries(pair, scope, start, range?.Facts?.FileId ?? 0, start, exact, named, watch, unlisted, ct))
         {
             rows.Add(row);
             if (rows.Count == batchSize) { yield return new(rows, []); rows = []; }
@@ -114,37 +128,40 @@ public static class LocalInventory
         CheckRoot(pair);
     }
 
-    private static IEnumerable<LocalSeen> Entries(PairDef pair, PathScope scope, string folder, string start,
-        bool exact, Action<string> watch, CancellationToken ct)
+    private static async IAsyncEnumerable<LocalSeen> Entries(PairDef pair, PathScope scope, string folder, long id, string start,
+        bool exact, Func<string, string, LocalFacts, CancellationToken, Task<string>> named, Func<string, bool> watch,
+        Action<string, Exception>? unlisted, [EnumeratorCancellation] CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var full = Path.Combine(pair.LocalRoot, folder);
-        IEnumerator<FileSystemInfo>? iterator = null;
-        try { iterator = new DirectoryInfo(full).EnumerateFileSystemInfos().GetEnumerator(); }
-        catch (Exception e) when ((exact || folder != start) && LocalErrors.IsManagedIoFailure(e)) { }
+        IEnumerator<(string Name, bool IsFolder)>? iterator = null;
+        try { iterator = Items(full).GetEnumerator(); }
+        catch (Exception e) when ((exact || folder != start) && LocalErrors.IsManagedIoFailure(e)) { unlisted?.Invoke(folder, e); }
         using var entries = iterator;
-        if (entries != null)
+        // Without a watch nothing would report a later change, so the folder stays unread until it can be watched.
+        if (entries != null && !watch(folder)) iterator = null;
+        else if (entries != null)
         {
-            watch(folder);
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
                 try { if (!entries.MoveNext()) break; }
                 catch (Exception e) when ((exact || folder != start) && LocalErrors.IsManagedIoFailure(e))
-                { iterator = null; break; }
+                { iterator = null; unlisted?.Invoke(folder, e); break; }
                 var entry = entries.Current;
-                var name = entry.Name;
-                if (StageNames.IsStage(name)) continue;
-                var path = PathNames.Child(folder, name);
+                if (StageNames.IsStage(entry.Name)) continue;
                 LocalFacts? facts;
-                try { facts = Read(entry.FullName); }
-                catch (ErrnoException) { facts = LocalFacts.Unread(entry is DirectoryInfo); }
-                if (facts == null || scope.Hides(path, null, facts.IsFolder)) continue;
+                try { facts = Read(Path.Combine(full, entry.Name)); }
+                catch (Exception e) when (LocalErrors.IsManagedIoFailure(e)) { facts = LocalFacts.Unread(entry.IsFolder); }
+                if (facts == null) continue;
+                var path = PathNames.Child(folder, await named(folder, entry.Name, facts, ct).ConfigureAwait(false));
+                // An ignore rule takes a backslash for a separator. In the recorded spelling, by which the item is decided, it is none.
+                if (scope.Hides(path, null, facts.IsFolder) && scope.Hides(RelativePaths.StoredPath(path), null, facts.IsFolder)) continue;
                 yield return new(path, facts);
                 if (facts.IsFolder && facts.Size >= 0 && !scope.IsRuleRoot(PathNames.Key(path)))
-                    foreach (var child in Entries(pair, scope, path, start, exact, watch, ct)) yield return child;
+                    await foreach (var child in Entries(pair, scope, path, facts.FileId, start, exact, named, watch, unlisted, ct).ConfigureAwait(false)) yield return child;
             }
         }
-        if (iterator == null) yield return new(folder, LocalFacts.Unread(true));
+        if (iterator == null) yield return new(folder, LocalFacts.Unread(true, listedId: id));
     }
 }

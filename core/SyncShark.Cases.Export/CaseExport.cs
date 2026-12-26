@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using SyncShark.Core.Tests.Convergence;
-using SyncShark.Core.Tests.Fakes;
+using SyncShark.Cases.Tests.Convergence;
+using SyncShark.Cases.Tests.Fakes;
 
-namespace SyncShark.Core.Tests.Exporter;
+namespace SyncShark.Cases.Export;
 
 /// <summary>Turns one case row (expanded from its random family) into the shared JSON the ArkTS runner reads.</summary>
 internal static class CaseExport
@@ -15,7 +15,6 @@ internal static class CaseExport
         ["setup"] = Start(row.Setup),
         ["steps"] = Json.Array(row.Steps.Select(Step)),
         ["expected"] = Json.Array(row.Expected.Select(ExpectedPairJson)),
-        ["dropped_reason"] = Json.Text(row.DroppedReason),
         ["removable_volume_only"] = JsonValue.Create(row.RemovableVolumeOnly),
         ["turn_size"] = row.TurnSize is { } turn ? Json.Ticks(turn) : null,
         ["check_notices"] = JsonValue.Create(row.CheckNotices),
@@ -37,7 +36,7 @@ internal static class CaseExport
         ["pair"] = Json.Text(pair.Pair),
         ["remote_tree"] = Tree(pair.RemoteTree),
         // null means settle the setup (see CaseRow.cs); an empty array means no base rows were seeded.
-        ["base_rows"] = ContractJson.Keyed(pair.BaseRows, ContractJson.Facts),
+        ["base_rows"] = ContractJson.Keyed(pair.BaseRows, ContractJson.Base),
         ["deletions"] = ContractJson.Keyed(pair.Deletions, ContractJson.Deletion),
         ["policy"] = Json.Text(pair.Policy.ToString()),
         ["first_sync_done"] = JsonValue.Create(pair.FirstSyncDone),
@@ -100,7 +99,6 @@ internal static class CaseExport
         ["notices"] = Json.Array(pair.Notices.Select(n => new JsonObject { ["path"] = Json.Text(n.Path), ["cause"] = Json.Text(n.Cause.ToString()) })),
         ["repair_only"] = Json.Strings(pair.RepairOnly),
         ["pair_error"] = Json.Text(pair.PairError?.ToString()),
-        ["same_stamp"] = Json.Strings(pair.SameStamp),
         ["based_without_need_hash"] = Json.Strings(pair.BasedWithoutNeedHash),
     };
 }

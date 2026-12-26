@@ -44,7 +44,13 @@ public sealed record RunLine(long Sequence, string? Pair, string? Log, DateTimeO
     }
 
     /// <summary>The activity list order: newest first, then pair, log and sequence. Stable across rescans, including simultaneous events in different logs.</summary>
-    public static int Order(RunLine a,RunLine b){var n=Nullable.Compare(b.At,a.At);if(n==0)n=string.CompareOrdinal(a.Pair,b.Pair);if(n==0)n=string.CompareOrdinal(a.Log,b.Log);return n!=0?n:b.Sequence.CompareTo(a.Sequence);}
+    public static int Order(RunLine a, RunLine b)
+    {
+        var order = Nullable.Compare(b.At, a.At);
+        if (order == 0) order = string.CompareOrdinal(a.Pair, b.Pair);
+        if (order == 0) order = string.CompareOrdinal(a.Log, b.Log);
+        return order != 0 ? order : b.Sequence.CompareTo(a.Sequence);
+    }
 
     /// <summary>
     /// Insert <paramref name="row"/>, showing this line, at its <paramref name="order"/> position among the lines <paramref name="lineOf"/> reads from

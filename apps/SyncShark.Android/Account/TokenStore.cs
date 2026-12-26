@@ -1,4 +1,3 @@
-#nullable enable
 using System;
 using System.Buffers.Binary;
 using System.IO;
@@ -10,6 +9,7 @@ using Java.Security;
 using Javax.Crypto;
 using Javax.Crypto.Spec;
 using CipherMode = Javax.Crypto.CipherMode;
+using SyncShark.Android.Update;
 using SyncShark.Dropbox;
 
 namespace SyncShark.Android.Account;
@@ -18,11 +18,11 @@ namespace SyncShark.Android.Account;
 public sealed class TokenStore(Context context)
 {
     private const string Provider = "AndroidKeyStore";
-    private const string StagingSuffix = ".writing";
     private const string Alias = "dropbox-refresh";
     private const string Transformation = "AES/GCM/NoPadding";
-    // Android Keystore GCM uses the same 96-bit nonce as .NET AesGcm and a full-length tag (NIST SP 800-38D).
-    private static readonly int IvBytes = AesGcm.NonceByteSizes.MaxSize;
+    // The saved record starts with the 96-bit IV Android Keystore generates for GCM, with a full-length tag (NIST SP 800-38D).
+    // Part of the stored format: another length could not open existing records.
+    private const int IvBytes = 12;
     private const int TagBits = 128;
 
     /// <summary>Creates a shared credential store backed by the application's no-backup directory.</summary>
@@ -67,22 +67,14 @@ public sealed class TokenStore(Context context)
         cipher.Init(CipherMode.EncryptMode, key);
         cipher.UpdateAAD(Encoding.UTF8.GetBytes(target));
         var ciphertext = cipher.DoFinal(value)!;
-        string destination = FileName(target), staging = destination + StagingSuffix;
         var iv = cipher.GetIV()!;
-        if (iv.Length != IvBytes) throw new CryptographicException();
-        using (var stream = File.Create(staging))
+        if (iv.Length != IvBytes) throw new CryptographicException(nameof(IvBytes));
+        StagedFile.Replace(FileName(target), stream =>
         {
             stream.Write(iv);
             stream.Write(ciphertext);
-            stream.Flush(flushToDisk: true);
-        }
-        File.Move(staging, destination, overwrite: true);
+        });
     }
 
-    private void Delete(string target)
-    {
-        var destination = FileName(target);
-        File.Delete(destination + StagingSuffix);
-        File.Delete(destination);
-    }
+    private void Delete(string target) => StagedFile.Delete(FileName(target));
 }

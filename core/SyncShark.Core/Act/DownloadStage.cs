@@ -17,7 +17,18 @@ internal sealed class DownloadStage : IDisposable
             (access == FileAccess.ReadWrite ? LocalNative.ReadData : LocalNative.ReadAttributes);
         var handle = NativeWrites.Open(path, rights, FileShare.None, create: true);
         try { File = new FileStream(handle, access); }
-        catch { try { NativeWrites.Discard(handle); } finally { handle.Dispose(); } throw; }
+        catch
+        {
+            try
+            {
+                NativeWrites.Discard(handle);
+            }
+            finally
+            {
+                handle.Dispose();
+            }
+            throw;
+        }
     }
 
     internal void Publish(SafeFileHandle parent, string name)

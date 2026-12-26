@@ -1,8 +1,4 @@
-using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Contracts;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.ViewModels;
 
 namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 
@@ -10,7 +6,11 @@ namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 public static class TestHost
 {
     internal static PairInfo Pair(string id,string name,string local,string remote,string account) => new(new(id,name,local,remote,"dropbox",account,new([],[],FirstSyncs:[new("",default,global::SyncShark.Core.Contracts.OneSidePolicy.RespectDeletes)]),null,null),true,null,0,null,ObservationAttached:true);
-    internal static (ItemInfo,bool) Notice(string text,string? path,string? version,bool hidden=false) => (new(path,Text:text,Version:version,Actions:hidden?["restore"]:version==null?["retry","exclude","ignore"]:["retry","exclude","ignore","deleteRefusedVersion"]),hidden);
+    /// <summary>The default page length, which a page made without settings uses.</summary>
+    internal static int PageSize { get; } = global::SyncShark.Core.Contracts.SettingsParser.Load().StoragePageSize;
+    /// <summary>The pair editor on a released host.</summary>
+    internal static PairsViewModel Editor(ReleasedCommandHost host, RecordingDialogService dialogs) => new(host, dialogs, new RecordingExternalActions(), new ConnectionsViewModel(host, new RecordingExternalActions()));
+    internal static (ItemInfo,bool) Notice(string text,string? path,string? version,bool hidden=false) => (new(path,Text:text,Version:version,Actions:hidden?["restore"]:[..new[]{"retry","exclude","ignore"},..path==null?[]:new[]{"mute"},..version==null?[]:new[]{"deleteRefusedVersion"}]),hidden);
     /// <summary>The sample pair with stored and automatic exclusions.</summary>
     public const string DesignPairId = "pair-design";
 
@@ -39,7 +39,7 @@ public static class TestHost
     }
 
     internal static async Task<string> DesignAutoSyncLogAsync(IHostClient host) =>
-        Assert.IsType<Page<RunInfo>>((await host.GetRecentRunsAsync(DesignPairId,CancellationToken.None)).Value).Items.Single().Log;
+        Assert.IsType<Page<RunInfo>>((await host.ListLogsAsync(new(DesignPairId),CancellationToken.None)).Value).Items.Single(run => run.Log.EndsWith("autosync", StringComparison.Ordinal)).Log;
 
     /// <summary>Reads the status once.</summary>
     public static async Task<StatusRead> ReadStatusAsync(IHostClient host)

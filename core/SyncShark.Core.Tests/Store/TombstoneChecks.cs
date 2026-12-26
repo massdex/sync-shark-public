@@ -1,4 +1,3 @@
-using SyncShark.Core.Store;
 using SQLitePCL;
 
 namespace SyncShark.Core.Tests.Store;

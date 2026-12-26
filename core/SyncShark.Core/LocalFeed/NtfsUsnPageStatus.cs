@@ -3,11 +3,8 @@ namespace SyncShark.Core.LocalFeed;
 /// <summary>Classifies the result of one native USN journal page read.</summary>
 public enum NtfsUsnPageStatus
 {
-    /// <summary>The requested range was consumed to its end without consuming a record that crosses its boundary.</summary>
+    /// <summary>The page was read; the caller continues from the consumed next USN.</summary>
     Complete,
-
-    /// <summary>Records remain beyond this page; the caller continues from the consumed next USN.</summary>
-    More,
 
     /// <summary>Journal state or the native result could not be established; the page's other outputs are not evidence.</summary>
     Unavailable,

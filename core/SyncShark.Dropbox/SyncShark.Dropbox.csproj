@@ -12,5 +12,6 @@
     <Compile Condition="'$(TargetFramework)' == 'net10.0'" Remove="SignInCallback.cs" />
     <EmbeddedResource Condition="'$(TargetFramework)' == 'net10.0-windows'" Include="SignInReturn.html" LogicalName="SyncShark.Dropbox.SignInCallback" />
     <EmbeddedResource Include="dropbox-routes.json" LogicalName="SyncShark.DropboxRoutes.json" />
+    <EmbeddedResource Include="file-thumbnails.json" LogicalName="SyncShark.FileThumbnails.json" />
   </ItemGroup>
 </Project>

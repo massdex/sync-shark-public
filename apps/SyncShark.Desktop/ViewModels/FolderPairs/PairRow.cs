@@ -11,7 +11,7 @@ public sealed class PairRow(PairInfo initial) : ObservableObject
     /// <summary>Whether the host has created this pair; actions on the pair itself need it.</summary>
     public bool IsSaved => !PairDraft.IsUnsaved(facts.Definition);
     /// <summary>Why a pair action is unavailable, or null when the pair is saved.</summary>
-    public string? SaveFirst => IsSaved ? null : Text.DesktopText.Get("SavePairFirst");
+    public string? SaveFirst => IsSaved ? null : ClientText.Get(ClientKey.SavePairFirst);
     /// <summary>Whether this card's name box is open.</summary>
     public bool IsRenaming { get => renaming; internal set => SetProperty(ref renaming, value); }
     private bool renaming;
@@ -22,5 +22,5 @@ public sealed class PairRow(PairInfo initial) : ObservableObject
     /// <summary>Whether the pair is syncing, which is what its card switch shows; a paused pair is not.</summary>
     public bool IsSyncing => !facts.Definition.Rules.Paused;
     /// <summary>What the card switch does now, or why it is unavailable.</summary>
-    public string SwitchTip => SaveFirst ?? Text.DesktopText.Get(IsSyncing ? "PairSyncingTip" : "PairPausedTip");
+    public string SwitchTip => SaveFirst ?? ClientText.Get(IsSyncing ? ClientKey.PairSyncingTip : ClientKey.PairPausedTip);
 }

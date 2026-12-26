@@ -8,7 +8,7 @@ namespace Massdex.SyncShark.Desktop.Services;
 
 /// <summary>
 /// Places the flyout at the bottom-right of the cursor monitor in that monitor's physical pixel space,
-/// using the monitor's own DPI rather than the window's previous DPI (R13).
+/// using the monitor's own DPI rather than the window's previous DPI.
 /// </summary>
 public static class TrayPlacement
 {
@@ -39,17 +39,21 @@ public static class TrayPlacement
     {
         var cursor = Forms.Cursor.Position;
         var screen = Forms.Screen.FromPoint(cursor);
-        var scaleX = 1.0;
-        var scaleY = 1.0;
+        var (scaleX, scaleY) = Scale(cursor);
+        var (x, y) = Compute(screen.WorkingArea, scaleX, scaleY, window.Width, window.Height);
+        var handle = new WindowInteropHelper(window).EnsureHandle();
+        return move(handle, x, y);
+    }
+
+    /// <summary>The present scaling of the monitor at a point; the primary monitor holds the point (0, 0).</summary>
+    internal static (double X, double Y) Scale(Drawing.Point at)
+    {
         try
         {
-            var monitor = MonitorFromPoint(new Point32(cursor.X, cursor.Y), MonitorDefaultToNearest);
+            var monitor = MonitorFromPoint(new Point32(at.X, at.Y), MonitorDefaultToNearest);
             if (monitor != IntPtr.Zero &&
                 GetDpiForMonitor(monitor, MonitorDpiEffective, out var dpiX, out var dpiY) == 0)
-            {
-                scaleX = dpiX / 96.0;
-                scaleY = dpiY / 96.0;
-            }
+                return (dpiX / TrayIconFactory.DipsPerInch, dpiY / TrayIconFactory.DipsPerInch);
         }
         catch (DllNotFoundException)
         {
@@ -60,9 +64,7 @@ public static class TrayPlacement
             // Same fallback on a system without the per-monitor DPI API.
         }
 
-        var (x, y) = Compute(screen.WorkingArea, scaleX, scaleY, window.Width, window.Height);
-        var handle = new WindowInteropHelper(window).EnsureHandle();
-        return move(handle, x, y);
+        return (1, 1);
     }
 
     [DllImport("user32.dll")]

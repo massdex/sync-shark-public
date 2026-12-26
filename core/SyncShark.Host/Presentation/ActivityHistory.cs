@@ -10,7 +10,7 @@ namespace SyncShark.Host.Presentation;
 public sealed class ActivityHistory<TRow>(bool current, Func<RunEvent, bool>? matches = null) where TRow : class
 {
     // Each open run's start line: the stable key of its shown row, whatever row instance a list holds for it.
-    private readonly Dictionary<string,RunLine> starts = [];
+    private readonly Dictionary<string,(RunLine Line,RunHistory Run)> starts = [];
 
     /// <summary>
     /// Projects <paramref name="line"/> and inserts its row in list order into <paramref name="rows"/>, which holds at most <paramref name="capacity"/>
@@ -36,15 +36,17 @@ public sealed class ActivityHistory<TRow>(bool current, Func<RunEvent, bool>? ma
     {
         shownRun = null;
         if (matches?.Invoke(line.Event) == false) return null;
-        if (line.Event.Kind != RunEventKind.Stage)
-            return show == ActivityFilter.Runs || show == ActivityFilter.FileChanges && (!line.IsPerFile || RunEventText.IsExplorerStatusFailure(line.Event)) ? null : row(line,null);
-        if (show == ActivityFilter.FileChanges || RunHistory.Read(line.Event) is not {} run) return null;
-        bool start = run.Outcome == RunHistory.Running;
-        if (!start && starts.Remove(run.Kind,out var prior))
-            foreach (var shownStart in rows) if (RunLine.Order(lineOf(shownStart), prior) == 0) { rows.Remove(shownStart); break; }
-        shownRun = start && !current ? run with { Outcome=RunHistory.Unexpected } : run;
+        // A stage line is read as a run marker only under a choice that shows runs.
+        if (!ActivityMatch.Shown(show, line.Event.Kind, true, RunEventText.IsExplorerStatusFailure(line.Event))) return null;
+        if (line.Event.Kind != RunEventKind.Stage) return row(line,null);
+        if (RunHistory.Read(line.Event) is not {} run) return null;
+        if (starts.TryGetValue(run.Kind,out var prior) && ActivityMatch.Ends(run,prior.Run)) {
+            starts.Remove(run.Kind);
+            foreach (var shownStart in rows) if (RunLine.Order(lineOf(shownStart), prior.Line) == 0) { rows.Remove(shownStart); break; }
+        }
+        shownRun = ActivityMatch.Settled(run,current);
         var shown = row(line,shownRun);
-        if (start) starts[run.Kind]=line;
+        if (run.Outcome == RunHistory.Running) starts[run.Kind]=(line,run);
         return shown;
     }
 }

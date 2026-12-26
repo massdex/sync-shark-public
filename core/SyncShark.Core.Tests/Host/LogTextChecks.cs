@@ -3,7 +3,6 @@ using cli::SyncShark.Cli.Shared;
 using cli::SyncShark.Cli.Shared.Api;
 using System.Text.Json;
 using SyncShark.Core.Act;
-using SyncShark.Core.Store;
 
 namespace SyncShark.Core.Tests.Host;
 
@@ -44,12 +43,21 @@ internal static class LogTextChecks
             var complete = local == 1 && remote == 1;
             Check.Require(text.Contains("Complete") == complete && text.Contains("Interrupted") == !complete, "Repair heading disagrees with observed sides");
         }
+        var cancelled = new RunEvent(RunEventKind.Stage, nameof(TextKey.StageRepair), "", LogLine.Stopped, LogLine.EndedOutcome);
+        var run = RunEvent.Parse(new RunHistory(RunHistory.Repair, LogLine.Requested, DateTimeOffset.UnixEpoch, LogLine.Stopped).Line());
+        foreach (var text in new[] { LogText.Format(cancelled), LogText.Format(run) })
+            Check.Require(text.Contains("Cancelled") && !text.Contains("Interrupted"), "A cancelled Repair is shown as: " + text);
         foreach (var kind in Enum.GetValues<RunEventKind>())
         {
             var item = RunEvent.Parse(LogLine.Of(kind.ToString(), "test", "a\tb", "detail\nnext", ""));
             Check.Require(item.Path == "a\tb" && item.Detail == "detail\nnext" && LogText.Format(item).Length > 0, "escaped event round trip");
         }
         Check.Require(LogText.Format(new(RunEventKind.Issue, "FailFile", "a\nb", "", "")).Contains(@"a\nb"), "unsafe display character");
+        // The label follows the list of notice keys, never the first letters of a word.
+        foreach (var (what, label) in new[] { (nameof(TextKey.InfoFolderKept), TextKey.HumanNotice), (nameof(TextKey.FailLocalInUse), TextKey.HumanAttentionFileNotSynced),
+            ("InfoUnknown", TextKey.HumanAttention), (nameof(TextKey.FailureCode), TextKey.HumanAttention) })
+            Check.Require(LogText.Format(new(RunEventKind.Issue, what, "a", "", "")).Split(Environment.NewLine)[0].EndsWith("  " + Text.Get(label), StringComparison.Ordinal),
+                "A line of the log has the wrong label: " + what);
         return Task.CompletedTask;
     }
 }

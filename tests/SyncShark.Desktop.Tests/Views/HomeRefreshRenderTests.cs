@@ -1,11 +1,7 @@
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using Massdex.SyncShark.Desktop.Views.Home;
 using R = Massdex.SyncShark.Desktop.Tests.ViewModels.HomeRefreshTests;
@@ -18,9 +14,8 @@ public sealed class HomeRefreshRenderTests(WpfTestApp wpf)
 {
     /// <summary>Rendering each Home refresh phase in both themes produces the recorded panel text and picture.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]
-    public void Home_refresh_phases_render(string theme) => wpf.Run(app => {
-        var resources=app.Resources.MergedDictionaries; var previous=resources[0]; var context=SynchronizationContext.Current;
-        resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
+    public void Home_refresh_phases_render(string theme) => wpf.Run(theme, app => {
+        var context=SynchronizationContext.Current;
         var lines=new List<string>();
         var phaseTimeout=TimeSpan.FromSeconds(10);
         try {
@@ -39,6 +34,7 @@ public sealed class HomeRefreshRenderTests(WpfTestApp wpf)
             Phase("r5c-capacity-grow",rig=>{ rig.Show(); rig.Pages["old"]=_=>new TaskCompletionSource<ApiResult>().Task; Gate(rig); rig.Home.PreviewCapacity=rig.Home.Recent.Count+4; });
             Phase("r6a-partial",rig=>{ rig.Show(); rig.Pages["old"]=R.Unreadable; NewLog(rig); });
             Phase("r6b-recovered",rig=>{ rig.Show(); rig.Pages["old"]=R.Unreadable; NewLog(rig); rig.Pages["old"]=rig.Log(8,0); rig.Status(rig.A); });
+            Phase("r6c-first-read-refused",rig=>{ rig.ListGate=_=>Task.FromResult(new ApiResult(ApiResult.Unreadable)); rig.Show(); });
             Phase("r7a-live-append",rig=>{ rig.Show(); rig.Append("cur",2,1,400); });
             Phase("r7b-filtered-append",rig=>{
                 rig.Home.Show=ActivityFilter.Runs; rig.Show();
@@ -59,7 +55,7 @@ public sealed class HomeRefreshRenderTests(WpfTestApp wpf)
             });
             Phase("r8-command-refresh",rig=>{ rig.Show(); Gate(rig); _=rig.Home.Notices.Retry.ExecuteAsync(rig.Home.Notices.ActivityRows[0].Target); });
             TailFault("r9a-tail-fault",false); TailFault("r9b-after-status-read",true);
-        } finally { resources[0]=previous; SynchronizationContext.SetSynchronizationContext(context); }
+        } finally { SynchronizationContext.SetSynchronizationContext(context); }
         if(Directory() is {} directory) File.WriteAllLines(Path.Combine(directory,$"Home-refresh-{theme}.txt"),lines);
         Assert.Equal(Expected,lines);
 
@@ -86,7 +82,7 @@ public sealed class HomeRefreshRenderTests(WpfTestApp wpf)
             // Home's tail loses its log once, wherever it is registered, and a status change wakes the listener.
             var lost=new TaskCompletionSource<ApiResult>(); var faulted=false; var unavailable=new ApiResult(ApiResult.Ok,new Wake(1,null,false));
             wire.WatchLog=(q,_)=>q.Log==null ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(2,null,false){LastStatusChange=2})) : !faulted && (faulted=true) ? Task.FromResult(unavailable) : lost.Task;
-            var changed=live.WatchDisplays(wire,rig.Reader,1,null,limit.Token).GetAwaiter().GetResult();
+            var changed=live.Logs.WatchDisplays(wire,rig.Reader,1,limit.Token).GetAwaiter().GetResult();
             if(!faulted && rig.Tails.TryGetValue("cur",out var tail)) { faulted=true; tail.SetResult(unavailable); }
             if(afterStatus) {
                 rig.Pages["old"]=_=>new TaskCompletionSource<ApiResult>().Task;
@@ -94,7 +90,7 @@ public sealed class HomeRefreshRenderTests(WpfTestApp wpf)
                 var first=true; var after=new TaskCompletionSource<ApiResult>();
                 wire.WatchLog=(q,_)=>{ if(q.Log=="cur" && first) { first=false; return Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(2,4,true))); } return after.Task; };
                 rig.Pages["cur"]=q=>Task.FromResult(q.After==0 ? rig.Lines(q,2,100) : new ApiResult(ApiResult.Ok,new LinePage(rig.Uploads(2,300),4,null)));
-                _=live.WatchDisplays(wire,rig.Reader,2,null,limit.Token);
+                _=live.Logs.WatchDisplays(wire,rig.Reader,2,limit.Token);
             }
             Render(name,view,home); limit.Cancel(); shell.WindowShown(false); home.StopHistory();
         }
@@ -134,6 +130,7 @@ public sealed class HomeRefreshRenderTests(WpfTestApp wpf)
         "r5c-capacity-grow: changesLoader=False heldLoader=True recentLoader=False noticesLoader=False counts=10/0/0/0 partial=- capacity=8 recent=[file101.txt,file100.txt,file7.txt,file6.txt] notices=[a:one.txt,a:two.txt] noticeError=-",
         "r6a-partial: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=10/0/0/0 partial=partial capacity=4 recent=[file101.txt,file100.txt,file7.txt,file6.txt] notices=[a:one.txt,a:two.txt] noticeError=-",
         "r6b-recovered: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=11/0/0/0 partial=- capacity=4 recent=[file200.txt,file101.txt,file100.txt,file7.txt] notices=[a:one.txt,a:two.txt] noticeError=-",
+        "r6c-first-read-refused: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=/// partial=partial capacity=4 recent=[] notices=[a:one.txt,a:two.txt] noticeError=-",
         "r7a-live-append: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=11/0/0/0 partial=- capacity=4 recent=[file400.txt,file101.txt,file100.txt,file7.txt] notices=[a:one.txt,a:two.txt] noticeError=-",
         "r7b-filtered-append: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=11/0/0/0 partial=- capacity=4 recent=[] notices=[a:one.txt,a:two.txt] noticeError=-",
         "r8-command-refresh: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=10/0/0/0 partial=- capacity=4 recent=[file101.txt,file100.txt,file7.txt,file6.txt] notices=[a:one.txt,a:two.txt] noticeError=-",

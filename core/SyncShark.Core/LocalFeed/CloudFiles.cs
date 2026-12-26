@@ -11,50 +11,16 @@ using Request = (long Connection, long Transfer, long RequestKey);
 namespace SyncShark.Core.LocalFeed;
 
 /// <summary>The Windows Cloud Files boundary. Pair-tree operations use the caller's verified handle.</summary>
-public static partial class CloudFiles
+public static class CloudFiles
 {
     private const string CldApi = "cldapi.dll", Provider = "SyncShark";
-    // cfapi.h: CF_PLACEHOLDER_MAX_FILE_IDENTITY_LENGTH; Dropbox content hashes are hex SHA-256.
-    private const int PlaceholderIdentityLength = 4096, HashChars = SHA256.HashSizeInBytes * 2;
-    private static ReadOnlySpan<byte> Marker => "SyncShark\0"u8;
     private static readonly UTF8Encoding Utf8 = new(false, true);
-    private static int Header => Marker.Length + sizeof(long) + sizeof(ushort) + HashChars;
-
-    /// <summary>Folders carry the provider marker alone; files also carry their exact remote version.</summary>
-    public static byte[] FormatIdentity(FileVersion? file)
-    {
-        if (file is not {} version) return Marker.ToArray();
-        if (version.Size < 0 || string.IsNullOrWhiteSpace(version.Rev) || version.Hash?.Length != HashChars || !version.Hash.All(char.IsAsciiHexDigit))
-            throw new ArgumentException(nameof(version));
-        int length = Utf8.GetByteCount(version.Rev);
-        if (length > PlaceholderIdentityLength - Header) throw new ArgumentOutOfRangeException(nameof(version));
-        byte[] blob = new byte[Header + length];
-        Marker.CopyTo(blob);
-        BinaryPrimitives.WriteInt64LittleEndian(blob.AsSpan(Marker.Length), version.Size);
-        BinaryPrimitives.WriteUInt16LittleEndian(blob.AsSpan(Marker.Length + sizeof(long)), (ushort)length);
-        Encoding.ASCII.GetBytes(version.Hash, blob.AsSpan(Header - HashChars));
-        Utf8.GetBytes(version.Rev, blob.AsSpan(Header));
-        return blob;
-    }
-    /// <summary>Rejects incomplete and foreign identities without opening content.</summary>
-    public static bool TryParseIdentity(ReadOnlySpan<byte> blob, out FileVersion version)
-    {
-        version = default;
-        if (blob.Length <= Header || blob.Length > PlaceholderIdentityLength || !blob.StartsWith(Marker) ||
-            BinaryPrimitives.ReadUInt16LittleEndian(blob[(Marker.Length + sizeof(long))..]) != blob.Length - Header) return false;
-        long size = BinaryPrimitives.ReadInt64LittleEndian(blob[Marker.Length..]);
-        string hash = Encoding.ASCII.GetString(blob.Slice(Header - HashChars, HashChars));
-        if (size < 0 || !hash.All(char.IsAsciiHexDigit)) return false;
-        string rev;
-        try { rev = Utf8.GetString(blob[Header..]); } catch (DecoderFallbackException) { return false; }
-        if (string.IsNullOrWhiteSpace(rev)) return false;
-        version = (rev, hash, size); return true;
-    }
     private static ReadOnlySpan<byte> IdentityBytes(byte[] data, int used, int offset)
     {
-        if (used < offset || used > data.Length) throw new InvalidDataException();
-        int length = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset - sizeof(int)));
-        if ((uint)length > used - offset) throw new InvalidDataException();
+        // -1, which never fits, when the reply is too short to hold a length.
+        int length = used < offset || used > data.Length ? -1 : BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset - sizeof(int)));
+        if ((uint)length > used - offset) throw new InvalidDataException(Text.Get(TextKey.CloudIdentityInvalid,
+            (TextArg.Total, length.ToString()), (TextArg.Count, used.ToString()), (TextArg.Value, offset.ToString())));
         return data.AsSpan(offset, length);
     }
     internal static bool IsInSync(FileAttributes attributes,uint tag) => (CfGetPlaceholderStateFromAttributeTag(attributes,tag) & InSyncState) != 0;
@@ -65,15 +31,16 @@ public static partial class CloudFiles
     internal static (FileVersion? Version, long OnDiskBytes) CfGetPlaceholderInfo(SafeFileHandle handle, out bool inSync) => CfGetPlaceholderInfo(handle, out inSync, out _);
     internal static (FileVersion? Version, long OnDiskBytes) CfGetPlaceholderInfo(SafeFileHandle handle, out bool inSync, out bool ownedFolder)
     {
-        byte[] data = new byte[FileIdentityOffset + PlaceholderIdentityLength + sizeof(long)];
+        byte[] data = new byte[FileIdentityOffset + PlaceholderIdentity.MaxLength + sizeof(long)];
         Check(GetPlaceholderInfo(handle, Standard, data, data.Length, out int used));
         var blob = IdentityBytes(data, used, FileIdentityOffset);
-        ownedFolder = blob.SequenceEqual(Marker);
+        ownedFolder = blob.SequenceEqual(PlaceholderIdentity.Marker);
         const int InSyncOffset = 4 * sizeof(long) + sizeof(int); // CF_PLACEHOLDER_STANDARD_INFO.InSyncState
         inSync = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(InSyncOffset)) == 1;
         long disk = BinaryPrimitives.ReadInt64LittleEndian(data);
-        if (disk < 0) throw new InvalidDataException();
-        return (TryParseIdentity(blob, out var version) ? version : null, disk);
+        if (disk < 0) throw new InvalidDataException(Text.Get(TextKey.WindowsReplyInvalid,
+            (TextArg.Operation, nameof(CfGetPlaceholderInfo)), (TextArg.Name, nameof(disk)), (TextArg.Value, disk.ToString())));
+        return (PlaceholderIdentity.TryParse(blob, out var version) ? version : null, disk);
     }
     internal static string ShellId(string pairId)
     {
@@ -110,50 +77,14 @@ public static partial class CloudFiles
         return (true, unchecked((ulong)BinaryPrimitives.ReadInt64LittleEndian(data)) == DriveIdentity.FromHandle(handle).FileId);
     }
     private static void Check(int hr) => Marshal.ThrowExceptionForHR(hr, new IntPtr(-1));
-    private const string ProfileVersion = "1.0";
-    private const int FullHydration = 2, ManualDehydration = 0, AlwaysFullPopulation = 2, FileLastWriteTime = 0x100, AllowPinning = 1;
     /// <summary>Registers the pair's Explorer-integrated root with manual dehydration.</summary>
-    public static void Register(PairDef pair) => ShellRegistration(pair.Id, pair);
+    public static void Register(PairDef pair)
+    {
+        var id = ShellId(pair.Id);
+        ExplorerRegistration.Register(pair, id, Context(id));
+    }
     /// <summary>Unregisters this pair's per-user shell identity after materialization and disconnect.</summary>
-    public static void Unregister(string pairId) => ShellRegistration(pairId, null);
-
-    private sealed class Ref(nint ptr, bool text = false) : IDisposable
-    {
-        internal nint Ptr => ptr;
-        internal T Slot<T>(int slot) where T : Delegate => Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(ptr), slot * IntPtr.Size));
-        internal void Put(int slot, nint value) => Check(Slot<PutPtr>(slot)(ptr, value));
-        internal void Number(int slot, int value) => Check(Slot<PutInt>(slot)(ptr, value));
-        internal void String(int slot, string value) { using var str = HString(value); Put(slot, str.Ptr); }
-        public void Dispose() { if (text) WindowsDeleteString(ptr); else Marshal.Release(ptr); }
-    }
-    private static Ref HString(string value) { Check(WindowsCreateString(value, value.Length, out var str)); return new(str, true); }
-    private static Ref Factory(string name, in Guid iid) { using var str = HString(name); Check(RoGetActivationFactory(str.Ptr, iid, out var ptr)); return new(ptr); }
-    private static void ShellRegistration(string pairId, PairDef? pair)
-    {
-        const int MultiThreaded = 1, ChangedMode = unchecked((int)0x80010106);
-        int init = RoInitialize(MultiThreaded);
-        if (init != ChangedMode) Check(init);
-        try
-        {
-            using var manager = Factory(ManagerClass, ManagerIid);
-            string id = ShellId(pairId);
-            if (pair is null) { manager.String(UnregisterSlot, id); return; }
-            using var name = HString(InfoClass);
-            Check(RoActivateInstance(name.Ptr, out var obj)); using var instance = new Ref(obj);
-            var iid = InfoIid; Check(Marshal.QueryInterface(obj, in iid, out var ptr)); using var info = new Ref(ptr);
-            Check(SHCreateItemFromParsingName(pair.LocalRoot, 0, ShellItemIid, out var item)); using var shell = new Ref(item);
-            const int BindToHandler = 3, CreateFromByteArray = 9; // IShellItem; ICryptographicBufferStatics
-            Check(shell.Slot<BindStorage>(BindToHandler)(item, 0, StorageItemHandler, FolderIid, out var folder)); using var path = new Ref(folder);
-            using var buffers = Factory(BufferClass, BufferIid); var bytes = Context(id);
-            Check(buffers.Slot<CreateBuffer>(CreateFromByteArray)(buffers.Ptr, bytes.Length, bytes, out var buf)); using var context = new Ref(buf);
-            info.String(PutId, id); info.Put(PutPath, path.Ptr); info.Put(PutContext, context.Ptr);
-            info.String(PutDisplay, pair.Name); info.String(PutIcon, ExplorerIcon.Resource(pair.Rules.DropboxIcon)); info.String(PutVersion, ProfileVersion);
-            info.Number(PutHydration, FullHydration); info.Number(PutModifier, ManualDehydration); info.Number(PutPopulation, AlwaysFullPopulation);
-            info.Number(PutInSync, FileLastWriteTime); Check(info.Slot<PutBool>(PutPinning)(ptr, AllowPinning));
-            manager.Put(RegisterSlot, ptr);
-        }
-        finally { if (init >= 0) RoUninitialize(); }
-    }
+    public static void Unregister(string pairId) => ExplorerRegistration.Unregister(ShellId(pairId));
 
     // One pair of delegates per connected root; Windows owns the function pointers until disconnect returns.
     private static readonly ConcurrentDictionary<long, (Callback Fetch, Callback Cancel)> Connections = new();
@@ -172,10 +103,10 @@ public static partial class CloudFiles
             try
             {
                 FileVersion? version = null;
-                if (i.Identity != 0 && i.Length is > 0 and <= PlaceholderIdentityLength)
+                if (i.Identity != 0 && i.Length is > 0 and <= PlaceholderIdentity.MaxLength)
                 {
                     byte[] blob = new byte[i.Length]; Marshal.Copy(i.Identity, blob, 0, blob.Length);
-                    if (TryParseIdentity(blob, out var parsed)) version = parsed;
+                    if (PlaceholderIdentity.TryParse(blob, out var parsed)) version = parsed;
                 }
                 string path = Marshal.PtrToStringUni(i.VolumeDos) + Marshal.PtrToStringUni(i.Path);
                 fetch(i.Request, path, version, range.Offset, range.Length);
@@ -221,8 +152,8 @@ public static partial class CloudFiles
     /// <summary>Creates one non-replacing file in its immediate parent with the supplied UTC timestamp.</summary>
     public static void CfCreatePlaceholders(string parent, string leaf, FileVersion version, DateTimeOffset modified)
     {
-        if (string.IsNullOrEmpty(leaf) || leaf is "." or ".." || leaf.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new ArgumentException(nameof(leaf));
-        var blob = FormatIdentity(version); var pin = GCHandle.Alloc(blob, GCHandleType.Pinned);
+        if (string.IsNullOrEmpty(leaf) || leaf is "." or ".." || leaf.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new ArgumentException(null, nameof(leaf));
+        var blob = PlaceholderIdentity.Format(version); var pin = GCHandle.Alloc(blob, GCHandleType.Pinned);
         try
         {
             const int CreateMarkInSync = 2;
@@ -230,7 +161,8 @@ public static partial class CloudFiles
             var entry = new Entry { Name = leaf, Metadata = new() { Basic = new() { Creation = time, Access = time, Write = time, Change = time, Attributes = FileAttributes.Normal }, Size = version.Size },
                 Identity = pin.AddrOfPinnedObject(), Length = blob.Length, Flags = CreateMarkInSync };
             Check(Create(parent, ref entry, 1, 0, out int done)); Check(entry.Result);
-            if (done != 1) throw new IOException();
+            if (done != 1) throw new IOException(Text.Get(TextKey.WindowsReplyInvalid,
+                (TextArg.Operation, nameof(CfCreatePlaceholders)), (TextArg.Name, nameof(done)), (TextArg.Value, done.ToString())));
         }
         finally { pin.Free(); }
     }
@@ -238,16 +170,14 @@ public static partial class CloudFiles
     public static void CfConvertToPlaceholder(SafeFileHandle handle, FileVersion? version, bool dehydrate)
     {
         const int ConvertMarkInSync = 1, ConvertDehydrate = 2;
-        var blob = FormatIdentity(version); Check(ConvertFile(handle, blob, blob.Length, ConvertMarkInSync | (dehydrate ? ConvertDehydrate : 0), 0, 0));
+        var blob = PlaceholderIdentity.Format(version); Check(ConvertFile(handle, blob, blob.Length, ConvertMarkInSync | (dehydrate ? ConvertDehydrate : 0), 0, 0));
     }
     /// <summary>Updates the verified file's identity, metadata and in-sync state, optionally releasing its content.</summary>
     public static void CfUpdatePlaceholder(SafeFileHandle handle, FileVersion version, DateTimeOffset modified, bool dehydrate)
     {
         const int UpdateMarkInSync = 2, UpdateDehydrate = 4, PassthroughFsMetadata = 0x100;
-        var blob = FormatIdentity(version);
-        const int FileBasicInfo = 0; // minwinbase.h: FILE_INFO_BY_HANDLE_CLASS
-        if (!GetFileInformationByHandleEx(handle, FileBasicInfo, out BasicInfo basic, (uint)Marshal.SizeOf<BasicInfo>()))
-            throw LocalNative.Native(Marshal.GetLastWin32Error());
+        var blob = PlaceholderIdentity.Format(version);
+        var basic = LocalNative.TimesOf(handle);
         basic.Write = modified.ToFileTime();
         var meta = new Metadata { Basic = basic, Size = version.Size };
         Check(UpdateFile(handle, in meta, blob, blob.Length, 0, 0, UpdateMarkInSync | PassthroughFsMetadata | (dehydrate ? UpdateDehydrate : 0), 0, 0));
@@ -255,7 +185,7 @@ public static partial class CloudFiles
     internal static void CfUpdatePlaceholder(SafeFileHandle handle, FileVersion? version)
     {
         const int UpdateMarkInSync = 2; // CF_UPDATE_FLAG_MARK_IN_SYNC
-        var blob = FormatIdentity(version);
+        var blob = PlaceholderIdentity.Format(version);
         Check(UpdateIdentity(handle, 0, blob, blob.Length, 0, 0, UpdateMarkInSync, 0, 0));
     }
     internal static void CfSetInSyncState(SafeFileHandle handle, bool inSync) => Check(CfSetInSyncState(handle, inSync ? 1 : 0, 0, 0));
@@ -277,6 +207,32 @@ public static partial class CloudFiles
         Check(hr);
     }
 
+    // cfapi.h STANDARD trailing-array offsets: four counts, two DWORDs, two file IDs, length;
+    // root: file ID, two policy pairs, three DWORDs, two WCHAR[256] provider fields, length.
+    private const int Standard = 1, FileIdentityOffset = 6 * sizeof(long) + 3 * sizeof(int),
+        RootIdentityOffset = sizeof(long) + 6 * sizeof(int) + 2 * 256 * sizeof(char);
+    // cfapi.h CF_CALLBACK_INFO, FETCH_DATA union prefix and CF_CALLBACK_REGISTRATION.
+    [StructLayout(LayoutKind.Sequential)] private struct CallbackInfo
+    {
+        public int Size; public long Connection; public nint Context, VolumeGuid, VolumeDos; public int Serial;
+        public long RootId; public nint RootIdentity; public int RootLength; public long FileId, FileSize;
+        public nint Identity; public int Length; public nint Path; public long Transfer; public byte Priority;
+        public nint Vector, Process; public long RequestKey;
+        public readonly Request Request => (Connection, Transfer, RequestKey);
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct FetchRange { public int Size, Padding, Flags; public long Offset, Length; }
+    private delegate void Callback(in CallbackInfo info, nint parameters);
+    [StructLayout(LayoutKind.Sequential)] private struct Registration { public int Type; public nint Function; }
+
+    [StructLayout(LayoutKind.Sequential)] private struct Operation { public int Size, Type; public long Connection, Transfer; public nint Vector, Status; public long Request; }
+    [StructLayout(LayoutKind.Sequential)] private struct TransferData { public int Size, Padding, Flags, Status; public nint Buffer; public long Offset, Length; }
+
+    [StructLayout(LayoutKind.Sequential)] private struct Metadata { public LocalNative.BasicInfo Basic; public long Size; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct Entry
+    {
+        public string Name; public Metadata Metadata; public nint Identity; public int Length, Flags, Result; public long Usn;
+    }
+
     [DllImport(CldApi, EntryPoint = nameof(CfGetPlaceholderInfo), ExactSpelling = true)] private static extern int GetPlaceholderInfo(SafeFileHandle h, int kind, [Out] byte[] data, int length, out int used);
     [DllImport(CldApi, EntryPoint = "CfGetSyncRootInfoByPath", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int GetRootInfo(string path, int kind, [Out] byte[] data, int length, out int used);
     [DllImport(CldApi, EntryPoint = nameof(CfConnectSyncRoot), CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int Connect(string root, [In] Registration[] table, nint context, int flags, out long key);
@@ -285,16 +241,7 @@ public static partial class CloudFiles
     [DllImport(CldApi, EntryPoint = nameof(CfExecute), ExactSpelling = true)] private static extern int Execute(in Operation op, in TransferData data);
     [DllImport(CldApi, EntryPoint = nameof(CfCreatePlaceholders), CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int Create(string parent, ref Entry entry, int count, int flags, out int done);
     [DllImport(CldApi, EntryPoint = nameof(CfConvertToPlaceholder), ExactSpelling = true)] private static extern int ConvertFile(SafeFileHandle h, byte[] blob, int length, int flags, nint usn, nint overlapped);
-    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out BasicInfo basic, uint length);
     [DllImport(CldApi, EntryPoint = nameof(CfUpdatePlaceholder), ExactSpelling = true)] private static extern int UpdateFile(SafeFileHandle h, in Metadata meta, byte[] blob, int length, nint ranges, int count, int flags, nint usn, nint overlapped);
     [DllImport(CldApi, EntryPoint = nameof(CfSetPinState), ExactSpelling = true)] private static extern int SetPin(SafeFileHandle h, int pin, int flags, nint overlapped);
     [DllImport(CldApi, EntryPoint = nameof(CfHydratePlaceholder), ExactSpelling = true)] private static extern int Hydrate(SafeFileHandle h, long offset, long length, int flags, nint overlapped);
-    private const string WinRt = "combase.dll";
-    [DllImport(WinRt)] private static extern int RoInitialize(int apartment);
-    [DllImport(WinRt)] private static extern void RoUninitialize();
-    [DllImport(WinRt, CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int WindowsCreateString(string value, int length, out nint text);
-    [DllImport(WinRt)] private static extern int WindowsDeleteString(nint text);
-    [DllImport(WinRt)] private static extern int RoGetActivationFactory(nint name, in Guid iid, out nint factory);
-    [DllImport(WinRt)] private static extern int RoActivateInstance(nint name, out nint instance);
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int SHCreateItemFromParsingName(string path, nint context, in Guid iid, out nint item);
 }

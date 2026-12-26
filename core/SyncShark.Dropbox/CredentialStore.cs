@@ -5,14 +5,17 @@ using System.Text;
 
 namespace SyncShark.Dropbox;
 
-/// <summary>Stores each Dropbox connection's refresh token in Windows Credential Manager, keyed by its connection id.
-/// <see cref="Save"/> writes the connection's own <c>AccountTarget</c>; <see cref="Read(string)"/> tries that target first, then
-/// the fixed target 0.3.95 used for its first connection (the only legacy target that can exist). Callers that open an
-/// account must prove the verified account's derived connection id matches the requested one before trusting either.</summary>
+/// <summary>Stores each Dropbox connection's refresh token in Windows Credential Manager, keyed by
+/// its connection id. <see cref="Save"/> writes the connection's own <c>AccountTarget</c>;
+/// <see cref="Read"/> tries that target first, then the fixed target 0.3.95 used for its first
+/// connection (the only legacy target that can exist). Callers that open an account must prove the
+/// verified account's derived connection id matches the requested one before trusting
+/// either.</summary>
 public sealed class CredentialStore
 {
     /// <summary>The fixed target 0.3.95 used for the first connection's refresh token.</summary>
-    public const string RegisteredTarget = "massdex/account-access/v1/dropbox/sync-shark/production/refresh-token";
+    public const string RegisteredTarget =
+        "massdex/account-access/v1/dropbox/sync-shark/production/refresh-token";
     private static readonly object MutationGate = new();
     private const string AccountPrefix = "massdex/account-access/v1/dropbox/sync-shark-";
     private const string AccountSuffix = "/production/refresh-token";
@@ -27,15 +30,20 @@ public sealed class CredentialStore
     private readonly Action<string> delete;
 
 #if WINDOWS
+    /// <summary>The store in Windows Credential Manager.</summary>
     public CredentialStore() : this(ReadEntry, WriteEntry, DeleteTarget) { }
 #endif
-    public CredentialStore(Func<string, (string Value, long Stamp)?> read, Action<string, byte[]> write, Action<string> delete) =>
+    /// <summary>A store over the platform's own protected entries.</summary>
+    public CredentialStore(Func<string, (string Value, long Stamp)?> read,
+        Action<string, byte[]> write, Action<string> delete) =>
         (this.read, this.write, this.delete) = (read, write, delete);
 
-    /// <summary>The protected target for one connection id: a <c>connection-</c> id with its 24 lowercase hex digits.</summary>
+    /// <summary>The protected target for one connection id: a <c>connection-</c> id with its 24
+    /// lowercase hex digits.</summary>
     public static string AccountTarget(string connectionId)
     {
-        return AccountPrefix + ConnectionListFormat.ValidatedConnectionId(connectionId)[ConnectionListFormat.ConnectionPrefix.Length..] + AccountSuffix;
+        return AccountPrefix + Connections.ValidatedConnectionId(
+            connectionId)[Connections.ConnectionPrefix.Length..] + AccountSuffix;
     }
 
     /// <summary>Writes the connection's refresh token to its own protected target.</summary>
@@ -43,10 +51,18 @@ public sealed class CredentialStore
     {
         var target = AccountTarget(connectionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(token, nameof(token));
-        if (Encoding.UTF8.GetByteCount(token) > MaximumTokenBytes) throw new ArgumentOutOfRangeException(nameof(token));
+        if (Encoding.UTF8.GetByteCount(token) > MaximumTokenBytes)
+            throw new ArgumentOutOfRangeException(nameof(token));
         var bytes = Encoding.UTF8.GetBytes(token);
-        try { lock (MutationGate) write(target, bytes); }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
+        try
+        {
+            lock (MutationGate)
+                write(target, bytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
     }
 
 #if WINDOWS
@@ -66,7 +82,8 @@ public sealed class CredentialStore
                 Persist = PersistLocalMachine,
                 UserName = Text.Get(TextKey.CredentialUserName)
             };
-            if (!CredWrite(ref credential, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (!CredWrite(ref credential, 0)) throw new Win32Exception(
+                Marshal.GetLastWin32Error());
         }
         finally
         {
@@ -76,9 +93,8 @@ public sealed class CredentialStore
     }
 #endif
 
-    /// <summary>Reads the connection's own protected target, or the fixed legacy target when only that exists.</summary>
-    public string? Read(string connectionId) => Read(connectionId, out _);
-
+    /// <summary>Reads the connection's own protected target, or the fixed legacy target when only
+    /// that exists.</summary>
     internal string? Read(string connectionId, out bool fromLegacy)
     {
         var own = ReadOwn(connectionId);
@@ -86,25 +102,30 @@ public sealed class CredentialStore
         return own ?? ReadLegacy();
     }
 
-    /// <summary>Reads only the connection's own protected target; never the fixed legacy target.</summary>
+    /// <summary>Reads only the connection's own protected target; never the fixed legacy
+    /// target.</summary>
     public string? ReadOwn(string connectionId) => read(AccountTarget(connectionId))?.Value;
 
     /// <summary>Reads only the fixed legacy target 0.3.95 used for its first connection.</summary>
     public string? ReadLegacy() => read(RegisteredTarget)?.Value;
 
-    /// <summary>Removes the connection's own protected target; a missing credential is not an error.</summary>
-    public void Remove(string connectionId) { lock (MutationGate) delete(AccountTarget(connectionId)); }
-
-    /// <summary>Removes the fixed legacy target; only after its owner has been proven.</summary>
-    public void RemoveLegacy() { lock (MutationGate) delete(RegisteredTarget); }
+    /// <summary>Removes the connection's own protected target; a missing credential is not an
+    /// error.</summary>
+    public void Remove(string connectionId)
+    {
+        lock (MutationGate)
+            delete(AccountTarget(connectionId));
+    }
 
     internal (string Value, long Stamp)? Observe(string target) => read(target);
 
-    // All host store instances share this boundary with Save; no lock is held during account verification.
+    // All host store instances share this boundary with Save; no lock is held during account
+    // verification.
     internal void RemoveObserved(string target, (string Value, long Stamp) observed)
     {
         lock (MutationGate)
-            if (read(target) == observed) delete(target);
+            if (read(target) == observed)
+                delete(target);
     }
 
 #if WINDOWS
@@ -128,16 +149,27 @@ public sealed class CredentialStore
             var bytes = new byte[credential.CredentialBlobSize];
             if (bytes.Length > 0) Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
             var written = credential.LastWritten;
-            try { return (Encoding.UTF8.GetString(bytes), ((long)written.dwHighDateTime << 32) | (uint)written.dwLowDateTime); }
-            finally { CryptographicOperations.ZeroMemory(bytes); }
+            try
+            {
+                return (Encoding.UTF8.GetString(bytes),
+                    ((long)written.dwHighDateTime << 32) | (uint)written.dwLowDateTime);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
         }
-        finally { CredFree(pointer); }
+        finally
+        {
+            CredFree(pointer);
+        }
     }
 
     private static void DeleteTarget(string target)
     {
         RequireWindows();
-        if (!CredDelete(target, GenericCredential, 0) && Marshal.GetLastWin32Error() != ErrorNotFound)
+        if (!CredDelete(target, GenericCredential, 0)
+            && Marshal.GetLastWin32Error() != ErrorNotFound)
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
@@ -158,15 +190,19 @@ public sealed class CredentialStore
         public string UserName;
     }
 
-    [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode,
+        SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CredRead(string target, uint type, uint flags, out IntPtr credential);
+    private static extern bool CredRead(string target, uint type, uint flags,
+        out IntPtr credential);
 
-    [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode,
+        SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CredWrite(ref NativeCredential credential, uint flags);
 
-    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode,
+        SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CredDelete(string target, uint type, uint flags);
 

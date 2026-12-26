@@ -1,6 +1,5 @@
 using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Text;
-using Field = Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel.Field;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 
@@ -13,17 +12,21 @@ public sealed record NoticeRow(NoticeTarget Target,AsyncRelayCommand? OpenPairCo
         string.IsNullOrEmpty(Target.Item.Text) ? Target.Item.Path : Target.Item.Text + ": " + Target.Item.Path;
     public string? FileName => Path.GetFileName(Target.Item.Path);
     public bool IsUnlinked => Actions?.SyncAgain.CanExecute(Target)==true;
+    /// <summary>Whether the row's menu has Retry: the notice offers it, whether or not its pair can run it now.</summary>
+    public System.Windows.Visibility RetryVisibility => Actions != null && NoticeOffer.Row(Target.Item, Target.Hidden, NoticeOffer.Retry) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     /// <summary>The stop action names the kind reported by the inventory.</summary>
     public NoticeActionDisplay Mute => Target.Item.IsFolder ? NoticeActionDisplay.MuteFolder : NoticeActionDisplay.MuteFile;
+    /// <summary>What the detail panel offers for an unlinked folder.</summary>
+    public IEnumerable<NoticeButton> UnlinkedActions => Actions is { } view ? NoticeActionDisplay.All.Where(a => a.ForUnlinked).Select(a => new NoticeButton(a, view, Target)) : [];
     public string IconName => "attention";
-    internal Func<string, AsyncRelayCommand>? CopyPath { get; init; }
+    internal Func<string, AsyncRelayCommand>? PathLink { get; init; }
     public IEnumerable<Field> DetailFields
     {
         get
         {
             var item = Target.Item;
             if (item.Code != global::SyncShark.Core.Contracts.Text.MutedItemCode) yield return new(ClientText.Get(ClientKey.Pair), PairName);
-            if (!string.IsNullOrEmpty(item.Path)) yield return new(ClientText.Get(ClientKey.RelativePathTitle), item.Path, CopyPath?.Invoke(item.Path));
+            if (!string.IsNullOrEmpty(item.Path)) yield return new(ClientText.Get(ClientKey.RelativePathTitle), item.Path, PathLink?.Invoke(item.Path));
             if (!string.IsNullOrEmpty(item.Text)) yield return new(ClientText.Get(ClientKey.NoticeReason), item.Detail == null ? item.Text : item.Text + Environment.NewLine + item.Detail);
             if (item.Attempts is int attempts) yield return new(ClientText.Get(ClientKey.NoticeAttempts), attempts.ToString());
             if (item.NextRetryMs is long ms && ms > 0 && ms <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())

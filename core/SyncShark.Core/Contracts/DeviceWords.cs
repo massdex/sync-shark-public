@@ -12,7 +12,7 @@ public static class DeviceWords
 
     static DeviceWords()
     {
-        using var source = CliCatalogResource.Load(typeof(DeviceWords).Assembly, ResourceNames.DeviceWords);
+        using var source = EmbeddedJson.Load(typeof(DeviceWords).Assembly, ResourceNames.DeviceWords);
         var words = source.RootElement.GetProperty(OperatingSystem.IsAndroid() ? "android" : "windows");
         Device = words.GetProperty("device").GetString() ?? throw new InvalidDataException(ResourceNames.DeviceWords);
         Bin = words.GetProperty("bin").GetString() ?? throw new InvalidDataException(ResourceNames.DeviceWords);

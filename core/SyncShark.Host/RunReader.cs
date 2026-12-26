@@ -26,7 +26,9 @@ internal sealed class RunReader(Host host, LogFiles files)
             // Filesystems may truncate the last write to a whole second.
             var cutoff=input.Since is {} since ? DateTimeOffset.FromUnixTimeSeconds(since.ToUnixTimeSeconds()) : (DateTimeOffset?)null;
             foreach(var (id,file) in files.Retained(host.Logs,input.Pair)) {
-                ct.ThrowIfCancellationRequested();var current=host.CurrentLog(input.Pair);bool active=current?.Id==id;
+                ct.ThrowIfCancellationRequested();
+                var current=host.CurrentLog(input.Pair);
+                bool active=current?.Id==id;
                 if(!active && cutoff.HasValue && file.LastWriteTimeUtc < cutoff && file.LastWriteTimeUtc > DateTime.FromFileTimeUtc(0)) {
                     if(file.Length!=0 && (previous==null || file.LastWriteTimeUtc>previous.PreviousUtc))
                         previous=new(id,file.CreationTimeUtc,false,PreviousUtc:file.LastWriteTimeUtc);
@@ -53,9 +55,11 @@ internal sealed class RunReader(Host host, LogFiles files)
         ActivityRequest? request,string? name,Func<string,bool>? field,Func<string,bool>? label,ActivityBlockWindow? window) {
         if (!Guid.TryParseExact(input.Log,ResourceNames.IdFormat,out _) || input.After < 0 || input.End < input.After || input.Until < input.Since ||
             input.Older != null && (input.After != 0 || input.Older.Before < 0)) return new(ApiResult.Invalid);
-        var path = files.Resolve(host.Logs,input.Pair,input.Log); if (path == null) return new(ApiResult.Invalid);
+        var path = files.Resolve(host.Logs,input.Pair,input.Log);
+        if (path == null) return new(ApiResult.Invalid);
         try {
-            var log = host.CurrentLog(input.Pair); var snapshot = (log?.Id == input.Log ? log : null)?.Snapshot;
+            var log = host.CurrentLog(input.Pair);
+            var snapshot = (log?.Id == input.Log ? log : null)?.Snapshot;
             if (snapshot is { Available:false }) return new(ApiResult.Unreadable);
             long end = snapshot?.Position ?? new FileInfo(path).Length;
             bool older=input.Older!=null;
@@ -74,23 +78,28 @@ internal sealed class RunReader(Host host, LogFiles files)
                 var stamp=LogFiles.Stamp(source);
                 copy=LogFiles.ReadLog(path+ResourceNames.ActivitySuffix);
                 prefix=index.Pin(path,stamp,copy);
-            } catch(Exception e) when(ActivityIndex.Failure(e)) { ActivityIndex.Report(e);prefix=null; }
+            } catch(Exception e) when(ActivityIndex.Failure(e)) {
+                ActivityIndex.Report(e);
+                prefix=null;
+            }
             using(copy) return await Slice(prefix,source,copy);
 
             // A derived fault abandons this whole slice, not just its unconsumed portion. The outer snapshot stays fixed.
             async Task<ApiResult> Slice(ActivityIndex.Prefix? prefix,FileStream? original,FileStream? projection) {
                 window?.Bind(prefix);
-                var items = new List<LogLineInfo>(); long from=older ? input.Older!.Before??end : input.After, position=from;
+                var items = new List<LogLineInfo>();
+                long from=older ? input.Older!.Before??end : input.After, position=from;
                 int capacity=host.Settings.StoragePageSize;
                 long covered=prefix?.End ?? 0;
                 DateTimeOffset? prior = null;
                 LinePage Page(bool more) => older ? new(items,end,null,prior,end,new(more ? position : null)) : new(items,position,more ? position : null,prior,more ? end : null);
+                // Both the log and its index ask these two, so they show the same rows.
+                bool InPeriod(long ticks) => !(ticks<input.Since?.UtcTicks || ticks>=input.Until?.UtcTicks);
+                bool NewestEarlier(long ticks,bool scoped) => (!older || scoped) && ticks<input.Since?.UtcTicks && (prior==null || ticks>prior.Value.UtcTicks);
                 async ValueTask Earlier(DateTimeOffset at) {
-                    if(prior==null || at>prior) {
-                        ct.ThrowIfCancellationRequested();
-                        if(previous!=null && (prior==null || at.LocalDateTime.Date>prior.Value.LocalDateTime.Date)) await previous(at.LocalDateTime.Date);
-                        prior=at;
-                    }
+                    ct.ThrowIfCancellationRequested();
+                    if(previous!=null && (prior==null || at.LocalDateTime.Date>prior.Value.LocalDateTime.Date)) await previous(at.LocalDateTime.Date);
+                    prior=at;
                 }
                 var envelope=Envelope(input.Since.HasValue,older);
                 var records=older ? files.Backward(path,from,host.Settings.LogReadBufferBytes,ct) : files.Positioned(path,from,end,host.Settings.LogReadBufferBytes,ct,bounded:true);
@@ -99,21 +108,27 @@ internal sealed class RunReader(Host host, LogFiles files)
                 if (prefix!=null && from<=covered) return await Indexed();
                 await foreach (var record in records) {
                     var (text,valid,next)=record;
-                    if(record.Oversized){if(!older)return new(ApiResult.Unrepresentable,Page(false));status=ApiResult.Unrepresentable;}
-                    if(older && !valid && next==from) { if(input.Older!.Before.HasValue || input.End.HasValue) return new(ApiResult.Invalid); continue; }
+                    if(record.Oversized){
+                        if(!older)return new(ApiResult.Unrepresentable,Page(false));
+                        status=ApiResult.Unrepresentable;
+                    }
+                    if(older && !valid && next==from) {
+                        if(input.Older!.Before.HasValue || input.End.HasValue) return new(ApiResult.Invalid);
+                        continue;
+                    }
                     if (!valid || text != null) {
                         if (!valid || !RunEvent.TryParseStored(text,out var at,out var evt)) {
                             if(!older) return new(ApiResult.Malformed,Page(false));
                             status=ApiResult.Malformed;
                         } else {
                             bool scoped = input.Scope?.Matches(evt.Path) ?? true;
-                            if((!older || scoped) && at<input.Since) await Earlier(at);
+                            if(NewestEarlier(at.UtcTicks,scoped)) await Earlier(at);
                             RunHistory? run;
                             try {run=input.RunWindow || older || previous != null ? RunHistory.Read(evt) : null;}
                             catch(Exception e) when(e is FormatException or JsonException){return new(ApiResult.Malformed,Page(false));}
                             bool open=run?.Outcome==RunHistory.Running && log?.Id==input.Log && log.IsOpen(run);
                             // A terminal marker can settle an in-period Start even after the clock went backwards.
-                            bool inWindow = older && run != null || (run?.InWindow(at,input.Since,input.Until,open) ?? !(at < input.Since || at >= input.Until));
+                            bool inWindow = older && run != null || (run?.InWindow(at,input.Since,input.Until,open) ?? InPeriod(at.UtcTicks));
                             if ((older || inWindow) && (input.ShowFiles || evt.Kind != RunEventKind.Effect) && (scoped || previous != null && run != null)) {
                                 var row = new LogLineInfo(at,evt,older ? position : next,open,older ? next : position);
                                 var size = Size(row);
@@ -152,11 +167,15 @@ internal sealed class RunReader(Host host, LogFiles files)
                         ct.ThrowIfCancellationRequested();
                         var block=prefix!.Find(position);
                         if(position==block.End && !block.Markers && (block.Min>=input.Until?.UtcTicks || block.Max<input.Since?.UtcTicks && block.Max<=prior?.UtcTicks)) {
-                            position=block.Start;continue;
+                            position=block.Start;
+                            continue;
                         }
                         ReadOnlyMemory<byte> data;
                         try { data=await block.Body(window!,projection!,ct); }
-                        catch(Exception e) when(ActivityIndex.Failure(e)) { ActivityIndex.Report(e);return await RestartSlice(); }
+                        catch(Exception e) when(ActivityIndex.Failure(e)) {
+                            ActivityIndex.Report(e);
+                            return await RestartSlice();
+                        }
                         long origin=block.Origin(host.Settings.LogReadBufferBytes);
                         var payload=block.Payload(data);
                         for(int i=block.Count-1;i>=0 && admitted<capacity;i--) {
@@ -165,10 +184,10 @@ internal sealed class RunReader(Host host, LogFiles files)
                             if(origin+row.End>position)continue;
                             if(origin+row.End!=position)return await RestartSlice();
                             bool scoped=row.Scoped(input.Scope,payload);
-                            if(scoped && row.Ticks<input.Since?.UtcTicks && (prior==null || row.Ticks>prior.Value.UtcTicks))
+                            if(NewestEarlier(row.Ticks,scoped))
                                 await Earlier(new DateTimeOffset(row.Ticks,TimeSpan.Zero));
                             long start=origin+row.Start;
-                            if(row.IsMarker || scoped && !(row.Ticks<input.Since?.UtcTicks || row.Ticks>=input.Until?.UtcTicks)) {
+                            if(row.IsMarker || (input.ShowFiles || row.Kind!=RunEventKind.Effect) && scoped && InPeriod(row.Ticks)) {
                                 admitted++;
                                 if(row.IsMarker || row.Candidate(query,pairMatches,label,field!,payload,i==0 ? 0 : block.Descriptor(data,i-1).TitleEnd)) {
                                     if(sliceStart!=from)return await RestartSlice();

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Fake;
 
 namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 
@@ -14,6 +13,7 @@ internal sealed class StatusPairsHost(ReleasedCommandHost inner) : IStructuredHo
     internal void Signal()=>Changed?.Invoke();
     internal Func<Watch,CancellationToken,Task<ApiResult>>? WatchLog {get;set;}
     internal Func<PageFrom,CancellationToken,Task<ApiResult>>? PairPage {get;set;}
+    internal Func<AcceptRoots,Task<ApiResult>>? Roots {get;set;}
     internal Action<object>? Sent {get;set;}
     internal Func<ItemList,CancellationToken,Task>? BeforeItems {get;set;}
     public Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct) {
@@ -24,6 +24,7 @@ internal sealed class StatusPairsHost(ReleasedCommandHost inner) : IStructuredHo
         Sent?.Invoke(input!);
         if(input is PageFrom page && PairPage!=null) return await PairPage(page,ct);
         if(input is Watch watch && WatchLog!=null) return await WatchLog(watch,ct);
+        if(method==HostMethods.PairAcceptRoots && input is AcceptRoots roots && Roots!=null) return await Roots(roots);
         if(input is ItemList items && BeforeItems!=null) await BeforeItems(items,ct);
         return await inner.Call(method,input,ct);
     }

@@ -5,10 +5,11 @@ param(
     [string]$OutputPath
 )
 
-# Regenerates the embedded user-token Dropbox route table (dropbox-cli.md §2.2) from the Dropbox API spec
-# at one exact commit. It ports design/dropbox-routes.parse-stone.ps1 (route declarations and attrs) and
-# design/dropbox-routes.build-table.ps1 (the policy rule and JSON layout). Updating the table means running
-# this with a newer commit, reviewing the diff and committing it. Tests never touch the network.
+# Requires: PowerShell 7 on any OS; network access unless -SpecDir is given.
+# Regenerates the embedded user-token Dropbox route table from the Dropbox API spec at one exact commit:
+# route declarations and attributes come from the spec, everything else is carried from the present table.
+# Updating the table means running this with a newer commit, reviewing the diff and committing it.
+# Tests never touch the network.
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $catalogPath = Join-Path $repositoryRoot 'core/SyncShark.Dropbox/dropbox-routes.json'
@@ -63,16 +64,14 @@ try {
             }
             $url = if ($ver -gt 1) { "$name" + "_v$ver" } else { $name }
             $rows += [pscustomobject]@{
-                route = "$ns/$url"; namespace = $ns; host = $attrs.host; style = $attrs.style
+                route = "$ns/$url"; host = $attrs.host; style = $attrs.style
                 auth = ($attrs.auth -replace '\s', ''); scope = $attrs.scope
-                readOnly = [bool]($attrs.scope -match '\.read$')
                 argVoid = ($arg -eq 'Void'); deprecated = [bool]($rest -match 'deprecated'); preview = ($attrs.is_preview -eq 'true')
             }
         }
     }
 
-    # --- build-table: the policy rule (design §2.2) and the JSON layout.
-    $deniedRoutes = @{ 'auth/token/revoke' = 'revokes the stored Sync Shark credential; use accounts disconnect' }
+    # --- build-table: a read scope or a job check reads, every other route writes.
     function Special($r) {
         $n = $r.route
         if ($n -match '/longpoll$') { return 'longpoll' }
@@ -85,8 +84,7 @@ try {
     if (Compare-Object ($used | Sort-Object) @($rows.route | Sort-Object) -CaseSensitive) { throw 'The spec does not define every used route.' }
     $routes = foreach ($r in $rows) {
         $special = Special $r
-        $policy = if ($deniedRoutes.ContainsKey($r.route)) { 'denied' }
-                  elseif ($r.scope -match '\.read$' -or $special -eq 'async-check') { 'read' }
+        $policy = if ($r.scope -match '\.read$' -or $special -eq 'async-check') { 'read' }
                   else { 'write' }
         $o = [ordered]@{ name = $r.route; host = $r.host; style = $r.style; auth = $r.auth; scope = $r.scope; policy = $policy }
         if ($checksByRoute.ContainsKey($r.route)) { $o.check = $checksByRoute[$r.route] }
@@ -99,10 +97,10 @@ try {
     }
     $doc = [ordered]@{
         source = 'github.com/dropbox/dropbox-api-spec'; specCommit = $SpecCommit
-        hosts = [ordered]@{ api = 'https://api.dropboxapi.com/2/'; content = 'https://content.dropboxapi.com/2/'; notify = 'https://notify.dropboxapi.com/2/' }
+        # What the spec does not state is carried from the present table.
+        hosts = $current.hosts
         routes = @($routes | Sort-Object name)
         limits = $current.limits
-        # Non-route catalog data is carried from the same catalog, not regenerated.
         loopback = $current.loopback
     }
     $json = $doc | ConvertTo-Json -Depth 5
@@ -110,7 +108,7 @@ try {
 
     $all = @($routes | Sort-Object name)
     Write-Output ("Wrote {0} routes to {1}" -f $all.Count, $OutputPath)
-    "routes=" + $all.Count + " read=" + @($all | ? policy -eq 'read').Count + " write=" + @($all | ? policy -eq 'write').Count + " denied=" + @($all | ? policy -eq 'denied').Count
+    "routes=" + $all.Count + " read=" + @($all | ? policy -eq 'read').Count + " write=" + @($all | ? policy -eq 'write').Count
     "async-check=" + @($all | ? special -eq 'async-check').Count + " continue=" + @($all | ? special -eq 'continue').Count + " upload-session=" + @($all | ? special -eq 'upload-session').Count + " longpoll=" + @($all | ? special -eq 'longpoll').Count
 }
 finally {

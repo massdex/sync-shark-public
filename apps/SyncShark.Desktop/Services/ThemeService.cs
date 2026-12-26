@@ -4,14 +4,13 @@ using Microsoft.Win32;
 namespace Massdex.SyncShark.Desktop.Services;
 
 /// <summary>
-/// Follows the Windows light or dark setting and high contrast live (design section 1), swapping only the
+/// Follows the Windows light or dark setting and high contrast live, swapping only the
 /// theme dictionary so the control-family styles stay in place.
 /// </summary>
 public sealed class ThemeService : IDisposable
 {
     private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     private readonly Application _application;
-    private string? legacyTheme;
     /// <summary>The saved user choice before system theme and high-contrast overrides.</summary>
     public ThemeMode Preference { get; private set; }
     private ThemeMode? _applied;
@@ -22,9 +21,12 @@ public sealed class ThemeService : IDisposable
     public ThemeService(Application application, string? preferenceFile = null)
     {
         _application = application;
-        legacyTheme = preferenceFile ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), InstanceName.Product, "theme.txt");
+        OldFiles = new(preferenceFile ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), InstanceName.Product, "theme.txt"));
         _application.Resources[nameof(StatusIconStyle)] = StatusIconStyle.Combined;
     }
+
+    /// <summary>The choices of versions that kept them in files.</summary>
+    internal OldAppearanceFiles OldFiles { get; }
 
     /// <summary>The theme last applied.</summary>
     public ThemeMode Current => _applied ?? ThemeMode.Light;
@@ -35,10 +37,10 @@ public sealed class ThemeService : IDisposable
         if (_started) return;
         try {
             var saved = global::SyncShark.Core.Store.LaunchAppearance.Read(localAppData);
-            Preference = saved.Theme;
-            SelectIcons(saved.Icons);
+            Preference = saved.Theme ?? ThemeMode.System;
+            SelectIcons(saved.Icons ?? StatusIconStyle.Combined);
         } catch (InvalidDataException error) {
-            global::SyncShark.Cli.Shared.LogFiles.Result(nameof(ThemeService), error.GetType().Name);
+            global::SyncShark.Cli.Shared.LogFiles.Report(nameof(ThemeService), error);
         }
         Apply();
         _started = true;
@@ -80,7 +82,8 @@ public sealed class ThemeService : IDisposable
     private void Apply()
     {
         var mode = Detect();
-        if (_applied == mode)
+        // The high-contrast dictionary holds the Windows colours of the moment it was loaded.
+        if (_applied == mode && mode != ThemeMode.HighContrast)
         {
             return;
         }
@@ -101,28 +104,6 @@ public sealed class ThemeService : IDisposable
         }
         else merged.Insert(0, dictionary);
         AppearanceChanged?.Invoke();
-    }
-
-    // Consult the old files only on the first attached status, and only for missing settings.
-    internal void ImportChoices(global::SyncShark.Core.Contracts.AppSettings settings,
-        ViewModels.Settings.SettingPreference<ThemeMode> theme, ViewModels.Settings.SettingPreference<StatusIconStyle> icons)
-    {
-        if (legacyTheme is not { } path) return;
-        legacyTheme = null;
-        if (settings.Theme == null) Import(path, theme, ClientKey.ThemeChoice);
-        if (settings.StatusIcons == null) Import(Path.Combine(Path.GetDirectoryName(path) ?? "", "status-icons.txt"), icons, ClientKey.StatusIconStyle);
-    }
-
-    private static void Import<T>(string path, ViewModels.Settings.SettingPreference<T> row, ClientKey key) where T : struct, Enum
-    {
-        try {
-            if (global::SyncShark.Core.Contracts.EnumNames.TryExact<T>(File.ReadAllText(path).Trim(), out var saved)) row.Import(saved);
-        }
-        catch (FileNotFoundException) { }
-        catch (DirectoryNotFoundException) { }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
-            row.ErrorMessage = ClientText.PreferenceUnreadable(ClientText.Get(key), error.Message);
-        }
     }
 
     internal static IReadOnlyList<ThemeMode> Choices { get; } = Array.AsReadOnly(new[] { ThemeMode.System, ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled, ThemeMode.HighContrast });

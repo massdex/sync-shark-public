@@ -4,7 +4,12 @@
   <color name="shell_raised">#FFFFFF</color>
   <color name="shell_ink">#1E1919</color>
   <color name="shell_muted">#5B5650</color>
-  <color name="shell_outline">#EBE9E6</color>
+  <color name="shell_outline">#D3CEC9</color>
+  <color name="shell_edge">#7A746D</color>
+  <color name="shell_danger">#9B0032</color>
+  <color name="shell_tick">#0F503C</color>
+  <color name="shell_badge">#B3261E</color>
+  <color name="shell_on_badge">#FFFFFF</color>
   <color name="shell_selected">#B4C8E1</color>
   <color name="shell_accent">#0061FE</color>
   <color name="shell_on_accent">#FFFFFF</color>

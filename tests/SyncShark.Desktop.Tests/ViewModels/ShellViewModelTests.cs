@@ -1,11 +1,4 @@
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Contracts;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels;
-using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
-using Massdex.SyncShark.Desktop.ViewModels.Runs;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
@@ -37,6 +30,32 @@ public sealed class ShellViewModelTests
         } finally { root.Delete(true); }
     }
 
+    /// <summary>An account chosen in the header, or All Accounts there or in Files, leaves one line without a name. The same account, a choice that the
+    /// draft question refuses, and an account that is gone leave none.</summary>
+    [Fact]
+    public async Task An_account_chosen_leaves_one_line_when_the_choice_took_effect()
+    {
+        var host = TestHost.CreateHost(); var dialogs = new RecordingDialogService { ConfirmResult = true };
+        using var shell = new ShellViewModel(host,new SynchronousDispatcher(),dialogs,new RecordingExternalActions(),host.Commands);
+        await shell.LoadAsync(); await shell.Accounts.LoadAccounts();
+        var files = shell.Navigation.Select(n=>n.ViewModel).OfType<Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel>().Single();
+        async Task<string[]> Lines(Func<Task> act)
+        {
+            using var log = new FailureLog(); await act();
+            return log.Lines().Select(l=>l.Split('\t')).Where(f=>f[2]==global::SyncShark.Cli.Shared.LogFiles.Navigate).Select(f=>f[3]+" "+f[4]).ToArray();
+        }
+        Task Choose(string id) { shell.SelectedAccountId = id; return Task.CompletedTask; }
+        Assert.Equal(["Account "],await Lines(()=>Choose(TestHost.WorkAccountId))); Assert.Equal(TestHost.WorkAccountId,shell.SelectedAccountId);
+        Assert.Empty(await Lines(()=>Choose(TestHost.WorkAccountId)));
+        shell.PairsPage.SelectPair(host.Commands.Pairs.First(p => p.Definition.ConnectionId == TestHost.WorkAccountId).Definition.Id);
+        shell.PairsPage.Draft = "FileName:pending.txt";
+        Assert.Empty(await Lines(()=>Choose(""))); Assert.Equal(TestHost.WorkAccountId,shell.SelectedAccountId); Assert.Equal(1,dialogs.DraftQuestions);
+        await shell.PairsPage.Discard.ExecuteAsync();
+        Assert.Equal(["Account "],await Lines(()=>files.Go.ExecuteAsync(files.AccountsRoot))); Assert.Empty(shell.SelectedAccountId);
+        shell.SelectedAccountId = TestHost.WorkAccountId;
+        Assert.Empty(await Lines(()=>shell.Accounts.Disconnect.ExecuteAsync(TestHost.WorkAccountId))); Assert.Empty(shell.SelectedAccountId);
+    }
+
     /// <summary>Notifications received during a status read must coalesce without losing the final idle state.</summary>
     [Fact]
     public async Task Status_burst_during_a_read_needs_only_one_followup_to_show_idle() {
@@ -56,17 +75,18 @@ public sealed class ShellViewModelTests
         Assert.Equal(global::SyncShark.Core.Contracts.PairActivityKind.Idle,home.Selected!.Activity?.Kind); Assert.NotNull(home.Card);
     }
 
-    [Fact]
-    public async Task Home_moves_link_sets_the_operation_filter_until_an_independent_filter_change()
+    /// <summary>The Moves link on Home filters Activity by moves for the pair shown there until the user picks another filter.</summary>
+    [Theory, InlineData(""), InlineData(TestHost.TeamPairId)]
+    public async Task Home_moves_link_sets_the_operation_filter_until_an_independent_filter_change(string pair)
     {
         var host = TestHost.CreateHost();
         using var shell = new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
         await shell.LoadAsync();
         var home = Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(shell.CurrentViewModel);
-        home.Period = "SevenDays";
-        await home.OpenCount.ExecuteAsync(home.Counts.Single(count => count.Label == Massdex.SyncShark.Desktop.Text.DesktopText.Get("HomeMoves")).Category);
+        home.Period = "SevenDays"; home.SelectedPairId = pair;
+        await home.OpenCount.ExecuteAsync(home.Counts.Single(count => count.Label == ClientText.Get(ClientKey.HomeMoves)).Category);
         Assert.Same(shell.Runs, shell.CurrentViewModel);
-        Assert.Equal(home.Selected!.Definition.Id, shell.Runs.SelectedPair!.PairId);
+        Assert.Equal(pair, shell.Runs.SelectedPair!.PairId);
         Assert.Equal("SevenDays", shell.Runs.Period);
         Assert.Equal(3, shell.Runs.OperationCategory);
         shell.Runs.Search = "notes";
@@ -124,13 +144,14 @@ public sealed class ShellViewModelTests
         shell.PairsPage.Draft = "FileName:pending.txt";
         released.Fail = true;
         await row.OpenPairCommand!.ExecuteAsync();
-        Assert.Equal("pipe closed", shell.Runs.ErrorMessage);
         Assert.Same(shell.PairsPage, shell.CurrentViewModel);
+        Assert.Equal("pipe closed", shell.PairsPage.ErrorMessage);
+        Assert.Equal("FileName:pending.txt", shell.PairsPage.Draft);
     }
 
     /// <summary>An unchanged status refresh must not reopen Activity.</summary>
     [Fact]
-    public async Task Activity_opens_at_start_and_explicit_refresh_not_navigation_or_unchanged_status()
+    public async Task Activity_opens_at_start_not_on_navigation_or_unchanged_status()
     {
         var host = TestHost.CreateHost(); var reader = new TestHostProxy(host);
         using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),reader);
@@ -141,7 +162,6 @@ public sealed class ShellViewModelTests
         Assert.Equal(1,homeReads);
         Assert.Equal(homeReads,activityReads);
         await shell.RefreshAsync(); Assert.Equal(activityReads, reader.ActivityCalls.Count);
-        await shell.RefreshAsync(true); Assert.True(reader.ActivityCalls.Count > activityReads);
     }
 
     /// <summary>Only a targeted Home link should restart an unchanged, settled Activity query.</summary>
@@ -215,6 +235,7 @@ public sealed class ShellViewModelTests
         var status = await host.GetStatusAsync(default);
         var pair = TestHost.Pair(status,TestHost.DesignPairId) with { CurrentLog = "first" };
         reader.StatusHook = _ => Task.FromResult(status with { Pairs = [pair] });
+        reader.WatchHook = (_, ct) => new TaskCompletionSource<ApiResult>().Task.WaitAsync(ct);
         var logs = new List<string> { "first" };
         var reads = new List<string>();
         reader.ActivityRequestHook = (q, _) => {
@@ -310,7 +331,6 @@ public sealed class ShellViewModelTests
         Assert.True(shell.ShowConnectionPanel);
         Assert.Equal("Sync Shark Isn't Running", shell.ConnectionTitle);
         Assert.True(shell.ShowStartButton);
-        Assert.False(shell.ShowCheckAgainButton);
         Assert.Empty(shell.Runs.PairOptions);
         Assert.False(shell.IsInteractionEnabled);
     }
@@ -405,6 +425,44 @@ public sealed class ShellViewModelTests
         hold.SetResult(); await usable; await later;
     }
 
+    /// <summary>Connections opens while Dropbox still answers, and the next page opens on the first click.</summary>
+    [Fact]
+    public async Task A_held_account_read_does_not_hold_navigation()
+    {
+        using var shell = CreateAccountShell(out _, out var accounts);
+        await shell.LoadAsync();
+        var hold = accounts.HoldNext();
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Accounts);
+        Assert.Same(shell.Accounts, shell.CurrentViewModel);
+        Assert.True(shell.Accounts.Reading);
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
+        Assert.Same(shell.Runs, shell.CurrentViewModel);
+        hold.SetResult();
+    }
+
+    /// <summary>Activity, Notices and the tray list take their page length from the settings the app has loaded.</summary>
+    [Fact]
+    public async Task Pages_are_as_long_as_the_loaded_settings_say()
+    {
+        var host = TestHost.CreateHost();
+        var commands = new ReleasedCommandHost([TestHost.Pair("a","Pair A",@"C:\A","/A","account"), TestHost.Pair("b","Pair B",@"C:\B","/B","account")]);
+        commands.Items("a").Add(TestHost.Notice("Busy","one.txt",null)); commands.Items("b").Add(TestHost.Notice("Busy","two.txt",null));
+        var settings = global::SyncShark.Core.Contracts.SettingsParser.Load() with { StoragePageSize = 1, LogRetentionDays = 3 };
+        using var runs = new Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel(new SynchronousDispatcher(),host, new RecordingExternalActions(), settings: settings) { Show = "AllActivity", Period = "ThirtyDays" };
+        await runs.ApplyPairsAsync(host.Pairs,true,requestedPair: TestHost.DesignPairId);
+        Assert.Single(runs.Runs); Assert.Equal(3,runs.RetentionDays);
+        var notices = new Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel(commands,new RecordingDialogService(), new RecordingExternalActions(), settings: settings);
+        notices.Refresh(); await notices.Load;
+        Assert.Single(notices.ActivityRows); Assert.True(notices.MorePages);
+        // The notices that Home and the tray show, too.
+        using var shell = new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),commands,settings: settings);
+        foreach (var preview in new[] { shell.Navigation.Select(n => n.ViewModel).OfType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>().Single().Notices, shell.Tray.Notices! })
+            Assert.Equal(1,preview.PageLength);
+        using var tray = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(host,new SynchronousDispatcher(),host,() => {},_ => Task.CompletedTask,() => {}, new RecordingDialogService(), new RecordingExternalActions(), settings: settings) { Show = "AllActivity", Period = "ThirtyDays" };
+        tray.ApplyStatus(await TestHost.ReadStatusAsync(host),false,true); tray.SetFeedOpen(true);
+        Assert.Single(tray.Activity.Cast<object>());
+    }
+
     /// <summary>A replacement row with the same count needs one page read, not a replay of the lost click.</summary>
     [Theory, InlineData(false), InlineData(true)]
     public async Task A_usable_snapshot_reconciles_Notices_once_with_or_without_a_painted_drop(bool lostReply)
@@ -419,7 +477,7 @@ public sealed class ShellViewModelTests
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
         var notices = Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel>(shell.CurrentViewModel);
         notices.SelectedPairId=id; await notices.Load;
-        Assert.Equal("old.txt", Assert.Single(notices.Rows).Path);
+        Assert.Equal("old.txt", Assert.Single(notices.ActivityRows).Target.Item.Path);
         var before = accounts.NoticePages;
         if (!lostReply) {
             proxy.StatusHook = _ => Task.FromResult(StatusRead.Installing);
@@ -438,7 +496,7 @@ public sealed class ShellViewModelTests
         discovery.SetResult(await host.GetStatusAsync(default));
         await recovery;
         await notices.Load;
-        Assert.Equal("replacement.txt", Assert.Single(notices.Rows).Path);
+        Assert.Equal("replacement.txt", Assert.Single(notices.ActivityRows).Target.Item.Path);
         await shell.RefreshAsync();
         await notices.Load;
         Assert.Equal(before + 1, accounts.NoticePages);

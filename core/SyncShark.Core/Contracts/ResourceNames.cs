@@ -14,6 +14,10 @@ public static class ResourceNames
     public const string DeviceWords = "SyncShark.DeviceWords.json";
     /// <summary>Embedded resource name of the SQL statements and shared fragments.</summary>
     public const string Sql = "SyncShark.EngineSql.json";
+    /// <summary>Embedded resource name of the logo, badge and command outlines.</summary>
+    public const string GlyphPaths = "SyncShark.GlyphPaths.json";
+    /// <summary>Embedded resource name of the file types Dropbox can preview or thumbnail.</summary>
+    public const string FileThumbnails = "SyncShark.FileThumbnails.json";
     // The csproj LogicalName for the frozen case mapping matches this value.
     public const string PathCase = "SyncShark.EnginePathCase.json";
 
@@ -21,9 +25,13 @@ public static class ResourceNames
     public static readonly string ProductFolder=Path.Combine("Massdex","SyncShark");
     /// <summary>Absolute engine database path under this installation’s local application data.</summary>
     public static string DatabasePath(string localAppData) => Path.Combine(localAppData,ProductFolder,EngineFolder,DatabaseFile);
+    /// <summary>The folder beside this database that holds the notes of running downloads by hand.</summary>
+    public static string DownloadNotes(string database) => Path.Combine(Path.GetDirectoryName(database)!,"downloads");
     /// <summary>Absolute log directory under the same product root.</summary>
     public static string LogDirectory(string localAppData) => Path.Combine(localAppData,ProductFolder,LogsFolder);
     internal static string RecoveryRoot(string localAppData) => Path.Combine(localAppData, ProductFolder, "Recovery");
+    /// <summary>Folder under the product folder that holds the file images of mounted drives.</summary>
+    public const string DriveImagesFolder = "Drive images";
     internal const string VolumeBinPrefix = "SyncShark-Recovery-";
     public const string RootBinFolder = "Recycle Bin";
     public const string WindowsBinFolder = "$Recycle.Bin";
@@ -42,7 +50,7 @@ public static class ResourceNames
     /// <summary>Returns the setup lock path under the product's local application data.</summary>
     public static string SetupLockPath(string localAppData) => Path.Combine(localAppData,ProductFolder,SetupLockFile);
     public const string LogsFolder = "logs";
-    /// <summary>Private Windows search data appended to an exact run-log name.</summary>
+    /// <summary>Private search data appended to an exact run-log name.</summary>
     public const string ActivitySuffix = ".activity";
     public const string LogExtension = ".log";
     /// <summary>Names a log from its extensionless basename.</summary>

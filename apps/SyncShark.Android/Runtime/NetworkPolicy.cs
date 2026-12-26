@@ -1,50 +1,98 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using Android.Content;
 using Android.Net;
 using SyncShark.Android.Storage;
+using SyncShark.Cli.Shared;
+using SyncShark.Host;
+using Appearance = SyncShark.Android.Screens.Appearance;
 
 namespace SyncShark.Android.Runtime;
 
-/// <summary>Observes the default network and the user's permission to sync over mobile data.</summary>
-public sealed class NetworkPolicy : BroadcastReceiver
+/// <summary>Decides from the default network and the user's permission for mobile data whether pairs may sync.</summary>
+public static class NetworkPolicy
 {
+    // Older versions kept this file while mobile data was off.
     private const string WifiOnly = "wifi-only";
-    private const string SettingChanged = "io.massdex.syncshark.NETWORK_SETTING_CHANGED";
-    internal Action Changed { private get; init; }
+    // What the asked host has saved. The network is evaluated without waiting, so the answer is kept; each new host is asked again, and each host after a restore or a read that failed.
+    private static Task<HostApi?>? asked;
+    private static Task<bool>? choice;
 
-    private static string WifiOnlyPath(Context context) => Path.Combine(FolderAccess.DataRoot(context), WifiOnly);
-
-    /// <summary>Reads the setting shown on the Settings screen.</summary>
-    public static bool AllowsMobileData(Context context) =>
-        !File.Exists(WifiOnlyPath(context));
-
-    /// <summary>Persists the user's choice and rechecks the current network without waiting for a handoff.</summary>
-    public static void SetMobileData(Context context, bool allowed)
+    /// <summary>The choice in the host's settings, known once that host runs; the network is then rechecked.</summary>
+    internal static Task<bool> MobileData(Context context)
     {
-        var path = WifiOnlyPath(context);
-        if (allowed) File.Delete(path);
-        else File.Create(path).Dispose();
-        context.SendBroadcast(new Intent(SettingChanged).SetPackage(context.PackageName));
+        var host = SyncService.Api;
+        if (asked == host && choice is {} known && (!known.IsCompleted || known.IsCompletedSuccessfully)) return known;
+        var read = Ask(context, Task.CompletedTask);
+        asked = host;
+        return read;
     }
 
-    internal void Register(Context context)
+    /// <summary>Restores saved settings, which may hold another choice. The host is asked again once <paramref name="restore"/> ends; until its answer no choice is known, so on mobile data the running pairs are held before it begins and a pair that it adds does not start.</summary>
+    internal static async Task<T> Restore<T>(Context context, Func<Task<T>> restore)
     {
-        // CONNECTIVITY_ACTION is still delivered to dynamically registered receivers, including on API 24+.
-        var filter = new IntentFilter(ConnectivityManager.ConnectivityAction);
-        filter.AddAction(SettingChanged);
-        if (OperatingSystem.IsAndroidVersionAtLeast(33))
-            context.RegisterReceiver(this, filter, ReceiverFlags.NotExported);
-        else
-            context.RegisterReceiver(this, filter);
+        await MobileData(context); // the choice of an older version goes first, so that the restored one stays
+        var ended = new TaskCompletionSource();
+        _ = Ask(context, ended.Task); // Read logs a failure.
+        try
+        {
+            await SyncService.Reconciled();
+            return await restore();
+        }
+        finally { ended.SetResult(); }
     }
 
-    /// <summary>Connectivity broadcasts are invalidations, not authoritative snapshots.</summary>
-    public override void OnReceive(Context context, Intent intent) => Changed();
-
-    private static NetworkCapabilities InternetNetwork(Context context)
+    private static Task<bool> Ask(Context context, Task after)
     {
-        var connectivity = (ConnectivityManager)context.GetSystemService(Context.ConnectivityService);
+        var read = choice = Read(Path.Combine(FolderAccess.DataRoot(context), WifiOnly), after);
+        var app = context.ApplicationContext!;
+        read.ContinueWith(_ => NetworkChanges.Announce(app), default, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+        return read;
+    }
+
+    private static async Task<bool> Read(string old, Task after)
+    {
+        await after;
+        try
+        {
+            var saved = await Appearance.Saved();
+            SyncService.MagicCapsule(saved);
+            bool? before = File.Exists(old) ? false : null;
+            // Mobile data is on until the user turns it off.
+            return await Appearance.Take(saved?.MobileData, before, allowed => new HostSettings(MobileData: allowed), _ => File.Delete(old)) ?? true;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            LogFiles.Result(nameof(MobileData), ApiResult.Failed, detail: RunLog.FailureTag(error));
+            throw;
+        }
+    }
+
+    /// <summary>Whether mobile data may be used now; not before the host has told the user's choice.</summary>
+    public static bool AllowsMobileData(Context context) => MobileData(context) is { IsCompletedSuccessfully: true, Result: true };
+
+    /// <summary>Saves the user's choice through the host and rechecks the current network without waiting for a handoff; a choice that cannot be saved changes nothing.</summary>
+    public static async Task SetMobileData(Context context, bool allowed)
+    {
+        try
+        {
+            await MobileData(context); // the choice of an older version goes first, so that this one stays
+            await Appearance.Send(new HostSettings(MobileData: allowed));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            LogFiles.Result(nameof(SetMobileData), ApiResult.Failed, detail: RunLog.FailureTag(error));
+            throw;
+        }
+        choice = Task.FromResult(allowed);
+        LogFiles.Result(nameof(SetMobileData), ApiResult.Ok, detail: allowed.ToString());
+        NetworkChanges.Announce(context);
+    }
+
+    private static NetworkCapabilities? InternetNetwork(Context context)
+    {
+        var connectivity = (ConnectivityManager)context.GetSystemService(Context.ConnectivityService)!;
         var active = connectivity.ActiveNetwork;
         var caps = active == null ? null : connectivity.GetNetworkCapabilities(active);
         return caps?.HasCapability(NetCapability.Internet) == true ? caps : null;
@@ -53,20 +101,12 @@ public sealed class NetworkPolicy : BroadcastReceiver
     internal static bool HasInternet(Context context) => InternetNetwork(context) != null;
 
     internal enum Decision { Allowed, WaitingForWifi, Offline }
-    internal static System.Threading.Tasks.Task Apply(Context context, SyncShark.Host.Host host, Decision policy, System.Threading.CancellationToken token) =>
-        host.SetRunnersHeldAsync(policy != Decision.Allowed, token,
-            reason: policy switch
-            {
-                Decision.WaitingForWifi => context.GetString(Resource.String.waiting_for_wifi),
-                Decision.Offline => context.GetString(Resource.String.waiting_for_network),
-                _ => null
-            });
-
-    internal static Decision Evaluate(bool wifi,bool cellular,bool mobileAllowed) => wifi ? Decision.Allowed :
-        cellular ? (mobileAllowed ? Decision.Allowed : Decision.WaitingForWifi) : Decision.Offline;
+    // Only mobile data is the user's to refuse; every other connection with internet (Wi-Fi, Ethernet, Bluetooth) may sync.
+    internal static Decision Evaluate(bool internet, bool wifi, bool cellular, bool mobileAllowed) =>
+        !internet ? Decision.Offline : cellular && !wifi && !mobileAllowed ? Decision.WaitingForWifi : Decision.Allowed;
     internal static Decision Evaluate(Context context)
     {
-        var caps=InternetNetwork(context);
-        return Evaluate(caps?.HasTransport(TransportType.Wifi)==true,caps?.HasTransport(TransportType.Cellular)==true,AllowsMobileData(context));
+        var caps = InternetNetwork(context);
+        return Evaluate(caps != null, caps?.HasTransport(TransportType.Wifi) == true, caps?.HasTransport(TransportType.Cellular) == true, AllowsMobileData(context));
     }
 }

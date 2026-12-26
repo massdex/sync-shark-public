@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
-using Massdex.SyncShark.Desktop.Text;
 
 namespace Massdex.SyncShark.Desktop.Presentation;
 
@@ -23,7 +22,7 @@ public sealed class WorkspaceMenuItem : MenuItem
     /// CommandParameter and runs the pause command held in the Tag of the menu or submenu that lists it.
     /// </summary>
     public static WorkspaceMenuItem[] PauseChoices => PauseChoice.All.Select(choice => {
-        var item = Entry(DesktopText.Get(choice.TextKey), PauseChoice.ResumeAt(choice.Choice) == null ? "pause" : "history", parameter: choice.Choice);
+        var item = Entry(ClientText.Get(choice.TextKey), PauseChoice.ResumeAt(choice.Choice) == null ? "pause" : "history", parameter: choice.Choice);
         item.Tag = choice.Choice;
         item.SetBinding(CommandProperty, new Binding { Path = new PropertyPath(TagProperty), RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(ItemsControl), 1) });
         return item;

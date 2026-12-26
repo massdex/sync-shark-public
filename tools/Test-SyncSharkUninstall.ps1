@@ -1,4 +1,5 @@
-# Run against a disposable built and extracted house package, never an installed copy.
+# Requires Windows PowerShell 5.1 or later and NTFS.
+# Run against a disposable built and extracted house package, never an installed copy. The caller has loaded setup.ps1.
 param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)][string]$Archive,[scriptblock]$Stop)
 $ErrorActionPreference='Stop'
 $rootPath=[IO.Path]::GetFullPath($Root)

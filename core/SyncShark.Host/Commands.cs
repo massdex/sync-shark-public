@@ -4,7 +4,7 @@ using SyncShark.Dropbox;
 
 namespace SyncShark.Host;
 
-/// <summary>Applies account, root and confirmed notice changes for the typed host API.</summary>
+/// <summary>Applies account and confirmed notice changes for the typed host API.</summary>
 public sealed class Commands
 {
 #if WINDOWS
@@ -31,19 +31,19 @@ public sealed class Commands
     public Commands(string root, DropboxApi api, CredentialStore credentials, SignIn.IAuthorizer authorizer)
     {
         (ProductRoot, Api, Credentials) = (root, api, credentials);
-        signIn = new SignIn(credentials, authorizer);
+        signIn = new SignIn(authorizer);
     }
 
     /// <summary>The Dropbox reader, writer and file actions for one connected account: the provider factory an attached <see cref="Host"/> takes.</summary>
-    public (IRemoteReader Reader, IRemoteWriter Writer, IAccountFiles? Files) ProviderFor(string connectionId, CancellationToken ct)
+    public async Task<(IRemoteReader Reader, IRemoteWriter Writer, IAccountFiles? Files)> ProviderFor(string connectionId, CancellationToken ct)
     {
         if (!Connections.Read(ProductRoot).Contains(connectionId, StringComparer.Ordinal))
             throw new DropboxCredentialUnavailableException(connectionId);
-        // The host's synchronous provider factory runs once per connection, not once per pair or request.
+        // The host's provider factory runs once per connection, not once per pair or request.
         var authorization = Linked(connectionId);
         var identity = Verified.TryGetValue(connectionId, out var known) ? known :
-            // Off the caller's context: an app's UI thread blocked here could never run the verification's continuations.
-            Task.Run(() => SignIn.VerifyAccountAsync(authorization.SendAsync, Credentials, connectionId, ct, observing: true, name => RememberName(connectionId,name)), ct).GetAwaiter().GetResult();
+            // Off the caller's context: a UI thread that waits for the provider could never run the verification's continuations.
+            await Task.Run(() => SignIn.VerifyAccountAsync(authorization.SendAsync, Credentials, connectionId, ct, observing: true, name => RememberName(connectionId,name)), ct).ConfigureAwait(false);
         var token = SignIn.AccessTokenSource(authorization, Credentials, connectionId,
             identity.AccountId, identity.RootNamespaceId, identity.HomeNamespaceId);
         var scope = authorization.WithBearer(token, identity.RootNamespaceId);
@@ -66,40 +66,28 @@ public sealed class Commands
     // The add-account boundary explains its own failure: the display-safe reason key, logged once with the failure tag
     // (type, HResult and frames; never a message, payload, account id or credential).
     private static ApiResult Failed(string status,object? value,string tag,TextKey reason) {
-        var line = reason + "; " + tag; new Host.DiagnosticLog().Line(line);
+        var line = reason + "; " + tag;
+        new Host.DiagnosticLog().Line(line);
         return new(status,value,line,reason);
     }
 
-    private Task<ApiResult> Admit(Host host,CancellationToken ct) => signIn.PrepareAccountAsync(NewScope(),ct,async (id,account,ns,home,name,refresh,token) => {
-        await host.Gate.WaitAsync(token);
-        try {
-            if (host.StartupState != HostInfo.Ready) throw new InvalidOperationException(host.StartupState);
-            var root = ProductRoot; Credentials.Save(id,refresh);
-            var accountId = new AccountId(id);
-            try { Connections.SetConnected(ProductRoot,ref root,id,true,name); }
-            catch (Exception e) when (e is not OutOfMemoryException) { return new ApiResult(ApiResult.Partial,accountId,RunLog.FailureTag(e)); }
-            Verified[id] = (account,ns,home); host.Changed();
-            foreach (var pair in await host.List(CancellationToken.None)) {
-                if (pair.ConnectionId != id || pair.Rules.Paused) continue;
-                try {
-                    await host.Launch(pair, CancellationToken.None);
-                } catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) {
-                    var cause = e switch {
-                        ItemFailedException item => item.Cause,
-                        RemoteReadStoppedException remote => remote.Cause,
-                        _ => TextKey.PairNotSyncing
-                    };
-                    var log = new Host.DiagnosticLog();
-                    log.Line(RunLog.FailureTag(e));
-                    try { await host.Store!.Pairs.SetPairErrorAsync(pair.Id, cause.ToString(), CancellationToken.None); }
-                    catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException)) { log.Line(RunLog.FailureTag(error)); }
-                    try { await host.Pause(pair, true, CancellationToken.None); }
-                    catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException)) { log.Line(RunLog.FailureTag(error)); }
-                }
-            }
-            return new(ApiResult.Ok,accountId);
-        } finally { host.Gate.Release(); }
-    });
+    private Task<ApiResult> Admit(Host host,CancellationToken ct) => signIn.PrepareAccountAsync(NewScope(),ct,(id,account,ns,home,name,refresh,token) => host.Mutate(async () => {
+        var root = ProductRoot;
+        Credentials.Save(id,refresh);
+        var accountId = new AccountId(id);
+        try { Connections.SetConnected(ProductRoot,ref root,id,true,name); }
+        catch (Exception e) when (e is not OutOfMemoryException) { return new ApiResult(ApiResult.Partial,accountId,RunLog.FailureTag(e)); }
+        Verified[id] = (account,ns,home);
+        host.Providers.Detach(id); // The kept provider is bound to the space the account had before.
+        host.Changes.Changed();
+        foreach (var pair in await host.List(CancellationToken.None)) {
+            if (pair.ConnectionId != id || pair.Rules.Paused) continue;
+            // A pair still running for the old space starts again, and checks its Dropbox folder first.
+            var moved = pair.Roots is {} roots && roots.RemoteNamespaceId != ns && host.Progress(pair.Id) != null;
+            await host.LaunchOrSwitchOff(pair, () => moved ? host.Restart(pair.Id, CancellationToken.None) : host.Launch(pair, CancellationToken.None));
+        }
+        return new(ApiResult.Ok,accountId);
+    },token));
 
     private void RememberName(string id,string name) {
         try { Connections.RememberName(ProductRoot,id,name); }
@@ -132,85 +120,47 @@ public sealed class Commands
         return await Revoke();
 #endif
         async Task<string?> Revoke() {
-            Func<CancellationToken,Task> cleanup;
-            await host.Gate.WaitAsync(ct);
-            try {
-                if (host.StartupState != HostInfo.Ready) throw new InvalidOperationException(host.StartupState);
+            Func<CancellationToken,Task>? cleanup = null;
+            var detached = await host.Mutate(async () => {
                 await host.DetachAccount(await host.List(ct), id);
                 var authorization = Linked(id);
                 cleanup = SignIn.PrepareDisconnect((legacy,token) => SignIn.OpenIdentityAsync(authorization.SendAsync,id,legacy,token),Credentials,id);
-                var root = ProductRoot; Connections.SetConnected(ProductRoot,ref root,id,false); Verified.TryRemove(id,out _); linked.TryRemove(id,out _); host.Changed();
-            } finally { host.Gate.Release(); }
-            try { await cleanup(ct); return null; }
+                var root = ProductRoot;
+                Connections.SetConnected(ProductRoot,ref root,id,false);
+                Verified.TryRemove(id,out _);
+                linked.TryRemove(id,out _);
+                host.Changes.Changed();
+                return new(ApiResult.Ok);
+            },ct);
+            if (!detached.IsOk()) throw new InvalidOperationException(detached.Status);
+            try {
+                await cleanup!(ct);
+                return null;
+            }
             catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return RunLog.FailureTag(e); }
         }
-    }
-
-    internal async Task<ApiResult> Add(Host host,AddPair p,CancellationToken ct) {
-        if (!host.LocalFiles.RootExists(p.Local) || !Path.IsPathFullyQualified(p.Local)) throw new InvalidDataException(Text.Get(TextKey.LocalRootMissing,(TextArg.Path,p.Local)));
-        if (p.Ignores?.Any(i => i == null || i.Value == null) == true) return new(ApiResult.Invalid,Refusal:TextKey.InvalidIgnoreValue);
-        var (policy,oneSide) = FolderStatePlan.Choices(p.FirstSync,p.OneSide,host.Settings);
-        if (IgnoreRule.Edit([],null,p.Ignores ?? [],out var ignores) is {} error) return new(ApiResult.Refused,Refusal:error);
-        var pair = new PairDef(ResourceNames.NewId(),p.Name,PathNames.NormalizeLocalPath(p.Local),DropboxRoot(p.Remote),
-            DropboxProtocol.ProviderId,p.Account,new([],ignores,FirstSyncs:[new("",policy,oneSide)]),null,null);
-        var scope = NewScope(host, pair, p.Rows);
-        if (p.Preview) return new(ApiResult.Ok,scope);
-        pair = pair with { Rules = scope.Rules };
-        var reader = host.RootReader(pair,ct);
-        var (roots, type) = await Host.ReadRootsAsync(host.LocalFiles,pair.LocalRoot,pair.RemoteRoot,reader,ct);
-        pair = pair with { Roots = roots, LocalDriveType = type };
-        await host.Gate.WaitAsync(ct);
-        try { if (host.StartupState != HostInfo.Ready || !host.Providers.StillBound(pair,reader)) return new(ApiResult.Refused,Refusal:TextKey.PairAddInterrupted);
-            await host.Add(pair,ct); host.Changed(); return new(ApiResult.Ok,host.Store!.Pairs.Find(pair.Id)!); }
-        finally { host.Gate.Release(); }
-    }
-    private static string DropboxRoot(string remote) => !remote.StartsWith('/') ? throw new InvalidDataException(Text.Get(TextKey.DropboxPathInvalid,(TextArg.Path,remote))) :
-        remote.Trim('/').Length == 0 ? "/" : "/"+PathNames.NormalizeRelative(remote);
-    private static FolderStates NewScope(Host host, PairDef pair, FolderStateChange[]? changes) {
-        var rows = (changes ?? []).Select(c => FolderStatePlan.Parse(c, host.Settings)).ToArray();
-        if (rows.Any(r => r.Notice != null || r.Target == null && !r.Synced)) throw new ArgumentException(nameof(changes));
-        var plan = new FolderStatePlan(pair, _ => null, host.Settings.Clock.GetUtcNow()).Apply(rows, new(new HashSet<string>(), _ => []));
-        return new(plan.Rows, plan.Rules);
-    }
-
-    internal static async Task<object> AcceptRoots(Host host, AcceptRoots request, FirstSyncRange? first, CancellationToken ct) {
-        var id = request.Id;
-        PairDef Current() => host.Store?.Pairs.Find(id) ?? throw new InvalidDataException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)));
-        var original = Current();
-        if(request.ExpectedRoots!=null && request.ExpectedRoots!=original.Roots) throw new InvalidDataException(nameof(request.ExpectedRoots));
-        if (request.Local != null && !Path.IsPathFullyQualified(request.Local)) throw new ArgumentException(nameof(request.Local));
-        var target = original with { LocalRoot = request.Local is {} local ? PathNames.NormalizeLocalPath(local) : original.LocalRoot,
-            ConnectionId = request.Account ?? original.ConnectionId, RemoteRoot = request.Remote is {} remote ? DropboxRoot(remote) : original.RemoteRoot };
-        bool moved = !target.SameEndpoints(original);
-        if (!moved && (request.Account != null || request.Local != null)) {
-            if (request.Preview || request.Rows != null) throw new InvalidDataException(ApiResult.Stale);
-            return original;
-        }
-        if (moved) {
-            if (first is not { Path.Length: 0 }) throw new ArgumentException(nameof(first));
-            target = target with { Rules = original.Rules with { Exclusions = [], FirstSyncs = [first], Removals = [], FirstSynced = false } };
-            var scope = NewScope(host, target, request.Rows);
-            if (request.Preview) return scope;
-            target = target with { Rules = scope.Rules };
-        } else if (request.Rows != null || request.Preview) throw new ArgumentException(nameof(request.Rows));
-        var reader = host.RootReader(target,ct);
-        var sample = await Host.ReadRootsAsync(host.LocalFiles,target.LocalRoot,target.RemoteRoot,reader,ct);
-        await host.Gate.WaitAsync(ct);
-        try { var pair = Current();
-            if (host.StartupState != HostInfo.Ready || !host.Providers.StillBound(target,reader) || !pair.SameEndpoints(original) || pair.Roots != original.Roots) throw new InvalidDataException(nameof(pair.Roots));
-            await host.Root(moved ? target with { LocalDriveType = sample.Type, Rules = pair.Rules with { Exclusions = target.Rules.Exclusions, FirstSyncs = [first!], Removals = [], FirstSynced = false } } : pair,first,sample,ct); host.Changed(); return Current(); }
-        finally { host.Gate.Release(); }
     }
 
     private static InvalidDataException Refused(string path) => new(Text.Get(TextKey.NoticeDeleteRefused, (TextArg.Path, path)));
 
     internal static async Task DeleteNotice(Host host, PairDef pair, ItemRow row, string version, CancellationToken ct)
     {
-#if !WINDOWS
-        await Task.CompletedTask; throw Refused(row.Path); // Only the Windows Recycle Bin refuses a version, so nothing elsewhere is bound to delete.
-#else
         using var hash = new ContentHash();
-        await SyncShark.Core.Act.RecycleRefusal.Delete(pair, row, version, hash, async discard => {
+#if WINDOWS
+        await SyncShark.Core.Act.RecycleRefusal.Delete(pair, row, version, hash, Confirmed, ct);
+#else
+        if (SyncShark.Core.Act.RecycleRefusal.BoundHash(pair, row, version) is not {} content) throw Refused(row.Path);
+        try {
+            await host.LocalFiles.DeleteVersionAsync(pair, row.Path, row.Local!, content, hash, delete => Confirmed((current, item) => {
+                if (SyncShark.Core.Act.RecycleRefusal.BoundHash(current, item, version) != content || item.Local != row.Local) throw Refused(row.Path);
+                delete();
+            }), ct);
+        }
+        catch (Exception e) when (e is ChangedUnderneathException or IOException { InnerException: ChangedUnderneathException }) {
+            throw new InvalidDataException(Text.Get(TextKey.FailChanged, (TextArg.Path, row.Path)), e);
+        }
+#endif
+        async Task Confirmed(Action<PairDef, ItemRow> discard) {
             await host.Gate.WaitAsync(ct);
             try {
                 if (host.Store == null || !await host.Store.Pairs.WithVisibleNoticeAsync(pair.Id, row.Path, discard, ct))
@@ -218,7 +168,6 @@ public sealed class Commands
                 Cli.Shared.LogFiles.Result(nameof(DeleteNotice),nameof(Outcome.Done),row.Path,pair.Id);
                 await host.Retry(pair.Id, row.Path, ct);
             } finally { host.Gate.Release(); }
-        }, ct);
-#endif
+        }
     }
 }

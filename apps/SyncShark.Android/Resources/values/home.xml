@@ -3,18 +3,17 @@
   <item type="id" name="home_uploads_row"/>
   <item type="id" name="home_period_picker"/>
   <item type="id" name="home_open_recent"/>
-  <dimen name="home_detail_gap">3dp</dimen>
-  <string name="home_sync_status">Sync Status</string>
-  <string name="home_tab">Home</string>
-  <string name="home_count">{0}: {1}</string>
-  <string name="home_status">Current status</string>
-  <string name="home_pause">Pause for&#8230;</string>
-  <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
-  <string name="waiting_for_network">Waiting for network</string>
-  <string name="pair_edit_action">Edit</string>
-  <string name="home_last_sync">Last sync</string>
+  <item type="id" name="home_health_summary"/>
+  <!-- The pairs page builds its button in code. -->
+  <item type="id" name="retry_pairs"/>
+  <!-- The size of the fin on the desktop's Home. -->
+  <dimen name="home_fin_size">42dp</dimen>
+  <!-- From the approved drawings: the bar, the space between the parts of a choice, and three pairs in view. -->
+  <dimen name="home_bar">4dp</dimen>
+  <dimen name="home_picker_gap">5dp</dimen>
+  <integer name="home_pairs_in_view">3</integer>
+  <!-- A text below a sign starts where the text beside the sign starts: shell_icon_size and shell_gap. -->
+  <dimen name="home_indent">32dp</dimen>
   <integer name="home_preview_height_divisor">3</integer>
   <integer name="home_preview_min_rows">1</integer>
-  <style name="HomeRowLabel" parent="TextAppearance.Material3.BodyMedium"/>
-  <style name="HomeRowDetail" parent="TextAppearance.Material3.BodySmall"><item name="android:textColor">?attr/colorOnSurfaceVariant</item></style>
 </resources>

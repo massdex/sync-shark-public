@@ -1,6 +1,4 @@
-using SyncShark.Core.Contracts;
-using SyncShark.Core.Store;
-
 namespace SyncShark.Core.Loop;
 
-public sealed record RepairResult(bool LocalComplete, bool RemoteComplete, int Dirtied, JournalPosition LocalStart, string RemoteStart);
+/// <summary>What one repair read and stored. Unread: only the range's own folder could not be scanned on the PC, and it is stored as unread.</summary>
+public sealed record RepairResult(bool LocalComplete, bool RemoteComplete, int Dirtied, JournalPosition LocalStart, string RemoteStart, bool Unread = false);

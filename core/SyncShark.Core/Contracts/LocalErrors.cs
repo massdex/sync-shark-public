@@ -3,14 +3,14 @@ using System.Runtime.CompilerServices;
 
 namespace SyncShark.Core.Contracts;
 
-/// <summary>The local file-system exception families (sections 4.2, 4.4).</summary>
+/// <summary>The local file-system exception families.</summary>
 public static class LocalErrors
 {
     // winerror.h native status codes; preserve the exact legacy FileIdInfo fallback set.
     // ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_ACCESS_DENIED (winerror.h).
     internal const int ErrorInvalidFunction=1, ErrorInvalidParameter=87, ErrorAccessDenied=5;
     private const int ErrorNotSupported=50, ErrorCallNotImplemented=120, ErrorInvalidLevel=124;
-    internal const int ErrorFileNotFound=2, ErrorPathNotFound=3, ErrorAlreadyExists=183;
+    internal const int ErrorFileNotFound=2, ErrorPathNotFound=3, ErrorFileExists=80, ErrorAlreadyExists=183;
     internal static bool FileIdInfoUnsupported(int code) => code is ErrorInvalidFunction or ErrorNotSupported
         or ErrorInvalidParameter or ErrorCallNotImplemented or ErrorInvalidLevel;
     internal static bool Missing(int hresult) => (hresult & ushort.MaxValue) is ErrorFileNotFound or ErrorPathNotFound; // winerror.h HRESULT_CODE
@@ -69,7 +69,7 @@ public static class LocalErrors
 
     // Sharing/lock facts: Win32 32/33 and their HRESULT forms, plus the Shell's exact per-item sharing
     // HRESULTs. The Shell source-access-denied 0x80270021 is not ERROR_LOCK_VIOLATION 0x80070021, so the
-    // full value is compared, never only its low word (section 4.2).
+    // full value is compared, never only its low word.
     private const int ErrorSharingViolation = 32;
     private const int ErrorLockViolation = 33;
     internal const int SharingViolationHResult = unchecked((int)0x80070020);
@@ -77,11 +77,4 @@ public static class LocalErrors
     private const int ShellSharingViolationSource = unchecked((int)0x80270027);
     private const int ShellSharingViolationDestination = unchecked((int)0x80270028);
     private const int ShellAccessDeniedSource = unchecked((int)0x80270021);
-    public static T Trace<T>(T error, string operation, int? code = null) where T : Exception
-    {
-        error.Data[nameof(operation)] = operation;
-        if (code.HasValue) error.Data[nameof(code)] = code.Value;
-        return error;
-    }
-    internal static string? TraceOf(Exception error) => error.Data["operation"] as string;
 }

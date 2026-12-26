@@ -6,6 +6,8 @@
         <themes:DesktopSizes />
     </ResourceDictionary.MergedDictionaries>
     <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
+    <!-- Every disabled control fades alike. -->
+    <s:Double x:Key="DisabledOpacity">0.5</s:Double>
 
     <DataTemplate x:Key="DropboxIconTemplate">
       <Viewbox Stretch="Uniform" VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -40,7 +42,7 @@
         </ControlTemplate></Setter.Value></Setter>
         <Style.Triggers>
           <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource HoverSurface}"/></Trigger>
-          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{StaticResource DisabledOpacity}"/></Trigger>
         </Style.Triggers>
     </Style>
     <Style x:Key="RepairAction" TargetType="Button" BasedOn="{StaticResource IconButton}">
@@ -66,7 +68,7 @@
     </Style>
     <Style x:Key="LinkButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
       <Setter Property="Width" Value="Auto"/><Setter Property="Height" Value="Auto"/><Setter Property="Margin" Value="0"/>
-      <Setter Property="Padding" Value="{StaticResource LinkButtonPadding}"/><Setter Property="Foreground" Value="{DynamicResource FocusBrush}"/>
+      <Setter Property="Padding" Value="{StaticResource LinkButtonPadding}"/>
     </Style>
 
     <Style TargetType="TextBox">
@@ -75,8 +77,8 @@
       <Setter Property="BorderBrush" Value="{DynamicResource Border}" /><Setter Property="CaretBrush" Value="{DynamicResource Ink}" />
       <Setter Property="Padding" Value="{StaticResource InputPadding}" /><Setter Property="MinHeight" Value="{StaticResource InputRowHeight}" />
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
-        <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{StaticResource InputRadius}"><ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"/></Border>
-        <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger></ControlTemplate.Triggers>
+        <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{StaticResource InputRadius}"><ScrollViewer x:Name="PART_ContentHost"/></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{StaticResource DisabledOpacity}"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
 
@@ -192,7 +194,7 @@
                 <Setter TargetName="PopupChrome" Property="MinHeight" Value="{StaticResource InputRowHeight}" />
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
-                <Setter Property="Opacity" Value="0.48" />
+                <Setter Property="Opacity" Value="{StaticResource DisabledOpacity}"/>
                 <Setter TargetName="ComboChrome" Property="Background" Value="{DynamicResource DisabledSurface}" />
               </Trigger>
             </ControlTemplate.Triggers>
@@ -210,14 +212,12 @@
         <Setter.Value>
           <ControlTemplate TargetType="{x:Type ComboBoxItem}">
             <Border x:Name="ItemChrome" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" >
-                <ContentPresenter.Resources><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{Binding Foreground,RelativeSource={RelativeSource AncestorType=ComboBoxItem}}"/></Style></ContentPresenter.Resources>
-              </ContentPresenter>
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemChrome" Property="Background" Value="{DynamicResource HoverSurface}" /><Setter Property="Foreground" Value="{DynamicResource SelectedInk}" /></Trigger>
-              <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemChrome" Property="Background" Value="{DynamicResource SelectedSurface}" /><Setter Property="Foreground" Value="{DynamicResource SelectedInk}" /></Trigger>
-              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48" /></Trigger>
+              <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemChrome" Property="Background" Value="{DynamicResource HoverSurface}" /><Setter TargetName="ItemChrome" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger>
+              <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemChrome" Property="Background" Value="{DynamicResource SelectedSurface}" /><Setter TargetName="ItemChrome" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{StaticResource DisabledOpacity}"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -227,20 +227,9 @@
     <Style TargetType="TabControl"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabControl"><DockPanel><TabPanel DockPanel.Dock="Top" IsItemsHost="True"/><ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" Margin="{TemplateBinding Padding}"/></DockPanel></ControlTemplate></Setter.Value></Setter><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="{DynamicResource Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Border}" /></Style>
     <Style TargetType="TabItem">
       <Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="{DynamicResource ControlSurface}" /><Setter Property="BorderBrush" Value="{DynamicResource Border}" /><Setter Property="Padding" Value="{StaticResource TabPadding}" />
-      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem"><Border x:Name="TabChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{StaticResource ControlBorder}" Padding="{TemplateBinding Padding}"><ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="TabChrome" Property="Background" Value="{DynamicResource RaisedSurface}" /><Setter TargetName="TabChrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}" /></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabChrome" Property="Background" Value="{DynamicResource HoverSurface}" /></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabChrome" Property="BorderThickness" Value="{StaticResource FocusBorder}" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem"><Border x:Name="TabChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{StaticResource ControlBorder}" Padding="{TemplateBinding Padding}"><ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="TabChrome" Property="Background" Value="{DynamicResource RaisedSurface}" /><Setter TargetName="TabChrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}" /></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabChrome" Property="Background" Value="{DynamicResource HoverSurface}" /><Setter TargetName="TabChrome" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabChrome" Property="BorderThickness" Value="{StaticResource FocusBorder}" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style TargetType="ScrollViewer"><Setter Property="Foreground" Value="{DynamicResource Ink}" /></Style>
-    <Style TargetType="Expander">
-      <Setter Property="Foreground" Value="{DynamicResource Ink}" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Expander">
-        <StackPanel>
-          <DockPanel><ToggleButton DockPanel.Dock="Left" Style="{StaticResource IconButton}" IsChecked="{Binding IsExpanded,RelativeSource={RelativeSource TemplatedParent}}" ToolTip="{TemplateBinding Header}"><local:CommandGlyph x:Name="Arrow" IconName="right"/></ToggleButton><ContentPresenter ContentSource="Header" VerticalAlignment="Center"/></DockPanel>
-          <ContentPresenter x:Name="ExpandedContent" ContentSource="Content" Visibility="Collapsed" Margin="{StaticResource ExpandedContentMargin}"/>
-        </StackPanel>
-        <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="ExpandedContent" Property="Visibility" Value="Visible"/><Setter TargetName="Arrow" Property="IconName" Value="down"/></Trigger></ControlTemplate.Triggers>
-      </ControlTemplate></Setter.Value></Setter>
-    </Style>
     <Style TargetType="TreeView">
       <Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="{DynamicResource Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Border}" /><Setter Property="Padding" Value="{StaticResource TreePadding}" />
       <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
@@ -263,12 +252,12 @@
       </Trigger></ControlTemplate.Triggers>
     </ControlTemplate>
     <Style TargetType="TreeViewItem"><Setter Property="IsExpanded" Value="{Binding Expanded,Mode=TwoWay}"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TreeViewItem">
-  <StackPanel><DockPanel><ToggleButton x:Name="Twist" DockPanel.Dock="Left" Style="{StaticResource IconButton}" IsChecked="{Binding IsExpanded,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" ToolTip="{Binding Name}"><local:CommandGlyph x:Name="TwistGlyph" IconName="right"/></ToggleButton><Border x:Name="HeaderChrome" Padding="{TemplateBinding Padding}"><ContentPresenter x:Name="PART_Header" ContentSource="Header"/></Border></DockPanel>
+  <StackPanel><DockPanel><ToggleButton x:Name="Twist" DockPanel.Dock="Left" Style="{StaticResource IconButton}" IsChecked="{Binding IsExpanded,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" ToolTip="{Binding Name}"><local:CommandGlyph x:Name="TwistGlyph" IconName="next"/></ToggleButton><Border x:Name="HeaderChrome" Padding="{TemplateBinding Padding}"><ContentPresenter x:Name="PART_Header" ContentSource="Header"/></Border></DockPanel>
     <Grid x:Name="Children" Margin="{StaticResource TreeChildrenMargin}" Visibility="Collapsed">
       <ItemsPresenter x:Name="ItemsHost"/>
       <DockPanel x:Name="PendingChild" Visibility="Collapsed"><Border Width="{Binding ActualWidth,ElementName=Twist}"/><Control Focusable="False" Template="{StaticResource LoadingRows}"/></DockPanel>
     </Grid></StackPanel>
-  <ControlTemplate.Triggers><Trigger Property="HasItems" Value="False"><Setter TargetName="Twist" Property="Visibility" Value="Hidden"/></Trigger><Trigger Property="IsExpanded" Value="True"><Setter TargetName="Children" Property="Visibility" Value="Visible"/><Setter TargetName="TwistGlyph" Property="IconName" Value="down"/></Trigger><DataTrigger Binding="{Binding Loading}" Value="True"><Setter TargetName="ItemsHost" Property="Visibility" Value="Collapsed"/><Setter TargetName="PendingChild" Property="Visibility" Value="Visible"/></DataTrigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="HeaderChrome" Property="Background" Value="{DynamicResource SelectedSurface}"/></Trigger></ControlTemplate.Triggers>
+  <ControlTemplate.Triggers><Trigger Property="HasItems" Value="False"><Setter TargetName="Twist" Property="Visibility" Value="Hidden"/></Trigger><Trigger Property="IsExpanded" Value="True"><Setter TargetName="Children" Property="Visibility" Value="Visible"/><Setter TargetName="TwistGlyph" Property="IconName" Value="down"/></Trigger><DataTrigger Binding="{Binding Loading}" Value="True"><Setter TargetName="ItemsHost" Property="Visibility" Value="Collapsed"/><Setter TargetName="PendingChild" Property="Visibility" Value="Visible"/></DataTrigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="HeaderChrome" Property="Background" Value="{DynamicResource SelectedSurface}"/><Setter TargetName="HeaderChrome" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger></ControlTemplate.Triggers>
  </ControlTemplate></Setter.Value></Setter><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Padding" Value="{StaticResource TreeItemPadding}" /><Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></Setter.Value></Setter></Style>
     <Style TargetType="ContextMenu"><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="{DynamicResource RaisedSurface}" /><Setter Property="BorderBrush" Value="{DynamicResource Border}" /></Style>
     <Style TargetType="local:WorkspaceMenuItem">
@@ -277,18 +266,18 @@
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="local:WorkspaceMenuItem">
         <Grid><Border x:Name="Row" CornerRadius="{StaticResource MenuItemRadius}" Background="Transparent" Padding="{TemplateBinding Padding}">
           <DockPanel><ContentPresenter DockPanel.Dock="Left" ContentSource="Icon" Margin="{StaticResource MenuIconMargin}"/>
-            <local:CommandGlyph x:Name="Arrow" DockPanel.Dock="Right" IconName="right" Visibility="Collapsed"/>
+            <local:CommandGlyph x:Name="Arrow" DockPanel.Dock="Right" IconName="next" Visibility="Collapsed"/>
             <ContentPresenter ContentSource="Header" RecognizesAccessKey="False"/></DockPanel></Border>
           <Popup x:Name="PART_Popup" Placement="Right" IsOpen="{Binding IsSubmenuOpen,RelativeSource={RelativeSource TemplatedParent}}" AllowsTransparency="True">
             <Border Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Border}" BorderThickness="{StaticResource ControlBorder}" CornerRadius="{StaticResource MenuRadius}" Padding="{StaticResource MenuPadding}"><ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer></Border>
           </Popup></Grid>
-        <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverSurface}"/></Trigger>
+        <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverSurface}"/><Setter TargetName="Row" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger>
           <Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
-          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger></ControlTemplate.Triggers>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{StaticResource DisabledOpacity}"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
-  <!-- A Notices title-row action on the filtered set; one the host does not offer on every filtered notice is not shown. -->
-  <Style x:Key="NoticeSetAction" TargetType="Button" BasedOn="{StaticResource IconButton}"><Setter Property="CommandParameter" Value="{Binding Choices}"/><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style>
+  <!-- A Notices title-row action on the filtered set; one the host does not offer on every filtered notice is not shown, and one that waits for its pairs is disabled. -->
+  <Style x:Key="NoticeSetAction" TargetType="Button" BasedOn="{StaticResource IconButton}"><Setter Property="CommandParameter" Value="{Binding Target}"/><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger><DataTrigger Binding="{Binding Waits}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style>
   <Style x:Key="AvailableNoticeAction" TargetType="local:WorkspaceMenuItem" BasedOn="{StaticResource {x:Type local:WorkspaceMenuItem}}"><Style.Triggers>
     <Trigger Property="Command" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
     <Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
@@ -382,7 +371,7 @@
                 <Setter TargetName="DecreasePage" Property="Command" Value="{x:Static ScrollBar.PageLeftCommand}" />
                 <Setter TargetName="IncreasePage" Property="Command" Value="{x:Static ScrollBar.PageRightCommand}" />
               </Trigger>
-              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ScrollChrome" Property="Opacity" Value="0.35" /></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ScrollChrome" Property="Opacity" Value="{StaticResource DisabledOpacity}"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -414,7 +403,7 @@
               </Trigger>
               <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.86" /></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/><Setter TargetName="Track" Property="BorderThickness" Value="{StaticResource FocusBorder}"/></Trigger>
-              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48" /></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{StaticResource DisabledOpacity}"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -455,7 +444,7 @@
               <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource FocusBrush}" />
               </Trigger>
-              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48" /></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{StaticResource DisabledOpacity}"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -469,7 +458,7 @@
     </Style>
 
     <Style TargetType="ListBox"><Setter Property="ScrollViewer.CanContentScroll" Value="True"/><Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBox"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"><ScrollViewer Padding="{TemplateBinding Padding}" Focusable="False"><ItemsPresenter/></ScrollViewer></Border></ControlTemplate></Setter.Value></Setter><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
-    <Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="Item" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource HoverSurface}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource SelectedSurface}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    <Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="Item" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource HoverSurface}"/><Setter TargetName="Item" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource SelectedSurface}"/><Setter TargetName="Item" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style TargetType="Label"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
 
@@ -485,7 +474,7 @@
     <Style TargetType="local:SettingRow"><Setter Property="Focusable" Value="False"/><Setter Property="IsTabStop" Value="False"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="local:SettingRow">
         <StackPanel><DockPanel Margin="{StaticResource SettingRowMargin}"><ContentPresenter DockPanel.Dock="Right" VerticalAlignment="Center"/>
-          <StackPanel VerticalAlignment="Center"><TextBlock Style="{StaticResource SubTitle}" Text="{TemplateBinding Title}"/><TextBlock x:Name="HintText" Style="{StaticResource SettingHint}" Text="{TemplateBinding Hint}"/>
+          <StackPanel VerticalAlignment="Center"><TextBlock Style="{StaticResource SubTitle}" Text="{TemplateBinding Title}"/><TextBlock x:Name="HintText" Style="{StaticResource SettingHint}" Text="{TemplateBinding Hint}" AutomationProperties.LiveSetting="{TemplateBinding AutomationProperties.LiveSetting}"/>
             <TextBlock x:Name="ErrorText" Style="{StaticResource ErrorText}" Text="{TemplateBinding Error}" AutomationProperties.LiveSetting="Polite"/></StackPanel></DockPanel>
           <Border Style="{StaticResource DividerLine}" Margin="0"/></StackPanel>
         <ControlTemplate.Triggers><Trigger Property="Hint" Value="{x:Null}"><Setter TargetName="HintText" Property="Visibility" Value="Collapsed"/></Trigger>
@@ -502,7 +491,8 @@
           <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}"/><Setter Property="Padding" Value="{StaticResource WorkspaceTabPadding}"/>
           <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
           <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
-            <Border BorderThickness="{StaticResource WorkspaceTabBorder}" BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"><ContentPresenter ContentSource="Header"/></Border>
+            <Border x:Name="Chrome" BorderThickness="{StaticResource WorkspaceTabBorder}" BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"><ContentPresenter ContentSource="Header"/></Border>
+            <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger></ControlTemplate.Triggers>
           </ControlTemplate></Setter.Value></Setter>
           <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="{DynamicResource FocusBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></Trigger>
           <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource HoverSurface}"/></Trigger>
@@ -511,45 +501,13 @@
 <Style x:Key="NavItemStyle" TargetType="ListBoxItem"><Setter Property="Tag" Value="{Binding IconName}"/><Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
               <Setter Property="IsEnabled" Value="{Binding IsEnabled}"/>
               <Setter Property="Padding" Value="{StaticResource NavigationPadding}" /><Setter Property="Margin" Value="{StaticResource NavigationMargin}" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="FontSize" Value="{StaticResource BodyFontSize}" />
-              <Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" /><Setter Property="BorderThickness" Value="3,0,0,0" />
+              <Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
               <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border CornerRadius="{StaticResource NavigationRadius}" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{StaticResource ControlBorder}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" /></Border></ControlTemplate></Setter.Value></Setter>
-              <Style.Triggers><DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ListBox}}" Value="Collapsed"><Setter Property="Padding" Value="{StaticResource CompactNavigationPadding}"/><Setter Property="HorizontalContentAlignment" Value="Center"/></DataTrigger><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedSurface}" /><Setter Property="Foreground" Value="{DynamicResource FocusBrush}" /><Setter Property="FontWeight" Value="SemiBold" /></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource HoverSurface}" /></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="FocusVisualStyle" Value="{x:Null}" /><Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}" /></Trigger>
+              <Style.Triggers><DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ListBox}}" Value="Collapsed"><Setter Property="Padding" Value="{StaticResource CompactNavigationPadding}"/><Setter Property="HorizontalContentAlignment" Value="Center"/></DataTrigger><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource SelectedInk}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedSurface}" /><Setter Property="Foreground" Value="{DynamicResource SelectedPageInk}" /><Setter Property="FontWeight" Value="SemiBold" /></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource HoverSurface}" /></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="FocusVisualStyle" Value="{x:Null}" /><Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}"/></Trigger>
               </Style.Triggers>
             </Style>
     <Style x:Key="NavListStyle" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="ItemContainerStyle" Value="{StaticResource NavItemStyle}"/><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" /></Style>
-  <Style TargetType="ListView" BasedOn="{StaticResource {x:Type ListBox}}">
-    <Setter Property="Background" Value="{DynamicResource Surface}"/>
-    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
-    <Setter Property="BorderThickness" Value="{StaticResource ControlBorder}"/>
-    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/>
-  </Style>
-  <Style TargetType="GridViewColumnHeader">
-    <Setter Property="Background" Value="{DynamicResource RaisedSurface}"/>
-    <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Divider}"/>
-    <Setter Property="BorderThickness" Value="{StaticResource RowBorder}"/>
-    <Setter Property="Padding" Value="{StaticResource ColumnHeaderPadding}"/>
-    <Setter Property="HorizontalContentAlignment" Value="Left"/>
-    <Setter Property="FontWeight" Value="SemiBold"/>
-    <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}"/>
-  </Style>
-  <Style TargetType="ListViewItem">
-    <Setter Property="Background" Value="Transparent"/>
-    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-    <Setter Property="Padding" Value="{StaticResource ListItemPadding}"/>
-    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-    <Setter Property="VerticalContentAlignment" Value="Center"/>
-    <Style.Triggers>
-      <Trigger Property="IsMouseOver" Value="True">
-        <Setter Property="Background" Value="{DynamicResource HoverSurface}"/>
-      </Trigger>
-      <Trigger Property="IsSelected" Value="True">
-        <Setter Property="Background" Value="{DynamicResource SelectedSurface}"/>
-      </Trigger>
-    </Style.Triggers>
-  </Style>
     <Style x:Key="WorkspaceMenu" TargetType="ContextMenu" BasedOn="{StaticResource {x:Type ContextMenu}}"><Setter Property="Padding" Value="{StaticResource MenuPadding}"/><Setter Property="MinWidth" Value="{StaticResource MenuMinWidth}"/><Setter Property="Template"><Setter.Value><ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="ContextMenu">
               <Border Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Border}"
                       BorderThickness="{StaticResource ControlBorder}" CornerRadius="{StaticResource MenuRadius}" Padding="{TemplateBinding Padding}">
@@ -586,7 +544,7 @@
     </Style>
     <Style TargetType="local:AccountConnectButton" BasedOn="{StaticResource LinkButton}"/>
     <conv:AccountLabelConverter x:Key="AccountLabel" />
-    <Style x:Key="HomePairPicker" TargetType="ComboBox" BasedOn="{StaticResource IconPicker}"><Setter Property="ToolTip"><Setter.Value><MultiBinding Converter="{StaticResource AccountLabel}"><Binding Path="Selected.Definition.ConnectionId"/><Binding Path="DataContext.Accounts.Names" RelativeSource="{RelativeSource AncestorType=Window}"/><Binding Path="Selected.Definition.Name"/></MultiBinding></Setter.Value></Setter><Style.Triggers><DataTrigger Binding="{Binding SelectedPairId}" Value=""><Setter Property="ToolTip" Value="{t:Text Key=ActivityAllPairs}"/></DataTrigger></Style.Triggers></Style>
+    <Style x:Key="HomePairPicker" TargetType="ComboBox" BasedOn="{StaticResource IconPicker}"><Setter Property="ToolTip"><Setter.Value><MultiBinding Converter="{StaticResource AccountLabel}"><Binding Path="Selected.Definition.ConnectionId"/><Binding Path="DataContext.Accounts.Names" RelativeSource="{RelativeSource AncestorType=Window}"/><Binding Path="Selected.Definition.Name"/></MultiBinding></Setter.Value></Setter><Style.Triggers><DataTrigger Binding="{Binding SelectedPairId}" Value=""><Setter Property="ToolTip" Value="{t:Text Key=AllPairs}"/></DataTrigger></Style.Triggers></Style>
     <Style x:Key="AccountPicker" TargetType="ComboBox" BasedOn="{StaticResource IconPicker}"><Style.Resources><DataTemplate x:Key="PickerFooter"><local:AccountConnectButton Command="{Binding DataContext.ConnectAccount}" HorizontalContentAlignment="Left" AutomationProperties.Name="{t:Text Key=AddAccount}"><TextBlock Text="{Binding Source={t:Text Key=AddAccount},StringFormat={}{0}…}"/></local:AccountConnectButton></DataTemplate></Style.Resources><Setter Property="Tag" Value="person"/><Setter Property="TextSearch.TextPath" Value="Value"/><Setter Property="SelectedValuePath" Value="Key"/><Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
       <Setter Property="ItemTemplate"><Setter.Value><DataTemplate><StackPanel Orientation="Horizontal"><local:CommandGlyph IconName="person" Margin="{StaticResource MenuIconMargin}"/><TextBlock Text="{Binding Value}"/></StackPanel></DataTemplate></Setter.Value></Setter></Style>
     <DataTemplate x:Key="ReadFailure"><StackPanel Orientation="Horizontal" AutomationProperties.LiveSetting="Polite"><TextBlock VerticalAlignment="Center" Text="{Binding}" TextWrapping="Wrap"/><Button Style="{StaticResource LinkButton}" Margin="{StaticResource ReadRetryMargin}" Content="{t:Text Key=Retry}" Command="{Binding Tag,RelativeSource={RelativeSource AncestorType=ContentControl}}"/></StackPanel></DataTemplate>
@@ -607,8 +565,10 @@
         <ContentPresenter HorizontalAlignment="Center" Margin="{StaticResource LoadingContentMargin}"/>
       </StackPanel>
     </ControlTemplate>
-    <Style x:Key="ListRows" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Style.Triggers><Trigger Property="HasItems" Value="False"><Setter Property="Template" Value="{StaticResource EmptyRows}"/></Trigger><MultiTrigger><MultiTrigger.Conditions><Condition Property="HasItems" Value="False"/><Condition Property="Tag"><Condition.Value><sys:Boolean xmlns:sys="clr-namespace:System;assembly=mscorlib">True</sys:Boolean></Condition.Value></Condition></MultiTrigger.Conditions><Setter Property="Template" Value="{StaticResource LoadingRows}"/></MultiTrigger></Style.Triggers></Style>
-    <Style x:Key="ItemRows" TargetType="ItemsControl"><Style.Triggers><Trigger Property="HasItems" Value="False"><Setter Property="Template" Value="{StaticResource EmptyRows}"/></Trigger><MultiTrigger><MultiTrigger.Conditions><Condition Property="HasItems" Value="False"/><Condition Property="Tag"><Condition.Value><sys:Boolean xmlns:sys="clr-namespace:System;assembly=mscorlib">True</sys:Boolean></Condition.Value></Condition></MultiTrigger.Conditions><Setter Property="Template" Value="{StaticResource LoadingRows}"/></MultiTrigger></Style.Triggers></Style>
+    <Trigger x:Key="NoRows" Property="ItemsControl.HasItems" Value="False"><Setter Property="Control.Template" Value="{StaticResource EmptyRows}"/></Trigger>
+    <MultiTrigger x:Key="FirstRowsLoading"><MultiTrigger.Conditions><Condition Property="ItemsControl.HasItems" Value="False"/><Condition Property="FrameworkElement.Tag"><Condition.Value><s:Boolean>True</s:Boolean></Condition.Value></Condition></MultiTrigger.Conditions><Setter Property="Control.Template" Value="{StaticResource LoadingRows}"/></MultiTrigger>
+    <Style x:Key="ListRows" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Style.Triggers><StaticResource ResourceKey="NoRows"/><StaticResource ResourceKey="FirstRowsLoading"/></Style.Triggers></Style>
+    <Style x:Key="ItemRows" TargetType="ItemsControl"><Style.Triggers><StaticResource ResourceKey="NoRows"/><StaticResource ResourceKey="FirstRowsLoading"/></Style.Triggers></Style>
 <MultiBinding x:Key="ActivityRowName" StringFormat="{t:Text Key=RowNameFormat}"><Binding Path="Title"/><Binding Path="Subtitle" TargetNullValue="" FallbackValue=""/></MultiBinding>
     <Style x:Key="ActivityListItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="AutomationProperties.Name" Value="{StaticResource ActivityRowName}"/></Style>
     <Style x:Key="ActivityRows" TargetType="ListBox" BasedOn="{StaticResource ListRows}"><Setter Property="ItemContainerStyle" Value="{StaticResource ActivityListItem}"/></Style>
@@ -620,8 +580,13 @@
     </MultiDataTrigger.Conditions><Setter Property="Control.Template" Value="{StaticResource RootLoadingRows}"/></MultiDataTrigger>
     <Style x:Key="RootItemRows" TargetType="ItemsControl" BasedOn="{StaticResource ItemRows}"><Style.Triggers><StaticResource ResourceKey="RootFirstRead"/></Style.Triggers></Style>
     <Style x:Key="RootActivityRows" TargetType="ListBox" BasedOn="{StaticResource ActivityRows}"><Style.Triggers><StaticResource ResourceKey="RootFirstRead"/></Style.Triggers></Style>
+    <!-- An empty list of notices says whether a filter hides them. The tray's filter belongs to its window. -->
+    <Style x:Key="NoticesPageRows" TargetType="ListBox" BasedOn="{StaticResource ActivityRows}"><Setter Property="AutomationProperties.HelpText" Value="{t:Text Key=EmptyNotices}"/>
+      <Style.Triggers><DataTrigger Binding="{Binding FilterActive}" Value="True"><Setter Property="AutomationProperties.HelpText" Value="{t:Text Key=NoticesNoMatch}"/></DataTrigger></Style.Triggers></Style>
+    <Style x:Key="TrayNoticeRows" TargetType="ListBox" BasedOn="{StaticResource RootActivityRows}"><Setter Property="AutomationProperties.HelpText" Value="{t:Text Key=EmptyNotices}"/>
+      <Style.Triggers><DataTrigger Binding="{Binding DataContext.FilterActive,RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="AutomationProperties.HelpText" Value="{t:Text Key=NoticesNoMatch}"/></DataTrigger></Style.Triggers></Style>
     <!-- Rows are in physical order, not grouped by day: each day heading sits above its first row, outside the row's selection and hover, with the 5 px group indent of a grouped list. -->
-    <Style x:Key="ActivityHistoryItem" TargetType="ListBoxItem" BasedOn="{StaticResource ActivityListItem}"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><StackPanel><TextBlock x:Name="Day" IsHitTestVisible="False" Margin="{StaticResource DayHeadingMargin}" FontWeight="SemiBold" Text="{Binding Heading,ConverterCulture={x:Static globalization:CultureInfo.CurrentCulture},StringFormat=d}"/><Border x:Name="Item" Margin="{StaticResource HistoryRowMargin}" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/></Border></StackPanel><ControlTemplate.Triggers><DataTrigger Binding="{Binding Heading}" Value="{x:Null}"><Setter TargetName="Day" Property="Visibility" Value="Collapsed"/></DataTrigger><Trigger SourceName="Item" Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource HoverSurface}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource SelectedSurface}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+    <Style x:Key="ActivityHistoryItem" TargetType="ListBoxItem" BasedOn="{StaticResource ActivityListItem}"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><StackPanel><TextBlock x:Name="Day" IsHitTestVisible="False" Margin="{StaticResource DayHeadingMargin}" FontWeight="SemiBold" Text="{Binding Heading,ConverterCulture={x:Static globalization:CultureInfo.CurrentCulture},StringFormat=d}"/><Border x:Name="Item" Margin="{StaticResource HistoryRowMargin}" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/></Border></StackPanel><ControlTemplate.Triggers><DataTrigger Binding="{Binding Heading}" Value="{x:Null}"><Setter TargetName="Day" Property="Visibility" Value="Collapsed"/></DataTrigger><Trigger SourceName="Item" Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource HoverSurface}"/><Setter TargetName="Item" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource SelectedSurface}"/><Setter TargetName="Item" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
     <Style x:Key="ActivityHistoryRows" TargetType="ListBox" BasedOn="{StaticResource ActivityRows}"><Setter Property="ItemContainerStyle" Value="{StaticResource ActivityHistoryItem}"/>
       <Style.Triggers><MultiDataTrigger>
         <MultiDataTrigger.Conditions>
@@ -631,22 +596,29 @@
         <Setter Property="Visibility" Value="Hidden"/>
       </MultiDataTrigger></Style.Triggers>
     </Style>
-<Style x:Key="PathSegment" TargetType="Button" BasedOn="{StaticResource LinkButton}"><Setter Property="Padding" Value="{StaticResource PathSegmentPadding}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="AutomationProperties.Name" Value="{Binding Title}"/><Style.Triggers><DataTrigger Binding="{Binding Current}" Value="True"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="AutomationProperties.Name"><Setter.Value><Binding Path="Title" StringFormat="{t:Text Key=FilesCurrent}"/></Setter.Value></Setter></DataTrigger></Style.Triggers></Style>
+<Style x:Key="PathSegment" TargetType="Button" BasedOn="{StaticResource LinkButton}"><Setter Property="Padding" Value="{StaticResource PathSegmentPadding}"/><Setter Property="AutomationProperties.Name" Value="{Binding Title}"/><Style.Triggers><DataTrigger Binding="{Binding Current}" Value="True"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="AutomationProperties.Name"><Setter.Value><Binding Path="Title" StringFormat="{t:Text Key=FilesCurrent}"/></Setter.Value></Setter></DataTrigger></Style.Triggers></Style>
 <Style x:Key="FilesViewAction" TargetType="Button" BasedOn="{StaticResource IconButton}"><Setter Property="ToolTip" Value="{t:Text Key=FilesGrid}"/><Style.Triggers><DataTrigger Binding="{Binding Grid}" Value="True"><Setter Property="ToolTip" Value="{t:Text Key=FilesList}"/></DataTrigger></Style.Triggers></Style>
 <Style x:Key="FilesSortHeader" TargetType="Button" BasedOn="{StaticResource LinkButton}"><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Padding" Value="{StaticResource FilesSortHeaderPadding}"/><Setter Property="AutomationProperties.Name" Value="{Binding Content,RelativeSource={RelativeSource Self}}"/></Style>
-<Style x:Key="FilesOnlineAction" TargetType="Button" BasedOn="{StaticResource LinkButton}"><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style>
 <Style x:Key="WorkspaceTabs" TargetType="TabControl" BasedOn="{StaticResource {x:Type TabControl}}"><Setter Property="ItemContainerStyle" Value="{StaticResource WorkspaceTab}"/></Style>
 <Style x:Key="SortOption" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="Row" CornerRadius="{StaticResource SortOptionRadius}" Padding="{StaticResource SortOptionPadding}" Background="Transparent"><DockPanel><local:CommandGlyph x:Name="Mark" DockPanel.Dock="Right" IconName="check" Margin="{StaticResource SortMarkMargin}" Foreground="{DynamicResource FocusBrush}" Visibility="Hidden"/><ContentPresenter/></DockPanel></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverSurface}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="Mark" Property="Visibility" Value="Visible"/><Setter TargetName="Row" Property="Background" Value="{DynamicResource SelectedSurface}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+   <!-- The views write these choices as elements, which take their resources from the item and not from the marked row in its template. -->
+   <Style.Resources><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{Binding Foreground,RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/></Style></Style.Resources>
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="Row" CornerRadius="{StaticResource SortOptionRadius}" Padding="{StaticResource SortOptionPadding}" Background="Transparent"><DockPanel><local:CommandGlyph x:Name="Mark" DockPanel.Dock="Right" IconName="check" Margin="{StaticResource SortMarkMargin}" Foreground="{DynamicResource FocusBrush}" Visibility="Hidden"/><ContentPresenter/></DockPanel></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverSurface}"/><Setter TargetName="Row" Property="Style" Value="{DynamicResource MarkedRow}"/><Setter Property="Foreground" Value="{DynamicResource SelectedInk}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="{DynamicResource SelectedInk}"/><Setter TargetName="Mark" Property="Visibility" Value="Visible"/><Setter TargetName="Row" Property="Background" Value="{DynamicResource SelectedSurface}"/><Setter TargetName="Row" Property="Style" Value="{DynamicResource MarkedRow}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>
 <Style x:Key="SortOptionList" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="ItemContainerStyle" Value="{StaticResource SortOption}"/></Style>
 <Style x:Key="TileStyle" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="{StaticResource TilePadding}"/><Setter Property="AutomationProperties.Name" Value="{Binding Name}"/><Setter Property="AutomationProperties.HelpText" Value="{Binding Help}"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
 <Style xmlns:files="clr-namespace:Massdex.SyncShark.Desktop.Views.Files" x:Key="TileStyleList" TargetType="files:FilesList" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="ItemContainerStyle" Value="{StaticResource TileStyle}"/></Style>
 <Style x:Key="FileBands" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Focusable" Value="False"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></Setter.Value></Setter></Style>
-<Style x:Key="PairCards" TargetType="ListBox" BasedOn="{StaticResource ListRows}"><Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></Setter.Value></Setter></Style>
+<!-- A card paints its own surface over the whole row and marks the selection with its border, so its container marks nothing. -->
+<Style x:Key="PairCards" TargetType="ListBox" BasedOn="{StaticResource ListRows}"><Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value></Setter></Style></Setter.Value></Setter></Style>
 <Style x:Key="RetentionPeriod" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}"><Setter Property="Visibility" Value="Collapsed"/>
               <Style.Triggers><DataTrigger Binding="{Binding Period}" Value="{x:Static api:ActivityFilter.Retention}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
             </Style>
+    <Style x:Key="PairChoice" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+      <Setter Property="MinWidth" Value="{StaticResource PairFilterMinWidth}"/><Setter Property="MaxWidth" Value="{StaticResource PairFilterMaxWidth}"/>
+      <Setter Property="ItemsSource" Value="{Binding PairOptions}"/><Setter Property="DisplayMemberPath" Value="Name"/><Setter Property="AutomationProperties.Name" Value="{t:Text Key=Pair}"/>
+    </Style>
     <Style x:Key="FormChoice" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
       <Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="MinWidth" Value="{StaticResource FormChoiceMinWidth}"/>
       <Setter Property="MinHeight" Value="{StaticResource FormChoiceMinHeight}"/><Setter Property="Padding" Value="{StaticResource FormChoicePadding}"/><Setter Property="Margin" Value="{StaticResource FormChoiceMargin}"/>

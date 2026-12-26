@@ -21,6 +21,15 @@ public sealed record HomeActivityCard(
     /// <summary>Only a transfer has a second endpoint.</summary>
     public Side? Destination { get; init; }
 
+    /// <summary>The live Home card, or null when the pair should show its state instead.</summary>
+    public static HomeActivityCard? Summary(PairInfo pair,DateTimeOffset now,string localName,string device) =>
+        pair is { Running:true, CurrentLog:not null, Activity:{} activity } && PairStateMapper.ShowsActivity(pair)
+            ? From(activity,pair,now,localName,device,summary:true) : null;
+
+    /// <summary>Whether the pair waits for a time still to come, so that its card counts the seconds down.</summary>
+    public static bool CountsDown(PairInfo pair,DateTimeOffset now) =>
+        pair.Activity is { Kind:K.WaitForRetry or K.WaitForDropbox,RetryAtUtc:{} due } && due>now;
+
     /// <summary>
     /// Builds the card for one observed operation of the pair at the given time. <paramref name="localName"/> is the
     /// client's word for its own side (Desktop "This PC") and <paramref name="device"/> its device noun (Desktop "PC").
@@ -78,9 +87,7 @@ public sealed record HomeActivityCard(
         var remote=Get(ClientKey.Dropbox);
         var folder=a.RepairFolder;
         (string title,ClientKey? verb,string? target) action=a.Kind switch {
-            K.Idle=>(PairStateMapper.Map([pair]) switch {
-                TrayState.Watching=>Get(pair.Notices==0 && pair.Definition.FirstSyncDone?ClientKey.HomeIdle:ClientKey.HomeWatching),
-                var state=>PairStateMapper.StateText(state) }, (ClientKey?)null,null),
+            K.Idle=>(PairStateMapper.Word(pair),(ClientKey?)null,null),
             K.Starting=>(Get(ClientKey.HomeStarting),null,null),
             K.CheckRemote=>(Get(ClientKey.HomeCheckRemote),ClientKey.HomeReadAction,remote),
             K.ReadLocal=>(Format(ClientKey.HomeReadLocal,device),ClientKey.HomeReadAction,localName),
@@ -97,7 +104,7 @@ public sealed record HomeActivityCard(
             K.FreeSpace=>(Format(named?ClientKey.HomeFreeSpaceFile:ClientKey.HomeFreeSpace,name),ClientKey.HomeFreeAction,localName),
             K.PlaceOnline=>(Format(named?ClientKey.HomePlaceOnlineFile:ClientKey.HomePlaceOnline,name),ClientKey.FreeSpace,localName),
             K.Apply=>(Get(ClientKey.HomeProcessBatch),ClientKey.HomeProcessPlan,null),
-            K.Record=>(Get(ClientKey.HomeRecord),ClientKey.SaveFolderChoices,Get(ClientKey.AppName)),
+            K.Record=>(Get(ClientKey.HomeRecord),ClientKey.Save,Get(ClientKey.AppName)),
             K.WaitForObservations=>(Format(a.ReadSide switch { Side.Remote=>ClientKey.HomeWaitForRemote,Side.Local=>ClientKey.HomeWaitForObservations,_=>ClientKey.HomeObservations },device),ClientKey.HomeWaitAction,endpoint),
             K.WaitForDropbox=>(Get(ClientKey.ActivityRateWait),ClientKey.HomeWaitAction,remote),
             K.WaitForRetry=>(Get(ClientKey.HomeWaitForRetry),ClientKey.HomeWaitAction,endpoint),
@@ -111,7 +118,9 @@ public sealed record HomeActivityCard(
     private static HomeActivityCard Progress(HomeActivityCard card,PairActivityInfo a,DateTimeOffset now,string device,string? name,bool summary) {
         if(a.Kind is K.WaitForDropbox or K.WaitForRetry) {
             var seconds=a.RetryAtUtc is {} at?Math.Ceiling((at-now).TotalSeconds):0;
-            return card with {ProgressText=seconds>0?Format(ClientKey.HomeRetryIn,seconds):null};
+            // Other waits carry the address of a folder or of a whole failed session; only a known file is named.
+            var file=summary && a is {Kind:K.WaitForRetry,IsFolder:false}?name:null;
+            return card with {ProgressText=Join(seconds>0?Format(ClientKey.HomeRetryIn,seconds):null,file)};
         }
         var count=a.ItemCount;
         var contents=summary?null:a.Kind switch {

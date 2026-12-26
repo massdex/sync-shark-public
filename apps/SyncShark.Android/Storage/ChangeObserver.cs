@@ -1,27 +1,19 @@
-#nullable enable
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Android.Systems;
-using Handler = Android.OS.Handler;
-using Looper = Android.OS.Looper;
-using SyncShark.Core.Contracts;
 using SyncShark.Core.Store;
 
 namespace SyncShark.Android.Storage;
 
 /// <summary>Observes primary-storage pairs independently using the kernel facility behind Android FileObserver.</summary>
-public sealed class ChangeObserver(IObservedStore store, EngineSettings settings, LocalWrites writes) : ILocalObserver, ITracedObserver
+public sealed class ChangeObserver(IObservedStore store, EngineSettings settings, LocalWrites writes, ILog? appLog = null) : ILocalObserver
 {
     private readonly Dictionary<string, PairObservation> pairs = [];
     private readonly ulong generation = BitConverter.ToUInt64(Guid.NewGuid().ToByteArray());
     private ulong position;
-    // Head also serves idle/caught-up probes; retain no per-probe history.
-    // Repair takes Head and invokes its walk in the same async flow.
-    private readonly AsyncLocal<ulong?> boundary = new();
     private readonly CancellationTokenSource lifetime = new();
     private bool closed;
 
@@ -36,7 +28,6 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             {
                 if (Drain(member) && member.Pending.Count != 0 && member.CanRecord) member.Queue.Wake();
             }
-            boundary.Value = position;
             return new(generation, position);
         }
     }
@@ -65,40 +56,56 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
     public LocalSeen? ReadRangeRoot(PairDef pair, string path, bool owned, PathScope scope, Action<string, long, bool>? reconcile)
     {
         var m = MemberFor(pair);
-        lock (pairs) BeginWalk(m);
-        try { return LocalInventory.RangeRoot(pair, path, scope); }
-        catch (Exception e) { lock (pairs) Lose(m, failure: e); throw; }
-    }
-
-    private void BeginWalk(PairObservation m)
-    {
-        var start = boundary.Value ?? position;
-        if (m.LastApplied > start || m.Recording != null) Lose(m);
-        m.Walking = true;
+        // No round begins from here on until the scan is stored; WalkAsync waits for the one that is being stored now.
+        lock (pairs) m.Walking = true;
+        // A failure ends this walk, not the observation: every watch stands, and the shared loop tells a refused folder from a failed pair folder.
+        return LocalInventory.RangeRoot(pair, path, scope);
     }
 
     /// <inheritdoc/>
+    // One function: one recorder keeps what the listing met for the search of old names after it, and one end tells whether both were completed.
     public async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, LocalSeen? rangeRoot, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,
         bool owned = false, Action<string, long, bool>? reconcile = null)
     {
         var m = await MemberFor(pair).TakeWriterAsync(ct).ConfigureAwait(false);
-        try { lock (pairs) BeginWalk(m); }
-        finally { m.Writer.Release(); }
-        bool complete = false;
         try
         {
-            await foreach (var batch in LocalInventory.Walk(pair, scope, rangeRoot?.Path, folder => Watch(m, folder), settings.StoreBatchRows, ct))
-                yield return batch;
+            lock (pairs) m.Walking = true;
+            // The scan of a folder began with these rules. When a round has moved an exclusion since, the scan would take what has the old name now for gone.
+            if (m.Scope != null && !(await store.ApplyLocalAsync(pair.Id, [], null, scope, ct).ConfigureAwait(false)).Exclusions.SequenceEqual(scope.Exclusions))
+                lock (pairs) Lose(m);
+        }
+        finally { m.Writer.Release(); }
+        var complete = false;
+        var start = rangeRoot?.Path ?? string.Empty;
+        var recorder = new ObservationRecorder(store, settings.StoreBatchRows, pair, scope, writes, ct);
+        try
+        {
+            // A folder that is gone, or cannot be read, has nothing to list; what was moved out of it is still looked for below.
+            if (rangeRoot is null or { Facts: { IsFolder: true, Size: >= 0 } })
+                await foreach (var batch in LocalInventory.Walk(pair, scope, rangeRoot, (parent, name, facts, token) => writes.CaseRename.Named(store, pair, parent, name, facts, token),
+                    folder => WatchWalked(m, folder), settings.StoreBatchRows, ct, unlisted: (folder, reason) => LogUnlisted(m, folder, reason)))
+                {
+                    var seen = await recorder.Identified(batch.Seen).ConfigureAwait(false);
+                    // Another folder at the place of a left-out one is unread until the round that AttachAsync stores: the rules after the scan tell whether it is listed.
+                    foreach (var at in Enumerable.Range(0, seen.Count).Where(i => seen[i].Facts is { IsFolder: true, Size: >= 0 } && scope.IsRuleRoot(PathNames.Key(seen[i].Path))))
+                        if (await store.LocalAsync(pair.Id, RelativePaths.StoredPath(seen[at].Path), ct).ConfigureAwait(false) is { } known && known.FileId != seen[at].Facts!.FileId)
+                        {
+                            seen[at] = seen[at] with { Facts = LocalFacts.Unread(true, listedId: seen[at].Facts!.FileId) };
+                            lock (pairs) m.Pending[seen[at].Path] = (0, true);
+                        }
+                    yield return batch with { Seen = seen };
+                }
+            await foreach (var name in recorder.UnprovenNames([PathNames.Key(start)]).ConfigureAwait(false))
+                yield return new([name], []);
             complete = true;
         }
         finally
         {
-            if (!complete) lock (pairs) Lose(m);
+            // A folder below the pair folder that was not walked whole stays unread, so only the walk of the pair can leave a folder unobserved.
+            if (!complete && start.Length == 0) lock (pairs) Lose(m);
         }
     }
-
-    /// <summary>Gives the pair's member the current run's trace sink; observation continues when the allowance is spent.</summary>
-    public void SetTrace(PairDef pair, ObservationTrace trace) { lock (pairs) MemberFor(pair).Trace = trace; }
 
     private PairObservation MemberFor(PairDef pair)
     {
@@ -124,16 +131,35 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         }
     }
 
-    private void Watch(PairObservation m, string folder)
+    // AttachAsync refuses a walk that lost its observation, so nothing after the loss is worth reading.
+    private bool WatchWalked(PairObservation m, string folder)
+    {
+        var watched = Watch(m, folder);
+        if (!m.Lost) return watched;
+        LocalInventory.CheckRoot(m.Pair);
+        throw new IOException(nameof(ObservationLost));
+    }
+
+    // False when the system refuses this one folder: it is unread like one that cannot be listed, and the pair stays observed.
+    private bool Watch(PairObservation m, string folder)
     {
         lock (pairs)
         {
             // Relabel before registering a reused name. A move can still race the native add.
-            if (!Drain(m)) return;
-            try { if (!m.Queue.Watch(folder, out var wd) && Drain(m) && !m.Queue.Maps(wd, folder)) Lose(m); }
+            if (!Drain(m)) return true;
+            try
+            {
+                if (!m.Queue.Watch(folder, out var wd, out var refused) && Drain(m) && !m.Queue.Maps(wd, folder)) Lose(m);
+                if (refused == null) return true;
+                appLog.Result(nameof(Watch), nameof(RecordKind.Failed), folder, m.Pair.Id, refused);
+                return false;
+            }
             catch (IOException e) { Lose(m, failure: e); throw; }
         }
     }
+
+    private void LogUnlisted(PairObservation m, string folder, Exception reason) =>
+        appLog.Result(nameof(LocalInventory.Walk), nameof(RecordKind.Failed), folder, m.Pair.Id, reason);
 
     internal event Action<string, string, bool>? ObservationLost;
 
@@ -143,11 +169,11 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         if (reason == nameof(InotifyQueue.SelfChanges))
         {
             try { LocalInventory.CheckRoot(m.Pair); }
-            catch (Exception e) when (e is ChangedUnderneathException or ErrnoException or Java.IO.IOException || LocalErrors.IsManagedIoFailure(e)) { failure = e; }
+            catch (Exception e) when (e is ChangedUnderneathException || LocalErrors.IsManagedIoFailure(e)) { failure = e; }
         }
         m.Lost = true;
         var cause = LocalErrors.RootStop(failure)?.ToString() ?? failure?.GetType().Name ?? reason;
-        m.Trace?.Line(nameof(ObservationLost), "", "watcher", cause);
+        appLog?.Line(LogLine.Of(LogLine.StageKind, nameof(ObservationLost), "", m.Pair.Id + " watcher", cause));
         ObservationLost?.Invoke(m.Pair.Id, failure?.Message ?? reason, m.Queue.AwaitingDestination);
         m.Pulse();
         m.Repair?.Invoke(cause, failure == null ? null : LocalErrors.NativeError(failure));
@@ -161,10 +187,9 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             if (bytes.IsEmpty) return true;
             while (!bytes.IsEmpty)
             {
-                if (m.Queue.Decode(ref bytes, out var folder, out var leaf, out var arrival, out var kind) is { } reason) { Lose(m, reason); return false; }
+                if (m.Queue.Decode(ref bytes, out var folder, out var leaf, out var arrival) is { } reason) { Lose(m, reason); return false; }
                 if (leaf == null || StageNames.IsStage(leaf)) continue;
                 var path = PathNames.Child(folder, leaf);
-                if (kind != null) m.Trace?.Line("Observed", path, "watcher", kind);
                 ++position;
                 m.Pending[path] = m.Pending.TryGetValue(path, out var prior)
                     ? (prior.First, prior.Arrival || arrival) : (position, arrival);
@@ -190,8 +215,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             }
             try { await Record(m, ct, start).ConfigureAwait(false); }
             catch (Exception e) { lock (pairs) Lose(m, failure: e); throw; }
-            lock (pairs) m.Pump ??= Task.Factory.StartNew(() => PollThread(m), CancellationToken.None,
-                TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+            lock (pairs) m.Pump ??= new ObservationPump(m, pairs, token => Record(m, token), e => { lock (pairs) Lose(m, failure: e); }).Start();
             return () => false;
         }
         finally { m.Writer.Release(); }
@@ -209,60 +233,14 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             end = new(generation, position);
         }
         LocalInventory.CheckRoot(m.Pair);
-        await ObservationRecorder.ApplyAsync(store, settings.StoreBatchRows, m.Pair, m.Scope!(), paths, end, folder => Watch(m, folder), ct, m.Trace).ConfigureAwait(false);
+        await ObservationRecorder.ApplyAsync(store, settings.StoreBatchRows, m.Pair, m.Scope!(), paths, end, writes, folder => Watch(m, folder), ct,
+            (folder, reason) => LogUnlisted(m, folder, reason)).ConfigureAwait(false);
         lock (pairs)
         {
             m.Recording = null;
-            if (paths.Length != 0) m.LastApplied = end.NextUsn;
             m.Pulse();
         }
         m.Changed!();
-    }
-
-    private Task PollThread(PairObservation m)
-    {
-        try
-        {
-            Looper.Prepare();
-            using var looper = Looper.MyLooper()!;
-            using var handler = new Handler(looper);
-            SynchronizationContext.SetSynchronizationContext(new PollContext(handler));
-            var pump = Pump(m, looper);
-            Looper.Loop();
-            return pump;
-        }
-        catch (Exception e) when (!m.Stop.IsCancellationRequested)
-        {
-            lock (pairs) Lose(m, failure: e);
-            return Task.CompletedTask;
-        }
-    }
-
-    private async Task Pump(PairObservation m, Looper looper)
-    {
-        var ct = m.Stop.Token;
-        try
-        {
-            using var stop = ct.Register(m.Queue.Wake);
-            var fds = m.Queue.PollDescriptors();
-            while (!ct.IsCancellationRequested)
-            {
-                bool pending;
-                lock (pairs) { if (m.Lost) return; pending = m.CanRecord && m.Pending.Count != 0; }
-                if (!pending)
-                {
-                    m.Trace?.Line("Poll", "", "watcher", "Idle");
-                    m.Queue.Wait(fds);
-                }
-                // Resume on this attachment's looper before entering the next native wait.
-                await m.Writer.WaitAsync(ct);
-                try { ct.ThrowIfCancellationRequested(); await Record(m, ct); }
-                finally { m.Writer.Release(); }
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (Exception e) when (!ct.IsCancellationRequested) { lock (pairs) Lose(m, failure: e); }
-        finally { looper.Quit(); }
     }
 
     public void Detach(string pairId)

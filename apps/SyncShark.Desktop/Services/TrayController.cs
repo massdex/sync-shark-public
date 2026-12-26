@@ -1,11 +1,10 @@
-using Massdex.SyncShark.Desktop.Presentation;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Runtime.InteropServices;
 using System.ComponentModel;
-using Massdex.SyncShark.Desktop.Text;
+using Microsoft.Win32;
 using Massdex.SyncShark.Desktop.ViewModels.Tray;
 using Massdex.SyncShark.Desktop.Views.Tray;
 using Forms = System.Windows.Forms;
@@ -13,8 +12,8 @@ using Forms = System.Windows.Forms;
 namespace Massdex.SyncShark.Desktop.Services;
 
 /// <summary>
-/// The one tray: a single NotifyIcon, one flyout and one state derivation (design section 2.2 R1). The
-/// menu rebuilds from the same view model the window uses, deferred while the menu is open (R3, R7-R13).
+/// The one tray: a single NotifyIcon, one flyout and one state derivation. Each right-click asks
+/// <see cref="TrayMenu"/> for a new menu from the same view model the window uses.
 /// </summary>
 public sealed class TrayController : IDisposable
 {
@@ -38,6 +37,7 @@ public sealed class TrayController : IDisposable
         _viewModel = viewModel;
         _themes = themes;
         _themes.AppearanceChanged += OnAppearanceChanged;
+        SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         _notifyIcon = new Forms.NotifyIcon
         {
             Visible = true,
@@ -50,7 +50,9 @@ public sealed class TrayController : IDisposable
         UpdateTray();
     }
 
-    /// <inheritdoc />
+    /// <summary>The text Windows shows beside the icon.</summary>
+    internal string IconText => _notifyIcon.Text;
+
     /// <summary>Unsubscribes tray events and disposes the menu, icon, and flyout.</summary>
     public void Dispose()
     {
@@ -61,6 +63,7 @@ public sealed class TrayController : IDisposable
 
         _disposed = true;
         _themes.AppearanceChanged -= OnAppearanceChanged;
+        SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         if (_menu != null) _menu.IsOpen = false;
         _notifyIcon.MouseDown -= OnMouseDown;
@@ -110,7 +113,7 @@ public sealed class TrayController : IDisposable
         {
             _singleClick.Stop();
             if (_menu != null) _menu.IsOpen = false;
-            _menu = BuildMenu(_viewModel);
+            _menu = TrayMenu.Build(_viewModel);
             _menu.Placement = PlacementMode.MousePoint;
             _menu.IsOpen = true;
             if (PresentationSource.FromVisual(_menu) is HwndSource source) SetForegroundWindow(source.Handle);
@@ -164,7 +167,6 @@ public sealed class TrayController : IDisposable
         {
             UpdateTray();
         }
-
     }
 
     private void OnAppearanceChanged()
@@ -173,39 +175,14 @@ public sealed class TrayController : IDisposable
         UpdateTray();
     }
 
+    // Windows can raise this on another thread. The icon is drawn for the new scaling.
+    private void OnDisplayChanged(object? sender, EventArgs e) => WpfUiDispatcher.Invoke(Application.Current?.Dispatcher, () => { if (!_disposed) UpdateTray(); });
+
     private void UpdateTray()
     {
         _notifyIcon.Icon = _icons.Get(_viewModel.State);
         _notifyIcon.Text = _viewModel.Tooltip.Length > MaxTooltipLength
             ? _viewModel.Tooltip[..MaxTooltipLength]
             : _viewModel.Tooltip;
-    }
-
-    internal static ContextMenu BuildMenu(TrayViewModel model)
-    {
-        var menu = WorkspaceMenuItem.Menu();
-        WorkspaceMenuItem Info(string label, string glyph) { var item = WorkspaceMenuItem.Entry(label, glyph); item.IsEnabled = false; return item; }
-        menu.Items.Add(Info(model.MenuStateLine, "info"));
-        menu.Items.Add(new Separator());
-        foreach (var pair in model.Pairs)
-        {
-            var root = WorkspaceMenuItem.Entry(pair.MenuLabel, "folder");
-            root.Items.Add(Info(pair.LastRepairLine, "history"));
-            root.Items.Add(Info(pair.WaitingText, "history"));
-            root.Items.Add(Info(pair.NoticeText, "attention"));
-            var cancel = pair.Status.CanCancelRepair;
-            var repair = WorkspaceMenuItem.Entry(DesktopText.Get(cancel ? "Cancel" : "RunKindRepair"), cancel ? "close" : "sync", model.SyncNowPair, pair);
-            if (!cancel) repair.ToolTip = model.DisabledReason;
-            root.Items.Add(repair);
-            menu.Items.Add(root);
-        }
-        menu.Items.Add(new Separator());
-        var pause = WorkspaceMenuItem.Entry(model.PauseResumeText, model.PauseResumeGlyph, model.PauseResumeCommand);
-        pause.IsEnabled = model.CanAct; pause.ToolTip = model.DisabledReason; menu.Items.Add(pause);
-        var sync = WorkspaceMenuItem.Entry(model.SyncAllText, "sync", model.SyncAllCommand);
-        sync.ToolTip = model.DisabledReason; menu.Items.Add(sync);
-        menu.Items.Add(WorkspaceMenuItem.Entry(DesktopText.Get("OpenSyncShark"), "home", model.OpenSyncSharkCommand));
-        menu.Items.Add(WorkspaceMenuItem.Entry(DesktopText.Get("Quit"), "close", model.QuitCommand));
-        return menu;
     }
 }

@@ -24,7 +24,7 @@ internal sealed class SharedStorage(Context context) : ContextWrapper(context)
         using var result = runner.UiAutomation!.ExecuteShellCommand("sh -c echo${IFS}" + encoded + "|base64${IFS}-d|sh");
         using var descriptor = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)result!.Fd, ownsHandle: false);
         using var stream = new StreamReader(new FileStream(descriptor, FileAccess.Read));
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        using var deadline = new CancellationTokenSource(Check.HangLimit);
         var output = await stream.ReadToEndAsync(deadline.Token).WaitAsync(deadline.Token);
         Check.Require(output.Trim() == "OK", $"Instrumentation shell failed: {operation}: {output}");
     }

@@ -1,3 +1,4 @@
+using SyncShark.Cases.Tests.Convergence;
 using static System.Net.HttpStatusCode;
 using System.Collections.Concurrent;
 using SyncShark.Cli.Shared;
@@ -5,7 +6,6 @@ using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Convergence;
 using SyncShark.Core.Tests.LocalFeed;
 
@@ -44,6 +44,7 @@ internal static partial class ActorChecks
         internal Func<MoveItem,WriteResult>? Move;
         internal Dictionary<string,byte[]> History = new();
         string IRemoteReader.Provider => "fixture";
+        public IRemoteReader ForObserver() => this;
         public (TimeSpan Offset, TimeSpan Uncertainty)? Clock => null;
         public async Task<Stream> DownloadAsync(string path,string rev,CancellationToken ct)
         {
@@ -51,12 +52,13 @@ internal static partial class ActorChecks
             Downloads++; ct.ThrowIfCancellationRequested();
             if(Open!=null) return await Open(path,rev);
             var bytes=DownloadBytes ?? (History.TryGetValue(rev,out var saved)?saved:throw new FileNotFoundException(rev));
-            return Paused is {} paused ? new Fakes.GatedBody(bytes,paused) : new MemoryStream(bytes);
+            return Paused is {} paused ? new GatedBody(bytes,paused) : new MemoryStream(bytes);
         }
         public Task<(string FolderId,string NamespaceId)> RootIdAsync(string path,CancellationToken ct)=>throw new InvalidOperationException();
         public async Task<RemoteSeen> ReadOneAsync(string path,CancellationToken ct) { if(BeforeFresh!=null) await BeforeFresh(); return new(path,Seen!=null ? Seen(path) : Fresh); }
         public IAsyncEnumerable<RemotePage> ListAsync(string path,bool deleted,CancellationToken ct)=>throw new InvalidOperationException();
-        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) => throw new NotSupportedException();
+        internal Func<string,IAsyncEnumerable<RemotePage>>? Children;
+        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) => Children?.Invoke(path) ?? throw new NotSupportedException();
         public Task<RemotePage> ContinueAsync(string cursor,CancellationToken ct,bool retry=true)=>throw new InvalidOperationException();
         public Task<bool> WaitForChangeAsync(string cursor,CancellationToken ct)=>throw new InvalidOperationException();
         public Task<DeletionRecord?> LastDeletionAsync(string path,CancellationToken ct)=>throw new InvalidOperationException();
@@ -64,8 +66,7 @@ internal static partial class ActorChecks
         public Task<IReadOnlyList<WriteResult>> DeleteAsync(IReadOnlyList<DeleteItem> items,CancellationToken ct)
         {
             Deletes.AddRange(items);
-            if(Delete!=null) return Reply(items.Select(Delete));
-            return Task.FromResult<IReadOnlyList<WriteResult>>(items.Select(_=>new WriteResult(DeleteOutcome,null,null,null)).ToList());
+            return Reply(items.Select(Delete ?? (async item=>await FakeDropbox.Stopped(item,ct) ?? new WriteResult(DeleteOutcome,null,null,null))));
         }
         public Task<IReadOnlyList<WriteResult>> MoveAsync(IReadOnlyList<MoveItem> items,CancellationToken ct)
         {
@@ -77,9 +78,17 @@ internal static partial class ActorChecks
         public Task<IReadOnlyList<WriteResult>> CreateFoldersAsync(IReadOnlyList<string> paths,CancellationToken ct)=>CreateParent is {} outcome ? Task.FromResult<IReadOnlyList<WriteResult>>(paths.Select(_=>new WriteResult(outcome,null,null,null)).ToArray()) : throw new InvalidOperationException();
     }
     private static TaskCompletionSource Signal()=>new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static async Task Until(Func<bool> observed,CancellationToken watchdog)
+    // When the watchdog ends the wait, the failure names what was not observed; when the work that brings it ends first, that work's failure is reported at once.
+    private static async Task Until(Func<bool> observed,CancellationToken watchdog,Task? from=null,[System.Runtime.CompilerServices.CallerArgumentExpression(nameof(observed))] string awaited="")
     {
-        while(!observed()) { watchdog.ThrowIfCancellationRequested(); await Task.Yield(); }
+        while(true)
+        {
+            var ended=from is {IsCompleted:true}; // Read first: the work may bring it and then end.
+            if(observed()) return;
+            if(ended) { await from!; throw new InvalidDataException("Ended without it: "+awaited); }
+            if(watchdog.IsCancellationRequested) throw new TimeoutException($"Not within {Check.HangLimit}: {awaited}");
+            await Task.Yield();
+        }
     }
     private sealed class HeldBody(byte[] bytes,TaskCompletionSource entered,Task release) : MemoryStream(bytes,false)
     {
@@ -88,28 +97,89 @@ internal static partial class ActorChecks
             entered.TrySetResult(); await release.WaitAsync(ct); return await base.ReadAsync(buffer,ct);
         }
     }
+    // Windows drops online-only files when the pair loses its registration. One that could not be read when last seen is put back like the others,
+    // so that its absence is no deletion. One that cannot be looked at loses its record: gone afterwards, it is put back and not deleted in Dropbox;
+    // still there, it gets its record again from its equal version, without a download.
+    private static Task UnreadOnlineOnly() => OnClock(async (unused, db, clock, reader, _) =>
+    {
+        clock.AdvanceSave();
+        var pair = unused with { Id = Guid.NewGuid().ToString("N") }; const string name = "file"; var full = Path.Combine(pair.LocalRoot,name);
+        await db.Pairs.AddAsync(pair,default);
+        var version = Version([1, 2, 3]);
+        const string inner = "closed/inner"; var closed = Path.Combine(pair.LocalRoot,"closed"); Directory.CreateDirectory(closed);
+        var actor = new Actor(pair,() => new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),reader,reader,EvenBackoff(),new Sink(),clock,() => { });
+        ItemRow Row() => db.Pairs.Find(pair.Id,PathNames.Key(name))!;
+        ItemRow Inner() => db.Pairs.Find(pair.Id,PathNames.Key(inner))!;
+        Step Next(string? hash = null) => SyncShark.Core.Decide.Decider.For(new(Row(),null,clock.GetUtcNow(),hash,false,null,null,SettingsParser.Load().CaseRenameSuffix,WantOnline:true));
+        void Drop(string path) { using var held = NativeWrites.Open(path,LocalNative.ReadAttributes | LocalNative.DeleteAccess,FileShare.Read); NativeWrites.Discard(held); }
+        CloudFiles.Register(pair);
+        try
+        {
+            await db.Observed.ApplyRemoteAsync(pair.Id,[new(name,version)],null,default);
+            await actor.RunAsync([new(Op.PlaceOnline,Row())],true,default,true);
+            await db.Observed.ApplyLocalAsync(pair.Id,[new(name,LocalStat.Read(full))],null,default);
+            var pointer = Row().Local!;
+            Check.Require(LocalFacts.IsPointer(pointer),"The file was not online-only at the start");
+            // The refusal is new, so the row still holds what was read before.
+            var denied = TestDoubles.AclFixture.Deny(full,TestDoubles.AclFixture.MetadataAccess);
+            try { await actor.RestoreAsync(default); } finally { TestDoubles.AclFixture.Restore(full,denied); }
+            Check.Require(LocalStat.Read(full) == pointer,"A file that can no longer be looked at was changed");
+            // Windows takes it off only now, and the scan can read its folder again.
+            Drop(full); await db.Observed.ApplyLocalAsync(pair.Id,[new(name,null)],null,default);
+            var next = Next();
+            Check.Require(next.Op == Op.PlaceOnline,$"A file that could not be looked at and is gone gets {next.Op}");
+            await actor.RunAsync([next],true,default,true); pointer = LocalStat.Read(full)!;
+            Check.Require(LocalFacts.IsPointer(pointer) && Row() is { Base: not null } placed && placed.Local == pointer,"A file that was gone was not put back");
+            await db.Observed.ApplyLocalAsync(pair.Id,[new(name,LocalFacts.Unread(false,listedId:pointer.FileId))],null,default);
+            var rights = TestDoubles.AclFixture.Deny(full,TestDoubles.AclFixture.MetadataAccess);
+            try { await actor.RestoreAsync(default); } finally { TestDoubles.AclFixture.Restore(full,rights); }
+            Check.Require(LocalStat.Read(full) == pointer && Row() is { Local.Size: -1, Base: null },"A file that could not be looked at was changed or kept its record");
+            await db.Observed.ApplyLocalAsync(pair.Id,[new(name,pointer)],null,default);
+            var ready = await actor.PrepareAsync([Next()],default);
+            await actor.RunAsync([Next(ready.Single().LocalHash)],true,default,true);
+            Check.Require(LocalStat.Read(full) == pointer && Row() is { Base: not null } again && again.Local == pointer,"A file that can be looked at again did not get its record from its equal version");
+            await db.Observed.ApplyLocalAsync(pair.Id,[new(name,LocalFacts.Unread(false,listedId:pointer.FileId))],null,default);
+            // Another one is gone from a folder that cannot be opened. It comes first, and is no reason to leave out the rest: it loses its record, so
+            // that its absence is no deletion.
+            await db.Observed.ApplyRemoteAsync(pair.Id,[new(inner,version with { Id = "inner", Rev = "inner" })],null,default);
+            await actor.RunAsync([new(Op.PlaceOnline,Inner())],true,default,true);
+            await db.Observed.ApplyLocalAsync(pair.Id,[new(inner,LocalStat.Read(Path.Combine(closed,"inner")))],null,default);
+            Check.Require(LocalFacts.IsPointer(Inner().Local) && Inner().Base != null,"The second file was not online-only at the start");
+            Drop(full); Drop(Path.Combine(closed,"inner"));
+            Check.Require(!File.Exists(full) && !File.Exists(Path.Combine(closed,"inner")),"The fixture did not take the files off the PC");
+            rights = TestDoubles.AclFixture.Deny(closed,TestDoubles.AclFixture.MetadataAccess);
+            try { await actor.RestoreAsync(default); } finally { TestDoubles.AclFixture.Restore(closed,rights); }
+            Check.Require(Inner() is { Base: null, Remote: not null } && LocalStat.Read(Path.Combine(closed,"inner")) == null,"A file that could not be put back kept its record");
+            Check.Require(LocalFacts.IsPointer(LocalStat.Read(full)) && reader.Downloads == 0 && reader.Deletes.Count == 0,"An online-only file that was unread when Windows dropped it was not put back");
+        }
+        finally { CloudFiles.Unregister(pair.Id); }
+    });
     internal static async Task LongPathReplacement()
     {
         using var pc=new PcUser();
         var pair=LocalWalkChecks.Pair(pc.Root); var name="leaf";
         while(Path.Combine(pair.LocalRoot,name).Length<=260) name="long-folder/"+name;
-        using var target=new LocalWrites.Target(pair,name,true);
+        using var target=new HeldTarget(pair,name,true);
         var original=RandomNumberGenerator.GetBytes(32); File.WriteAllBytes(target.Full,original);
         var winner=RandomNumberGenerator.GetBytes(32); using var hash=new SyncShark.Dropbox.ContentHash(); hash.Append(winner);
         using var incoming=new MemoryStream(winner); using var verify=new SyncShark.Dropbox.ContentHash();
-        await PcUser.Device().Place(pair,name,new(false,"id","rev",hash.Finish(),winner.Length,1),LocalStat.Read(target.Full),incoming,verify,()=>Task.FromResult(false),default);
-        Check.Require(File.ReadAllBytes(target.Full).SequenceEqual(winner) && new RecycleBinReader().RecoveredVersions(pc.Root).Contains(VersionLedger.Id(original)),"Long-path replacement did not preserve original bytes in the private recovery bin");
+        await pc.Files.Place(pair,name,new(false,"id","rev",hash.Finish(),winner.Length,1),LocalStat.Read(target.Full),incoming,verify,()=>Task.FromResult(false),default);
+        Check.Require(File.ReadAllBytes(target.Full).SequenceEqual(winner) && new RecycleBinReader().RecoveredVersions(pc.OwnBin).Contains(VersionLedger.Id(original)),"Long-path replacement did not preserve original bytes in the private recovery bin");
     }
-    private static async Task DownloadRaces(PairDef pair, Provider reader, Actor actor, Db db, TimeProvider clock)
+    private static RemoteFacts Version(byte[] bytes)
     {
-        byte[] bytes = [1, 2, 3], old = [4], arrival = [5];
-        using var hash = reader.NewHash(); hash.Append(bytes);
-        var source = new RemoteFacts(false, "id", "revision", hash.Finish(), bytes.Length, 1);
+        using var hash = new SyncShark.Dropbox.ContentHash(); hash.Append(bytes);
+        return new(false, "id", "revision", hash.Finish(), bytes.Length, 1);
+    }
+    private static Task DownloadRaces() => OnClock(async (pair, db, clock, reader, _) =>
+    {
+        byte[] bytes = [1, 2, 3], old = [4], arrival = [5]; var source = Version(bytes);
         var events = new System.Collections.Concurrent.ConcurrentQueue<RunEvent>();
         var capture = new Loop.RepairChecks.Log(line => events.Enqueue(RunEvent.Parse(line)));
-        var tracing = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),reader,reader,SettingsParser.Load(),capture,clock,()=>{});
         foreach (var action in new[] { "rename", "recycle", "replacement", "case", "late", "late-form", "interrupt", "corrupt", "unchanged", "replace-form" })
         {
+            var bin = Path.Combine(pair.LocalRoot,action + "-bin"); // Every action displaces the same bytes, so each has its own bin.
+            var tracing = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(bin),reader,reader,SettingsParser.Load(),capture,clock,()=>{});
             var parent = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, action)).FullName;
             var alternate = action is "late-form" or "replace-form";
             var path = action + (alternate ? "/café" : "/leaf");
@@ -141,7 +211,7 @@ internal static partial class ActorChecks
             if (alternate) Check.Require(!File.Exists(Path.Combine(pair.LocalRoot, path)), "A composed duplicate was created");
             if (action is "unchanged" or "replace-form") {
                 Check.Require(result.Base != null && File.ReadAllBytes(leaf).SequenceEqual(bytes) && File.GetLastWriteTimeUtc(leaf)==DateTimeOffset.FromUnixTimeSeconds(source.Modified).UtcDateTime,"Verified download not installed");
-                Check.Require(new RecycleBinReader().RecoveredVersions(parent).Contains(VersionLedger.Id(old)),"Old leaf not recoverable");
+                Check.Require(new RecycleBinReader().RecoveredVersions(bin).Contains(VersionLedger.Id(old)),"Old leaf not recoverable");
             } else {
                 Check.Require(result.Base == null && result.Tries > 0, action + ": stale transfer recorded or not due for retry");
                 if (action == "interrupt") {
@@ -157,7 +227,12 @@ internal static partial class ActorChecks
                 if (action is "case" or "late" or "late-form" or "interrupt" or "corrupt") Check.Require(File.ReadAllBytes(leaf).SequenceEqual(action is "late" or "late-form" ? arrival : old),action + ": touched existing version");
             }
         }
-        reader.Paused=null; reader.DownloadBytes=bytes;
+    });
+    // A full disk ends the batch: what was already open is finished, the rest is neither opened nor counted and goes on once there is room.
+    private static Task FullDiskStopsDownloads() => OnClock(async (pair, db, clock, reader, engine) =>
+    {
+        byte[] bytes = [1, 2, 3], old = [4]; var source = Version(bytes); var actor = engine(() => { });
+        reader.DownloadBytes=bytes;
         string[] names=["F/good","F/full","A","B","C"];
         await db.Observed.ApplyRemoteAsync(pair.Id,names.Select(n=>new RemoteSeen(n,source with {Id=n})).Append(new("F",new(true,"folder",null,null,0,1))).ToArray(),null,default);
         using var rows=db.Connect(); ItemRow Row(string n)=>rows.Find(pair.Id,PathNames.Key(n))!;
@@ -165,7 +240,7 @@ internal static partial class ActorChecks
         foreach(var (name,original) in displaced) File.WriteAllBytes(Full(name),original);
         await db.Observed.ApplyLocalAsync(pair.Id,displaced.Keys.Select(n=>new LocalSeen(n,LocalStat.Read(Path.Combine(pair.LocalRoot,n)))).ToArray(),null,default);
         var steps=names.Select(n=>new Step(Op.Download,Row(n))).Prepend(new(Op.CreateLocalFolder,Row("F"))).ToArray();
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30)); var watch=timeout.Token;
+        using var timeout=new CancellationTokenSource(Check.HangLimit); var watch=timeout.Token;
         var a=Signal(); var b=Signal(); var waiting=Signal(); var release=Signal(); bool tried=false;
         string Full(string n)=>Path.Combine(pair.LocalRoot,n);
         File.WriteAllBytes(Full("F"),old); int beforeFailure=reader.Downloads;
@@ -183,19 +258,19 @@ internal static partial class ActorChecks
             if(path=="/A") return new HeldBody(bytes,a,release.Task);
             if(path=="/B") return new HeldBody(bytes,b,release.Task);
             if(path=="/F/full") {
-                await Task.WhenAll(a.Task,b.Task,waiting.Task,placed.Task).WaitAsync(watch);
+                await Host.HostWaits.Comes("two held downloads, the one without a slot and the placed file",Task.WhenAll(a.Task,b.Task,waiting.Task,placed.Task));
                 Check.Require(File.ReadAllBytes(Full("F/good")).SequenceEqual(bytes),"Ordered good bytes missing");
-                return new Fakes.GatedBody(bytes,()=>throw new System.ComponentModel.Win32Exception(112));
+                return new GatedBody(bytes,()=>throw new System.ComponentModel.Win32Exception(112));
             }
             if(path=="/C") tried=true;
             return new MemoryStream(bytes);
         };
         // C waits for a transfer slot that only the full disk ends; that must leave C unopened.
         reader.Admit=(path,ct)=>{ if(path!="/C") return Task.CompletedTask; waiting.TrySetResult(); return Task.Delay(Timeout.Infinite,ct).WaitAsync(watch); };
-        var progress=PairActivitySlot.Current.Value!;
+        var progress=PairActivitySlot.Current.Value=new();
         progress.Phase=new(PairActivityKind.Apply,PlannedChanges:steps.Length,ProcessedChanges:0);
         var run=logging.RunAsync(steps.Select(s=>s with {Row=Row(s.Row.Path)}).ToArray(),true,watch);
-        try { await Until(()=>Row("F/good").Base?.RemoteRev==source.Rev,watch); }
+        try { await Until(()=>Row("F/good").Base?.RemoteRev==source.Rev,watch,run); }
         finally { release.TrySetResult(); }
         try { await run; throw new InvalidDataException("Disk full did not stop the batch"); }
         catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
@@ -205,18 +280,25 @@ internal static partial class ActorChecks
             "Full disk repeated or opened skipped work, or left a transfer visible after drain");
         progress.Phase=null;
         var due=DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default).Batch.Rows;
-        var recovered=new RecycleBinReader().RecoveredVersions(pair.LocalRoot).ToHashSet();
+        var recovered=new RecycleBinReader().RecoveredVersions(PcUser.Bin).ToHashSet();
         Check.Require(!tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
             new[]{"F/full","C"}.All(n=>due.Contains(Row(n)) && !File.Exists(Full(n))) && names.All(n=>db.Pairs.VisibleNotice(pair.Id,n)==null) &&
             !Directory.EnumerateFiles(pair.LocalRoot).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"Disk full lost admitted work, advanced an unstarted row or leaked a stage");
         reader.Open=null; reader.Admit=null; await actor.RunAsync([new(Op.Download,Row("F/full")),new(Op.Download,Row("C"))],true,watch);
         Check.Require(names.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) && File.ReadAllBytes(Full("original-folder-blocker")).SequenceEqual(old),"Space-return retry did not converge");
-        // A path-segment sibling can install while an upload holds the pass, but neither move endpoint's child can.
+    });
+    // A path-segment sibling can install while an upload holds the pass, but neither move endpoint's child can.
+    private static Task DownloadsBesideAHeldUpload() => OnClock(async (pair, db, clock, reader, engine) =>
+    {
+        byte[] bytes = [1, 2, 3], old = [4], arrival = [5]; var source = Version(bytes); var actor = engine(() => { });
+        reader.DownloadBytes=bytes;
+        using var rows=db.Connect(); ItemRow Row(string n)=>rows.Find(pair.Id,PathNames.Key(n))!;
+        string Full(string n)=>Path.Combine(pair.LocalRoot,n);
+        using var timeout=new CancellationTokenSource(Check.HangLimit); var watch=timeout.Token;
         const string folderName="saved", child="saved/child", from="from", to="to";
         Directory.CreateDirectory(Full(folderName)); File.WriteAllBytes(Full(child),old);
         var folderFacts=new RemoteFacts(true,"saved-folder",null,null,0,1);
-        using var oldHash=reader.NewHash(); oldHash.Append(old);
-        var childFacts=source with {Id=child,Size=old.Length,Hash=oldHash.Finish()};
+        var childFacts=Version(old) with {Id=child};
         await db.Observed.ApplyLocalAsync(pair.Id,[new(folderName,LocalStat.Read(Full(folderName))),new(child,LocalStat.Read(Full(child)))],null,default);
         await db.Observed.ApplyRemoteAsync(pair.Id,[new(folderName,folderFacts),new(child,childFacts),new(from,folderFacts),new(to,folderFacts)],null,default);
         await actor.RunAsync([new(Op.Record,Row(folderName)),new(Op.Record,Row(child))],true,watch);
@@ -225,16 +307,44 @@ internal static partial class ActorChecks
         await db.Observed.ApplyRemoteAsync(pair.Id,[new(folderName,null),new(child,null)],null,default);
         string[] paths=["FROM/x","TO/y","together/z"];
         await db.Observed.ApplyRemoteAsync(pair.Id,paths.Select(n=>new RemoteSeen(n,source)).ToArray(),null,default);
-        var pending=Signal(); var send=Signal(); byte[]? uploaded=null; using var newHash=reader.NewHash(); newHash.Append(arrival);
-        var changed=childFacts with {Rev="edited",Hash=newHash.Finish()};
+        var pending=Signal(); var send=Signal(); byte[]? uploaded=null;
+        var changed=childFacts with {Rev="edited",Hash=Version(arrival).Hash};
         reader.Upload=async item=>{ Check.Require(item.IfRev==null && item.RemotePath=="/"+child,"Deleted child must be uploaded as a new version"); pending.SetResult(); await send.Task.WaitAsync(watch); using var copy=new MemoryStream(); await item.Content.CopyToAsync(copy,watch); uploaded=copy.ToArray(); return new(Outcome.Done,changed,null,null); };
         // The child upload's parent already exists remotely after its recreation by the provider.
         reader.CreateParent=Outcome.Done;
         var ordered=actor.RunAsync(paths.Select(n=>new Step(Op.Download,Row(n))).Concat([new(Op.Upload,Row(child)),new(Op.DeleteLocal,Row(folderName)),new(Op.MoveRemote,Row(from),to,Other:Row(to))]).ToArray(),true,watch);
-        try { await pending.Task.WaitAsync(watch); await Until(()=>Row(paths[2]).Base!=null,watch);
+        try { await Host.HostWaits.Comes("the child's upload started",pending.Task,ordered); await Until(()=>Row(paths[2]).Base!=null,watch,ordered);
             Check.Require(paths.Take(2).All(n=>!File.Exists(Full(n))) && File.ReadAllBytes(Full(child)).SequenceEqual(arrival),"Move endpoint escaped the pass or folder deletion overtook upload"); }
         finally { send.TrySetResult(); await ordered; reader.Upload=null; reader.CreateParent=null; }
         Check.Require(paths.All(n=>File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) && Directory.Exists(Full(folderName)) && File.ReadAllBytes(Full(child)).SequenceEqual(arrival) && uploaded!.SequenceEqual(arrival) && Row(child).Base?.RemoteHash==changed.Hash,"Ordered effects did not retain the edited child and its uploaded version");
+    });
+    // A file from Dropbox takes a folder's place while something in the folder changed since it was last seen: the change is
+    // kept, and the file waits without a notice about the kinds until the folder can go.
+    private static Task ChildChangedForReplacement() => OnClock(async (unused, db, clock, reader, _) =>
+    {
+        clock.AdvanceSave();
+        byte[] bytes = [1, 2, 3];
+        var pair = unused with { Id = "changed", Rules = new([], [], FirstSyncs: [new FirstSyncRange("",FirstRunPolicy.DropboxWins,OneSidePolicy.KeepEverything) { Scanned = true }]) };
+        await db.Pairs.AddAsync(pair,default);
+        ItemRow Row(string name) => db.Pairs.Find(pair.Id,PathNames.Key(name))!;
+        string Full(string name) => Path.Combine(pair.LocalRoot,name);
+        const string folder = "folder", child = "folder/child";
+        Directory.CreateDirectory(Full(folder)); File.WriteAllBytes(Full(child),[9]);
+        Task Seen() => db.Observed.ApplyLocalAsync(pair.Id,[.. new[] { folder, child }.Select(name => new LocalSeen(name,LocalStat.Read(Full(name))))],null,default);
+        await Seen(); File.WriteAllBytes(Full(child),[8, 8]);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new(folder,Version(bytes))],null,default);
+        reader.DownloadBytes = bytes;
+        var actor = new Actor(pair,() => new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),reader,reader,EvenBackoff(),new Sink(),clock,() => { });
+        await actor.RunAsync([new(Op.Download,Row(folder))],true,default);
+        Check.Require(Row(folder) is { LastError: null, Tries: 1 } && Row(child).LastError == null && File.ReadAllBytes(Full(child)).SequenceEqual(new byte[] { 8, 8 }),
+            $"A folder with a file that changed: its notice {Row(folder).LastError}, the file's {Row(child).LastError}");
+        await Seen();
+        await actor.RunAsync([new(Op.Download,Row(folder))],true,default);
+        Check.Require(File.ReadAllBytes(Full(folder)).SequenceEqual(bytes) && Row(folder).LastError == null,"The file did not take the folder's place once the change was seen");
+    });
+    private static Task ParentHeldForReplacement() => OnClock(async (pair, db, clock, reader, _) =>
+    {
+        byte[] bytes = [1, 2, 3]; var source = Version(bytes);
         var guarded = Directory.CreateDirectory(Path.Combine(pair.LocalRoot,"guarded")).FullName;
         var folder = Directory.CreateDirectory(Path.Combine(guarded,"folder")).FullName;
         var blocked = false;
@@ -248,29 +358,205 @@ internal static partial class ActorChecks
         } catch (ItemFailedException ex) when (ex.Cause == TextKey.FailKindDiffers) { }
         Check.Require(blocked && Directory.Exists(folder),"Parent not guarded during final replacement check");
         Directory.Move(guarded,guarded + "-moved");
+    });
+    private const string SignInRoute="oauth2/token";
+    // One action on "folder" through the real Dropbox reader, writer and sign-in: the nth read of "at" (a route or a path) gets the given answer,
+    // every other read finds the folder in place, empty, and without its excluded child.
+    private static async Task<(int Sent,int Relists,Exception? Ended)> OverWire(PathScope scope,PairDef pair,Db db,TimeProvider clock,string at,int nth,Func<Task<HttpResponseMessage>> answer,Func<Actor,Task> act)
+    {
+        int sent=0,relists=0;
+        using var http=new HttpClient(new Dropbox.DropboxProviderChecks.ReplyWire(async (request,token)=>{
+            if(request.RequestUri==SyncShark.Dropbox.Routes.Endpoint(SignInRoute))
+                return at==SignInRoute && --nth==0 ? await answer() : await Dropbox.DropboxProviderChecks.Json("""{"access_token":"fixture-access"}""");
+            var route=SyncShark.Dropbox.Routes.NameOf(request.RequestUri);
+            if(route==SyncShark.Dropbox.DropboxProtocol.GetCurrentAccount)
+                return await Dropbox.DropboxProviderChecks.Json("""{"account_id":"fixture","root_info":{"root_namespace_id":"root","home_namespace_id":"home"}}""");
+            using var body=System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var path=body.RootElement.GetProperty("path").GetString()!;
+            var deleting=route==SyncShark.Dropbox.DropboxProtocol.Delete; var listing=route==SyncShark.Dropbox.DropboxProtocol.ListFolder;
+            if(deleting) { sent++; Check.Require(path=="id","A folder delete was not bound to its identity"); }
+            if((deleting || listing ? route : path)==at && --nth==0) return await answer();
+            return await Dropbox.DropboxProviderChecks.Json(deleting ? """{"metadata":{"id":"id","path_display":"/folder"}}""" : listing ? """{"entries":[],"cursor":"c","has_more":false}""" :
+                path=="/folder" ? """{".tag":"folder","id":"id","path_display":"/folder"}""" : """{".tag":"deleted","path_display":"/folder/keep"}""");
+        }));
+        var vault=new Dropbox.CredentialStoreChecks.Vault().Store(); var connection=SyncShark.Dropbox.Connections.CreateConnectionId("fixture"); vault.Save(connection,"fixture");
+        var api=Dropbox.DropboxProviderChecks.BoundApi(http,TimeProvider.System);
+        api=api.CreateAccountScope(new Sink(),SyncShark.Dropbox.SignIn.AccessTokenSource(api,vault,connection,"fixture","root","home"),"root");
+        var provider=new SyncShark.Dropbox.DropboxProvider(api,new SyncShark.Dropbox.Dispatcher(api));
+        var actor=new Actor(pair,()=>scope,db.Observed,db.Base,PcUser.Device(),provider,provider,SettingsParser.Load(),new Sink(),clock,()=>relists++);
+        Exception? ended=null;
+        try { await act(actor); } catch(Exception e) { ended=e; }
+        return (sent,relists,ended);
+    }
+    private static Task<HttpResponseMessage> Refusal(System.Net.HttpStatusCode code,string body="{}")=>Task.FromResult(new HttpResponseMessage(code){Content=new StringContent(body)});
+    // Every way a read can fail, and whether the item then waits without a notice or fails with one: the same as for a read before the wait.
+    private static readonly (string What,Func<Task<HttpResponseMessage>> Answer,bool Notice)[] Unread=[
+        ("429",()=>Refusal(TooManyRequests),false), ("503",()=>Refusal(ServiceUnavailable),false), ("408",()=>Refusal(RequestTimeout),false), ("timeout",()=>throw new TimeoutException(),false),
+        ("offline",()=>throw new HttpRequestException("offline"),false), ("broken JSON",()=>Dropbox.DropboxProviderChecks.Json("{"),false),
+        ("403",()=>Refusal(Forbidden),true), ("409 with a broken body",()=>Refusal(Conflict,"{"),false) ];
+    // The first request of all, the sign-in, fails: nothing was asked, so nothing was sent.
+    private static readonly (string What,Func<Task<HttpResponseMessage>> Answer,bool Notice)[] SignedOut=[
+        ("a refused sign-in",()=>Refusal(BadRequest,"""{"error":"invalid_grant"}"""),true), ("a malformed sign-in",()=>Dropbox.DropboxProviderChecks.Json("{"),true) ];
+    private static void Pass(TimeProvider clock,TimeSpan time)
+    {
+        var until=clock.GetUtcNow()+time;
+        using var timer=clock.CreateTimer(_=>{},null,time,Timeout.InfiniteTimeSpan);
+        while(clock.GetUtcNow()<until) ((FakeTimeProvider)clock).AdvanceToNextTimer();
+    }
+    // The questions after the wait: a failed one sends nothing, never relists, and leaves the retry and notice of the same read made before the wait.
+    private static async Task UnreadAfterWaiting(PathScope scope,PairDef pair,Db db,TimeProvider clock,params string[] reads)
+    {
+        ItemRow Row()=>db.Pairs.Find(pair.Id,PathNames.Key("folder"))!;
+        foreach(var (at,failures) in reads.Select(read=>(read,Unread)).Prepend((SignInRoute,SignedOut)))
+        {
+            foreach(var (what,answer,notice) in failures)
+            {
+                Pass(clock,TimeSpan.FromDays(1)); var tries=Row().Tries;
+                var ended=await OverWire(scope,pair,db,clock,at,1,answer,actor=>actor.RunAsync([new(Op.DeleteRemote,Row())],true,default));
+                var after=Row(); var due=await db.Observed.NextDueAsync(pair.Id,default);
+                Check.Require(ended==(0,0,null) && after.LastError==(notice ? nameof(TextKey.FailRemoteUnreadable) : null) && (db.Pairs.VisibleNotice(pair.Id,"folder")!=null)==notice && after.Tries==tries+(notice ? 1 : 0) && due>clock.GetUtcNow().ToUnixTimeMilliseconds(),
+                    $"Wrong folder deletion, relist, notice or retry after {what} at {at}: {ended}, {after.LastError}, tries {tries} to {after.Tries}, due {due}");
+            }
+            using var stop=new CancellationTokenSource(); var before=Row();
+            var cancelled=await OverWire(scope,pair,db,clock,at,1,()=>{ stop.Cancel(); return Task.FromCanceled<HttpResponseMessage>(stop.Token); },actor=>actor.RunAsync([new(Op.DeleteRemote,Row())],true,stop.Token));
+            Check.Require(cancelled is (0,0,OperationCanceledException) && Row()==before,$"A folder delete cancelled during its check at {at} was sent, relisted or recorded: {cancelled}");
+        }
     }
     internal static async Task FolderReadErrors(PairDef pair,Db db,TimeProvider clock)
     {
-        var writer=new Provider {DeleteOutcome=Outcome.Done};
         var row=new ItemRow(PathNames.Key("folder"),"folder",null,null,null,null,null,0,null);
         await db.Base.RecordAsync(pair.Id,[new(row,RecordKind.Synced,null,new(true,"id",null,null,0,0),null,null,0,Again:true)],default);
         var scope=new PathScope(pair with {Rules=new([new("folder/keep")],[])},DriveType.Fixed);
-        foreach(var code in new System.Net.HttpStatusCode?[]{TooManyRequests,ServiceUnavailable,RequestTimeout,null,Forbidden,OK})
+        ItemRow Row()=>db.Pairs.Find(pair.Id,row.Key)!;
+        await UnreadAfterWaiting(scope,pair,db,clock,"/folder","/folder/keep");
+        // A confirmed removal whose place cannot be read: the read's own failure ends the pass, so the removal stays pending.
+        foreach(var oneStep in new[] { true, false })
         {
-            using var http=new HttpClient(new Dropbox.DropboxProviderChecks.ReplyWire((_,_)=>code is null ? throw new TimeoutException() :
-                Task.FromResult(new HttpResponseMessage(code.Value){Content=new StringContent("""{".tag":"deleted","path_display":"/folder/keep"}""")})));
-            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,PcUser.Device(),Dropbox.DropboxProviderChecks.Provider(http),writer,SettingsParser.Load(),new Sink(),clock,()=>{});
-            await actor.RunAsync([new(Op.DeleteRemote,db.Pairs.Find(pair.Id,row.Key)!)],true,default);
-            Check.Require(code==OK ? writer.Deletes.SequenceEqual([new DeleteItem("/folder",null)]) : writer.Deletes.Count==0 &&
-                (code==Forbidden ? db.Pairs.VisibleNotice(pair.Id,row.Path)!=null : db.Pairs.Find(pair.Id,row.Key) is {LastError:null,Tries:0} &&
-                await db.Observed.NextDueAsync(pair.Id,default)>clock.GetUtcNow().ToUnixTimeMilliseconds()),$"Wrong folder deletion or retry after {code}");
+            Task Remove(Actor actor,CancellationToken ct)=>actor.RemoveAsync(new("folder",Side.Remote,"id"),oneStep,()=>true,ct);
+            foreach(var (what,answer,_) in Unread)
+            {
+                var ended=await OverWire(scope,pair,db,clock,"/folder",oneStep ? 1 : 2,answer,actor=>Remove(actor,default));
+                Check.Require(ended is (0,0,HttpRequestException or OperationCanceledException or TimeoutException or System.Text.Json.JsonException),$"A removal went on after {what} at its last look: one step {oneStep}, {ended}");
+            }
+            using var stop=new CancellationTokenSource();
+            var cancelled=await OverWire(scope,pair,db,clock,"/folder",oneStep ? 1 : 2,()=>{ stop.Cancel(); return Task.FromCanceled<HttpResponseMessage>(stop.Token); },actor=>Remove(actor,stop.Token));
+            Check.Require(cancelled is (0,0,OperationCanceledException),$"A removal cancelled at its last look went on: one step {oneStep}, {cancelled}");
         }
+        Task Delete(Actor actor)=>actor.RunAsync([new(Op.DeleteRemote,Row())],true,default);
+        foreach(var lost in new Exception[] { new HttpRequestException("lost"), new InvalidOperationException("lost") })
+            Check.Require(await OverWire(scope,pair,db,clock,SyncShark.Dropbox.DropboxProtocol.Delete,1,()=>throw lost,Delete)==(1,1,null) && Row().Base!=null,$"A folder delete lost to {lost.GetType().Name} was not settled by observing again");
+        Check.Require(await OverWire(scope,pair,db,clock,"",1,()=>throw new InvalidOperationException(),Delete)==(1,0,null) && db.Pairs.Find(pair.Id,row.Key)==null,"A checked folder was not deleted once");
     }
+    // An ordinary folder delete is asked once its wait is over: only the folder it was decided on, still at its place, is deleted.
+    private static async Task FolderPlaceAfterWaiting(PairDef pair,Db db,TimeProvider clock)
+    {
+        var original=new RemoteFacts(true,"original",null,null,0,0);
+        var replacement=original with {Id="replacement"};
+        var key=PathNames.Key("swapped");
+        await db.Base.RecordAsync(pair.Id,[new(new ItemRow(key,"swapped",null,null,null,null,null,0,null),RecordKind.Synced,null,original,null,null,0,Again:true)],default);
+        ItemRow Row()=>db.Pairs.Find(pair.Id,key)!;
+        int asked=0,deleted=0,relists=0;
+        Func<Task> whileWaiting=()=>Task.CompletedTask;
+        var cloud=new Provider();
+        cloud.Delete=async item=>{
+            asked++;
+            await whileWaiting();
+            if(await FakeDropbox.Stopped(item,default) is {} stopped) return stopped;
+            deleted++;
+            return new(Outcome.Done,null,null,null);
+        };
+        var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),cloud,cloud,SettingsParser.Load(),new Sink(),clock,()=>relists++);
+        foreach(var (what,seen) in new (string,RemoteFacts?)[] { ("replaced",replacement), ("moved",null) })
+        {
+            var tries=Row().Tries;
+            cloud.Seen=_=>seen;
+            await actor.RunAsync([new(Op.DeleteRemote,Row())],true,default);
+            Check.Require(deleted==0 && Row() is {LastError:null} after && after.Tries==tries+1 && relists==0 && db.Pairs.VisibleNotice(pair.Id,"swapped")==null &&
+                await db.Observed.NextDueAsync(pair.Id,default)>clock.GetUtcNow().ToUnixTimeMilliseconds(),
+                $"A {what} folder was deleted, raised a notice, relisted or came back without back-off");
+        }
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new("swapped",replacement)],null,default);
+        Check.Require(SyncShark.Core.Decide.Decider.For(new(Row(),null,clock.GetUtcNow(),null,false,null,null,SettingsParser.Load().CaseRenameSuffix)).Op!=Op.DeleteRemote,"An observed replacement was still to be deleted");
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new("swapped",original)],null,default);
+        cloud.Seen=_=>original;
+        // The feed records the replacement while the delete waits: the row is due again at once, to be decided on what is there now.
+        whileWaiting=()=>db.Observed.ApplyRemoteAsync(pair.Id,[new("swapped",replacement)],null,default);
+        Pass(clock,TimeSpan.FromDays(1)); var tried=Row().Tries;
+        await actor.RunAsync([new(Op.DeleteRemote,Row())],true,default);
+        Check.Require(tried>0 && deleted==0 && relists==0 && Row() is {LastError:null} replaced && replaced.Remote==replacement && replaced.Tries==0 &&
+            await db.Observed.NextDueAsync(pair.Id,default)==clock.GetUtcNow().ToUnixTimeMilliseconds(),"A folder replaced in the feed during the wait was deleted, relisted or not due at once");
+        whileWaiting=()=>Task.CompletedTask;
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new("swapped",original)],null,default);
+        await actor.RunAsync([new(Op.DeleteRemote,Row())],true,default);
+        Check.Require(deleted==1 && cloud.Deletes[^1] is {Id:"original",ParentRev:null} && relists==0,"An unchanged folder was not deleted once");
+        // A change the feed records while the delete waits: the folder no longer goes whole, and the edit wins.
+        const string child="swapped/child"; var file=new RemoteFacts(false,"child","rev","hash",1,1); var edited=file with {Rev="edited",Hash="edited"};
+        foreach(var (name,facts) in new[] { ("swapped",original), (child,file) })
+            await db.Base.RecordAsync(pair.Id,[new(new ItemRow(PathNames.Key(name),name,null,null,null,null,null,0,null),RecordKind.Synced,null,facts,null,null,0,Again:true)],default);
+        whileWaiting=()=>db.Observed.ApplyRemoteAsync(pair.Id,[new(child,edited)],null,default);
+        asked=0;
+        await actor.RunAsync([new(Op.DeleteRemote,Row())],true,default);
+        Check.Require(asked==1 && deleted==1 && relists==0,"A folder was deleted whole with an edit recorded while the delete waited, or never sent to wait");
+        var kept=db.Pairs.Find(pair.Id,PathNames.Key(child))!;
+        Check.Require(Row().LastError==nameof(TextKey.InfoFolderKept) && kept.Remote==edited &&
+            SyncShark.Core.Decide.Decider.For(new(kept,null,clock.GetUtcNow(),null,false,null,null,SettingsParser.Load().CaseRenameSuffix)).Op==Op.Download,"The edit in a kept folder was not to be copied back");
+        // The same edit under a folder that is a file on the PC: the notice's next try counts from the answer, not from before the wait.
+        var clash=pair with {Id="clash"}; await db.Pairs.AddAsync(clash,default);
+        foreach(var (name,facts) in new[] { ("swapped",original), (child,file) })
+            await db.Base.RecordAsync(clash.Id,[new(new ItemRow(PathNames.Key(name),name,null,null,null,null,null,0,null),RecordKind.Synced,null,facts,null,null,0,Again:name!=child)],default);
+        await db.Observed.ApplyLocalAsync(clash.Id,[new("swapped",new LocalFacts(false,1,1,1))],null,default);
+        whileWaiting=async ()=>{ await db.Observed.ApplyRemoteAsync(clash.Id,[new(child,edited)],null,default); Pass(clock,TimeSpan.FromDays(1)); };
+        actor=new Actor(clash,()=>new(clash,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),cloud,cloud,SettingsParser.Load(),new Sink(),clock,()=>relists++);
+        await actor.RunAsync([new(Op.DeleteRemote,db.Pairs.Find(clash.Id,key)!)],true,default);
+        var due=db.Notices.NoticesAsync(clash.Id,default).ToBlockingEnumerable().SingleOrDefault(n=>n.Path=="swapped")?.NextTryMs;
+        Check.Require(asked==2 && deleted==1 && relists==0 && db.Pairs.Find(clash.Id,key) is {LastError:nameof(TextKey.FailKindDiffers)} && due>clock.GetUtcNow().ToUnixTimeMilliseconds(),
+            $"A kept folder of another kind was deleted or was due before its answer: asked {asked}, {db.Pairs.Find(clash.Id,key)?.LastError}, due {due}");
+    }
+    // In a pending first sync a folder with no record goes once its own items are gone: after the wait it must still be empty, and then still be at its place.
+    private static Task EmptiedFolderAfterWaiting() => OnClock(async (unused,db,clock,_,_) =>
+    {
+        clock.AdvanceSave();
+        var first=unused with {Id="emptied",Rules=new([],[],FirstSyncs:[new FirstSyncRange("",FirstRunPolicy.LocalWins,OneSidePolicy.MatchExactly) {Scanned=true}])}; await db.Pairs.AddAsync(first,default);
+        var folderRow=new ItemRow(PathNames.Key("folder"),"folder",null,null,null,null,null,0,null);
+        await db.Base.RecordAsync(first.Id,[new(folderRow,RecordKind.Unbase,null,new(true,"id",null,null,0,0),null,null,0,Again:true)],default);
+        await UnreadAfterWaiting(new(first,DriveType.Fixed),first,db,clock,"/folder",SyncShark.Dropbox.DropboxProtocol.ListFolder);
+        foreach(var change in new[] { "none", "filled", "missing", "swapped-waiting", "swapped-listing", "too-many" })
+        {
+            // A pair for each, so its next due time is this folder's.
+            Pass(clock,TimeSpan.FromSeconds(1)); var pair=first with {Id=change}; await db.Pairs.AddAsync(pair,default);
+            var cloud=new FakeDropbox(clock); var folder=cloud.User.CreateFolder("/"+change); var key=PathNames.Key(change);
+            await db.Base.RecordAsync(pair.Id,[new(new ItemRow(key,change,null,null,null,null,null,0,null),RecordKind.Unbase,null,folder,null,null,0,Again:true)],default);
+            void Swap() { cloud.User.Move("/"+change,"/"+change+"-away"); cloud.User.CreateFolder("/"+change); }
+            async IAsyncEnumerable<RemotePage> Listed(string path)
+            {
+                if(change=="missing") throw new FileNotFoundException();
+                await foreach(var page in cloud.ChildrenAsync(path,default)) { if(change=="swapped-listing") Swap(); yield return page; }
+            }
+            int asked=0,relists=0;
+            var provider=new Provider {
+                Seen=path=>cloud.ReadOneAsync(path,default).GetAwaiter().GetResult().Facts, Children=Listed,
+                Delete=async item=>{
+                    asked++; Pass(clock,TimeSpan.FromDays(1));
+                    if(change=="filled") cloud.User.Create("/"+change+"/new",[1]);
+                    if(change=="swapped-waiting") Swap();
+                    if(change=="too-many") return await FakeDropbox.Stopped(item,default) ?? new(Outcome.Permanent,null,nameof(TextKey.FailDropboxTooManyFiles),null);
+                    return (await cloud.DeleteAsync([item],default)).Single();
+                } };
+            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),provider,provider,SettingsParser.Load(),new Sink(),clock,()=>relists++);
+            await actor.RunAsync([new(Op.DeleteRemote,db.Pairs.Find(pair.Id,key)!)],true,default);
+            var stays=(await cloud.ReadOneAsync(folder.Id,default)).Facts!=null; var row=db.Pairs.Find(pair.Id,key);
+            var due=await db.Observed.NextDueAsync(pair.Id,default);
+            // Too many files is no refusal: the folder waits and its tries do not grow.
+            Check.Require(asked==1 && relists==0 && stays==(change!="none") && (change=="none" ? row==null : row!=null && row.LastError==(change=="filled" ? nameof(TextKey.InfoFolderKept) : null) &&
+                row.Tries==(change=="too-many" ? 0 : 1) && due>clock.GetUtcNow().ToUnixTimeMilliseconds()),
+                $"An emptied folder got the wrong end: {change}, asked {asked}, stays {stays}, notice {row?.LastError}, tries {row?.Tries}, due {due}");
+        }
+    });
     private static async Task TwinUploads()
     {
         using var pc = new PcUser();
         var pair = LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("pair")).FullName);
-        var clock = new TestDoubles.FakeTimeProvider();
+        var clock = new FakeTimeProvider();
         await using var db = await Db.OpenAsync(pc.At("twins.db"), default, clock);
         await db.Pairs.AddAsync(pair, default);
         const string composed = "café", decomposed = "cafe\u0301";
@@ -280,7 +566,7 @@ internal static partial class ActorChecks
             File.WriteAllBytes(full, [value]); return new(name, LocalStat.Read(full));
         }
         var first = Put(composed, 1); var second = Put(decomposed, 2);
-        var cloud = new Fakes.FakeDropbox(clock); var remote = cloud.User.Create("/" + composed, [3]);
+        var cloud = new FakeDropbox(clock); var remote = cloud.User.Create("/" + composed, [3]);
         var relists = 0;
         var actor = new Actor(pair, () => new PathScope(pair, DriveType.Fixed), db.Observed, db.Base, PcUser.Device(), cloud, cloud,
             SettingsParser.Load(), new Sink(), clock, () => relists++);
@@ -315,7 +601,7 @@ internal static partial class ActorChecks
     {
         public override LocalReadStream Source(PairDef pair,string path,LocalFacts? expected) => path switch {
             "open" => throw new IOException("source unavailable"),
-            "read" => new(new Fakes.GatedBody([1],()=>throw new IOException("source interrupted"))),
+            "read" => new(new GatedBody([1],()=>throw new IOException("source interrupted"))),
             _ => base.Source(pair,path,expected) };
     }
 
@@ -332,14 +618,12 @@ internal static partial class ActorChecks
         Check.Require(events.Single() == new RunEvent(RunEventKind.Failed,"Fail",body,"FailLocalUnreadable","Failed") &&
             await db.Pairs.IgnoreAsync(pair.Id,body,default),"Decision failed to retain its bare reason");
         events.Clear();
-        provider.Open=(path,_)=>Task.FromResult<Stream>(new Fakes.GatedBody(bytes,()=> {
+        provider.Open=(path,_)=>Task.FromResult<Stream>(new GatedBody(bytes,()=> {
             if(path=="/lock") throw new IOException("locked",LocalErrors.SharingViolationHResult);
-            var error = new HttpRequestException("body dropped");
-            error.Data[typeof(WriteResult)] = new WriteResult(Outcome.Transient,null,null,null);
-            throw error;
+            throw new RefusedReadException("body dropped",null,null,new(Outcome.Transient,null,null,null));
         }));
         await actor.RunAsync([new(Op.Download,Row(body)),new(Op.Download,Row("lock")),new(Op.Download,Row("invalid"))],true,default);
-        Check.Require(events.Count==3 && events.Single(e=>e.Path==body)==new RunEvent(RunEventKind.Failed,"Download",body,"DownloadIncomplete; HttpRequestException: body dropped","Failed") &&
+        Check.Require(events.Count==3 && events.Single(e=>e.Path==body)==new RunEvent(RunEventKind.Failed,"Download",body,"DownloadIncomplete; RefusedReadException: body dropped","Failed") &&
             events.Single(e=>e.Path=="lock").Detail=="FailLocalInUse; IOException: locked" && events.Single(e=>e.Path=="invalid").Detail=="FailRemoteUnreadable" &&
             db.Pairs.VisibleNotice(pair.Id,body) is {Tries:2,LastError:"DownloadIncomplete\tbody dropped"} && await db.Pairs.IgnoreAsync(pair.Id,body,default),
             "A body failure waited, hid a changed cause or leaked into another download");
@@ -347,7 +631,7 @@ internal static partial class ActorChecks
         Check.Require(Row(body).Tries==3 && db.Pairs.VisibleNotice(pair.Id,body)==null,"Repeating a cause reset Ignore or lost a try");
         const string detail = "déconnecté\tpart\nnext";
         foreach (var message in new[] { detail, "", null }) {
-            provider.Open=(_,_)=>Task.FromResult<Stream>(new Fakes.GatedBody(bytes,()=>throw new ItemFailedException(body,TextKey.DownloadIncomplete,
+            provider.Open=(_,_)=>Task.FromResult<Stream>(new GatedBody(bytes,()=>throw new ItemFailedException(body,TextKey.DownloadIncomplete,
                 message==null ? null : new IOException(message))));
             events.Clear();
             await actor.RunAsync([new(Op.Download,Row(body))],true,default);
@@ -361,7 +645,7 @@ internal static partial class ActorChecks
         provider.DownloadBytes=bytes;
         await actor.RunAsync([new(Op.Download,Row(body))],true,default);
         Check.Require(Row(body) is {Tries:0,LastError:null,Base:not null} && File.ReadAllBytes(Path.Combine(pair.LocalRoot,body)).SequenceEqual(bytes),"Retry did not recover");
-        Check.Require((await db.Pairs.NoticeCountsAsync(pair.Id,true,default))![nameof(TextKey.MutedItem)]==1,"Recovery lost the preference");
+        Check.Require((await db.Notices.NoticeCountsAsync(pair.Id,true,default))![nameof(TextKey.MutedItem)]==1,"Recovery lost the preference");
         events.Clear();
         provider.CreateParent=Outcome.Permanent;
         await db.Observed.ApplyLocalAsync(pair.Id,[new("reply",new(true,1,0,1))],null,default);
@@ -380,182 +664,280 @@ internal static partial class ActorChecks
             "Local source error was lost, relabelled or counted twice");
     });
 
-    public static async Task Run()
+    // One temporary pair with a store on a clock that only the check moves, a provider the check answers for, and the actor under test with an even back-off.
+    private static async Task OnClock(Func<PairDef,Db,FakeTimeProvider,Provider,Func<Action,Actor>,Task> check)
     {
-        await Recovery();
-        await FailureDetails();
-        await TwinUploads();
         var dir=Directory.CreateTempSubdirectory();
         try
         {
-            var pair=LocalWalkChecks.Pair(dir.FullName); var writer=new Provider();
-            var clock=new TestDoubles.FakeTimeProvider();
+            var pair=LocalWalkChecks.Pair(dir.FullName); var writer=new Provider(); var clock=new FakeTimeProvider();
             await using var db=await Db.OpenAsync(Path.Combine(dir.FullName,"fixture.db"),default,clock);
             await db.Pairs.AddAsync(pair,default);
-            await FolderReadErrors(pair,db,clock);
-            var settings=SettingsParser.Load();
-            settings=settings with { Backoff=settings.Backoff with { BackoffJitter=0 } };
-            bool relist=false;
-            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),writer,writer,settings,new Sink(),clock,()=>relist=true);
-            var current=new RemoteFacts(false,"id","current","hash",1,1);
-            await db.Observed.ApplyRemoteAsync(pair.Id,[new("CON",current)],null,default);
-            var forbidden=DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single();
-            await actor.RunAsync([new(Op.Download,forbidden)],true,default);
-            var notices=new List<Notice>();
-            await foreach(var notice in db.Pairs.NoticesAsync(pair.Id,default)) notices.Add(notice);
-            Check.Require(notices is [{ Path:"CON",Error:nameof(TextKey.FailNameForbidden),NextTryMs:long.MaxValue }]
-                && writer.Downloads==0,"A forbidden name must produce one rename notice and no download or timed retry");
-            await db.Observed.ApplyRemoteAsync(pair.Id,[new("file",current)],null,default);
-            var row=new ItemRow(PathNames.Key("file"),"file",null,"file",null,current,new(false,null,null,null,"id","previous","hash",1,1),0,null);
-            var noBase=row with {Key="other",Path="other",RemoteName="other",Base=null};
-            var directory=Directory.CreateDirectory(Path.Combine(dir.FullName,"held"));
-            var following=Path.Combine(dir.FullName,"following"); File.WriteAllText(following,"original");
-            var actual=LocalStat.Read(following)!;
-            var stale=new ItemRow(PathNames.Key("following"),"following","following",null,actual with {Size=actual.Size+1},null,row.Base,0,null);
-            var local=new ItemRow(PathNames.Key("held"),"held","held",null,LocalStat.Read(directory.FullName),null,new(true,null,null,null,null,null,null,null,null),0,null);
-            var previous=PairActivitySlot.Current.Value;
-            var attempted=new List<string?>();
-            var slot=PairActivitySlot.Current.Value=new(()=>{
-                if(PairActivitySlot.Current.Value?.Operation is {Kind:PairActivityKind.Delete,IsFolder:false} delete) attempted.Add(delete.WritePath);
-            }) {Phase=new(PairActivityKind.Apply,PlannedChanges:3,ProcessedChanges:0)};
-            try {
-                var held=await actor.RunAsync([new(Op.DeleteRemote,row),new(Op.DeleteLocal,local),new(Op.DeleteLocal,stale)],false,default);
-                Check.Require(held && attempted.SequenceEqual(["following"]) && Directory.Exists(directory.FullName) && File.ReadAllText(following)=="original" && slot.Read() is {Kind:PairActivityKind.Apply,ProcessedChanges:1,PlannedChanges:3},
-                    "Held deletes must leave both sides intact and count the following refusal exactly once");
-            } finally { PairActivitySlot.Current.Value=previous; }
-            Check.Require(writer.Deletes.Count==0,"Mirrored a PC absence before the journal observed the completed write");
-            await actor.RunAsync([new(Op.DeleteRemote,row),new(Op.DeleteRemote,noBase)],true,default);
-            Check.Require(writer.Deletes.SequenceEqual([new DeleteItem("/file","current")]),"A delete used a stale revision or had no base");
-            var selected=await actor.RenameAsync([new(Op.RenameRemote,row,"next")],default);
-            Check.Require(writer.Moves.Single()==new MoveItem("/file","/next",current.Id) && selected is [RenameOutcome.TooMany],"Selected rename lost its identity or refusal");
-            writer.MoveError="too_many_files";
-            Check.Require((await actor.RenameAsync([new(Op.RenameRemote,row,"next")],default)) is [RenameOutcome.Refused],"Actor interpreted a provider wire error");
-            writer.MoveError=nameof(TextKey.FailDropboxTooManyFiles);
-            var due=(clock.GetUtcNow()+settings.Backoff.RetryDelay(row.Tries+1)).ToUnixTimeMilliseconds();
-            Check.Require(await db.Observed.NextDueAsync(pair.Id,default)==due,"Refused did not schedule the existing backoff");
-            writer.DeleteOutcome=Outcome.Lost;
-            var removal=new PendingRemoval("file",Side.Remote,current.Id,current.Rev);
-            // After an unconfirmed delete the path is empty (moved, unreadable) or holds a replacement; only the ID read may settle it.
-            foreach(var (atPath,byId,settled) in new (RemoteFacts?,Func<RemoteFacts?>,bool)[] {
-                (null,()=>current,false), (null,()=>throw new InvalidDataException(),false), (current with {Id="replacement"},()=>null,true) })
-            {
-                int before=writer.Deletes.Count; int? left=null;
-                writer.Seen=address=>writer.Deletes.Count==before ? current : address==current.Id ? byId() : atPath;
-                try { left=await actor.RemoveAsync(removal,false,()=>true,default); }
-                catch(Exception e) when(e is ItemFailedException {Cause:TextKey.FailDropboxOutcomeUnknown} or InvalidDataException) { }
-                Check.Require(writer.Deletes.Count==before+1 && writer.Deletes[^1]==new DeleteItem("/file",current.Rev,current.Id) && left==(settled ? 0 : null),
-                    "An unconfirmed delete was replayed, unbound or settled without reading its identity");
-            }
-            writer.Seen=null;
-            var retry=DueBatch.Read(db, pair.Id,due,1,default).Batch.Rows.Single();
-            await actor.RunAsync([new(Op.DeleteRemote,retry with {Base=row.Base})],true,default);
-            Check.Require(relist && await db.Observed.NextDueAsync(pair.Id,default) == clock.GetUtcNow().ToUnixTimeMilliseconds(),"Lost reply did not restart observation");
-            using(var cancelled=new CancellationTokenSource()) {
-                relist=false; writer.Delete=_=>{cancelled.Cancel();return Task.FromResult(new WriteResult(Outcome.Lost,null,null,null));};
-                try {await actor.RunAsync([new(Op.DeleteRemote,row)],true,cancelled.Token);throw new InvalidDataException("engine swallowed cancellation after submission");}
-                catch(OperationCanceledException) when(cancelled.IsCancellationRequested) { }
-                Check.Require(relist,"uncertain cancelled commit did not request observation"); writer.Delete=null;
-            }
-            await actor.RunAsync([new(Op.MoveRemote,row,"next",Other:noBase with {Key="next",Path="next"})],true,default);
-            Check.Require(DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single().Key==row.Key,"An oversized move must leave the source due for replanning");
-            var path=Path.Combine(dir.FullName,"leaf"); var bytes=RandomNumberGenerator.GetBytes(32); await File.WriteAllBytesAsync(path,bytes);
-            // A regular file at the private root prevents custody before any rename.
-            {
-                var root = Directory.CreateTempSubdirectory();
-                var blocked = Path.Combine(root.FullName, "blocked"); File.WriteAllText(blocked, "keep");
-                try
-                {
-                    var vetoPair = LocalWalkChecks.Pair(root.FullName) with { Id = "veto", Rules = new([], [], FirstSyncs: [new FirstSyncRange("",FirstRunPolicy.NewestWins,OneSidePolicy.RespectDeletes)]) };
-                    var leaf = Path.Combine(root.FullName,"leaf"); await File.WriteAllBytesAsync(leaf,bytes);
-                    clock.AdvanceSave();
-                    await db.Pairs.AddAsync(vetoPair,default);
-                    await db.Observed.ApplyLocalAsync(vetoPair.Id,[new("leaf",LocalStat.Read(leaf))],null,default);
-                    var vetoActor = new Actor(vetoPair,()=>new(vetoPair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites { RecoveryRoot = blocked },writer,writer,settings,new Sink(),clock,()=>{});
-                    using var refusedHash = writer.NewHash(); refusedHash.Append(bytes); var refused = refusedHash.Finish();
-                    foreach (var op in new[] { Op.DeleteLocal, Op.Download }) {
-                        if (op == Op.Download) {
-                            writer.DownloadBytes = [1]; using var hash = writer.NewHash(); hash.Append(writer.DownloadBytes);
-                            await db.Observed.ApplyRemoteAsync(vetoPair.Id,[new("leaf",current with { Hash = hash.Finish() })],null,default);
-                        }
-                        using var c = db.Connect();
-                        await vetoActor.RunAsync([new(op,c.Find(vetoPair.Id,PathNames.Key("leaf"))!)],true,default);
-                        var count = 0;
-                        await foreach (var n in db.Pairs.NoticesAsync(vetoPair.Id,default)) {
-                            Check.Require(RecycleRefusal.BoundHash(vetoPair,n.Item,n.Argument) == refused, "Refusal bound the wrong bytes");
-                            count++; Check.Require(SyncShark.Host.Render.Reason(n,vetoPair).Contains("the private recovery bin is not available"), "Missing custody refusal reason");
-                        }
-                        Check.Require(count == 1 && (await File.ReadAllBytesAsync(leaf)).SequenceEqual(bytes),
-                            "Custody refusal did not keep the original and report why");
-                    }
-                }
-                finally { root.Delete(true); }
-            }
-            var stat=LocalStat.Read(path)!;
-            using(var target=new LocalWrites.Target(pair,"leaf"))
-            {
-                try {await ((ILocalFiles)PcUser.Device()).Recycle(pair,"leaf",stat with {Size=stat.Size+1},default); throw new InvalidDataException("Accepted a stale recycle");}
-                catch(ChangedUnderneathException) { }
-                Check.Require((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes),"A refused recycle changed the file");
-                using var bad=new MemoryStream(bytes); using var hash=new SyncShark.Dropbox.ContentHash();
-                try {await PcUser.Device().Place(pair,"leaf",current,stat,bad,hash,()=>Task.FromResult(false),default); throw new InvalidDataException("Accepted a corrupt stage");}
-                catch(ItemFailedException e) when(e.Cause==TextKey.DownloadIncomplete) { }
-                Check.Require((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes) && !Directory.EnumerateFiles(dir.FullName).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"A rejected download lost its target or stage");
-            }
-            const string caseName="case-edit";
-            var upper=caseName.ToUpperInvariant(); var disk=Path.Combine(pair.LocalRoot,upper);
-            await File.WriteAllBytesAsync(disk,bytes);
-            await db.Observed.ApplyRemoteAsync(pair.Id,[new(caseName,current)],null,default);
-            await db.Observed.ApplyLocalAsync(pair.Id,[new(upper,LocalStat.Read(disk))],null,default);
-            using var editHash=writer.NewHash(); editHash.Append(bytes);
-            var edit=current with {Rev="edited",Hash=editHash.Finish(),Size=bytes.Length}; byte[]? sent=null;
-            writer.Upload=async item=>{ using var copy=new MemoryStream(); await item.Content.CopyToAsync(copy); sent=copy.ToArray(); return new(Outcome.Done,edit,null,null); };
-            writer.Move=_=>new(Outcome.Done,edit,null,null);
-            var edited=db.Pairs.Find(pair.Id,PathNames.Key(caseName))!;
-            await actor.RunAsync([new(Op.Upload,edited)],true,default);
-            IEnumerable<ItemRow> Due()=>DueBatch.Read(db,pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default).Batch.Rows.Where(r=>r.Key==edited.Key);
-            var spelled=Due().SingleOrDefault();
-            Check.Require(sent!=null && sent.SequenceEqual(bytes) && spelled is {Base.RemoteRev:"edited"} && spelled.LocalName==upper && spelled.RemoteName==caseName,"Content settlement sent other bytes or swallowed a pending case rename");
-            // The next turn decides the due row as the engine does and must apply the local spelling to the uploaded item.
-            var rename=SyncShark.Core.Decide.Decider.For(new(spelled!,null,DateTimeOffset.UtcNow,null,false,null,writer.Clock,settings.CaseRenameSuffix));
-            Check.Require(rename.Op==Op.RenameCaseRemote,"A due case rename after an edit was not offered");
-            await actor.RunAsync([rename],true,default);
-            var final=db.Pairs.Find(pair.Id,edited.Key);
-            Check.Require(writer.Moves[^1]==new MoveItem("/"+caseName,"/"+upper) && final is {} converged && converged.LocalName==upper && converged.RemoteName==upper && converged.Base?.RemoteHash==edit.Hash &&
-                File.ReadAllBytes(disk).SequenceEqual(bytes) && !Due().Any(),"Edit plus case rename did not converge on the local spelling and uploaded bytes");
-            writer.Upload=null; writer.Move=null;
-            await DownloadRaces(pair,writer,actor,db,clock);
-            await VerifiedRanges();
-            clock.AdvanceSave();
-            await OnlineOnly(db);
-            using var folder=new LocalWrites.Target(pair,"folder");
-            using var renamed=new LocalWrites.Target(pair,"renamed");
-            Directory.CreateDirectory(folder.Full);
-            var expected=LocalStat.Read(folder.Full)!;
-            await File.WriteAllTextAsync(Path.Combine(folder.Full,"child"),"fixture");
-            LocalFacts? walked=null;
-            await foreach(var batch in LocalWalk.WalkAsync(dir.FullName,pair.Roots!,new PathScope(pair,DriveType.Fixed),null,default))
-                foreach(var entry in batch.Seen) if(entry.Path=="folder") walked=entry.Facts;
-            Check.Require(expected.MtimeTicks==0 && walked==expected,"Adding a child changed the observed folder facts");
-            Check.Require(LocalWrites.Move(folder,renamed,expected,false)==expected,"Folder rename changed its facts");
-            File.Delete(Path.Combine(renamed.Full,"child"));
-            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted")
-            {
-                await ((ILocalFiles)PcUser.Device()).Recycle(pair,"renamed",expected,default);
-                Check.Require(!Directory.Exists(renamed.Full),"Removing a child prevented folder recycle");
-                await db.Observed.ApplyLocalAsync(pair.Id,[new("leaf",LocalStat.Read(path))],null,default);
-                using var oldLeafHash=writer.NewHash(); oldLeafHash.Append(bytes);
-                await db.Observed.ApplyRemoteAsync(pair.Id,[new("leaf",current with {Hash=oldLeafHash.Finish(),Size=bytes.Length})],null,default);
-                var leafKey=PathNames.Key("leaf");
-                await actor.RunAsync([new(Op.Record,db.Pairs.Find(pair.Id,leafKey)!)],true,default);
-                await db.Observed.ApplyRemoteAsync(pair.Id,[new("leaf",null)],null,default);
-                await actor.RunAsync([new(Op.DeleteLocal,db.Pairs.Find(pair.Id,leafKey)!)],true,default);
-                Check.Require(!File.Exists(path) && db.Pairs.Find(pair.Id,leafKey)==null,"Actor did not recycle and settle the test file");
-                var recovered = new RecycleBinReader().RecoveredVersions(dir.FullName);
-                Check.Require(recovered.Contains(Convert.ToHexString(SHA256.HashData(bytes))),"Recycled version not found under the probe root");
-            }
+            await check(pair,db,clock,writer,relist=>new(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),writer,writer,EvenBackoff(),new Sink(),clock,relist));
         }
         finally {dir.Delete(true);}
     }
+    private static EngineSettings EvenBackoff()
+    {
+        var settings=SettingsParser.Load();
+        return settings with { Backoff=settings.Backoff with { BackoffJitter=0 } };
+    }
+
+    public static Task Run() => Check.All(
+        new(nameof(Recovery),Recovery),
+        new(nameof(FailureDetails),FailureDetails),
+        new(nameof(TwinUploads),TwinUploads),
+        new(nameof(FolderReadErrors),()=>OnClock((pair,db,clock,_,_)=>FolderReadErrors(pair,db,clock))),
+        new(nameof(FolderPlaceAfterWaiting),()=>OnClock((pair,db,clock,_,_)=>FolderPlaceAfterWaiting(pair,db,clock))),
+        new(nameof(EmptiedFolderAfterWaiting),EmptiedFolderAfterWaiting),
+        new(nameof(ForbiddenName),ForbiddenName),
+        new(nameof(HeldDeletes),HeldDeletes),
+        new(nameof(RefusedAndLostReplies),RefusedAndLostReplies),
+        new(nameof(ConfirmedBeforeAStop),ConfirmedBeforeAStop),
+        new(nameof(FolderDeletedBeforeAStop),FolderDeletedBeforeAStop),
+        new(nameof(UnconfirmedRemoval),UnconfirmedRemoval),
+        new(nameof(RefusedCustody),RefusedCustody),
+        new(nameof(RefusedReplacement),RefusedReplacement),
+        new(nameof(CaseRenameAfterEdit),CaseRenameAfterEdit),
+        new(nameof(DownloadRaces),DownloadRaces),
+        new(nameof(FullDiskStopsDownloads),FullDiskStopsDownloads),
+        new(nameof(DownloadsBesideAHeldUpload),DownloadsBesideAHeldUpload),
+        new(nameof(ParentHeldForReplacement),ParentHeldForReplacement),
+        new(nameof(ChildChangedForReplacement),ChildChangedForReplacement),
+        new(nameof(UnreadOnlineOnly),UnreadOnlineOnly),
+        new(nameof(VerifiedRanges),VerifiedRanges),
+        new(nameof(OnlineOnly),()=>OnClock((_,db,clock,_,_)=>{ clock.AdvanceSave(); return OnlineOnly(db); })),
+        new(nameof(FolderFactsWithoutChildren),FolderFactsWithoutChildren),
+        new(nameof(RecordedDeletion),RecordedDeletion));
+
+    private static Task ForbiddenName() => OnClock(async (pair,db,clock,writer,engine) =>
+    {
+        var actor=engine(()=>{});
+        var current=new RemoteFacts(false,"id","current","hash",1,1);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new("CON",current)],null,default);
+        var forbidden=DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single();
+        await actor.RunAsync([new(Op.Download,forbidden)],true,default);
+        var notices=new List<Notice>();
+        await foreach(var notice in db.Notices.NoticesAsync(pair.Id,default)) notices.Add(notice);
+        Check.Require(notices is [{ Path:"CON",Error:nameof(TextKey.FailNameForbidden),NextTryMs:long.MaxValue }]
+            && writer.Downloads==0,"A forbidden name must produce one rename notice and no download or timed retry");
+    });
+
+    private static Task HeldDeletes() => OnClock(async (pair,db,clock,writer,engine) =>
+    {
+        var actor=engine(()=>{});
+        var current=new RemoteFacts(false,"id","current","hash",1,1);
+        var row=new ItemRow(PathNames.Key("file"),"file",null,"file",null,current,new(false,null,null,null,"id","previous","hash",1,1),0,null);
+        var directory=Directory.CreateDirectory(Path.Combine(pair.LocalRoot,"held"));
+        var following=Path.Combine(pair.LocalRoot,"following"); File.WriteAllText(following,"original");
+        var actual=LocalStat.Read(following)!;
+        var stale=new ItemRow(PathNames.Key("following"),"following","following",null,actual with {Size=actual.Size+1},null,row.Base,0,null);
+        var local=new ItemRow(PathNames.Key("held"),"held","held",null,LocalStat.Read(directory.FullName),null,new(true,null,null,null,null,null,null,null,null),0,null);
+        var previous=PairActivitySlot.Current.Value;
+        var attempted=new List<string?>();
+        var slot=PairActivitySlot.Current.Value=new(()=>{
+            if(PairActivitySlot.Current.Value?.Operation is {Kind:PairActivityKind.Delete,IsFolder:false} delete) attempted.Add(delete.WritePath);
+        }) {Phase=new(PairActivityKind.Apply,PlannedChanges:3,ProcessedChanges:0)};
+        try {
+            var held=await actor.RunAsync([new(Op.DeleteRemote,row),new(Op.DeleteLocal,local),new(Op.DeleteLocal,stale)],false,default);
+            Check.Require(held && attempted.SequenceEqual(["following"]) && Directory.Exists(directory.FullName) && File.ReadAllText(following)=="original" && slot.Read() is {Kind:PairActivityKind.Apply,ProcessedChanges:1,PlannedChanges:3},
+                "Held deletes must leave both sides intact and count the following refusal exactly once");
+        } finally { PairActivitySlot.Current.Value=previous; }
+        Check.Require(writer.Deletes.Count==0,"Mirrored a PC absence before the journal observed the completed write");
+    });
+
+    // A refused delete backs off; one whose reply is lost, also when the pass is cancelled meanwhile, asks for a new observation instead of a second try.
+    private static Task RefusedAndLostReplies() => OnClock(async (pair,db,clock,writer,engine) =>
+    {
+        bool relist=false; var actor=engine(()=>relist=true);
+        var current=new RemoteFacts(false,"id","current","hash",1,1);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new("file",current)],null,default);
+        var row=new ItemRow(PathNames.Key("file"),"file",null,"file",null,current,new(false,null,null,null,"id","previous","hash",1,1),0,null);
+        var noBase=row with {Key="other",Path="other",RemoteName="other",Base=null};
+        await actor.RunAsync([new(Op.DeleteRemote,row),new(Op.DeleteRemote,noBase)],true,default);
+        Check.Require(writer.Deletes.SequenceEqual([new DeleteItem("/file","current")]),"A delete used a stale revision or had no base");
+        var selected=await actor.RenameAsync([new(Op.RenameRemote,row,"next")],default);
+        Check.Require(writer.Moves.Single()==new MoveItem("/file","/next",current.Id) && selected is [RenameOutcome.TooMany],"Selected rename lost its identity or refusal");
+        writer.MoveError="too_many_files";
+        Check.Require((await actor.RenameAsync([new(Op.RenameRemote,row,"next")],default)) is [RenameOutcome.Refused],"Actor interpreted a provider wire error");
+        writer.MoveError=nameof(TextKey.FailDropboxTooManyFiles);
+        var due=(clock.GetUtcNow()+EvenBackoff().Backoff.RetryDelay(row.Tries+1)).ToUnixTimeMilliseconds();
+        Check.Require(await db.Observed.NextDueAsync(pair.Id,default)==due,"Refused did not schedule the existing backoff");
+        writer.DeleteOutcome=Outcome.Lost;
+        var retry=DueBatch.Read(db, pair.Id,due,1,default).Batch.Rows.Single();
+        await actor.RunAsync([new(Op.DeleteRemote,retry with {Base=row.Base})],true,default);
+        Check.Require(relist && await db.Observed.NextDueAsync(pair.Id,default) == clock.GetUtcNow().ToUnixTimeMilliseconds(),"Lost reply did not restart observation");
+        using(var cancelled=new CancellationTokenSource()) {
+            relist=false; writer.Delete=_=>{cancelled.Cancel();return Task.FromResult(new WriteResult(Outcome.Lost,null,null,null));};
+            try {await actor.RunAsync([new(Op.DeleteRemote,row)],true,cancelled.Token);throw new InvalidDataException("engine swallowed cancellation after submission");}
+            catch(OperationCanceledException) when(cancelled.IsCancellationRequested) { }
+            Check.Require(relist,"uncertain cancelled commit did not request observation"); writer.Delete=null;
+        }
+        await actor.RunAsync([new(Op.MoveRemote,row,"next",Other:noBase with {Key="next",Path="next"})],true,default);
+        Check.Require(DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single().Key==row.Key,"An oversized move must leave the source due for replanning");
+    });
+
+    // The pair is stopped while one file of a group still waits: the file that Dropbox has confirmed is logged and recorded, the other one is neither.
+    private static Task ConfirmedBeforeAStop() => OnClock(async (pair,db,clock,writer,_) =>
+    {
+        var events=new List<RunEvent>(); using var stop=new CancellationTokenSource(); const string sent="sent", waiting="waiting";
+        var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),writer,writer,EvenBackoff(),new Loop.RepairChecks.Log(line=>events.Add(RunEvent.Parse(line))),clock,()=>{});
+        ItemRow Row(string name)=>db.Pairs.Find(pair.Id,PathNames.Key(name))!;
+        foreach(var name in new[]{sent,waiting}) {
+            var full=Path.Combine(pair.LocalRoot,name); File.WriteAllText(full,name);
+            await db.Observed.ApplyLocalAsync(pair.Id,[new(name,LocalStat.Read(full))],null,default);
+        }
+        var before=Row(waiting); var confirmed=Version(File.ReadAllBytes(Path.Combine(pair.LocalRoot,sent)));
+        writer.Upload=item=>{
+            if(item.RemotePath=="/"+sent) return Task.FromResult(new WriteResult(Outcome.Done,confirmed,null,null));
+            stop.Cancel(); return Task.FromResult(WriteResult.Cancelled);
+        };
+        try { await actor.RunAsync([new(Op.Upload,Row(sent)),new(Op.Upload,Row(waiting))],true,stop.Token); throw new InvalidDataException("The stop was swallowed"); }
+        catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
+        var told=events.Where(e=>e.Path.Length!=0).ToArray();
+        Check.Require(told is [{Kind:RunEventKind.Effect,What:nameof(Op.Upload),Path:sent}],"Logged at the stop: "+string.Join("; ",told));
+        Check.Require(Row(sent).Base?.RemoteRev==confirmed.Rev && Row(waiting)==before,$"Recorded at the stop: {Row(sent)}; {Row(waiting)}");
+    });
+
+    // Dropbox confirms the deletion of a folder while the pair is being stopped: the folder's record goes with it.
+    private static Task FolderDeletedBeforeAStop() => OnClock(async (pair,db,clock,writer,engine) =>
+    {
+        using var stop=new CancellationTokenSource(); var folder=new RemoteFacts(true,"id",null,null,0,0); var key=PathNames.Key("folder");
+        await db.Base.RecordAsync(pair.Id,[new(new ItemRow(key,"folder",null,null,null,null,null,0,null),RecordKind.Synced,null,folder,null,null,0,Again:true)],default);
+        writer.Seen=_=>folder;
+        writer.Delete=async item=>{
+            if(await FakeDropbox.Stopped(item,default) is {} refused) return refused;
+            stop.Cancel(); return new(Outcome.Done,null,null,null);
+        };
+        try { await engine(()=>{}).RunAsync([new(Op.DeleteRemote,db.Pairs.Find(pair.Id,key)!)],true,stop.Token); }
+        catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
+        Check.Require(stop.IsCancellationRequested && writer.Deletes.Count==1 && db.Pairs.Find(pair.Id,key)==null,"A folder that Dropbox deleted before the stop kept its record");
+    });
+
+    // After an unconfirmed delete the path is empty (moved, unreadable) or holds a replacement; only the ID read may settle it.
+    private static Task UnconfirmedRemoval() => OnClock(async (pair,db,clock,writer,engine) =>
+    {
+        var actor=engine(()=>{});
+        var current=new RemoteFacts(false,"id","current","hash",1,1);
+        var full=Path.Combine(pair.LocalRoot,"file"); File.WriteAllText(full,"kept");
+        await db.Observed.ApplyLocalAsync(pair.Id,[new("file",LocalStat.Read(full))],null,default); await db.Observed.ApplyRemoteAsync(pair.Id,[new("file",current)],null,default);
+        var recorded=db.Pairs.Find(pair.Id,PathNames.Key("file"))!; await db.Base.RecordAsync(pair.Id,[new(recorded,RecordKind.Synced,recorded.Local,recorded.Remote,null,null,0)],default);
+        writer.DeleteOutcome=Outcome.Lost;
+        var removal=new PendingRemoval("file",Side.Remote,current.Id,current.Rev);
+        foreach(var (atPath,byId,settled) in new (RemoteFacts?,Func<RemoteFacts?>,bool)[] {
+            (null,()=>current,false), (null,()=>throw new InvalidDataException(),false), (current with {Id="replacement"},()=>null,true) })
+        {
+            int before=writer.Deletes.Count; int? left=null;
+            writer.Seen=address=>writer.Deletes.Count==before ? current : address==current.Id ? byId() : atPath;
+            try { left=await actor.RemoveAsync(removal,false,()=>true,default); }
+            catch(Exception e) when(e is ItemFailedException {Cause:TextKey.FailDropboxOutcomeUnknown} or InvalidDataException) { }
+            Check.Require(writer.Deletes.Count==before+1 && writer.Deletes[^1] with {Confirm=null}==new DeleteItem("/file",current.Rev) && left==(settled ? 0 : null),
+                "An unconfirmed delete was replayed, unbound or settled without reading its identity");
+        }
+    });
+
+    // A regular file at the private root prevents custody before any rename.
+    private static Task RefusedCustody() => OnClock(async (pair,db,clock,writer,_) =>
+    {
+        var blocked=Path.Combine(pair.LocalRoot,"blocked"); File.WriteAllText(blocked,"keep");
+        var vetoPair=pair with {Id="veto",Rules=new([],[],FirstSyncs:[new FirstSyncRange("",FirstRunPolicy.NewestWins,OneSidePolicy.RespectDeletes)])};
+        var leaf=Path.Combine(pair.LocalRoot,"leaf"); var bytes=RandomNumberGenerator.GetBytes(32); await File.WriteAllBytesAsync(leaf,bytes);
+        clock.AdvanceSave();
+        await db.Pairs.AddAsync(vetoPair,default);
+        await db.Observed.ApplyLocalAsync(vetoPair.Id,[new("leaf",LocalStat.Read(leaf))],null,default);
+        var vetoActor=new Actor(vetoPair,()=>new(vetoPair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites { RecoveryRoot = blocked },writer,writer,EvenBackoff(),new Sink(),clock,()=>{});
+        var refused = Version(bytes).Hash;
+        foreach (var op in new[] { Op.DeleteLocal, Op.Download }) {
+            if (op == Op.Download) {
+                writer.DownloadBytes = [1];
+                await db.Observed.ApplyRemoteAsync(vetoPair.Id,[new("leaf",Version(writer.DownloadBytes))],null,default);
+            }
+            using var c = db.Connect();
+            await vetoActor.RunAsync([new(op,c.Find(vetoPair.Id,PathNames.Key("leaf"))!)],true,default);
+            var count = 0;
+            await foreach (var n in db.Notices.NoticesAsync(vetoPair.Id,default)) {
+                Check.Require(RecycleRefusal.BoundHash(vetoPair,n.Item,n.Argument) == refused, "Refusal bound the wrong bytes");
+                count++; Check.Require(SyncShark.Host.Render.Reason(n,vetoPair).Contains("the private recovery bin is not available"), "Missing custody refusal reason");
+            }
+            Check.Require(count == 1 && (await File.ReadAllBytesAsync(leaf)).SequenceEqual(bytes),
+                "Custody refusal did not keep the original and report why");
+        }
+    });
+
+    private static Task RefusedReplacement() => OnClock(async (pair,db,clock,writer,engine) =>
+    {
+        var current=new RemoteFacts(false,"id","current","hash",1,1);
+        var path=Path.Combine(pair.LocalRoot,"leaf"); var bytes=RandomNumberGenerator.GetBytes(32); await File.WriteAllBytesAsync(path,bytes);
+        var stat=LocalStat.Read(path)!;
+        using var target=new HeldTarget(pair,"leaf");
+        try {await ((ILocalFiles)PcUser.Device()).Recycle(pair,"leaf",stat with {Size=stat.Size+1},default); throw new InvalidDataException("Accepted a stale recycle");}
+        catch(ChangedUnderneathException) { }
+        Check.Require((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes),"A refused recycle changed the file");
+        using var bad=new MemoryStream(bytes); using var hash=new SyncShark.Dropbox.ContentHash();
+        try {await PcUser.Device().Place(pair,"leaf",current,stat,bad,hash,()=>Task.FromResult(false),default); throw new InvalidDataException("Accepted a corrupt stage");}
+        catch(ItemFailedException e) when(e.Cause==TextKey.DownloadIncomplete) { }
+        Check.Require((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes) && !Directory.EnumerateFiles(pair.LocalRoot).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"A rejected download lost its target or stage");
+    });
+
+    private static Task CaseRenameAfterEdit() => OnClock(async (pair,db,clock,writer,engine) =>
+    {
+        var actor=engine(()=>{});
+        var current=new RemoteFacts(false,"id","current","hash",1,1);
+        var bytes=RandomNumberGenerator.GetBytes(32);
+        const string caseName="case-edit";
+        var upper=caseName.ToUpperInvariant(); var disk=Path.Combine(pair.LocalRoot,upper);
+        await File.WriteAllBytesAsync(disk,bytes);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new(caseName,current)],null,default);
+        await db.Observed.ApplyLocalAsync(pair.Id,[new(upper,LocalStat.Read(disk))],null,default);
+        var edit=Version(bytes) with {Rev="edited"}; byte[]? sent=null;
+        writer.Upload=async item=>{ using var copy=new MemoryStream(); await item.Content.CopyToAsync(copy); sent=copy.ToArray(); return new(Outcome.Done,edit,null,null); };
+        writer.Move=_=>new(Outcome.Done,edit,null,null);
+        var edited=db.Pairs.Find(pair.Id,PathNames.Key(caseName))!;
+        await actor.RunAsync([new(Op.Upload,edited)],true,default);
+        IEnumerable<ItemRow> Due()=>DueBatch.Read(db,pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default).Batch.Rows.Where(r=>r.Key==edited.Key);
+        var spelled=Due().SingleOrDefault();
+        Check.Require(sent!=null && sent.SequenceEqual(bytes) && spelled is {Base.RemoteRev:"edited"} && spelled.LocalName==upper && spelled.RemoteName==caseName,"Content settlement sent other bytes or swallowed a pending case rename");
+        // The next turn decides the due row as the engine does and must apply the local spelling to the uploaded item.
+        var rename=SyncShark.Core.Decide.Decider.For(new(spelled!,null,DateTimeOffset.UtcNow,null,false,null,writer.Clock,EvenBackoff().CaseRenameSuffix));
+        Check.Require(rename.Op==Op.RenameCaseRemote,"A due case rename after an edit was not offered");
+        await actor.RunAsync([rename],true,default);
+        var final=db.Pairs.Find(pair.Id,edited.Key);
+        Check.Require(writer.Moves[^1]==new MoveItem("/"+caseName,"/"+upper) && final is {} converged && converged.LocalName==upper && converged.RemoteName==upper && converged.Base?.RemoteHash==edit.Hash &&
+            File.ReadAllBytes(disk).SequenceEqual(bytes) && !Due().Any(),"Edit plus case rename did not converge on the local spelling and uploaded bytes");
+    });
+
+    private static Task FolderFactsWithoutChildren() => OnClock(async (pair,db,clock,writer,engine) =>
+    {
+        using var folder=new HeldTarget(pair,"folder");
+        using var renamed=new HeldTarget(pair,"renamed");
+        Directory.CreateDirectory(folder.Full);
+        var expected=LocalStat.Read(folder.Full)!;
+        await File.WriteAllTextAsync(Path.Combine(folder.Full,"child"),"fixture");
+        LocalFacts? walked=null;
+        await foreach(var batch in LocalWalk.WalkAsync(pair.LocalRoot,pair.Roots!,new PathScope(pair,DriveType.Fixed),null,default))
+            foreach(var entry in batch.Seen) if(entry.Path=="folder") walked=entry.Facts;
+        Check.Require(expected.MtimeTicks==0 && walked==expected,"Adding a child changed the observed folder facts");
+        Check.Require(LocalWrites.Move(folder,renamed,expected,false)==expected,"Folder rename changed its facts");
+        File.Delete(Path.Combine(renamed.Full,"child"));
+        await ((ILocalFiles)PcUser.Device()).Recycle(pair,"renamed",expected,default);
+        Check.Require(!Directory.Exists(renamed.Full),"Removing a child prevented folder recycle");
+    });
+
+    private static Task RecordedDeletion() => OnClock(async (pair,db,_,_,engine) =>
+    {
+        var actor=engine(()=>{});
+        var path=Path.Combine(pair.LocalRoot,"leaf"); var bytes=RandomNumberGenerator.GetBytes(32); await File.WriteAllBytesAsync(path,bytes);
+        var version=VersionLedger.Id(bytes); int Kept()=>new RecycleBinReader().RecoveredVersions(PcUser.Bin).Count(v=>v==version);
+        await db.Observed.ApplyLocalAsync(pair.Id,[new("leaf",LocalStat.Read(path))],null,default);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new("leaf",Version(bytes))],null,default);
+        var leafKey=PathNames.Key("leaf");
+        await actor.RunAsync([new(Op.Record,db.Pairs.Find(pair.Id,leafKey)!)],true,default);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new("leaf",null)],null,default);
+        var keptBefore=Kept();
+        await actor.RunAsync([new(Op.DeleteLocal,db.Pairs.Find(pair.Id,leafKey)!)],true,default);
+        Check.Require(!File.Exists(path) && db.Pairs.Find(pair.Id,leafKey)==null,"Actor did not recycle and settle the test file");
+        Check.Require(Kept()==keptBefore+1,"Recycling the test file did not add its version to the bin");
+    });
 
     internal static async Task VerifiedRanges()
     {
@@ -567,8 +949,8 @@ internal static partial class ActorChecks
             var fetches = new List<string>();
             var log = new Loop.RepairChecks.Log(fetches.Add);
             var roots = pair.Roots!;
-            Actor.MarkAgreedRoot(pair with {Roots=roots with {VolumeSerial=~roots.VolumeSerial}},log);
-            Actor.ReconcilePin(pair,"missing",0,true,log);
+            ExplorerMarks.MarkAgreedRoot(pair with {Roots=roots with {VolumeSerial=~roots.VolumeSerial}},log);
+            ExplorerMarks.ReconcilePin(pair,"missing",0,true,log);
             Check.Require(fetches.Select(RunEvent.Parse).ToArray() is
                 [{What:"MarkAgreedRoot",Outcome:"Failed",Detail:var mark},{What:"ReconcilePin",Outcome:"Failed",Detail:var pin}] &&
                 mark.StartsWith("ChangedUnderneathException: ",StringComparison.Ordinal) && pin.Contains("Exception: ",StringComparison.Ordinal),
@@ -617,7 +999,7 @@ internal static partial class ActorChecks
     private static async Task OnlineOnly(Db db,string? activityFolder=null)
     {
         var dir=Directory.CreateTempSubdirectory();
-        var pair=LocalWalkChecks.Pair(dir.FullName) with {Id=Guid.NewGuid().ToString("N")};
+        var pair=LocalWalkChecks.Pair(dir.FullName) with {Id=Guid.NewGuid().ToString("N"),Rules=new([],IgnoreRule.Defaults)};
         var scope=new PathScope(pair,DriveType.Fixed);
         var effects=new System.Collections.Concurrent.ConcurrentQueue<string>();
         var logPath=activityFolder==null ? null : new SyncShark.Cli.Shared.LogFiles().Resolve(activityFolder,pair.Id,"fixture")!;
@@ -653,23 +1035,23 @@ internal static partial class ActorChecks
         bool Ticked(string path) { using var h=Track(path); CloudFiles.CfGetPlaceholderInfo(h,out var synced); return synced; }
         bool InBin(SafeFileHandle held,byte[] expected)
         {
-            var path=LocalNative.FinalPath(held); var bin=PcUser.Bin;
+            var path=IdentityPaths.FinalPath(held); var bin=PcUser.Bin;
             return PathNames.RelativeUnderLocalRoot(bin,path)!=null && File.ReadAllBytes(path).SequenceEqual(expected);
         }
         byte[] original=[1,2,3,4], replacement=[8,7,6,5,4];
         var first=Rev("first",original); var next=Rev("next",replacement);
         async Task Overlap(string d,bool keep)
         {
-            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30)); var watch=timeout.Token;
+            using var timeout=new CancellationTokenSource(Check.HangLimit); var watch=timeout.Token;
             var body=Signal(); var write=Signal(); var release=Signal();
             string parent=d+"-folder", r=parent+"/resident", x=d+"-delete", other=d+"-second";
             Directory.CreateDirectory(Full(parent)); await Observe(parent,new(true,parent,null,null,0,1));
-            File.WriteAllBytes(Full(r),original); actor.Pin(r,false); await Observe(r,first); await Run(Op.Record,r);
+            File.WriteAllBytes(Full(r),original); ExplorerMarks.Pin(pair,scope,r,false); await Observe(r,first); await Run(Op.Record,r);
             var remoteX=next with {Id=x}; await Observe(x,remoteX); await Run(Op.Record,x);
-            await Observe(d,next); if(keep) {await Run(Op.PlaceOnline,d); actor.Pin(d,true); await Observe(d,next);} else await Observe(other,next);
+            await Observe(d,next); if(keep) {await Run(Op.PlaceOnline,d); ExplorerMarks.Pin(pair,scope,d,true); await Observe(d,next);} else await Observe(other,next);
             provider.Open=(path,rev)=>Task.FromResult<Stream>(path=="/"+d ? new HeldBody(provider.History[rev],body,release.Task) : new MemoryStream(provider.History[rev]));
             provider.Fresh=first; provider.BeforeFresh=async ()=>{
-                await Task.WhenAll(body.Task,write.Task).WaitAsync(watch);
+                await Host.HostWaits.Comes("the held download and the delete",Task.WhenAll(body.Task,write.Task));
                 if(!keep) await Until(()=>File.Exists(Full(other)),watch);
                 Check.Require(remoteX?.Rev==next.Rev && (keep || Directory.EnumerateFiles(dir.FullName).Any(p=>StageNames.IsStage(Path.GetFileName(p)))),"Blockers or independent installation missing");
             };
@@ -677,7 +1059,7 @@ internal static partial class ActorChecks
             List<Step> selected=[new(Op.Download,Row(d)),new(Op.Record,Row(parent)),new(Op.DeleteRemote,Row(x)),new(Op.Release,Row(r))];
             if(!keep) selected.Add(new(Op.Download,Row(other)));
             var run=actor.RunAsync(selected,true,watch,true);
-            try { await Until(()=>LocalFacts.IsPointer(Row(r).Local) && Row(r).Base is {} b && b.RemoteRev==first.Rev && b.RemoteHash==first.Hash && Info(r).Disk==0,watch); }
+            try { await Until(()=>LocalFacts.IsPointer(Row(r).Local) && Row(r).Base is {} b && b.RemoteRev==first.Rev && b.RemoteHash==first.Hash && Info(r).Disk==0,watch,run); }
             finally { release.TrySetResult(); await run; provider.Open=null; provider.Delete=null; provider.BeforeFresh=null; }
             Check.Require(File.ReadAllBytes(Full(d)).SequenceEqual(replacement) && Row(d).Base?.RemoteRev==next.Rev && (keep || Row(other).Base?.RemoteRev==next.Rev && File.ReadAllBytes(Full(other)).SequenceEqual(replacement)) && remoteX==null && read.Find(pair.Id,PathNames.Key(x))?.Base==null && provider.History[first.Rev!].SequenceEqual(original) && !Directory.EnumerateFiles(dir.FullName).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"Joined batch did not preserve custody or record completed effects");
             provider.Deletes.Clear();
@@ -727,7 +1109,7 @@ internal static partial class ActorChecks
                         Check.Require(Info(coldFile).Disk==0 && Info(part).Disk>0 && Info(part).Disk<partial.Size && Info(hot).Disk>=partial.Size,"Folder pin needs a mixed residency seed");
                         async Task PinAndObserve()
                         {
-                            actor.Pin(group,true);
+                            ExplorerMarks.Pin(pair,scope,group,true);
                             foreach(var name in new[]{coldFile,part,hot})
                             {
                                 await Observe(name,partial);
@@ -737,7 +1119,7 @@ internal static partial class ActorChecks
                             }
                         }
                         await PinAndObserve();
-                        using(var watchdog=new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                        using(var watchdog=new CancellationTokenSource(Check.HangLimit))
                             await Until(()=>Info(coldFile).Disk>=partial.Size && Info(part).Disk>=partial.Size,watchdog.Token);
                         await PinAndObserve();
                         runLog!.Dispose();
@@ -758,19 +1140,24 @@ internal static partial class ActorChecks
                     try { await actor.MaterializeAsync(default); throw new InvalidOperationException("Corrupt hydration succeeded"); }
                     catch(InvalidDataException e) { Check.Require(e.Message.Contains(unread) && e.InnerException!=null,"Hydration failure omitted the item: "+e.Message); }
                     provider.DownloadBytes=null; await actor.MaterializeAsync(default);
-                    // Before Only on this PC, online-only files under that folder alone are downloaded.
-                    Directory.CreateDirectory(Full("scoped")); const string inside="scoped/inside", outside="outside-scope";
-                    await Observe(inside,next); await Run(Op.PlaceOnline,inside); await Observe(outside,next); await Run(Op.PlaceOnline,outside);
-                    await actor.MaterializeAsync(default,"scoped");
-                    Check.Require(!LocalFacts.IsPointer(LocalStat.Read(Full(inside))) && LocalFacts.IsPointer(LocalStat.Read(Full(outside))),"Materialize under a folder must hydrate only that folder");
-                    // Name-ignored files under the folder and a file at the rule path are made resident too: nothing kept on the PC may stay a pointer.
-                    const string ignored="scoped/~$ignored", fileRoot="file-root";
-                    CloudFiles.CfCreatePlaceholders(Full("scoped"),"~$ignored",(next.Rev!,next.Hash!,next.Size),DateTimeOffset.FromUnixTimeSeconds(next.Modified));
-                    await Observe(fileRoot,next); await Run(Op.PlaceOnline,fileRoot);
-                    await actor.MaterializeAsync(default,"scoped"); await actor.MaterializeAsync(default,fileRoot);
-                    Check.Require(!LocalFacts.IsPointer(LocalStat.Read(Full(ignored))) && !LocalFacts.IsPointer(LocalStat.Read(Full(fileRoot))),"An ignored placeholder or a file root stayed online-only");
+                    // Name-ignored files are made resident too: nothing may stay a pointer.
+                    const string ignored="~$ignored";
+                    CloudFiles.CfCreatePlaceholders(Full(""),ignored,(next.Rev!,next.Hash!,next.Size),DateTimeOffset.FromUnixTimeSeconds(next.Modified));
+                    await actor.MaterializeAsync(default);
+                    Check.Require(!LocalFacts.IsPointer(LocalStat.Read(Full(ignored))),"An ignored placeholder stayed online-only");
+                    // An online-only file that Dropbox no longer has under its name goes up with the bytes of the version it names; one whose version
+                    // cannot be fetched sends nothing and stays as it is.
+                    const string alone="alone", spoiled="spoiled-version";
+                    foreach(var name in new[]{alone,spoiled}) { await Observe(name,next); await Run(Op.PlaceOnline,name); await Observe(name,null); }
+                    var again=next with {Id="again",Rev="again"}; var uploads=new List<byte[]>();
+                    provider.Upload=async item=>{ using var copy=new MemoryStream(); await item.Content.CopyToAsync(copy); uploads.Add(copy.ToArray()); return new(Outcome.Done,again,null,null); };
+                    provider.DownloadBytes=[0]; await Run(Op.Upload,spoiled); provider.DownloadBytes=null;
+                    Check.Require(uploads.Count==0 && LocalFacts.IsPointer(LocalStat.Read(Full(spoiled))) && Row(spoiled) is {LastError:nameof(TextKey.FailLocalUnreadable),Tries:1},"A file whose version could not be fetched was sent, changed or not reported");
+                    await Run(Op.Upload,alone); provider.Upload=null;
+                    Check.Require(uploads.Count==1 && uploads[0].SequenceEqual(replacement) && File.ReadAllBytes(Full(alone)).SequenceEqual(replacement) && Row(alone).Base?.RemoteRev=="again" && !LocalFacts.IsPointer(Row(alone).Local),
+                        $"An online-only file missing in Dropbox was not uploaded with the bytes of its version: {uploads.Count} uploads, {Row(alone)}, now {LocalStat.Read(Full(alone))}");
 
-                    const string leaf="local"; File.WriteAllBytes(Full(leaf),original); actor.Pin(leaf,false);
+                    const string leaf="local"; File.WriteAllBytes(Full(leaf),original); ExplorerMarks.Pin(pair,scope,leaf,false);
                     await Observe(leaf,first); await Run(Op.Record,leaf);
                     Check.Require(DueBatch.Read(db, pair.Id,long.MaxValue,100,default).Batch.Rows.Any(r=>r.Key==PathNames.Key(leaf)),"Pushed resident record lost its pending Release");
                     // T7: each refusal preserves exactly the local version, not merely the name or the dirty flag.
@@ -786,7 +1173,7 @@ internal static partial class ActorChecks
                     File.WriteAllBytes(Full(leaf),original); File.SetLastWriteTimeUtc(Full(leaf),stamp); await Observe(leaf,first); await Run(Op.Release,leaf);
                     Check.Require(Info(leaf) is { Disk:0,Version.Rev:"first" },"Released version has no exact custody");
                     // A newly created but unrecorded pointer survives recovery without a body read or a synthetic Record.
-                    const string interrupted="unrecorded"; await Observe(interrupted,next);
+                    const string interrupted="unrecorded"; await Observe(interrupted,next with {Id=interrupted});
                     CloudFiles.CfCreatePlaceholders(dir.FullName,interrupted,(next.Rev!,next.Hash!,next.Size),DateTimeOffset.FromUnixTimeSeconds(next.Modified));
                     await actor.RestoreAsync(default);
                     Check.Require(Info(interrupted) is {Disk:0,Version.Rev:"next"} && Row(interrupted).Base==null,"Repair preparation altered an interrupted create");
@@ -809,18 +1196,24 @@ internal static partial class ActorChecks
                         keepStarted=true;
                     };
                     var queued=actor.RunAsync([new(Op.Download,Row(started)),new(Op.Download,Row(kept0))],true,default,true);
-                    try { await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)); } finally { fill.TrySetResult(); }
+                    try { await Host.HostWaits.Comes("the first download asked for its slot",entered.Task,queued); } finally { fill.TrySetResult(); }
                     try { await queued; throw new InvalidDataException("Disk full did not stop the batch"); }
                     catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
                     finally { provider.Admit=null; }
                     Check.Require(!keepStarted && Info(kept0).Version?.Rev=="next" && Row(kept0).Base?.RemoteRev=="next" && Row(started).Base==null,"Keep started beside or after a full-disk download");
-                    actor.Pin(leaf,true); await Observe(leaf,first); provider.DownloadBytes=[0]; await Run(Op.Download,leaf);
+                    ExplorerMarks.Pin(pair,scope,leaf,true); await Observe(leaf,first); provider.DownloadBytes=[0]; await Run(Op.Download,leaf);
                     Check.Require(!Ticked(leaf) && Info(leaf).Version?.Rev=="next" && Row(leaf).Base?.RemoteRev=="next","Corrupt Keep advanced the pointer");
                     provider.DownloadBytes=null;
                     var previousSlot=PairActivitySlot.Current.Value;
                     var counted=PairActivitySlot.Current.Value=new() {Phase=new(PairActivityKind.Apply,PlannedChanges:1,ProcessedChanges:0)};
+                    var previousStart=new PairActivitySlot.WorkingFile(); previousStart.Start(Op.Download,"previous"); previousStart.Dispose();
+                    int rows=0; (Op,long,long?) shown=default; string? reason=null;
+                    provider.Admit=(_,_)=>{ var live=counted.Files; rows=live.Length; reason=counted.Operation?.Reason; shown=(live[0].Operation,live[0].Sequence,live[0].Total); return Task.CompletedTask; };
                     try { await Run(Op.Download,leaf); }
-                    finally { PairActivitySlot.Current.Value=previousSlot; }
+                    finally { PairActivitySlot.Current.Value=previousSlot; provider.Admit=null; }
+                    Check.Require(reason==Text.Get(TextKey.ReasonKeep),"A Keep gave another reason: "+reason);
+                    Check.Require(rows==1 && counted.Files.Length==0,$"A Keep that fetches a changed version showed {rows} rows for one file");
+                    Check.Require(shown==(Op.Keep,previousStart.Sequence+1,first.Size),$"A Keep that fetches a changed version was started again or left Keep during the download: {shown}");
                     Check.Require(counted.Phase?.ProcessedChanges==1,"Keep did not count once after recording its own effect");
                     Check.Require(!LocalFacts.IsPointer(LocalStat.Read(Full(leaf))) && File.ReadAllBytes(Full(leaf)).SequenceEqual(original) &&
                         Ticked(leaf) && Info(leaf).Version?.Rev=="first" && Row(leaf).Base?.RemoteRev=="first","Keep did not install and record the decided revision");
@@ -834,7 +1227,7 @@ internal static partial class ActorChecks
                         await actor.RunAsync([step],true,default,true);
                         return step.Op;
                     }
-                    actor.Pin(kept,true); await ApplyKeptObservation();
+                    ExplorerMarks.Pin(pair,scope,kept,true); await ApplyKeptObservation();
                     // Windows can hydrate between observation and the actor's hold; the feed then observes the resident file.
                     if(Row(kept).Tries>0) Check.Require(await ApplyKeptObservation()==Op.Record,"Plain Keep retry did not recognize the resident revision");
                     var keptRow=Row(kept);
@@ -848,7 +1241,7 @@ internal static partial class ActorChecks
 
                     // Same length and identity, but the held resident bytes are not the decided version.
                     const string mixed="mixed"; var good=Rev(mixed,replacement);
-                    await Observe(mixed,good); await Run(Op.PlaceOnline,mixed); actor.Pin(mixed,true); await Observe(mixed,good);
+                    await Observe(mixed,good); await Run(Op.PlaceOnline,mixed); ExplorerMarks.Pin(pair,scope,mixed,true); await Observe(mixed,good);
                     await Run(Op.Download,mixed);
                     Check.Require(Info(mixed).Disk>0 && LocalFacts.IsPointer(Row(mixed).Local) && Row(mixed).Tries>0,"Keep recorded a mixed resident body as synced");
 
@@ -881,9 +1274,9 @@ internal static partial class ActorChecks
                         Check.Require(Info(pointer) is {Disk:0,Version.Rev:"first"} && !RecycleBin.NoResidentBytes(cold,true,1) &&
                             !RecycleBin.NoResidentBytes(cold,false,0) && !RecycleBin.NoResidentBytes(cold with {Cloud=FileAttributes.ReparsePoint},true,0),"Partially resident, foreign or hot names could be discarded");
                         await db.Observed.ApplyRemoteAsync(pair.Id,[new(pointer,null),new(resident,null),new(folder,next)],null,default);
-                        // A changed child must stop the replacement before the first eligible child is touched.
-                        File.WriteAllBytes(Full(resident),replacement); await Observe(resident,null); await Run(Op.Download,folder);
-                        Check.Require(Directory.Exists(Full(folder)) && Info(pointer).Version?.Rev=="first" && File.ReadAllBytes(Full(resident)).SequenceEqual(replacement),"Kind change removed changed contents");
+                        // A child that cannot be read must stop the replacement before the first eligible child is touched.
+                        File.WriteAllBytes(Full(resident),replacement); await db.Observed.ApplyLocalAsync(pair.Id,[new(resident,LocalStat.Read(Full(resident))! with {Size=-1})],null,default); await Run(Op.Download,folder);
+                        Check.Require(Directory.Exists(Full(folder)) && Info(pointer).Version?.Rev=="first" && File.ReadAllBytes(Full(resident)).SequenceEqual(replacement),"Kind change removed unread contents");
                         File.WriteAllBytes(Full(resident),original); File.SetLastWriteTimeUtc(Full(resident),new DateTime(Row(resident).Base!.LocalMtimeTicks!.Value,DateTimeKind.Utc));
                         await Observe(resident,null);
                         if(folder=="locked")
@@ -891,8 +1284,9 @@ internal static partial class ActorChecks
                             issues.Clear();
                             using(var locked=File.Open(Full(resident),FileMode.Open,FileAccess.Read,FileShare.Read)) await Run(Op.Download,folder);
                             Check.Require(issues.Where(e=>e.Kind==RunEventKind.Failed).Select(e=>(e.What,e.Path)).SequenceEqual([("DeleteLocal",resident),("Download",folder)]) &&
+                                issues.Any(e=>e.Kind==RunEventKind.Failed && e.What=="DeleteLocal" && e.Path==resident && e.Detail.StartsWith("RecycleFailed; ",StringComparison.Ordinal)) &&
                                 issues.Count(e=>e==new RunEvent(RunEventKind.Issue,"DeleteLocal",folder,"RecycleFailed","Failed"))==1,
-                                "Nested replacement counted an intermediate deletion or lost a child failure");
+                                "Nested replacement counted an intermediate deletion or lost a child failure or its error");
                             Check.Require(Row(folder).LastError==nameof(TextKey.RecycleFailed) && Directory.Exists(Full(folder)) && File.ReadAllBytes(Full(resident)).SequenceEqual(original),"Failed child recycle lost its bytes or the parent failure reason");
                             await Run(Op.Download,folder);
                             Check.Require(File.Exists(Full(folder)) && File.ReadAllBytes(Full(folder)).SequenceEqual(replacement),"Unlocked folder did not converge on retry");
@@ -901,11 +1295,11 @@ internal static partial class ActorChecks
                         using var residentHandle=Track(resident);
                         await Run(Op.Download,folder);
                         Check.Require(File.Exists(Full(folder)) && File.ReadAllBytes(Full(folder)).SequenceEqual(replacement) &&
-                            InBin(residentHandle,original),"Mixed folder replacement lost the incoming file or a child version");
+                            InBin(residentHandle,original),$"Mixed folder replacement lost the incoming file or a child version: {Row(folder)}; {string.Join(" | ",issues)}");
                     }
 
                     const string deleted="deleted"; await Observe(deleted,next); await Run(Op.PlaceOnline,deleted);
-                    actor.Pin(deleted,true); await Observe(deleted,first); provider.DownloadBytes=[0]; await Run(Op.Download,deleted);
+                    ExplorerMarks.Pin(pair,scope,deleted,true); await Observe(deleted,first); provider.DownloadBytes=[0]; await Run(Op.Download,deleted);
                     provider.DownloadBytes=null; downloads=provider.Downloads; await Observe(deleted,null); await Run(Op.DeleteLocal,deleted);
                     Check.Require(!File.Exists(Full(deleted)) && provider.Downloads==downloads,"Failed Keep followed by delete hydrated or lost the original version");
                     var empty=Rev("empty",[]); const string hidden="excluded/nested",zero="empty";

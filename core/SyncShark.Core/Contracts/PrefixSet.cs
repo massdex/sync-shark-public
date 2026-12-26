@@ -1,6 +1,6 @@
 namespace SyncShark.Core.Contracts;
 
-/// <summary>A set of keys that also covers their descendants (segment boundary, section 8.3).</summary>
+/// <summary>A set of keys that also covers their descendants at a path-segment boundary.</summary>
 public sealed class PrefixSet
 {
     private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
@@ -37,6 +37,7 @@ public sealed class PrefixSet
         _keys.Contains(string.Empty) || isFolder && key.Length == 0 && _keys.Count != 0 ||
         (isFolder ? Overlaps(key) : Covers(key));
 
+    /// <summary>Forgets every key.</summary>
     public void Clear()
     {
         _keys.Clear();

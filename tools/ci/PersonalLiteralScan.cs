@@ -22,6 +22,7 @@ public sealed class PersonalLiteralScan
         Encoding.UTF8.GetString(bytes), Encoding.Unicode.GetString(bytes), Encoding.BigEndianUnicode.GetString(bytes)
     };
 
+    /// <summary>Decodes a stream in the same encodings into one buffer after its path, and says where each view lies.</summary>
     // Preserve BOMs as data, just like Encoding.GetString. A private regex may cross any read or view boundary.
     public static char[] Decode(Stream stream, string path, out Range[] views)
     {
@@ -97,6 +98,7 @@ public sealed class PersonalLiteralScan
         return dst + candidate.Length - src;
     }
 
+    /// <summary>Checks a buffer as written and with adjacent quoted pieces joined; joining overwrites the buffer.</summary>
     public bool MatchesInPlace(Span<char> candidate)
     {
         foreach (var pattern in patterns) if (pattern.IsMatch(candidate)) return true;
@@ -106,7 +108,7 @@ public sealed class PersonalLiteralScan
         return false;
     }
 
-    // Both proof producers emit disjoint spans in source order.
+    /// <summary>Whether an interval lies inside one proven span; both producers emit disjoint spans in source order.</summary>
     public static bool WithinProvenSpan(List<(int Start, int End)> spans, int start, int endInclusive)
     {
         int low = 0, high = spans?.Count ?? 0;

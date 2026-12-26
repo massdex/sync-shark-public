@@ -14,10 +14,15 @@ public sealed class HostServer : IDisposable
     /// <summary>Signal a waiting CLI launcher without making readiness depend on its continued presence.</summary>
     public static void Ready(string[] args) {
         if (args is not [InstallerNames.HostReadyArgument]) return;
-        try { Console.Out.WriteLine(1); Console.Out.Flush(); }
+        try {
+            Console.Out.WriteLine(1);
+            Console.Out.Flush();
+        }
         catch (IOException) { /* The initiating CLI exited. */ }
     }
 
+    // winerror.h
+    private const int BrokenPipe=109, PipeBusy=231, NoData=232, PipeNotConnected=233;
     private readonly string name;
     public HostServer() : this(PipeName.Name) { }
     internal HostServer(string name) => this.name = name;
@@ -26,9 +31,11 @@ public sealed class HostServer : IDisposable
     public async Task<bool> ClaimAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        try { waiting = HostPipeAdmission.Listen(name,true); return true; }
-        // winerror.h HRESULT_CODE: ERROR_ACCESS_DENIED or ERROR_PIPE_BUSY.
-        catch (Exception e) when (e is UnauthorizedAccessException || e is IOException && (e.HResult & ushort.MaxValue) is 5 or 231) {
+        try {
+            waiting = HostPipeAdmission.Listen(name,true);
+            return true;
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException || e is IOException && (e.HResult & ushort.MaxValue) is HostPipeAdmission.AccessDenied or PipeBusy) {
             using var probe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             await probe.ConnectAsync(SettingsParser.Load().HostPipeConnectTimeoutMilliseconds, ct);
             using var existing = PeerIdentity.AuthenticatedPeer(probe);
@@ -37,25 +44,39 @@ public sealed class HostServer : IDisposable
         }
     }
     /// <summary>Serve authenticated calls on each connection; the dispatcher owns command semantics.</summary>
+    // One function: the accept loop, its running connections and the shutdown share one order: stop intake, stop the host, then wait for the connections.
     internal async Task ServeAsync(HostApi api, Func<CancellationToken,Task> shutdown, CancellationToken ct)
     {
         if (waiting == null) throw new InvalidOperationException(nameof(ClaimAsync));
-        var active = new List<Task>(); using var intake = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var active = new List<Task>();
+        using var intake = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try {
             while (!intake.IsCancellationRequested) {
                 var connected = waiting;
                 try { await connected.WaitForConnectionAsync(intake.Token); }
-                // winerror.h HRESULT_CODE: ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED.
-                catch (IOException e) when ((e.HResult & ushort.MaxValue) is 109 or 232 or 233) { waiting = HostPipeAdmission.Listen(name,false); connected.Dispose(); continue; }
+                catch (IOException e) when ((e.HResult & ushort.MaxValue) is BrokenPipe or NoData or PipeNotConnected) {
+                    waiting = HostPipeAdmission.Listen(name,false);
+                    connected.Dispose();
+                    continue;
+                }
                 waiting = HostPipeAdmission.Listen(name,false);
-                foreach (var task in active.Where(t => t.IsCompleted).ToArray()) { await task; active.Remove(task); }
+                foreach (var task in active.Where(t => t.IsCompleted).ToArray()) {
+                    await task;
+                    active.Remove(task);
+                }
                 // Peer authentication verifies the client's whole signed executable; run it off the accept loop so the next client can connect.
                 active.Add(Task.Run(() => HandleAsync(connected)));
             }
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         finally {
-            try { await intake.CancelAsync(); await shutdown(CancellationToken.None); }
-            finally { try { await Task.WhenAll(active); } finally { Dispose(); } }
+            try {
+                await intake.CancelAsync();
+                await shutdown(CancellationToken.None);
+            }
+            finally {
+                try { await Task.WhenAll(active); }
+                finally { Dispose(); }
+            }
         }
         async Task HandleAsync(NamedPipeServerStream pipe)
         {
@@ -81,9 +102,15 @@ public sealed class HostServer : IDisposable
             using var commandStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var watcher = WatchEarlyInput(pipe,commandStop);
             ApiResult result;
-            try { Task Send(object? page)=>PipeFrame.WriteAsync(pipe,ApiWire.Frame(PipeFrame.Output,page),ct); result = child==null ? await api.Call(request,commandStop.Token,Send) : await child.Call(request,commandStop.Token,Send); }
+            try {
+                Task Send(object? page)=>PipeFrame.WriteAsync(pipe,ApiWire.Frame(PipeFrame.Output,page),ct);
+                result = child==null ? await api.Call(request,commandStop.Token,Send) : await child.Call(request,commandStop.Token,Send);
+            }
             catch(OperationCanceledException) when(commandStop.IsCancellationRequested){result=new(ApiResult.Partial);}
-            finally { await commandStop.CancelAsync(); await watcher; }
+            finally {
+                await commandStop.CancelAsync();
+                await watcher;
+            }
             if (await watcher) return;
             var reply = ApiWire.ResultFrame(result);
             await PipeFrame.WriteAsync(pipe,reply,ct.IsCancellationRequested && result.IsOk() ? CancellationToken.None : ct);
@@ -92,13 +119,19 @@ public sealed class HostServer : IDisposable
     }
     private static async Task<bool> WatchEarlyInput(Stream pipe,CancellationTokenSource stop) {
         try {
-            var signal=new byte[1];int count=await pipe.ReadAsync(signal,stop.Token);
-            await stop.CancelAsync();return count==0 || signal[0]!=PipeFrame.Cancel;
+            var signal=new byte[1];
+            int count=await pipe.ReadAsync(signal,stop.Token);
+            await stop.CancelAsync();
+            return count==0 || signal[0]!=PipeFrame.Cancel;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return false; }
         catch (IOException) { }
-        await stop.CancelAsync(); return true;
+        await stop.CancelAsync();
+        return true;
     }
-    public void Dispose() { waiting?.Dispose(); waiting = null; }
+    public void Dispose() {
+        waiting?.Dispose();
+        waiting = null;
+    }
 
 }

@@ -1,22 +1,22 @@
-
 namespace SyncShark.Core.Contracts;
 
 /// <summary>Every tunable. Values come only from engine-settings.json (embedded); nothing has a default in code.</summary>
+/// <param name="CaseRenameSuffix">Marks the name in between while Dropbox changes only a name's capitals.</param>
+/// <param name="LogRetentionDays">Days a run log is kept. Source: owner decision, 30 days.</param>
+/// <param name="DefaultFirstRunPolicy">How the app default first sync treats files that differ.</param>
+/// <param name="InitialLimiterLevel">Dropbox transfers admitted at once before the first result raises the level. Source: 1, the lowest level that admits any.</param>
+/// <param name="DefaultIgnoreRules">The ignore rules a new pair starts with.</param>
+/// <param name="LogBufferCharacters">Characters of routine log lines held before a write. No source is recorded for the value.</param>
 /// <param name="StoreBatchRows">Rows per scan save transaction, which is also the scan queue's bounded in-flight
-/// window. It is the store's write batch size: a listing-sized queue is committed in chunks, never held whole.</param>
+/// window. It is the store's write batch size: a listing-sized queue is committed in chunks, never held whole.
+/// No source is recorded for the value.</param>
 public sealed record EngineSettings(string CaseRenameSuffix,
     int LogRetentionDays, FirstRunPolicy DefaultFirstRunPolicy,
     int InitialLimiterLevel, string DefaultIgnoreRules, int LogBufferCharacters, int StoreBatchRows)
 {
-    // Stream.CopyToAsync(Stream, int, CancellationToken): Microsoft Learn documents the default buffer as 81,920 bytes.
-    public const int StreamCopyBufferBytes = 81_920;
-    // A quiet run reports that it is still working every 30 seconds.
-    public const int QuietSeconds = 30;
-
-
     /// <summary>How the app default first sync treats items on one side only.</summary>
     public OneSidePolicy DefaultOneSidePolicy { get; init; }
-    /// <summary>Bounds the amount of state read per page.</summary>
+    /// <summary>Rows read per page. Source: owner decision, a list holds 100 rows at a time.</summary>
     public int StoragePageSize { get; init; }
     /// <summary>Retry delays when the transport proves that no effect occurred.</summary>
     public BackoffSettings Backoff { get; init; } = null!;
@@ -40,24 +40,6 @@ public sealed record EngineSettings(string CaseRenameSuffix,
             var offset = (2 * sample() - 1) * BackoffJitter * nominal;
             return TimeSpan.FromSeconds(nominal + offset);
         }
-
-        // .NET 8 Task.Delay uses Timer.MaxSupportedTimeout (0xfffffffe ms); uint.MaxValue is the infinite sentinel.
-        internal const uint MaximumTimerMilliseconds = uint.MaxValue - 1;
-        private static readonly TimeSpan MaximumTimerDelay = TimeSpan.FromMilliseconds(MaximumTimerMilliseconds);
-
-        /// <summary>Wait a positive provider-requested time on the supplied clock in supported Task.Delay chunks, never shortening it.</summary>
-        public async Task WaitAsync(TimeSpan delay, TimeProvider clock, CancellationToken ct)
-        {
-            ArgumentNullException.ThrowIfNull(clock);
-            // A zero or missing time is no time given: the attempt owner waits its adopted retry schedule instead.
-            if (delay <= TimeSpan.Zero) return;
-            while (delay > MaximumTimerDelay)
-            {
-                await Task.Delay(MaximumTimerDelay, clock, ct).ConfigureAwait(false);
-                delay -= MaximumTimerDelay;
-            }
-            await Task.Delay(delay, clock, ct).ConfigureAwait(false);
-        }
     }
     /// <summary>Not a tunable: the clock that receipt remainders and refusal waits read; System in production, a test's fake in checks.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
@@ -65,16 +47,20 @@ public sealed record EngineSettings(string CaseRenameSuffix,
     public int DiagnosticLogMaxBytes { get; init; }
     /// <summary>Free space retained by Desktop diagnostics, from FileLogTraceListener.ReserveDiskSpace.</summary>
     public int DiagnosticDiskReserveBytes { get; init; }
-    /// <summary>Chunk size for log readers.</summary>
+    /// <summary>Chunk size for log readers. Source: 4096 bytes, the default buffer FileStream documents.</summary>
     public int LogReadBufferBytes { get; init; }
-    /// <summary>Byte capacity for one journal read.</summary>
+    /// <summary>Buffer for copying a stream. Source: 81,920 bytes, the default Microsoft Learn documents for Stream.CopyToAsync(Stream, int, CancellationToken).</summary>
+    public int StreamCopyBufferBytes { get; init; }
+    /// <summary>A quiet run reports that it is still working after this long. No source is recorded for the value.</summary>
+    public int QuietSeconds { get; init; }
+    /// <summary>Byte capacity for one journal read, at least one USN record page. No source is recorded for the value.</summary>
     public int JournalPageBufferBytes { get; init; }
     /// <summary>Time allowed to open a Dropbox connection, not a read or transfer limit. Source: dropbox-sdk-java HttpRequestor.DEFAULT_CONNECT_TIMEOUT_MILLIS, 20 s.</summary>
     public int DropboxConnectAllowanceSeconds { get; init; }
-    /// <summary>Time allowed for the incumbent host probe and a client command to open the local pipe, not a read or transfer limit. Source: the original local connection window, retained by e563a0e39.</summary>
+    /// <summary>Time allowed for the incumbent host probe and a client command to open the local pipe, not a read or transfer limit. No source is recorded for the value; it was carried over from the first local connection.</summary>
     public int HostPipeConnectTimeoutMilliseconds { get; init; }
     /// <summary>How long before expiry an access token is refreshed. Source: the documented policy of both official Dropbox SDKs, 5 minutes (https://github.com/dropbox/dropbox-sdk-java/blob/03eb97984df6/core/src/main/java/com/dropbox/core/oauth/DbxCredential.java#L42-L45; https://github.com/dropbox/dropbox-sdk-python/blob/a8abfc98d76a/dropbox/dropbox_client.py#L52); an SDK policy, not a service contract or a runtime measurement.</summary>
     public int TokenRefreshMarginMinutes { get; init; }
-    /// <summary>Age by creation time after which items in a removable drive's root Recycle Bin folder are deleted at host start. Source: the trim rule first implemented by 1a3ae9c9d (RecycleBin.TrimAsync).</summary>
+    /// <summary>Days the recovery bin keeps an item unless the user chooses otherwise. Source: owner decision, 30 days.</summary>
     public int RecycleBinTrimDays { get; init; }
 }

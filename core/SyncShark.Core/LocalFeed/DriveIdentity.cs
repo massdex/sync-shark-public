@@ -8,6 +8,7 @@ public static partial class DriveIdentity
 {
     // The NTFS file-system format name DriveInfo.DriveFormat reports for a supported local root.
     private const string NtfsFormat = "NTFS";
+    /// <summary>The identity and drive type of a root; throws when it is on a network drive or not on NTFS.</summary>
     public static (DirectoryIdentity Identity, DriveType Type) Read(string root)
     {
         var full = Path.GetFullPath(root);
@@ -30,7 +31,7 @@ public static partial class DriveIdentity
                 (uint)(FileShare.ReadWrite | (expectedRoot is null ? FileShare.Delete : FileShare.None)),
                 IntPtr.Zero, (uint)FileMode.Open, LocalNative.BackupSemantics | (followLinks ? OpenNoRecall : LocalNative.NoRecallAndOpenReparsePoint), IntPtr.Zero);
             if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
-            if (expectedRoot is not null && FromHandle(handle) != expectedRoot)
+            if (expectedRoot is not null && DirectoryAt(handle) != expectedRoot)
                 throw LocalErrors.RootFailure(path, TextKey.FailRootChanged);
             var opened = handle;
             handle = null; // Ownership transfers to the caller only after authentication succeeds.
@@ -44,16 +45,24 @@ public static partial class DriveIdentity
         }
         finally { handle?.Dispose(); }
     }
-    internal static DirectoryIdentity FromHandle(SafeFileHandle handle)
+    internal static DirectoryIdentity FromHandle(SafeFileHandle handle) =>
+        DirectoryAt(handle) ?? throw new IOException(Text.Get(TextKey.RootLocalIdentityUnavailable));
+    // Null: a file, a link or another special object now stands where the directory is expected.
+    private static DirectoryIdentity? DirectoryAt(SafeFileHandle handle)
     {
-        if(!GetFileInformationByHandleEx(handle,LocalNative.FileAttributeTagInfo,out AttributeTag tag,(uint)Marshal.SizeOf<AttributeTag>())) throw new Win32Exception();
-        if(!tag.Attributes.HasFlag(FileAttributes.Directory) || Placeholders.Skip(tag.Attributes,tag.Tag) is not null) throw new IOException(Text.Get(TextKey.RootLocalIdentityUnavailable));
+        if(!LocalNative.GetFileInformationByHandleEx(handle,LocalNative.FileAttributeTagInfo,out LocalNative.AttributeTag tag,(uint)Marshal.SizeOf<LocalNative.AttributeTag>())) throw new Win32Exception();
+        var skip=Placeholders.Skip(tag.Attributes,tag.Tag);
+        if(!tag.Attributes.HasFlag(FileAttributes.Directory) || skip is TextKey.SkipLink or TextKey.SkipSpecial) return null;
+        if(skip is not null) throw new IOException(Text.Get(TextKey.RootLocalIdentityUnavailable));
+        return IdentityOf(handle);
+    }
+    // The one rule for "the same object". A caller that already read the basic facts passes them on for file systems without wide ids.
+    internal static DirectoryIdentity IdentityOf(SafeFileHandle handle,ByHandleFileInformation? known=null)
+    {
         if(GetFileInformationByHandleEx(handle,LocalNative.FileIdInfo,out FileIdInfoBuffer wide,(uint)Marshal.SizeOf<FileIdInfoBuffer>())) return new(wide.VolumeSerialNumber,wide.FileIdLow,wide.FileIdHigh);
         var error=Marshal.GetLastWin32Error(); if(!LocalErrors.FileIdInfoUnsupported(error)) throw new Win32Exception(error);
-        var basic=Basic(handle); return new(basic.VolumeSerialNumber,((ulong)basic.FileIndexHigh<<32)|basic.FileIndexLow,null);
+        var basic=known ?? Basic(handle); return new(basic.VolumeSerialNumber,((ulong)basic.FileIndexHigh<<32)|basic.FileIndexLow,null);
     }
-    [StructLayout(LayoutKind.Sequential)] private struct AttributeTag { public FileAttributes Attributes; public uint Tag; }
-    [DllImport("kernel32.dll",SetLastError=true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle h,int kind,out AttributeTag tag,uint length);
     // FILE_ID_INFO: a 64-bit volume serial and a 128-bit file id (two unsigned 64-bit halves).
     [StructLayout(LayoutKind.Sequential)]
     private struct FileIdInfoBuffer

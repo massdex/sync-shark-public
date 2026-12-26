@@ -8,6 +8,9 @@ namespace SyncShark.Core.LocalFeed;
 internal sealed class ReadOplock : IDisposable
 {
     private const uint RequestOplock = 0x00090240; // winioctl.h FSCTL_REQUEST_OPLOCK
+    // winioctl.h REQUEST_OPLOCK_CURRENT_VERSION, OPLOCK_LEVEL_CACHE_READ, REQUEST_OPLOCK_INPUT_FLAG_REQUEST.
+    private const ushort CurrentVersion = 1;
+    private const uint CacheRead = 1, RequestFlag = 1;
     [StructLayout(LayoutKind.Sequential)]
     private struct Input { public ushort Version, Length; public uint Level, Flags; }
     // winioctl.h REQUEST_OPLOCK_OUTPUT_BUFFER; its contents are not evidence of an intact grant.
@@ -31,8 +34,7 @@ internal sealed class ReadOplock : IDisposable
             // The low bit suppresses a completion packet on the async FileStream's port.
             Marshal.StructureToPtr(new NativeOverlapped { EventHandle = completed.SafeWaitHandle.DangerousGetHandle() | 1 }, operation, false);
             var input = operation + overlapBytes;
-            // REQUEST_OPLOCK_CURRENT_VERSION, OPLOCK_LEVEL_CACHE_READ, REQUEST_OPLOCK_INPUT_FLAG_REQUEST.
-            Marshal.StructureToPtr(new Input { Version = 1, Length = (ushort)inputBytes, Level = 1, Flags = 1 }, input, false);
+            Marshal.StructureToPtr(new Input { Version = CurrentVersion, Length = (ushort)inputBytes, Level = CacheRead, Flags = RequestFlag }, input, false);
             pending = !DeviceIoControlOverlapped(handle, RequestOplock, input, inputBytes, input + inputBytes, OutputBytes, out _, operation)
                 && Marshal.GetLastWin32Error() == ErrorIoPending;
             if (!pending) throw inUse;

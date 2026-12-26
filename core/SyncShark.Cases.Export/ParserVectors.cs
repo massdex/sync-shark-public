@@ -1,10 +1,11 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using SyncShark.Core.Contracts;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using SyncShark.Dropbox;
 
-namespace SyncShark.Core.Tests.Exporter;
+namespace SyncShark.Cases.Export;
 
 /// <summary>Input→output vectors for the settings record and the Dropbox catalog, route, error and wait parsers.</summary>
 internal static class ParserVectors
@@ -26,34 +27,16 @@ internal static class ParserVectors
         ["provider_wait"] = Waits(),
     };
 
-    private static JsonObject Settings()
+    // The record itself, so a new setting is exported without a line here. Its clock is not a setting; whole numbers are text, as everywhere in the export.
+    private static JsonNode Settings()
     {
-        var s = SettingsParser.Load();
-        return new JsonObject
+        var shape = new DefaultJsonTypeInfoResolver { Modifiers = { type =>
         {
-            ["CaseRenameSuffix"] = Json.Text(s.CaseRenameSuffix),
-            ["LogRetentionDays"] = Json.Ticks(s.LogRetentionDays),
-            ["DefaultFirstRunPolicy"] = Json.Text(s.DefaultFirstRunPolicy.ToString()),
-            ["InitialLimiterLevel"] = Json.Ticks(s.InitialLimiterLevel),
-            ["DefaultIgnoreRules"] = Json.Text(s.DefaultIgnoreRules),
-            ["LogBufferCharacters"] = Json.Ticks(s.LogBufferCharacters),
-            ["StoreBatchRows"] = Json.Ticks(s.StoreBatchRows),
-            ["DefaultOneSidePolicy"] = Json.Text(s.DefaultOneSidePolicy.ToString()),
-            ["StoragePageSize"] = Json.Ticks(s.StoragePageSize),
-            ["Backoff"] = new JsonObject
-            {
-                ["InitialBackoffSeconds"] = JsonValue.Create(s.Backoff.InitialBackoffSeconds),
-                ["BackoffMultiplier"] = JsonValue.Create(s.Backoff.BackoffMultiplier),
-                ["BackoffJitter"] = JsonValue.Create(s.Backoff.BackoffJitter),
-                ["MaximumBackoffSeconds"] = JsonValue.Create(s.Backoff.MaximumBackoffSeconds),
-            },
-            ["LogReadBufferBytes"] = Json.Ticks(s.LogReadBufferBytes),
-            ["JournalPageBufferBytes"] = Json.Ticks(s.JournalPageBufferBytes),
-            ["DropboxConnectAllowanceSeconds"] = Json.Ticks(s.DropboxConnectAllowanceSeconds),
-            ["HostPipeConnectTimeoutMilliseconds"] = Json.Ticks(s.HostPipeConnectTimeoutMilliseconds),
-            ["TokenRefreshMarginMinutes"] = Json.Ticks(s.TokenRefreshMarginMinutes),
-            ["RecycleBinTrimDays"] = Json.Ticks(s.RecycleBinTrimDays),
-        };
+            foreach (var property in type.Properties.ToArray())
+                if (property.PropertyType == typeof(TimeProvider)) type.Properties.Remove(property);
+                else if (property.PropertyType == typeof(int)) property.NumberHandling = JsonNumberHandling.WriteAsString;
+        } } };
+        return JsonSerializer.SerializeToNode(SettingsParser.Load(), new JsonSerializerOptions { TypeInfoResolver = shape, Converters = { new JsonStringEnumConverter() } })!;
     }
 
     private static JsonArray RoutesVector()
@@ -89,7 +72,7 @@ internal static class ParserVectors
 
     private static JsonArray CliCatalog()
     {
-        var methods = CliCatalogResource.Methods(CliCatalogResource.Load(typeof(PathNames).Assembly, ResourceNames.Cli).RootElement);
+        var methods = CliCatalogResource.Methods(EmbeddedJson.Load(typeof(PathNames).Assembly, ResourceNames.Cli).RootElement);
         return Json.Strings(methods.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}"));
     }
 
@@ -158,7 +141,7 @@ internal static class ParserVectors
 
     private static JsonNode? Try(Func<JsonNode?> run)
     {
-        try { return run(); }
-        catch (Exception error) { return new JsonObject { ["throws"] = Json.Text(error.GetType().Name) }; }
+        JsonNode? result = null;
+        return Json.Refusal(() => result = run()) is { } refusal ? new JsonObject { ["throws"] = Json.Text(refusal) } : result;
     }
 }

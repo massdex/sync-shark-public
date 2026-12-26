@@ -1,8 +1,6 @@
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
-using SyncShark.Core.Store;
-using SyncShark.Core.Tests.Fakes;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -34,9 +32,9 @@ internal static class RemoteFeedChecks
     public static async Task CursorRecheck()
     {
         using var pc = new Convergence.PcUser();
-        var (pair, cloud) = await PairLoopChecks.BoundPair(pc);
+        var (pair, cloud) = await RepairChecks.Bound(pc);
         var root = pair.LocalRoot;
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)); var ct = stop.Token;
+        using var stop = new CancellationTokenSource(Check.HangLimit); var ct = stop.Token;
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct); await db.Pairs.AddAsync(pair, ct);
         var log = new RepairChecks.Log(); await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
         var cursor = await SeedSyncedFile(pair, cloud, db, volume, ct);
@@ -49,7 +47,7 @@ internal static class RemoteFeedChecks
             return await cloud.ContinueAsync(at, token);
         });
         var clock = new SnapshotClock();
-        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((reader, cloud)), SettingsParser.Load(), log, clock);
         var running = Task.Run(() => loop.RunAsync(ct));
         try {
             while (loop.Status.Phase != PairPhase.Idle) { ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running; await Task.Yield(); }
@@ -68,16 +66,97 @@ internal static class RemoteFeedChecks
         } finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { } }
     }
 
+    // From the moment our move of a folder is done in Dropbox, its feed answers that nothing has changed, until Arrival lets it report the move.
+    private sealed class LateReader(FakeDropbox account) : PairLoopChecks.Reader(account)
+    {
+        internal volatile bool Moved;
+        internal readonly TaskCompletionSource Arrival = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) =>
+            Moved && !Arrival.Task.IsCompleted ? Task.FromResult(new RemotePage([], cursor, false)) : base.ContinueAsync(cursor, ct, retry);
+        public override async Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct)
+        {
+            if (Moved) await Arrival.Task.WaitAsync(ct);
+            return await base.WaitForChangeAsync(cursor, ct);
+        }
+    }
+
+    // A folder is moved on the PC and then as a whole in Dropbox, and the next answer of Dropbox does not name its file yet: the PC copy stays.
+    // What Dropbox reports of the file afterwards, an edit and then a deletion, still arrives.
+    public static async Task MoveReportedLate()
+    {
+        using var pc = new Convergence.PcUser();
+        var (pair, cloud) = await RepairChecks.Bound(pc);
+        using var stop = new CancellationTokenSource(Check.HangLimit); var ct = stop.Token;
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct); await db.Pairs.AddAsync(pair, ct);
+        var effects = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var log = new RepairChecks.Log(line => { if (line.Split(LogLine.FieldSeparator) is ["Effect", var op, var path, ..]) effects.Enqueue(op + " " + path); });
+        await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
+        Directory.CreateDirectory(pc.At("pair/A")); File.WriteAllBytes(pc.At("pair/A/f"), [42]);
+        var moved = pc.At("pair/B/f"); var remote = pair.RemoteRoot + "/B/f";
+        var reader = new LateReader(cloud);
+        var (loop, work, until) = RepairChecks.Start(pair, db, volume, cloud, log, TimeProvider.System, ct, reader);
+        ItemRow? Row(string path) => db.Pairs.Find(pair.Id, PathNames.Key(path));
+        Task Settled(Func<bool> done) => until(() => done() && RepairChecks.Quiet(loop, db, pair, ct));
+        try {
+            await Settled(() => Row("A/f") is { Base: not null, Remote: not null });
+            var original = Row("A/f")!.Remote!;
+            effects.Clear(); cloud.BeforeMove = _ => reader.Moved = true;
+            Directory.Move(pc.At("pair/A"), pc.At("pair/B"));
+            await Settled(() => reader.Moved && Row("A/f") == null);
+            Check.Require(File.Exists(moved), "The file left the PC before Dropbox reported it at its new place: " + string.Join(", ", effects));
+            Check.Require(effects.SequenceEqual(["MoveRemote B"]), "The folder was not moved as a whole: " + string.Join(", ", effects));
+            var edited = cloud.User.Edit(remote, [43]);
+            reader.Arrival.SetResult();
+            await Settled(() => Row("B/f") is { Base: { } saved } && saved.RemoteHash == edited.Hash);
+            Check.Require(edited.Id == original.Id && File.ReadAllBytes(moved) is [43], "The edit made in Dropbox did not arrive");
+            cloud.User.Delete(remote);
+            await Settled(() => Row("B/f") == null);
+            Check.Require(!File.Exists(moved), "The file deleted in Dropbox stayed on the PC");
+        } finally { await RepairChecks.Stopped(work, stop); }
+    }
+
+    // The pair's own loop is in one long download while a left-out folder, which only Dropbox has, is renamed there and its old name is used again.
+    public static async Task OldNameDuringLongTurn()
+    {
+        await using var f = await SyncedPair.Synced("beside");
+        await f.Exclude("A");
+        f.cloud.User.CreateFolder("/Parent/A");
+        await f.db.Observed.ApplyRemoteAsync(f.pair.Id, [new("A", await f.InDropbox("A"))], f.cloud.Snapshot(f.pair.RemoteRoot).Cursor, default);
+        var log = new RepairChecks.Log();
+        await using var volume = new VolumeFeed(Path.GetPathRoot(f.pair.LocalRoot)!, f.db.Observed, log);
+        await f.db.Observed.ApplyLocalAsync(f.pair.Id, [], volume.Head(), default);
+        using var release = new ManualResetEventSlim(); var downloading = false;
+        // Like Dropbox, one page holds both names of a rename.
+        var reader = new PairLoopChecks.Reader(f.cloud, PairLoopChecks.WholeChange(f.cloud)) { BeforeDownload = () => { Volatile.Write(ref downloading, true); release.Wait(Check.HangLimit); } };
+        f.cloud.User.Create("/Parent/slow", [3]);
+        using var stop = new CancellationTokenSource(Check.HangLimit);
+        var (loop, work, until) = RepairChecks.Start(f.pair, f.db, volume, f.cloud, log, TimeProvider.System, stop.Token, reader);
+        try
+        {
+            await until(() => Volatile.Read(ref downloading));
+            f.cloud.User.Move("/Parent/A", "/Parent/C");
+            await until(() => OldNameOfLeftOutCheck.Rules(f) is ["C"]);
+            f.cloud.User.Create("/Parent/A/f", [7]);
+            var end = f.cloud.Snapshot(f.pair.RemoteRoot).Cursor;
+            await until(() => f.db.Observed.RemoteCursorAsync(f.pair.Id, default).Result == end);
+            Check.Require(!release.IsSet && !File.Exists(f.At("slow")), "The long turn ended before the page was stored");
+            release.Set();
+            await until(() => RepairChecks.Quiet(loop, f.db, f.pair, stop.Token));
+        }
+        finally { release.Set(); await RepairChecks.Stopped(work, stop); }
+        Check.Require(File.Exists(f.At("A/f")) && File.ReadAllBytes(f.At("A/f")) is [7], "What was made in Dropbox at the old name while the loop was busy is not on the PC");
+        Check.Require(!Directory.Exists(f.At("C")), "The left-out folder came to the PC under its new name");
+    }
+
     public static async Task Run()
     {
         var dir = Directory.CreateTempSubdirectory();
         try
         {
             var account = new FakeDropbox(TimeProvider.System);
-            var pair = await RepairChecks.Bound(dir.FullName, account);
+            var pair = await RepairChecks.Bound(dir.FullName, account); pair = pair with { Rules = new([], IgnoreRule.Defaults) };
             await using var db = await Db.OpenAsync(Path.Combine(dir.FullName, "fixture.db"), default);
             await db.Pairs.AddAsync(pair, default);
-            var scope = new PathScope(pair, DriveType.Fixed);
             const string folder = ".~archive", file = "~$draft";
             var folderFacts = account.User.CreateFolder("/Parent/" + folder);
             var fileFacts = account.User.Create("/Parent/" + file, [1]);
@@ -96,7 +175,7 @@ internal static class RemoteFeedChecks
                 var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 await pages.Writer.WriteAsync(resume,ct); await resume.Task.WaitAsync(ct); return await account.ContinueAsync(at,ct);
             });
-            var feed=new RemoteFeed.RemoteFeed(pair,()=>scope,reader,db.Observed);
+            var feed=new RemoteFeed.RemoteFeed(pair,reader,db.Observed,new(1));
             var terminal = account.Snapshot(pair.RemoteRoot).Cursor;
             int afterRows=0;
             var run = feed.RunAsync(cursor, () => {

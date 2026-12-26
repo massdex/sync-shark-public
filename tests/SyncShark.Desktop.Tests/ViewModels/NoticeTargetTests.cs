@@ -1,8 +1,6 @@
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Contracts;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Notices;
+using PathNames = SyncShark.Core.Contracts.PathNames;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
@@ -23,11 +21,47 @@ public class NoticeTargetTests
         await vm.NextPage.ExecuteAsync(null); await vm.Load;
         Assert.Equal(["b/3","b/4"],Paths(vm));
         await vm.NextPage.ExecuteAsync(null); await vm.Load;
-        Assert.Equal(["n:","d"],Paths(vm)); Assert.False(vm.MorePages); Assert.False(vm.NextPage.CanExecute(null));
+        Assert.Equal(["d","n:"],Paths(vm)); Assert.False(vm.MorePages); Assert.False(vm.NextPage.CanExecute(null));
         // A new page starts unfiltered on its first page.
-        var fresh = new NoticesViewModel(host,new RecordingDialogService());
+        var fresh = new NoticesViewModel(host,new RecordingDialogService(), new RecordingExternalActions());
         fresh.Refresh(); await fresh.Load;
         Assert.False(fresh.FilterActive); Assert.Equal(["a/1","a/2"],Paths(fresh));
+    }
+
+    /// <summary>For every filter choice an action on the set sends the chosen summaries of every pair, each once. No reason of the host has the code of a
+    /// character; the row whose reason is ":" stands for that collision.</summary>
+    [Theory]
+    [InlineData(null, null, "p reason :|p reason FailLocalInUse|p reason FailNameForbidden|q reason FailLocalInUse|q reason FailNameForbidden")]
+    [InlineData("Open in another app", null, "p reason FailLocalInUse|q reason FailLocalInUse")]
+    [InlineData("Collision", null, "p reason :")]
+    [InlineData("Invalid name", "\u201C:\u201D", "p character :|q character :")]
+    [InlineData("Invalid name", "\u201C?\u201D", "q character ?")]
+    public async Task A_set_action_reaches_each_chosen_summary_once(string? reason, string? part, string reached)
+    {
+        var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair P",@"C:\P","/P","account"),TestHost.Pair("q","Pair Q",@"C:\Q","/Q","account")]);
+        void Add(string pair,string path,string code) => inner.Items(pair).Add((new(path,code,code == ":" ? "Collision" : code,Actions:["ignore"]),false));
+        Add("p","a","FailLocalInUse"); Add("p","n:","FailNameForbidden"); Add("p","x",":");
+        Add("q","b","FailLocalInUse"); Add("q","m:","FailNameForbidden"); Add("q","q?","FailNameForbidden");
+        var host = new PagedHost(inner);
+        var vm = new NoticesViewModel(host,new RecordingDialogService(), new RecordingExternalActions()); vm.Refresh(); await vm.Load;
+        if (reason != null) await Choose(vm,reason);
+        if (part != null) { vm.Choices.Characters.Single(c => c.Label.StartsWith(part,StringComparison.Ordinal)).Selected = true; await vm.Load; }
+        await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Equal(reached.Split('|'),host.Batches.Select(q => $"{q.Pair} {q.GroupBy} {q.Group}").Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>One pair that cannot be read leaves the notices of the others on the page, with the reason; alone it keeps what was shown.</summary>
+    [Fact]
+    public async Task One_unread_pair_does_not_hide_the_notices_of_the_others()
+    {
+        var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair P",@"C:\P","/P","account"),TestHost.Pair("q","Pair Q",@"C:\Q","/Q","account")]);
+        foreach (var (pair,path) in new[] { ("p","a"), ("q","b") }) inner.Items(pair).Add((new(path,"FailLocalInUse","In use",Actions:["ignore"]),false));
+        var host = new PagedHost(inner) { Unread = "p" };
+        var vm = new NoticesViewModel(host,new RecordingDialogService(), new RecordingExternalActions()); vm.Refresh(); await vm.Load;
+        Assert.Equal(["b"],Paths(vm)); Assert.NotNull(vm.ReadError); Assert.False(vm.Ignore.CanExecute(vm.Choices)); // As before, no action while a part is unread.
+        host.Unread = null; vm.Refresh(); await vm.Load; Assert.Equal(["a","b"],Paths(vm)); Assert.Null(vm.ReadError);
+        vm.SelectedPairId = "p"; await vm.Load; host.Unread = "p"; vm.Refresh(); await vm.Load;
+        Assert.Equal(["a"],Paths(vm)); Assert.NotNull(vm.ReadError);
     }
 
     [Fact]
@@ -44,13 +78,13 @@ public class NoticeTargetTests
 
         // Retry all: one call per page, starting before the first row even from page two.
         host.Sent.Clear();
-        Assert.Equal("Retry all 4",vm.RetryLabel); Assert.True(vm.Retry.CanExecute(vm.Choices));
+        Assert.Equal("Retry All 4",vm.SetActions.Single(a => a.Run == vm.Retry).Label); Assert.True(vm.Retry.CanExecute(vm.Choices));
         await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(["a/1","a/2","b/3","b/4"],host.Targets);
-        Assert.Equal([null,"a/2"],host.Batches.Select(q => q.After));
+        Assert.Equal([null,"A/2"],host.Batches.Select(q => q.After));
         Assert.All(host.Batches,q => Assert.Equal(("p","notices","reason","FailLocalInUse"),(q.Pair,q.View,q.GroupBy,q.Group)));
         Assert.Equal(1,host.Bindings); Assert.Empty(host.Sent.OfType<ItemPath>());
-        Assert.Equal(["a/1","a/2"],Paths(vm)); Assert.Equal("4 queued for retry · 6 open for this pair",vm.ActionText);
+        Assert.Equal(["a/1","a/2"],Paths(vm)); Assert.Equal("4 queued for retry · 6 current notices",vm.ActionText);
 
         // Unticking the chosen reason shows every notice again.
         vm.Choices.Reasons.Single(c => c.Selected).Selected = false; await vm.Load;
@@ -75,7 +109,7 @@ public class NoticeTargetTests
         Assert.Equal(("character","?"),(host.Sent.OfType<ItemList>().Last().GroupBy,host.Sent.OfType<ItemList>().Last().Group));
         await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(["q?"],host.Targets); Assert.Equal(ItemList.ByCharacter,Assert.Single(host.Batches).GroupBy);
-        Assert.Equal("1 ignored · 6 open for this pair",vm.ActionText);
+        Assert.Equal("1 notice ignored. You can find it under Filters, Show, Ignored notices. · 6 current notices",vm.ActionText);
     }
 
     [Fact]
@@ -111,7 +145,7 @@ public class NoticeTargetTests
         var first = new TaskCompletionSource<ApiResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
         host.Batch = _ => first.Task;
         var pending = vm.Retry.ExecuteAsync(vm.Choices);
-        Assert.True(vm.IsApplying); Assert.Equal("Retry in progress… · 6 open for this pair",vm.ActionText);
+        Assert.True(vm.IsApplying); Assert.Equal("Retry in progress… · 6 current notices",vm.ActionText);
         Assert.False(vm.Ignore.CanExecute(vm.Choices)); Assert.False(vm.Ignore.CanExecute(vm.ActivityRows.First().Target));
         vm.Search = "b";
         first.SetResult(null); await pending;
@@ -130,7 +164,7 @@ public class NoticeTargetTests
         // A reason and a search: the list, the count and Retry all keep to the matching rows of the reason.
         await Choose(vm,"Open in another app");
         vm.Search = "b"; await vm.Load;
-        Assert.Equal(["b/3","b/4"],Paths(vm)); Assert.Equal("Retry all 2",vm.RetryLabel);
+        Assert.Equal(["b/3","b/4"],Paths(vm)); Assert.Equal("Retry All 2",vm.SetActions.Single(a => a.Run == vm.Retry).Label);
         host.Sent.Clear();
         await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(["b/3","b/4"],host.Targets);
@@ -141,14 +175,27 @@ public class NoticeTargetTests
         vm.Search = "/"; await vm.Load;
         Assert.Equal(["a/1","a/2"],Paths(vm)); Assert.True(vm.MorePages);
         Assert.Equal(["Open in another app (4)"],vm.Choices.Reasons.Select(c => c.Label));
-        Assert.True(vm.Retry.CanExecute(vm.Choices)); Assert.Equal("Ignore all 4",vm.IgnoreLabel);
+        Assert.True(vm.Retry.CanExecute(vm.Choices)); Assert.Equal("Ignore 4 Notices",vm.SetActions.Single(a => a.Run == vm.Ignore).Label);
         host.Sent.Clear();
         await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(["a/1","a/2","b/3","b/4"],host.Targets.Skip(2));
-        Assert.Empty(host.Sent.OfType<SetIgnored>()); Assert.Equal("4 ignored · 2 open for this pair",vm.ActionText);
+        Assert.Empty(host.Sent.OfType<SetIgnored>()); Assert.Equal("4 notices ignored. You can find them under Filters, Show, Ignored notices. · 2 current notices",vm.ActionText);
         Assert.All(host.Inner.Items("p").Take(4),n => Assert.True(n.Hidden));
         Assert.All(host.Sent.OfType<ItemList>(),q => Assert.Equal("/",q.Search));
         Assert.All(host.Inner.Items("p").Where(n => n.Item.Path is "n:" or "d"),n => Assert.False(n.Hidden));
+    }
+
+    /// <summary>With one match, the button and the message speak of one notice.</summary>
+    [Fact]
+    public async Task Ignoring_the_only_match_speaks_of_one_notice()
+    {
+        var (vm,_) = await Open();
+        vm.Search = "a/1"; await vm.Load;
+        Assert.Equal("Ignore Notice",vm.SetActions.Single(a => a.Run == vm.Ignore).Label);
+        await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.StartsWith("1 notice ignored. You can find it under Filters, Show, Ignored notices. · ",vm.ActionText);
+        vm.Ignored = true; await vm.Load;
+        Assert.Equal("Unhide All 1",vm.SetActions.Single(a => a.Run == vm.Restore).Label);
     }
 
     [Fact]
@@ -162,7 +209,7 @@ public class NoticeTargetTests
         Assert.Equal("Open in another app (0)",vm.Choices.Reasons.Single(c => c.Selected).Label);
         Assert.False(vm.Retry.CanExecute(vm.Choices)); Assert.False(vm.Ignore.CanExecute(vm.Choices)); Assert.False(vm.Exclude.CanExecute(vm.Choices));
         vm.Search = "b"; await vm.Load;
-        Assert.Equal(["b/3","b/4"],Paths(vm)); Assert.Equal("Retry all 2",vm.RetryLabel); Assert.True(vm.Retry.CanExecute(vm.Choices));
+        Assert.Equal(["b/3","b/4"],Paths(vm)); Assert.Equal("Retry All 2",vm.SetActions.Single(a => a.Run == vm.Retry).Label); Assert.True(vm.Retry.CanExecute(vm.Choices));
         // Still clearable: unticking it shows every match of the search.
         vm.Choices.Reasons.Single(c => c.Selected).Selected = false; await vm.Load;
         Assert.DoesNotContain(vm.Choices.Reasons,c => c.Selected);
@@ -210,7 +257,7 @@ public class NoticeTargetTests
         host.Inner.Items("p").Insert(0,(new ItemInfo(null,"PairPaused","Paused."),false));
         vm.Refresh(); await vm.Load;
         Assert.Null(vm.ActivityRows[0].Target.Item.Path); Assert.Equal(["a/1"],Paths(vm).Skip(1));
-        Assert.DoesNotContain(vm.Choices.Reasons,c => c.Label.StartsWith("Paused",StringComparison.Ordinal));
+        Assert.Single(vm.Choices.Reasons,c => c.Label.StartsWith("Paused",StringComparison.Ordinal)); // It counts beside the reasons of the items.
         vm.Search = "a"; await vm.Load;
         Assert.DoesNotContain(vm.ActivityRows,r => r.Target.Item.Path == null);
     }
@@ -225,13 +272,13 @@ public class NoticeTargetTests
         host.Batch = q => { if (q.After == null) return Task.FromResult<ApiResult?>(null); second.SetResult(); return release.Task; };
         var action = vm.Retry.ExecuteAsync(vm.Choices);
         await Task.WhenAny(second.Task,action); Assert.True(second.Task.IsCompleted);
-        Assert.Equal("2 queued for retry · 6 open for this pair",vm.ActionText);
+        Assert.Equal("2 queued for retry · 6 current notices",vm.ActionText);
         var read = vm.Load; host.Inner.Items("p").Add(TestHost.Notice("Another notice","extra",null));
-        vm.ApplyPairs(true); Assert.Same(read,vm.Load); Assert.Equal("2 queued for retry · 7 open for this pair",vm.ActionText);
+        vm.ApplyPairs(true); Assert.Same(read,vm.Load); Assert.Equal("2 queued for retry · 7 current notices",vm.ActionText);
         release.SetResult(null); await action; await vm.Load;
-        Assert.Equal("4 queued for retry · 7 open for this pair",vm.ActionText);
+        Assert.Equal("4 queued for retry · 7 current notices",vm.ActionText);
         host.Inner.Items("p").RemoveAt(6); vm.ApplyPairs(true); await vm.Load;
-        Assert.Equal("4 queued for retry · 6 open for this pair",vm.ActionText);
+        Assert.Equal("4 queued for retry · 6 current notices",vm.ActionText);
     }
 
     /// <summary>Loss can be observed before or after the next usable snapshot.</summary>
@@ -253,7 +300,7 @@ public class NoticeTargetTests
         await vm.Load; vm.ApplyPairs(true); await vm.Load;
         Assert.Equal(["a/0","a/2"],Paths(vm)); Assert.Single(host.Batches);
         Assert.Single(host.Sent.OfType<ItemList>(),q => q.Group != null);
-        Assert.Contains("last batch may have been saved",vm.ActionText); Assert.DoesNotContain("0 ignored",vm.ActionText);
+        Assert.Contains("last batch may have been saved",vm.ActionText); Assert.DoesNotContain("0 notices ignored",vm.ActionText);
     }
 
     /// <summary>The first refusal ends the entire click, not just a group.</summary>
@@ -273,7 +320,7 @@ public class NoticeTargetTests
         host.Batch = q => Task.FromResult<ApiResult?>(q.After == null ? null : new(status,Reason:reason));
         await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(1,host.Bindings); Assert.Equal(2,host.Batches.Count); Assert.Equal(["a/1","a/2"],host.Targets);
-        Assert.Equal($"2 ignored · No further batches were sent: {expected} · 3 open for this pair",vm.ActionText);
+        Assert.Equal($"2 notices ignored. You can find them under Filters, Show, Ignored notices. · No further batches were sent: {expected} · 3 current notices",vm.ActionText);
     }
 
     /// <summary>A hidden page waits for navigation; a null Home count never becomes a synthetic zero.</summary>
@@ -283,13 +330,13 @@ public class NoticeTargetTests
         var (page,host) = await Open(); var snapshot = new StatusPairsHost(host.Inner);
         snapshot.Set(page.Pair! with { Notices = null });
         bool shown = true;
-        var vm = new NoticesViewModel(snapshot,new RecordingDialogService()) { IsShown = () => shown };
+        var vm = new NoticesViewModel(snapshot,new RecordingDialogService(), new RecordingExternalActions()) { IsShown = () => shown };
         vm.SelectedPairId="p"; await vm.Load; await Choose(vm,"Open in another app");
         var prior = vm.Load; shown = false;
         await vm.Ignore.ExecuteAsync(vm.Choices); vm.ApplyPairs(false);
-        Assert.Same(prior,vm.Load); Assert.Equal("4 ignored",vm.ActionText);
+        Assert.Same(prior,vm.Load); Assert.Equal("4 notices ignored. You can find them under Filters, Show, Ignored notices.",vm.ActionText);
         shown = true; vm.Refresh(); await vm.Load;
-        Assert.Empty(vm.Rows); Assert.Equal("4 ignored",vm.ActionText);
+        Assert.Empty(vm.ActivityRows); Assert.Equal("4 notices ignored. You can find them under Filters, Show, Ignored notices.",vm.ActionText);
     }
 
     /// <summary>A malformed continuation is not authority to submit the same target twice.</summary>
@@ -304,6 +351,16 @@ public class NoticeTargetTests
         Assert.Contains("last batch may have been saved",vm.ActionText);
     }
 
+    /// <summary>Next page and Retry leave one line each; a read by the page leaves none.</summary>
+    [Fact]
+    public async Task A_press_that_reads_notices_leaves_one_line()
+    {
+        var (vm,_) = await Open();
+        await FailureLog.Presses(() => { vm.Refresh(); return vm.Load; });
+        await FailureLog.Presses(() => vm.NextPage.ExecuteAsync(), nameof(ClientKey.NoticeNextPage));
+        await FailureLog.Presses(async () => { await vm.RefreshRead.ExecuteAsync(); await vm.Load; }, nameof(ClientKey.Retry));
+    }
+
     private static async Task<(NoticesViewModel Vm,PagedHost Host)> Open()
     {
         var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
@@ -312,7 +369,7 @@ public class NoticeTargetTests
         inner.Items("p").Add((new("n:","FailNameForbidden","Name.",Actions:["ignore"]),false));
         inner.Items("p").Add((new("d","InfoAppearedOnPc","Appeared.",Actions:["syncAgain","keepNotSynced"]),false));
         var host = new PagedHost(inner);
-        var vm = new NoticesViewModel(host,new RecordingDialogService()) { IsShown = () => inner.Present };
+        var vm = new NoticesViewModel(host,new RecordingDialogService(), new RecordingExternalActions()) { IsShown = () => inner.Present };
         vm.SelectedPairId="p"; await vm.Load;
         return (vm,host);
     }
@@ -327,35 +384,89 @@ public class NoticeTargetTests
         foreach (var path in new[] { "first", "same", "third" }) inner.Items("a").Add(TestHost.Notice("Busy",path,null));
         inner.Items("b").Add(TestHost.Notice("Busy","same",null));
         var host = new PagedHost(inner);
-        var vm = new NoticesViewModel(host,new RecordingDialogService());
+        var vm = new NoticesViewModel(host,new RecordingDialogService(), new RecordingExternalActions());
         vm.Refresh();
         await vm.Load;
         Assert.Equal("Busy (4)",Assert.Single(vm.Choices.Reasons).Label);
         Assert.True(vm.MorePages); await vm.NextPage.ExecuteAsync(); await vm.Load;
         Assert.Equal([("a","third"),("b","same")],vm.ActivityRows.Select(r=>(r.Target.PairId,r.Target.Item.Path!)));
         vm.Search="same"; await vm.Load;
-        Assert.Equal("Retry all 2",vm.RetryLabel);
+        Assert.Equal("Retry All 2",vm.SetActions.Single(a => a.Run == vm.Retry).Label);
         await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(["a","b"],host.Batches.Select(q=>q.Pair));
-        await vm.Ignore.ExecuteAsync(vm.ActivityRows.Last().Target); await vm.Load;
+        await vm.Ignore.ExecuteAsync(vm.ActivityRows.Last().Target); vm.ApplyPairs(true); await vm.Load; // The host's signal.
         Assert.Equal("a",Assert.Single(vm.ActivityRows).Target.PairId);
         Assert.True(Assert.Single(inner.Items("b")).Hidden);
         vm.Ignored=true; await vm.Load; Assert.Equal("b",Assert.Single(vm.ActivityRows).Target.PairId);
         await vm.Restore.ExecuteAsync(vm.ActivityRows.Single().Target); await vm.Load;
         vm.Ignored=false; await vm.Load;
-        await vm.Mute.ExecuteAsync(vm.ActivityRows.Last().Target); await vm.Load;
+        await vm.Mute.ExecuteAsync(vm.ActivityRows.Last().Target); vm.ApplyPairs(true); await vm.Load;
         Assert.Equal("a",Assert.Single(vm.ActivityRows).Target.PairId);
         vm.Ignored=true; await vm.Load; Assert.Equal("b",Assert.Single(vm.ActivityRows).Target.PairId);
         vm.SelectedPairId="a"; await vm.Load; Assert.Empty(vm.ActivityRows);
     }
 
-    // Two rows per group page and per ungrouped page, so one group or the list spans pages; records every request and can hold, fail or watch group page reads.
+    /// <summary>Running, stopped, paused, held and restored pairs in one set: the number on the button, the notices sent and the rows with Retry are the same.</summary>
+    [Fact]
+    public async Task Retry_counts_sends_and_enables_only_what_its_pairs_can_run()
+    {
+        PairInfo Pair(string id) => TestHost.Pair(id,"Pair "+id,@"C:\"+id,"/"+id,"account");
+        PairInfo paused = Pair("c"), restored = Pair("e");
+        paused = paused with { Running = false, Definition = paused.Definition with { Rules = paused.Definition.Rules with { Paused = true } } };
+        restored = restored with { Running = false, Definition = restored.Definition with { LastError = nameof(global::SyncShark.Core.Contracts.TextKey.FailDriveRestored) } };
+        var inner = new ReleasedCommandHost([Pair("a"),Pair("b") with { Running = false },paused,Pair("d") with { Running = false, HoldReason = "Waiting for Wi-Fi" },restored]);
+        foreach (var path in new[] { "a/1", "a/2", "a/3", "b/1", "b/2", "c/1", "d/1", "e/1" })
+            inner.Items(path[..1]).Add((new(path,"FailLocalInUse","In use.",Actions:["retry","ignore"]),false));
+        var host = new PagedHost(inner);
+        var vm = new NoticesViewModel(host,new RecordingDialogService(), new RecordingExternalActions()); vm.Refresh(); await vm.Load;
+        var button = vm.SetActions.Single(a => a.Run == vm.Retry);
+        var rows = vm.ActivityRows.ToList();
+        while (vm.MorePages) { await vm.NextPage.ExecuteAsync(); await vm.Load; rows.AddRange(vm.ActivityRows); }
+        Assert.Equal(8,rows.Count); Assert.All(rows,r => Assert.Equal(System.Windows.Visibility.Visible,r.RetryVisibility));
+        string[] enabled = [.. rows.Where(r => vm.Retry.CanExecute(r.Target)).Select(r => r.Target.Item.Path!)];
+        Assert.Equal(["a/1","a/2","a/3","b/1","b/2"],enabled);
+        Assert.Equal("Retry All 5",button.Label); Assert.True(vm.Retry.CanExecute(vm.Choices)); Assert.False(button.Waits);
+        await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Equal(enabled,host.Targets); Assert.Equal(["a","a","b"],host.Batches.Select(q => q.Pair));
+
+        // Only a pair that waits is left: Retry stays on the page and cannot be pressed; the other actions do not wait.
+        foreach (var waiting in new[] { "c", "d", "e" }) {
+            vm.SelectedPairId = waiting; await vm.Load;
+            Assert.False(vm.Retry.CanExecute(vm.Choices)); Assert.True(button.Waits); Assert.Equal("Retry All 0",button.Label);
+            Assert.True(vm.Ignore.CanExecute(vm.Choices)); Assert.False(vm.SetActions.Single(a => a.Run == vm.Ignore).Waits);
+        }
+    }
+
+    /// <summary>A pause, a wait for the network and their ends reach the buttons with the host's signal alone.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task Retry_follows_its_pair_without_a_click(bool pause)
+    {
+        var pair = TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account");
+        var inner = new ReleasedCommandHost([pair]); inner.Items("p").Add((new("a","FailLocalInUse","In use.",Actions:["retry","ignore"]),false));
+        var snapshot = new StatusPairsHost(inner); snapshot.Set(pair);
+        var vm = new NoticesViewModel(snapshot,new RecordingDialogService(), new RecordingExternalActions()); vm.Refresh(); await vm.Load;
+        var button = vm.SetActions.Single(a => a.Run == vm.Retry); var target = Assert.Single(vm.ActivityRows).Target;
+        int asked = 0; var shown = new List<string?>();
+        vm.Retry.CanExecuteChanged += (_,_) => asked++; button.PropertyChanged += (_,e) => shown.Add(e.PropertyName);
+        async Task Signal(PairInfo now,bool runs) {
+            asked = 0; shown.Clear(); snapshot.Set(now); vm.ApplyPairs(true); await vm.Load;
+            Assert.True(asked > 0); Assert.Contains(nameof(button.Waits),shown); Assert.Contains(nameof(button.Label),shown);
+            Assert.Equal(runs,vm.Retry.CanExecute(target)); Assert.Equal(runs,vm.Retry.CanExecute(vm.Choices)); Assert.Equal(!runs,button.Waits);
+        }
+        await Signal(pause ? pair with { Running = false, Definition = pair.Definition with { Rules = pair.Definition.Rules with { Paused = true } } }
+            : pair with { Running = false, HoldReason = "Waiting for Wi-Fi" },false);
+        await Signal(pair,true);
+    }
+
+    // Two rows per group page and per ungrouped page, so one group or the list spans pages, continued by path key as the host does; records every request and can hold, fail or watch group page reads.
     private sealed class PagedHost(ReleasedCommandHost inner) : ForwardingHost(inner), IStructuredHost
     {
         public ReleasedCommandHost Inner => Host;
         public List<object> Sent { get; } = [];
         public List<CancellationToken> Reads { get; } = [];
         public bool Fail { get; set; }
+        /// <summary>The pair whose notices cannot be read.</summary>
+        public string? Unread { get; set; }
         public TaskCompletionSource? Hold { get; set; }
         public int Bindings { get; private set; }
         public List<ItemList> Batches { get; } = [];
@@ -385,10 +496,13 @@ public class NoticeTargetTests
                 if (Hold is {} hold) await hold.Task.WaitAsync(ct);
                 if (Fail) return new(ApiResult.Unavailable);
             }
+            if (input is ItemList asked && asked.Pair == Unread) return new(ApiResult.Unavailable);
             var reply = await Host.Call(method,input,ct);
             if (input is not ItemList q || q is { GroupBy: not null, Group: null } || reply.Value is not Page<ItemInfo> page) return reply;
-            var rest = page.Items.Where(i => q.After == null || string.CompareOrdinal(i.Path,q.After) > 0).ToArray();
-            return reply with { Value = new Page<ItemInfo>(rest.Take(2).ToArray(),rest.Length > 2 ? rest[1].Path : null) };
+            static string Key(ItemInfo item) => item.Path == null ? "" : PathNames.Key(item.Path);
+            if (q.After != null && PathNames.Fold(q.After) != q.After) return new(ApiResult.Invalid);
+            var rest = page.Items.Where(i => q.After == null || string.CompareOrdinal(Key(i),q.After) > 0).ToArray();
+            return reply with { Value = new Page<ItemInfo>(rest.Take(2).ToArray(),rest.Length > 2 ? Key(rest[1]) : null) };
         }
     }
 
@@ -399,20 +513,26 @@ public class NoticeTargetTests
         var b = TestHost.Pair("b","Pair B",@"C:\two","/two","account");
         var host = new ReleasedCommandHost([a,b]);
         var dialogs = new RecordingDialogService();
-        var vm = new NoticesViewModel(host,dialogs);
+        var vm = new NoticesViewModel(host,dialogs, new RecordingExternalActions());
         var refused = TestHost.Notice("refused","same","old");
         host.Items("a").Add(refused);
         host.Items("b").Add(TestHost.Notice("replacement","same","new"));
-        vm.ShowVisible(a); vm.Row = refused.Item1;
+        vm.ShowVisible(a); vm.Detail = vm.ToRow(a,refused.Item1,false);
         var target = new NoticeTarget("b","Pair B",refused.Item1,false);
         await vm.Delete.ExecuteAsync(target);
         Assert.Equal("old",Assert.Single(host.Items("a")).Item.Version);
         Assert.Equal("new",Assert.Single(host.Items("b")).Item.Version);
         var request=Assert.Single(dialogs.Confirmations); Assert.Contains("Pair B",request.Message);
-        Assert.Equal("Delete Permanently",request.Title); Assert.Equal("Delete permanently",request.ConfirmText);
+        Assert.Equal("Delete Permanently",request.Title); Assert.Equal("Delete Permanently",request.ConfirmText);
+        Assert.Contains(@"C:\two\same",request.Message); // the full path of the target's own pair, not of the open one
+        // Set to Always ignore in the meantime, the same version is refused as well.
         host.Items("b")[0] = refused;
+        await vm.Mute.ExecuteAsync(target); Assert.Null(vm.ErrorMessage);
         await vm.Delete.ExecuteAsync(target);
-        Assert.Empty(host.Items("b"));
+        Assert.NotNull(vm.ErrorMessage); Assert.Equal(refused,Assert.Single(host.Items("b")));
+        Assert.True((await host.Call(HostMethods.ItemSetIgnored,new SetIgnored("b","same",false,Mute:false,Notice:"MutedItem"))).IsOk());
+        await vm.Delete.ExecuteAsync(target);
+        Assert.Null(vm.ErrorMessage); Assert.Empty(host.Items("b"));
         Assert.Single(host.Items("a"));
     }
 }

@@ -5,9 +5,10 @@ using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 
-// Read CLR manifest resources as PE data, never by loading the signed assembly.
+/// <summary>Reads CLR manifest resources as PE data, never by loading the signed assembly. Requires .NET 10.</summary>
 public static class ReleaseResources
 {
+    /// <summary>True when the bytes are a complete PE image with sections.</summary>
     public static bool IsPortableExecutable(byte[] image)
     {
         using var stream = new MemoryStream(image, false);
@@ -22,12 +23,13 @@ public static class ReleaseResources
         } catch (BadImageFormatException) { return false; }
     }
 
+    /// <summary>Copies of every embedded resource by name.</summary>
     public static IEnumerable<KeyValuePair<string,byte[]>> Read(byte[] image)
     {
         foreach (var pair in ReadSlices(image)) yield return new(pair.Key, pair.Value.AsSpan().ToArray());
     }
 
-    // Borrow the held setup image instead of copying its entire payload to recurse into it.
+    /// <summary>Every embedded resource as a slice of the image, so a large payload is not copied.</summary>
     public static IEnumerable<KeyValuePair<string,ArraySegment<byte>>> ReadSlices(byte[] image)
     {
         using var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image));

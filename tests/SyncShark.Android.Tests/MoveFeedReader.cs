@@ -21,6 +21,7 @@ internal sealed class MoveFeedReader(FakeDropbox account) : IRemoteReader
     }
 
     public string Provider => account.Provider;
+    public IRemoteReader ForObserver() => this;
     // The planner reads Clock for its decision input, before the actor can independently hold a delete.
     internal volatile bool PlannedDuringPartial;
     public (TimeSpan Offset, TimeSpan Uncertainty)? Clock

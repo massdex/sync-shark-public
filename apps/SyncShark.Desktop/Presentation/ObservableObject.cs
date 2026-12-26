@@ -6,7 +6,6 @@ namespace Massdex.SyncShark.Desktop.Presentation;
 /// <summary>Minimal change notification for view models, with no framework dependency.</summary>
 public abstract class ObservableObject : INotifyPropertyChanged
 {
-    /// <inheritdoc />
     /// <summary>Notifies bindings that an observable property has changed.</summary>
     public event PropertyChangedEventHandler? PropertyChanged;
 

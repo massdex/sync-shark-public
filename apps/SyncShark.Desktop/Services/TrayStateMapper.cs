@@ -3,7 +3,7 @@ using Massdex.SyncShark.Desktop.ViewModels;
 
 namespace Massdex.SyncShark.Desktop.Services;
 
-/// <summary>Maps the host's v1 state and reachability to the one tray state (design R5).</summary>
+/// <summary>Maps the host's state and reachability to the one tray state.</summary>
 public static class TrayStateMapper
 {
     /// <summary>Derives status for all pairs, or just the pairs displayed in the supplied scope.</summary>

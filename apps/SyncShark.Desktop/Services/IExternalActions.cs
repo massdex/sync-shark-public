@@ -10,5 +10,8 @@ public interface IExternalActions
     void OpenLink(string link);
 
     /// <summary>Copies text to the clipboard.</summary>
-    void CopyText(string text);
+    void CopyText(string text) => CopyText([text]);
+
+    /// <summary>Copies lines to the clipboard and answers whether it took them, with the reason the user was told when it did not.</summary>
+    ApiResult CopyText(IReadOnlyList<string> lines);
 }

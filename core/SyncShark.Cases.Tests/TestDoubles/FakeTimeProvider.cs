@@ -1,4 +1,4 @@
-namespace SyncShark.Core.Tests.TestDoubles;
+namespace SyncShark.Cases.Tests.TestDoubles;
 
 /// <summary>Advance one scheduled callback at a time, in registration order for equal deadlines.</summary>
 public sealed class FakeTimeProvider : TimeProvider
@@ -8,13 +8,18 @@ public sealed class FakeTimeProvider : TimeProvider
     private long ticks;
     /// <summary>Separate successive fixture saves at the precision of a UTC stamp without firing a timer.</summary>
     public void AdvanceSave() { lock (pending) ticks++; }
+    /// <inheritdoc/>
     public override DateTimeOffset GetUtcNow() => Epoch.AddTicks(GetTimestamp());
+    /// <inheritdoc/>
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    /// <inheritdoc/>
     public override long GetTimestamp() { lock (pending) return ticks; }
+    /// <inheritdoc/>
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         var timer = new Timer(this, callback, state); timer.Change(dueTime, period); return timer;
     }
+    /// <summary>Moves the clock to the earliest timer and fires it; false when none is set.</summary>
     public bool AdvanceToNextTimer()
     {
         Timer? next;

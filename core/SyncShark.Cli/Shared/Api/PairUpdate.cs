@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace SyncShark.Cli.Shared.Api;
 
-/// <summary>Wire input for PairUpdate.</summary>
+/// <summary>Changes exactly one setting of a pair.</summary>
 public sealed record PairUpdate([property: JsonRequired] string Id, IgnoreRule[]? Ignores = null, bool? NewFilesOnlineOnly = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? DropboxIcon = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,

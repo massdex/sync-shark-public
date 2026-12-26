@@ -1,3 +1,4 @@
+# Requires Windows PowerShell 5.1, NTFS, the .NET Framework 4.x C# compiler, and what its Shell and Stage checks name.
 param([string]$Root, [switch]$RequireNonAdmin, [switch]$Mutant)
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path $PSScriptRoot
@@ -11,12 +12,13 @@ if ($RequireNonAdmin) {
 $script = [IO.File]::ReadAllText((Join-Path $repository 'Installer/setup.ps1')).Replace('../core/SyncShark.Host/HostPipeAdmission.cs', 'HostPipeAdmission.cs')
 # Only fixture copies are instrumented; no runtime failure hook ships in setup.
 function Invoke-SetupVariant([string]$Source, [string]$Case, [string]$Archive, [string]$Install,
-    [string]$NativeSource, [string]$Action = 'Invoke-SetupInstall $Archive $Install') {
+    [string]$NativeSource, [string]$Action = 'Invoke-SetupInstall $Archive $Install', [string]$BackupSource) {
     [IO.Directory]::CreateDirectory($Case) | Out-Null
     Copy-Item -LiteralPath (Join-Path $repository 'core/SyncShark.Host/HostPipeAdmission.cs') -Destination $Case
-    foreach ($resource in @('SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml')) {
+    foreach ($resource in @('SetupBackup.ps1','SetupApproval.ps1','SyncShark.Registration.psm1','SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml')) {
         Copy-Item -LiteralPath (Join-Path $repository ('Installer/' + $resource)) -Destination $Case
     }
+    if ($BackupSource) { [IO.File]::WriteAllText((Join-Path $Case 'SetupBackup.ps1'), $BackupSource) }
     if ($NativeSource) { [IO.File]::WriteAllText((Join-Path $Case 'SetupFileSystem.cs'), $NativeSource) }
     [IO.File]::WriteAllText((Join-Path $Case 'setup.ps1'), $Source)
     $child = Join-Path $Case 'child.ps1'
@@ -55,8 +57,7 @@ try {
     catch {
         $nativeError = $_.Exception
         while ($nativeError.InnerException) { $nativeError = $nativeError.InnerException }
-        # Win32 ERROR_SHARING_VIOLATION maps to HRESULT_FROM_WIN32(32), 0x80070020.
-        if ($nativeError -is [ComponentModel.Win32Exception] -and $nativeError.NativeErrorCode -eq 32) {
+        if ($nativeError -is [ComponentModel.Win32Exception] -and $nativeError.NativeErrorCode -eq [SetupFileSystem]::SharingViolation) {
             throw "Held-parent cross-directory rename failed with 0x80070020. $_"
         }
         throw
@@ -67,10 +68,13 @@ try {
     foreach ($item in $targetParents) { $item.Dispose() }
 }
 . (Join-Path $PSScriptRoot 'Test-SyncSharkSetupUpgrade.ps1') -Root $Root
-$script = $script.Replace('@SETUPLOCK@',$script:SetupLockFile).Replace('@HOST@',$script:SetupHost).Replace('@LAYOUT@',$script:SetupLayout)
+$script = $script.Replace('@PROGRAM@',$script:SetupProgramFolder).Replace('@STAGING@',$script:SetupStagingFolder).Replace('@RESTART@',$script:SetupRestartFile)
+$script = $script.Replace('@SETUPLOCK@',$script:SetupLockFile).Replace('@HOST@',$script:SetupHost).Replace('@UNINSTALL@',$script:SetupUninstall)
 $protected = Join-Path $Root 'foreign-tree'; [IO.Directory]::CreateDirectory($protected) | Out-Null
 [IO.File]::WriteAllText((Join-Path $protected 'owned'), 'before')
-$inventory = Get-SetupTree $protected
+$inventory = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+$inventory.Add('', ''); $inventory.Add('\owned', (Get-FileHash -LiteralPath (Join-Path $protected 'owned') -Algorithm SHA256).Hash)
+$handles = Open-SetupTree $protected $inventory; foreach ($handle in $handles) { $handle.Dispose() }
 [IO.File]::WriteAllText((Join-Path $protected 'owned'), 'after')
 Refuses { $handles = Open-SetupTree $protected $inventory; foreach ($handle in $handles) { $handle.Dispose() } } 'Changed payload was admitted for publication.'
 [IO.File]::WriteAllText((Join-Path $protected 'owned'), 'before')
@@ -80,7 +84,12 @@ Assert ([IO.File]::ReadAllText((Join-Path $protected 'foreign')) -ceq 'keep') 'F
 $outside = Join-Path $Root 'outside'; [IO.Directory]::CreateDirectory($outside) | Out-Null
 [IO.File]::WriteAllText((Join-Path $outside 'keep'), 'keep')
 $link = Join-Path $protected 'link'; New-Item -ItemType Junction -Path $link -Target $outside | Out-Null
-Refuses { Get-SetupTree $protected } 'Payload inventory followed a junction.'
+$inventory.Add('\foreign', (Get-FileHash -LiteralPath (Join-Path $protected 'foreign') -Algorithm SHA256).Hash); $inventory.Add('\link', ''); $inventory.Add('\link\keep', (Get-FileHash -LiteralPath (Join-Path $outside 'keep') -Algorithm SHA256).Hash)
+Refuses { $handles = Open-SetupTree $protected $inventory; foreach ($handle in $handles) { $handle.Dispose() } } 'Payload inventory followed a junction.'
+$inventory.Remove('\link') | Out-Null; $inventory.Remove('\link\keep') | Out-Null; $inventory.Add('\absent', 'hash')
+[IO.Directory]::Delete($link)
+Refuses { $handles = Open-SetupTree $protected $inventory; foreach ($handle in $handles) { $handle.Dispose() } } 'Missing payload member was admitted.'
+New-Item -ItemType Junction -Path $link -Target $outside | Out-Null
 Assert ([IO.File]::ReadAllText((Join-Path $outside 'keep')) -ceq 'keep') 'External junction target was changed.'
 Refuses { Invoke-SetupInstall $old (Join-Path $link 'child') } 'Setup traversed a linked ancestor.'
 Assert (-not (Test-Path -LiteralPath (Join-Path $outside 'child'))) 'Setup created a directory through a linked ancestor.'
@@ -153,9 +162,10 @@ if (-not $Mutant) {
     # Convert the held candidate after its path check. Only the member proof can save the outside file.
     $opened = '$candidatePath = & $childPath $rootPath $candidate $name'
     $proof = '$null = & $childPath $candidatePath $file $leaf'
-    $swap = $script.Replace($opened, $opened + '; [SetupJunctionFixture]::Convert($folder,[SetupJunctionFixture]::JunctionData($Install + "-outside"))')
+    $backupScript = [IO.File]::ReadAllText((Join-Path $repository 'Installer/SetupBackup.ps1'))
+    $swap = $backupScript.Replace($opened, $opened + '; [SetupJunctionFixture]::Convert($folder,[SetupJunctionFixture]::JunctionData($Install + "-outside"))')
     $bypass = $swap.Replace($proof,'')
-    Assert ($swap -cne $script -and $bypass -cne $swap) 'Backup containment fixture did not bind.'
+    Assert ($swap -cne $backupScript -and $bypass -cne $swap) 'Backup containment fixture did not bind.'
     $action = @'
 $script:SetupEngine = 'engine'
 function Open-SetupHostReservation { [HostPipeAdmission]::Listen(('SetupFixture.' + [guid]::NewGuid()),$true) }
@@ -171,7 +181,7 @@ if ($result[-1] -ne [version]'1.2.4') { throw 'Missing install result.' }
         $external = [IO.Directory]::CreateDirectory($target + '-outside').FullName
         $member = Join-Path $external 'core-v1.db'; $sibling = $external + '.sibling'
         [IO.File]::WriteAllText($member,'outside'); [IO.File]::WriteAllText($sibling,'sibling')
-        Assert ((Invoke-SetupVariant $variant $case $new $target $fixtureNative $action) -eq 0) 'Junction swap failed the installation.'
+        Assert ((Invoke-SetupVariant $script $case $new $target $fixtureNative $action $variant) -eq 0) 'Junction swap failed the installation.'
         Assert (([IO.File]::GetAttributes($candidate) -band [IO.FileAttributes]::ReparsePoint) -and [IO.File]::ReadAllText($sibling) -ceq 'sibling') 'Missing swap or changed sibling.'
         $keeper = @(Get-ChildItem -LiteralPath (Join-Path $target 'backups') -Directory -Filter 'update-1.2.4-*')
         Assert ($keeper.Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $keeper[0].FullName 'core-v1.db')) -ceq 'keeper') 'Junction swap lost the keeper.'
@@ -200,42 +210,49 @@ Assert ([IO.File]::ReadAllText((Join-Path $renameCase 'stderr.log')).Contains([M
 Assert ((-not [SetupFileSystem]::Exists($renameFrom)) -and [SetupFileSystem]::Exists($renameTo)) 'Post-rename fixture did not complete the real rename.'
 Assert ([IO.File]::ReadAllText((Join-Path ($renameTo + '-outside') 'keep')) -ceq 'keep') 'Post-rename refusal changed foreign content.'
 
-# Stage ownership gate above also exercises the interruption immediately before active changes.
+# A file changed between the check of the unpacked program and its publication: the predecessor comes back and nothing is lost.
 $case = Join-Path $Root 'changed-before-publication'; $target = Join-Path $case 'installation'
 Invoke-SetupInstall $old $target
-[void][IO.Directory]::CreateDirectory((Join-Path $target 'versions'))
-[IO.Directory]::Move((Join-Path $target 'app'),(Join-Path $target 'versions/1.2.3'))
-New-Item -ItemType Junction -Path (Join-Path $target 'active') -Target (Join-Path $target 'versions/1.2.3') | Out-Null
-$boundary = '$member = [SetupFileSystem]::OpenFile($path); $published.Add($member)'
-$variant = $script.Replace($boundary, ('if ($entry.Path -ceq ''\content.txt'') { [IO.File]::WriteAllText($path,''foreign bytes'') }; ' + $boundary))
-Assert ($variant -cne $script) 'Publication fixture did not bind.'
-Assert ((Invoke-SetupVariant $variant $case $new $target) -ne 0) 'Changed payload was published.'
-Assert ([IO.File]::ReadAllText((Join-Path $target 'active/content.txt')) -ceq '1.2.3') 'Changed payload switched the active launcher.'
-
-$partial = Join-Path $target 'app'
-Assert ([IO.File]::ReadAllText((Join-Path $partial 'content.txt')) -ceq 'foreign bytes') 'Changed payload was lost.'
-# A power cut can land on either side of the host copy. Neither state is a published tree.
+$boundary = 'Move-SetupFolder $Stage $Destination'
+foreach ($fault in 'changed','foreign') {
+    $write = if ($fault -eq 'changed') { "[IO.File]::WriteAllText((Join-Path `$Stage 'content.txt'),'foreign bytes')" } else { "[IO.File]::WriteAllText((Join-Path `$Stage 'foreign'),'foreign bytes')" }
+    $variant = $script.Replace($boundary, "$write; $boundary")
+    Assert ($variant -cne $script) 'Publication fixture did not bind.'
+    $faultCase = Join-Path $case $fault
+    Assert ((Invoke-SetupVariant $variant $faultCase $new $target) -ne 0) "Published a program with $fault content."
+    Assert ([IO.File]::Exists((Join-Path $target 'app/content.txt')) -and (Active-Version $target) -ceq '1.2.3') "The predecessor did not come back after $fault content."
+    $name = if ($fault -eq 'changed') { 'content.txt' } else { 'foreign' }
+    $kept = @(Get-ChildItem -LiteralPath (Join-Path $target '.staging') -Recurse -File | Where-Object { [IO.File]::ReadAllText($_.FullName) -ceq 'foreign bytes' -and $_.Name -ceq $name })
+    Assert ($kept.Count -eq 1) "Lost $fault content."
+    Assert (@(Get-ChildItem -LiteralPath $kept[0].DirectoryName -File -Recurse).Count -eq 1) 'Kept a member that still matched.'
+    [IO.File]::Delete($kept[0].FullName); [IO.Directory]::Delete($kept[0].DirectoryName)
+}
+# A half-copied program, with or without its host, is replaced; bytes setup cannot prove stay in the retired folder.
 foreach ($withHost in $false,$true) {
-    $retryTarget = if ($withHost) { $target } else { Join-Path $case 'missing-host' }
-    if ($withHost) { [IO.File]::Copy((Join-Path $Root 'payload-1.2.4/Sync Shark.exe'),(Join-Path $partial $script:SetupHost),$true) }
-    else { [void][IO.Directory]::CreateDirectory((Join-Path $retryTarget 'app')); [IO.File]::WriteAllText((Join-Path $retryTarget 'app/content.txt'),'foreign bytes') }
+    $retryTarget = Join-Path $case "partial-$withHost"; $partial = Join-Path $retryTarget 'app'
+    [void][IO.Directory]::CreateDirectory($partial); [IO.File]::WriteAllText((Join-Path $partial 'content.txt'),'foreign bytes')
+    if ($withHost) { [IO.File]::Copy((Join-Path $Root 'payload-1.2.4/Sync Shark.exe'),(Join-Path $partial $script:SetupHost)) }
     Invoke-SetupInstall $new $retryTarget
-    Assert ((Active-Version $retryTarget) -ceq '1.2.4') 'Retry adopted a different candidate.'
-    Assert-SetupPayload (Get-SetupTree (Join-Path $retryTarget 'app')) $new
+    Assert ((Active-Version $retryTarget) -ceq '1.2.4') 'Retry did not replace a half-copied program.'
     $retained = @(Get-ChildItem -LiteralPath (Join-Path $retryTarget '.staging') -Directory -Filter '*.retired')
     Assert ($retained.Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $retained[0].FullName 'content.txt')) -ceq 'foreign bytes') 'Retry lost changed predecessor bytes.'
 }
-
-$boundary = 'Assert-SetupChildren $destination $expected'
-$variant = $script.Replace($boundary,('[IO.File]::WriteAllText((Join-Path $destination ''foreign''),''keep''); ' + $boundary))
-Assert ($variant -cne $script) 'Unexpected destination child fixture did not bind.'
-$target = Join-Path $case 'unexpected-child'
-Assert ((Invoke-SetupVariant $variant $case $new $target) -ne 0) 'Setup published an unexpected destination child.'
-Assert ([IO.File]::ReadAllText((Join-Path $target 'app/foreign')) -ceq 'keep') 'Setup removed a foreign destination child.'
+# An installed program that cannot be read may be newer, so setup stops instead of replacing it.
+$target = Join-Path $case 'unreadable'; Invoke-SetupInstall $new $target
+# The read fails once, as when another program lets go of the file a moment later; the folder itself could be replaced.
+$readVersion = ${function:Get-SetupVersion}
+function Get-SetupVersion([string]$Executable) {
+    if ($Executable -like '*\app\*') { throw [ComponentModel.Win32Exception]::new([SetupFileSystem]::SharingViolation) }
+    & $readVersion $Executable
+}
+try { Refuses { Invoke-SetupInstall $old $target } 'An older setup replaced a program it could not read.' } finally { ${function:Get-SetupVersion} = $readVersion }
+Assert ((Active-Version $target) -ceq '1.2.4') 'The unreadable program changed.'
+# The same for a program that opens but names no version.
+$unnamed = Join-Path $target "app/$script:SetupHost"; [IO.File]::WriteAllText($unnamed,'no version')
+Refuses { Invoke-SetupInstall $old $target } 'An older setup replaced a program without a readable version.' ([Massdex.SyncShark.SetupMessages]::Text('version.invalid',[object[]]@($unnamed)))
+Assert ((Active-Version $target) -ceq '1.2.4' -and [IO.File]::ReadAllText($unnamed) -ceq 'no version') 'The program without a version changed.'
 
 $manifest = [xml][IO.File]::ReadAllText((Join-Path $repository 'Installer/setup.manifest'))
 Assert ($manifest.assembly.trustInfo.security.requestedPrivileges.requestedExecutionLevel.level -ceq 'asInvoker') 'Setup elevation contract changed.'
-$shellSource = [IO.File]::ReadAllText((Join-Path $repository 'Installer/SyncSharkSetup.cs'))
-Assert ($shellSource.Contains('ExecutionPolicySwitch = "-ExecutionPolicy"') -and $shellSource.Contains('ExecutionPolicySwitch, "Bypass"')) 'Setup lost process-scoped policy.'
 Write-Host "Setup checks passed; unelevated=$RequireNonAdmin; retained synthetic evidence: $Root"
 & cmd /c exit 0

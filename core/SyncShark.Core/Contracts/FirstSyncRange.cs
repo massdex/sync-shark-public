@@ -1,7 +1,7 @@
 namespace SyncShark.Core.Contracts;
 
 /// <summary>A pending first sync limited to Path ("" = whole pair) with the choices of the action that started it.
-/// Scanned: its range Repair has completed once; afterwards only its own failing rows retry, never another scan (cost gate 1.13).</summary>
+/// Scanned: its range Repair has completed once; afterwards only its own failing rows retry, never another scan.</summary>
 public sealed record FirstSyncRange(string Path, FirstRunPolicy Differs, OneSidePolicy OneSide,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? Since = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Scanned = false)

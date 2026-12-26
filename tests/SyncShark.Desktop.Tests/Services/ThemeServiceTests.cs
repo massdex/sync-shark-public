@@ -1,7 +1,5 @@
 using System.IO;
 using Massdex.SyncShark.Desktop.Tests.ViewModels.Settings;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.Services;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
 namespace Massdex.SyncShark.Desktop.Tests.Services;
 [Collection(nameof(WpfCollection))]
@@ -89,6 +87,24 @@ public sealed class ThemeServiceTests(WpfTestApp wpf)
         using var themes = new ThemeService(app,path);
         Assert.Equal(ThemeMode.System, themes.Preference);
         Assert.Equal(StatusIconStyle.Combined, themes.IconStyle);
+    });
+
+    /// <summary>Another Windows contrast theme keeps the mode but changes its colours, so that dictionary is loaded again.</summary>
+    [Fact]
+    public void Only_high_contrast_reloads_its_colours_when_the_mode_stays() => RunWithPreferences((app, directory) =>
+    {
+        using var themes = new ThemeService(app, Path.Combine(directory, "theme.txt"));
+        bool Reloaded(ThemeMode mode)
+        {
+            themes.Select(mode);
+            var first = app.Resources.MergedDictionaries[0];
+            themes.Select(mode);
+            return !ReferenceEquals(first, app.Resources.MergedDictionaries[0]);
+        }
+        Assert.True(Reloaded(ThemeMode.HighContrast));
+        // With Windows high contrast on, Dark is shown as high contrast too.
+        var dark = Reloaded(ThemeMode.Dark);
+        Assert.Equal(themes.Current == ThemeMode.HighContrast, dark);
     });
 
     [Fact]

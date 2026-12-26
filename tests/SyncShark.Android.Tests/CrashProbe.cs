@@ -16,6 +16,7 @@ public sealed class CrashProbe : ContentProvider
     public CrashProbe(IntPtr handle, JniHandleOwnership ownership) : base(handle, ownership) { }
 
     private const string Authority = "io.massdex.syncshark.tests.crash";
+    internal const string ByHand = "in a download by hand";
     public override bool OnCreate() => true;
     public override string? GetType(Uri uri) => null;
     public override ICursor? Query(Uri uri, string[]? p, string? s, string[]? args, string? order) => throw new NotSupportedException();
@@ -30,17 +31,22 @@ public sealed class CrashProbe : ContentProvider
         var resolver = context.ContentResolver!;
         using var data = new Bundle(); data.PutString("key", key);
         using var client = resolver.AcquireUnstableContentProviderClient(uri)!;
-        var reached = await Task.Run(() => client.Call("arm", boundary, data)) ?? throw new IOException("Crash boundary not reached");
+        var reached = await Asked(client, "arm", boundary, data) ?? throw new IOException("Crash boundary not reached");
         var pid = reached.GetInt("pid");
         Check.Require(pid > 0 && pid != Process.MyPid(), "Refusing to kill the instrumentation process");
         Process.KillProcess(pid);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
-        try { while (true) { timeout.Token.ThrowIfCancellationRequested(); client.Call("ping", null, null); await Task.Yield(); } }
-        catch (DeadObjectException) { }
+        await StageLimit.Run("the killed process is gone", async token =>
+        {
+            try { while (true) { token.ThrowIfCancellationRequested(); await Asked(client, "ping", boundary, null); } }
+            catch (DeadObjectException) { }
+        });
         using var restarted = resolver.AcquireUnstableContentProviderClient(uri)!;
-        var result = restarted.Call("recover", boundary, data);
+        var result = await Asked(restarted, "recover", boundary, data);
         Check.Require(result != null && result.GetInt("pid") != pid, "Expected a fresh engine process");
     }
+    // A call into the other process takes no cancel: at the limit only the wait for its answer ends.
+    private static Task<Bundle?> Asked(ContentProviderClient client, string method, string boundary, Bundle? data) =>
+        StageLimit.Run($"kill {boundary}: {method}", token => Task.Run(() => client.Call(method, boundary, data)).WaitAsync(token));
     public override Bundle Call(string method, string? boundary, Bundle? extras)
     {
         if (method != "ping")
@@ -49,22 +55,27 @@ public sealed class CrashProbe : ContentProvider
             var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var run = Task.Run(() => Exercise(new TestHost(Context!, key), boundary!, method == "recover", reached));
             // Binder.Call is synchronous. An early error must win over a missing boundary signal.
-            Task.WhenAny(reached.Task, run).WaitAsync(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)).GetAwaiter().GetResult().GetAwaiter().GetResult();
+            Task.WhenAny(reached.Task, run).WaitAsync(Check.HangLimit).GetAwaiter().GetResult().GetAwaiter().GetResult();
         }
         var reply = new Bundle(); reply.PutInt("pid", Process.MyPid()); return reply;
     }
     private static async Task Exercise(TestHost world, string boundary, bool recover, TaskCompletionSource reached)
     {
+        void Freeze() { reached.SetResult(); using var hold = new ManualResetEventSlim(); hold.Wait(); }
+        if (boundary == ByHand)
+        {
+            await DownloadByHand(world, recover, Freeze);
+            return;
+        }
         const string id = "pair", name = "item", remote = "/Parent/item";
-        byte[] old = [4], incoming = boundary == "download-visible" ? new byte[EngineSettings.StreamCopyBufferBytes + 1] : [6, 7];
+        byte[] old = [4], incoming = boundary == "download-visible" ? new byte[SettingsParser.Load().StreamCopyBufferBytes + 1] : [6, 7];
         if (boundary == "download-visible") boundary = "download";
         var path = Path.Combine(world.Parent, name);
         bool synced = boundary is "download" or "recycle";
         var initial = synced ? old : incoming;
         var stamp = DateTimeOffset.FromUnixTimeSeconds(1);
         string[] walkLeaves = boundary == "walk" ? ["offline-a", "offline-b"] : [];
-        void Freeze() { reached.SetResult(); using var hold = new ManualResetEventSlim(); hold.Wait(); }
-        await world.Open(boundary == "walk" && !recover ? observer => new StartupCursorTests.InterruptedWalk(observer, (_, _) => { Freeze(); return Task.CompletedTask; }) : null);
+        await world.Open(boundary == "walk" && !recover ? observer => new InterruptedWalk(observer, (_, _) => { Freeze(); return Task.CompletedTask; }) : null);
         if (!recover) await world.Add(id);
         else (world.Accounts[id] = new FakeDropbox(TimeProvider.System)).User.CreateFolder("/Parent");
         var cloud = world.Accounts[id];
@@ -97,6 +108,33 @@ public sealed class CrashProbe : ContentProvider
         }
         throw new InvalidDataException("Crash boundary never reached: " + boundary);
     }
+
+    // The process is killed while the download is being filled. Notices a note that is missing then, that is not whole or that goes with the process, a
+    // start of the host that leaves the piece, and one that deletes a piece without a note. It does not show which of the two files was made first.
+    private static async Task DownloadByHand(TestHost world, bool recover, Action freeze)
+    {
+        await world.Open();
+        var target = Directory.CreateDirectory(Path.Combine(world.Disk.Root, "Picked")).FullName;
+        if (!recover)
+            await ((ISelectedFiles)world.Disk.Files).Export(target, "Report.txt", _ =>
+            {
+                var name = Path.GetFileName(Directory.GetFiles(target).Single());
+                Check.Require(StageNames.IsExport(name) && File.Exists(Path.Combine(world.DownloadNotes, name)), "The running download has no piece or no note");
+                freeze();
+                return Task.CompletedTask;
+            }, default);
+        var piece = Directory.GetFiles(target).Single();
+        var note = Directory.GetFiles(world.DownloadNotes).Single();
+        var place = File.ReadAllText(note);
+        Check.Require(StageNames.IsExport(Path.GetFileName(piece)) && Path.GetFileName(note) == Path.GetFileName(piece) && Path.GetFileName(place) == Path.GetFileName(piece)
+            && File.Exists(place), "The kill did not leave one piece and its whole note");
+        var withoutNote = StageNames.ForExport(target);
+        File.WriteAllText(withoutNote, "piece");
+        await world.Start();
+        Check.Require(!File.Exists(piece) && !File.Exists(note) && File.Exists(withoutNote), "The start left the piece or its note, or deleted a piece without a note");
+        await world.Stop();
+    }
+
     private static async Task VerifyRestart(TestHost world, string boundary, string id, string name, byte[] old, byte[] incoming, RemoteFacts prior, RemoteFacts version, string[] walkLeaves)
     {
         var path = Path.Combine(world.Parent, name);
@@ -141,7 +179,7 @@ public sealed class CrashProbe : ContentProvider
         {
             string label = Path.GetFileName(stage);
             checks[$"pre.prefix:{label}"] = prefix.Length < incoming.Length && incoming.AsSpan().StartsWith(prefix);
-            if (incoming.Length > EngineSettings.StreamCopyBufferBytes)
+            if (incoming.Length > SettingsParser.Load().StreamCopyBufferBytes)
                 checks[$"pre.nonempty:{label}"] = prefix.Length > 0;
             checks[$"post.removed:{label}"] = !File.Exists(stage);
             checks[$"post.bin.prefix:{label}"] = InBin(label, prefix);
@@ -153,7 +191,7 @@ public sealed class CrashProbe : ContentProvider
         var report = new { pid = Process.MyPid(), checks = string.Join("; ", checks), old = Describe(old), initial = Describe(initial), target = Describe(target), incoming = Describe(incoming),
             stages = string.Join("; ", stages.Select(s => new { name = Path.GetFileName(s.Key), prefix = Describe(s.Value) })), beforeRow, beforeCursor, cursor, fakeCursor = cloud.Snapshot(pair.RemoteRoot).Cursor,
             current, observed = row?.Remote, basis = row?.Base, dirty = string.Join("; ", dirty), itemError = row?.LastError, pairError = pair.LastError, history = string.Join("; ", cloud.History) };
-        string evidence = report.ToString();
+        string evidence = report.ToString()!;
         global::Android.Util.Log.Error("SyncTests", evidence);
         throw new InvalidDataException(evidence, recovery);
     }

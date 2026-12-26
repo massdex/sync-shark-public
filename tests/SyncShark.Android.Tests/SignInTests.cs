@@ -15,7 +15,7 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
     {
         using var capture = new SignInTests(context);
         var browser = new SignInBrowser(capture);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        using var timeout = new CancellationTokenSource(Check.HangLimit);
         // The Android browser adapter delegates OAuth to the SDK, not the shared HTTP client.
         var pending = browser.AuthorizeAsync(null!, timeout.Token);
         using var intent = capture.launched!;
@@ -39,7 +39,7 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
             grant.ExpiresUtc > DateTime.UtcNow && SignIn.GrantAccepted(grant.Scopes),nameof(SameAppReturn));
     }
 
-    internal static Task Run(Instrumentation runner)
+    internal static async Task Run(Instrumentation runner)
     {
         var context = runner.TargetContext!;
         using var disk = new TestStorage(context);
@@ -69,11 +69,10 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
             ciphertext[^1] ^= 1; File.WriteAllBytes(record, ciphertext);
             try { store.ReadOwn(id); throw new InvalidDataException(nameof(CredentialStore.ReadOwn)); }
             catch (Javax.Crypto.AEADBadTagException) { }
-            CheckLog(marker);
+            await CheckLog(marker);
         }
         finally { store.Remove(id); CryptographicOperations.ZeroMemory(plain); }
         Check.Require(store.ReadOwn(id) == null, nameof(CredentialStore.Remove));
-        return Task.CompletedTask;
     }
 
     // Use the old writer independently: Android's generated IV, then DoFinal, with no length prefix.
@@ -90,7 +89,7 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
         file.Write(cipher.DoFinal(plain)!);
     }
 
-    private static void CheckLog(string marker)
+    private static async Task CheckLog(string marker)
     {
         string witness = ResourceNames.NewId();
         global::Android.Util.Log.Info("SyncTests", witness);
@@ -98,8 +97,11 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
         using var logger = new Java.Lang.ProcessBuilder("logcat", "-d").Start()!;
         using var stream = logger.InputStream!;
         using var captured = new MemoryStream();
-        stream.CopyTo(captured);
+        int exit;
+        // Ending the process also ends a read that still waits for it.
+        try { exit = await StageLimit.Run("the phone's log", token => Task.Run(() => { stream.CopyTo(captured); return logger.WaitFor(); }).WaitAsync(token)); }
+        finally { logger.Destroy(); }
         string output = Encoding.UTF8.GetString(captured.ToArray());
-        Check.Require(logger.WaitFor() == 0 && output.Contains(witness, StringComparison.Ordinal) && !output.Contains(marker, StringComparison.Ordinal), nameof(CheckLog));
+        Check.Require(exit == 0 && output.Contains(witness, StringComparison.Ordinal) && !output.Contains(marker, StringComparison.Ordinal), nameof(CheckLog));
     }
 }

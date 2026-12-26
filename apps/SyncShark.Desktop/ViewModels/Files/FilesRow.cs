@@ -1,10 +1,10 @@
 using Massdex.SyncShark.Desktop.Presentation;
-using Massdex.SyncShark.Desktop.Text;
 using PathNames = SyncShark.Core.Contracts.PathNames;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Files;
 
-public sealed class FilesRow(FolderChild item,string parent,Connections.ConnectionsViewModel.AccountRow? account=null) : ObservableObject
+/// <summary>One file, folder or account as the Files list shows it.</summary>
+public sealed class FilesRow(FolderChild item,string parent,Connections.AccountRow? account=null) : ObservableObject
 {
     public FolderChild Item {get;}=item;
     public string Name=>Item.Name;
@@ -17,7 +17,7 @@ public sealed class FilesRow(FolderChild item,string parent,Connections.Connecti
     public string? IconFile=>Item.IsFolder || Item.Deleted==true?null:Name;
     public string Size=>Item.Size is {} bytes?ClientText.FormatSize((ulong)bytes):string.Empty;
     public string Modified=>Item.Modified is {} time?DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime.ToString("g"):string.Empty;
-    public string Kind=>DesktopText.Get(Item.Deleted==true?"FilesDeleted":Item.IsFolder?"FilesFolder":"FilesFile");
+    public string Kind=>ClientText.Get(Item.Deleted==true?ClientKey.FilesDeleted:Item.IsFolder?ClientKey.FilesFolder:ClientKey.FilesFile);
     public string Help=>string.Join(", ",new[]{Kind,Size,Modified}.Where(s=>s.Length!=0));
     /// <summary>One item across refreshes: an account row by its ID, compared exactly; any other row by its path, compared as paths are.</summary>
     internal static IEqualityComparer<FilesRow> Identity {get;}=EqualityComparer<FilesRow>.Create(

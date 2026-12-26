@@ -8,7 +8,7 @@ internal static class HistoryMenu
 {
     internal static void Show(View anchor,Action select)
     {
-        var menu=ChoiceMenu.Popup(anchor); menu.Menu.Add(Resource.String.show_history);
+        var menu=ChoiceMenu.Popup(anchor); menu.Menu!.Add(Resource.String.show_history);
         menu.MenuItemClick+=(_,e)=>{e.Handled=true; select();}; menu.Show();
     }
 }

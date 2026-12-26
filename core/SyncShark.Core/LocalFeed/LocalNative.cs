@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using System.Security.AccessControl;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
@@ -14,22 +13,17 @@ internal static partial class LocalNative
     internal const uint MarkAccess = (uint)(FileSystemRights.ReadData | FileSystemRights.ChangePermissions);
     internal const uint DeleteAccess=(uint)FileSystemRights.Delete, Traverse=(uint)FileSystemRights.Traverse,
         ReadAttributes=(uint)FileSystemRights.ReadAttributes, WriteAttributes=(uint)FileSystemRights.WriteAttributes;
-    internal static bool IsLink(FileAttributes a)=>(a&FileAttributes.ReparsePoint)!=0;
+    internal static bool IsReparsePoint(FileAttributes a)=>(a&FileAttributes.ReparsePoint)!=0;
     internal const int FileAttributeTagInfo=9, FileIdInfo=18; // minwinbase.h FILE_INFO_BY_HANDLE_CLASS
-    internal static string FinalPath(SafeFileHandle handle) => IdentityPaths.FinalPath(handle);
-    internal static string Domain(DirectoryIdentity id)=>id.VolumeSerialNumber.ToString(CultureInfo.InvariantCulture);
     internal static HeldInfo Info(SafeFileHandle handle)
     {
-        if(!GetFileInformationByHandle(handle,out var i)) throw Native(Marshal.GetLastWin32Error());
-        var identity=new DirectoryIdentity(i.Volume,((ulong)i.IndexHigh<<32)|i.IndexLow,null);
-        if(GetFileInformationByHandleEx(handle,FileIdInfo,out WideId wide,(uint)Marshal.SizeOf<WideId>())) identity=new(wide.Volume,wide.Low,wide.High);
-        else
-        {
-            var error=Marshal.GetLastWin32Error();
-            if(!LocalErrors.FileIdInfoUnsupported(error)) throw Native(error);
-        }
-        return new(identity,(FileAttributes)i.Attributes,
-            checked((long)(((ulong)i.SizeHigh<<32)|i.SizeLow)),DateTimeOffset.FromFileTime(((long)i.WriteHigh<<32)|i.WriteLow).ToUniversalTime(),i.Links);
+        var i=DriveIdentity.Basic(handle);
+        DirectoryIdentity identity;
+        try { identity=DriveIdentity.IdentityOf(handle,i); }
+        catch(Win32Exception e) { throw Native(e.NativeErrorCode); }
+        return new(identity,i.FileAttributes,
+            checked((long)(((ulong)i.FileSizeHigh<<32)|i.FileSizeLow)),
+            DateTimeOffset.FromFileTime(((long)i.LastWriteTime.dwHighDateTime<<32)|(uint)i.LastWriteTime.dwLowDateTime).ToUniversalTime(),i.NumberOfLinks);
     }
     // The metadata handle selected the object, not just a reusable pathname. Reclassify on the data handle
     // before reading even one byte. A receipt takes its metadata and digest under this one writer-denying open.
@@ -50,6 +44,15 @@ internal static partial class LocalNative
             return inUse!=null ? new FileStream(bytes,FileAccess.Read,1,isAsync:true) : new FileStream(bytes,FileAccess.Read);
         }
         catch { proof?.Dispose(); bytes.Dispose(); throw; }
+    }
+    /// <summary>When the file system last noted a change of the file, in its data or anything else. Setting the time of writing back moves it forward.</summary>
+    internal static long Changed(SafeFileHandle handle) => TimesOf(handle).Change;
+    /// <summary>The times and attributes of the file as the file system holds them.</summary>
+    internal static BasicInfo TimesOf(SafeFileHandle handle)
+    {
+        const int FileBasicInfo=0; // minwinbase.h FILE_INFO_BY_HANDLE_CLASS
+        if(!GetFileInformationByHandleEx(handle,FileBasicInfo,out BasicInfo basic,(uint)Marshal.SizeOf<BasicInfo>())) throw Native(Marshal.GetLastWin32Error());
+        return basic;
     }
     internal static LocalFacts Facts(SafeFileHandle handle) => Facts(handle,Info(handle));
     internal static LocalFacts Facts(SafeFileHandle handle,HeldInfo info)
@@ -76,7 +79,7 @@ internal static partial class LocalNative
             return ordinary;
         }
         if(!GetFileInformationByHandleEx(handle,FileAttributeTagInfo,out AttributeTag tag,(uint)Marshal.SizeOf<AttributeTag>())) throw Native(Marshal.GetLastWin32Error());
-        var attrs = (FileAttributes)tag.Attributes;
+        var attrs = tag.Attributes;
         var skip = Placeholders.Skip(attrs,tag.Tag);
         if (!Placeholders.IsCloudFilesReparseTag(tag.Tag)) return skip;
         blocks = LocalFacts.IsOnlineOnlyAttributes(attrs);
@@ -120,11 +123,9 @@ internal static partial class LocalNative
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool CancelIoEx(SafeFileHandle file, IntPtr overlapped);
-    [StructLayout(LayoutKind.Sequential)] private struct FileInfoNative
-    { public uint Attributes,CreationLow,CreationHigh,AccessLow,AccessHigh,WriteLow,WriteHigh,Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow; }
-    [StructLayout(LayoutKind.Sequential)] private struct AttributeTag { public uint Attributes,Tag; }
-    [StructLayout(LayoutKind.Sequential)] private struct WideId { public ulong Volume,Low,High; }
-    [DllImport("kernel32",SetLastError=true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,int kind,out WideId id,uint length);
-    [DllImport("kernel32",SetLastError=true)] private static extern bool GetFileInformationByHandle(SafeFileHandle handle,out FileInfoNative info);
-    [DllImport("kernel32",SetLastError=true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,int kind,out AttributeTag tag,uint length);
+    [StructLayout(LayoutKind.Sequential)] internal struct AttributeTag { public FileAttributes Attributes; public uint Tag; }
+    [DllImport("kernel32",SetLastError=true)] internal static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,int kind,out AttributeTag tag,uint length);
+    // winbase.h FILE_BASIC_INFO; cfapi.h CF_FS_METADATA begins with it.
+    [StructLayout(LayoutKind.Sequential)] internal struct BasicInfo { public long Creation, Access, Write, Change; public FileAttributes Attributes; }
+    [DllImport("kernel32",SetLastError=true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,int kind,out BasicInfo basic,uint length);
 }

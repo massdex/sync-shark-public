@@ -12,8 +12,8 @@ public sealed record NewFolderEdit(string Name, Func<string, Task> Rename)
         Func<string,object,Func<JsonElement,Task>?,Task<ApiResult>> send,Func<ApiResult,string> failure)
     {
         var names=children.ToHashSet(PathNames.Comparer);
-        var prefix=ClientText.Get("NewFolder"); var name=prefix;
-        for(int n=2;names.Contains(name);n++) name=ClientText.Format("NumberedFolderName",prefix,n);
+        var prefix=ClientText.Get(ClientKey.NewFolder); var name=prefix;
+        for(int n=2;names.Contains(name);n++) name=ClientText.Format(ClientKey.NumberedFolderName,prefix,n);
         if(local) {
             var reply=await send(nameof(CreateFolder),new CreateLocalFolder(directory,name),null);
             if(!reply.IsOk() || ApiExchange.Optional<CreatedLocalFolder>(reply) is not {} made) throw new IOException(failure(reply));

@@ -31,7 +31,7 @@ internal static class PathCaseTable
 
     private static (Dictionary<int, int> Map, bool AsciiFastPath) LoadCaseTable()
     {
-        using var document = CliCatalogResource.Load(typeof(PathNames).Assembly, ResourceNames.PathCase);
+        using var document = EmbeddedJson.Load(typeof(PathNames).Assembly, ResourceNames.PathCase);
         var root = document.RootElement;
         if (root.GetProperty(CaseFormatVersionProperty).GetInt32() != CaseFormatVersion)
             throw new InvalidDataException(ResourceNames.PathCase);

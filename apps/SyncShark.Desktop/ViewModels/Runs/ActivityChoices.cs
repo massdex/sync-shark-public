@@ -1,4 +1,3 @@
-using Massdex.SyncShark.Desktop.Text;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Runs;
 
@@ -16,7 +15,7 @@ public sealed class ActivityChoices
 
     internal ActivityChoices(Action changed)
     {
-        ActivityChoice Option<T>(HashSet<T> selected, T id, string key, string icon) => new(DesktopText.Get(key),icon,on => {
+        ActivityChoice Option<T>(HashSet<T> selected, T id, string key, string icon) => new(ClientText.Format(key,Text.DesktopText.Device),icon,on => {
             if (on) selected.Add(id); else selected.Remove(id);
             if (!clearing) changed();
         });

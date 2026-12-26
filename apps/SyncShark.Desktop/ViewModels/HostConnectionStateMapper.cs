@@ -22,7 +22,7 @@ public static class HostConnectionStateMapper
 
     /// <summary>Whether a start answer still explains an unusable reread: neither it nor the reread is a definite host state.</summary>
     public static bool StartAnswerStands(HostStartStatus start, HostConnectionState state) =>
-        start is not (HostStartStatus.Ready or HostStartStatus.ReadyButRefused or HostStartStatus.Updating) &&
+        start is not (HostStartStatus.Ready or HostStartStatus.Updating) &&
         state is not (HostConnectionState.Connected or HostConnectionState.Incompatible or HostConnectionState.StartupRefused or
             HostConnectionState.NotTrusted or HostConnectionState.Updating);
 }

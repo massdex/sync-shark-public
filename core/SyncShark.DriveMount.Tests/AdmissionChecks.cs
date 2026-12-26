@@ -17,12 +17,19 @@ internal static class AdmissionChecks
         var start=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,InstallerNames.DriveExecutable)){UseShellExecute=false};
         foreach(var arg in new[]{InstallerNames.MountVerb,slot.Instance,slot.Account,slot.Letter.ToString(),"Test",slot.RunDirectory})start.ArgumentList.Add(arg);
         // The core checks' 30-second watchdog, linked to the caller's stop: a stuck child fails the check instead of blocking CI.
-        using var watch=CancellationTokenSource.CreateLinkedTokenSource(stop); watch.CancelAfter(TimeSpan.FromSeconds(30));
-        var connected=fake.WaitForConnectionAsync(watch.Token); using var child=Process.Start(start)!; var exit=child.WaitForExitAsync(watch.Token);
+        using var watch=CancellationTokenSource.CreateLinkedTokenSource(stop);
+        watch.CancelAfter(TimeSpan.FromSeconds(30));
+        var connected=fake.WaitForConnectionAsync(watch.Token);
+        using var child=Process.Start(start)!;
+        var exit=child.WaitForExitAsync(watch.Token);
         try {
-            if(await Task.WhenAny(connected,exit)!=connected) { await exit; throw new InvalidDataException("Mount process did not attempt its host bootstrap"); }
+            if(await Task.WhenAny(connected,exit)!=connected) {
+                await exit;
+                throw new InvalidDataException("Mount process did not attempt its host bootstrap");
+            }
             // The fake stays connected: a pass must be the child's own refusal, not a broken handshake.
-            await connected; await exit;
+            await connected;
+            await exit;
         } catch(OperationCanceledException) when(!stop.IsCancellationRequested) { throw new InvalidDataException("Mount process did not exit."); }
         finally { try { child.Kill(true); } catch(InvalidOperationException) { } }
         Check.Require(child.ExitCode!=0,"An unsigned fake host admitted the real mount process");

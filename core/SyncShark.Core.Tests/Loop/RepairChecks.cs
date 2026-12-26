@@ -1,8 +1,6 @@
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
-using SyncShark.Core.Store;
-using SyncShark.Core.Tests.Fakes;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -19,6 +17,15 @@ internal static class RepairChecks
     internal static Func<Func<bool>, Task> Until(Task pump, Task running, CancellationToken ct) => async done => {
         while (!done()) { ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running; if (pump.IsCompleted) await pump; await Task.Yield(); }
     };
+    /// <summary>The same wait under the hang limit; when it runs out, the failure says what never came.</summary>
+    internal static Task Until(string awaited, Task pump, Task running, CancellationToken ct, Func<bool> done) => Check.Within(awaited, limit => Until(pump, running, limit)(done), ct);
+    /// <summary>Stops this work and waits for its end. A failure of the work is thrown; that it was stopped is none.</summary>
+    internal static async Task Stopped(Task work, CancellationTokenSource stop)
+    {
+        stop.Cancel();
+        try { await Check.Within("the stopped work ended", ct => work.WaitAsync(ct)); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
     /// <summary>Whether the pair has settled: its loop is idle and none of its rows is due.</summary>
     internal static bool Quiet(PairLoop loop, Db db, PairDef pair, CancellationToken ct) =>
         loop.Status.Phase == PairPhase.Idle && DueBatch.Read(db, pair.Id, db.NowMs, int.MaxValue, ct).Batch.Rows.Count == 0;
@@ -26,15 +33,23 @@ internal static class RepairChecks
     internal static (PairLoop Loop, Task Work, Func<Func<bool>, Task> Until) Start(PairDef pair, Db db, VolumeFeed volume, FakeDropbox cloud, ILog log,
         TimeProvider clock, CancellationToken ct, IRemoteReader? reader = null)
     {
-        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader ?? cloud, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((reader ?? cloud, cloud)), SettingsParser.Load(), log, clock);
         var pump = volume.RunAsync(ct); var running = loop.RunAsync(ct);
         return (loop, Task.WhenAll(running, pump), Until(pump, running, ct));
     }
     /// <summary>A pair bound at the device's "pair" folder to a fresh fake account.</summary>
-    internal static async Task<(PairDef Pair, FakeDropbox Cloud)> Bound(Convergence.PcUser pc)
+    internal static async Task<(PairDef Pair, FakeDropbox Cloud)> Bound(Convergence.PcUser pc, TimeProvider? clock = null)
     {
-        var cloud = new FakeDropbox(TimeProvider.System);
+        var cloud = new FakeDropbox(clock ?? TimeProvider.System);
         return (await Bound(Directory.CreateDirectory(pc.At("pair")).FullName, cloud), cloud);
+    }
+
+    /// <summary>A new store in the device's folder that holds this pair.</summary>
+    internal static async Task<Db> Stored(Convergence.PcUser pc, PairDef pair, TimeProvider? clock = null)
+    {
+        var db = await Db.OpenAsync(pc.At("fixture.db"), default, clock ?? TimeProvider.System);
+        await db.Pairs.AddAsync(pair, default);
+        return db;
     }
 
     private static async Task NamedRoots()
@@ -54,7 +69,7 @@ internal static class RepairChecks
         ItemRow? Find(string name) => db.Pairs.Find(pair.Id, PathNames.Key(name));
         async Task Scan()
         {
-            var result = await Repair.RunAsync(pair, scope, volume, db.Observed, cloud, false, request, log, default);
+            var result = await Repair.RunAsync(pair, volume, db.Observed, cloud, false, request, log, default);
             Check.Require(result.LocalComplete && result.RemoteComplete && Find(child)?.Remote == peer && Find("İ/CAFÉ/child")?.Local == control,
                 "Named scan used the folded request or crossed the range boundary");
         }
@@ -64,7 +79,7 @@ internal static class RepairChecks
         var saved = TestDoubles.AclFixture.Deny(parent, (uint)System.Security.AccessControl.FileSystemRights.ListDirectory);
         try
         {
-            var failed = await Repair.RunAsync(pair, scope, volume, db.Observed, cloud, false, request, log, default);
+            var failed = await Repair.RunAsync(pair, volume, db.Observed, cloud, false, request, log, default);
             Check.Require(!failed.LocalComplete && failed.RemoteComplete && Find(child)?.Local is { Size: 5 }, "A thrown intermediate open certified absence");
         }
         finally { TestDoubles.AclFixture.Restore(parent, saved); }
@@ -98,7 +113,7 @@ internal static class RepairChecks
         {
             var root = dir.CreateSubdirectory("pc").FullName;
             var account = new FakeDropbox(TimeProvider.System);
-            var pair = await Bound(root, account); var log = new Log();
+            var pair = await Bound(root, account); pair = pair with { Rules = new([], IgnoreRule.Defaults) }; var log = new Log();
             await using var db = await Db.OpenAsync(Path.Combine(dir.FullName, "fixture.db"), default);
             await db.Pairs.AddAsync(pair, default);
             await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log, SettingsParser.Load() with { StoreBatchRows = 1 });
@@ -106,19 +121,19 @@ internal static class RepairChecks
             account.User.CreateFolder("/Parent/listed"); Directory.CreateDirectory(Path.Combine(root, "walked"));
             var saved = new RemoteFacts(true, "id:absent", null, null, 0, 0);
             await db.Observed.ApplyRemoteAsync(pair.Id, [new("missing", saved)], null, default);
-            await FullStage(pair, scope, volume, db, account, log);
+            await FullStage(pair, volume, db, account, log);
             await FullStageJoinsSibling(pair, scope, volume, account, log);
             account.Faults.Add(new(nameof(account.ListAsync), 0, 1, FaultKind.ListingFailed));
             var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();
             var listing = new Log(line => { if (line.StartsWith("Failed\t", StringComparison.Ordinal)) failures.Enqueue(line); });
-            var r = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, null, listing, default);
+            var r = await Repair.RunAsync(pair, volume, db.Observed, account, false, null, listing, default);
             Check.Require(failures.SequenceEqual([LogLine.Of("Failed", "ReadDropboxFailed", "", "InventoryIncompleteException: Listing interrupted", "")]), "Missing listing error");
             Check.Require(r.LocalComplete && !r.RemoteComplete, "Incomplete list was treated as complete or discarded a complete walk");
             var due = DueBatch.Read(db, pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch;
             Check.Require(due.Rows.Any(x => x.Path == "missing" && x.Remote == saved) && due.Rows.Any(x => x.Path == "walked" && x.Local?.IsFolder == true), "Partial Repair lost known facts");
-            r = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, null, log, default);
+            r = await Repair.RunAsync(pair, volume, db.Observed, account, false, null, log, default);
             Check.Require(r.LocalComplete && r.RemoteComplete && await db.Observed.LocalCursorAsync(pair.Id, default) == null && await db.Observed.RemoteCursorAsync(pair.Id, default) == null, "Repair wrote a feed cursor");
-            var again = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, null, log, default);
+            var again = await Repair.RunAsync(pair, volume, db.Observed, account, false, null, log, default);
             Check.Require(again.Dirtied == 0, "Unchanged Repair dirtied rows");
             var docs = Directory.CreateDirectory(Path.Combine(root, "Docs"));
             File.WriteAllText(Path.Combine(docs.FullName, "Report.txt"), "fixture");
@@ -128,7 +143,7 @@ internal static class RepairChecks
             Check.Require(batchSizes.Count >= 2 && batchSizes.All(n => n == 1),
                 "Observation must use the batch size supplied to the volume");
             const string rel = "Docs/Report.txt";
-            var ranged = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, rel, log, default);
+            var ranged = await Repair.RunAsync(pair, volume, db.Observed, account, false, rel, log, default);
             var row = DueBatch.Read(db, pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Single(x => x.Key == PathNames.Key(rel));
             Check.Require(ranged.LocalComplete && row.Path == rel && row.LocalName == "Report.txt", "Range Repair recorded the key instead of the on-disk path");
             var excludedLeaf = new PathScope(pair with { Rules = new([new(rel)],[]) }, DriveType.Fixed);
@@ -155,7 +170,7 @@ internal static class RepairChecks
             }
             finally { TestDoubles.AclFixture.Restore(deniedFolder.FullName,originalAcl); }
             await LostBinding();
-            await IgnoredFailure(pair, db, scope, volume, account, log);
+            await IgnoredFailure(pair, db, volume, account, log);
             foreach (var side in new[] { Side.Local, Side.Remote }) await CarriedChild(pair, db, scope, account, log, side);
             await FailedWalkEndsRepair(pair, db, account);
             await RejectedRefreshStopsPair(pair, db, volume, log);
@@ -171,10 +186,10 @@ internal static class RepairChecks
         var order = new System.Collections.Concurrent.ConcurrentQueue<string[]>();
         var log = new Log(line => { if (line.Split(LogLine.FieldSeparator) is ["Stage", nameof(PairLoop.RequestRepair) or nameof(TextKey.StageRepair), ..] fields) order.Enqueue(fields); });
         await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var stop = new CancellationTokenSource();
         var (loop, work, until) = Start(pair, db, volume, cloud, log, TimeProvider.System, stop.Token);
-        try { await until(() => loop.Status.LastRepairEnd != null); }
-        finally { stop.Cancel(); try { await work; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+        try { await Check.Within("the first Repair ended", ct => until(() => { ct.ThrowIfCancellationRequested(); return loop.Status.LastRepairEnd != null; })); }
+        finally { await Stopped(work, stop); }
         var lines = order.ToArray(); var starts = 0;
         for (int i = 0; i < lines.Length; i++)
         {
@@ -225,11 +240,11 @@ internal static class RepairChecks
         Func<VolumeFeed,Func<(string Cause,int? Native)?>,CancellationToken,Task> check)
     {
         await using var volume=new VolumeFeed(pair.LocalRoot,db.Observed,log,journal);
-        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(30)); (string,int?)? repair=null;
+        using var stop=new CancellationTokenSource(); (string,int?)? repair=null;
         await volume.AttachAsync(pair,()=>scope,start,()=>{},(cause,native)=>repair=(cause,native),stop.Token);
         var reached=volume.ReachedAsync(pair.Id,head); var pump=volume.RunAsync(stop.Token);
-        try { await reached.WaitAsync(stop.Token); await check(volume,()=>repair,stop.Token); }
-        finally { stop.Cancel(); try { await pump; } catch(OperationCanceledException) when(stop.IsCancellationRequested) { } }
+        try { await Host.HostWaits.Comes("the journal page was read",reached,pump); await check(volume,()=>repair,stop.Token); }
+        finally { await Stopped(pump,stop); }
     }
 
     private static async Task DeniedLink(PairDef pair,Db db,PathScope scope,ILog log)
@@ -321,7 +336,7 @@ internal static class RepairChecks
             method?.Name == nameof(IObservedStore.OpenRepairAsync) ? Task.FromResult(Session) : throw new NotSupportedException();
     }
 
-    private static async Task FullStage(PairDef pair, PathScope scope, VolumeFeed volume, Db db, FakeDropbox cloud, ILog log)
+    private static async Task FullStage(PairDef pair, VolumeFeed volume, Db db, FakeDropbox cloud, ILog log)
     {
         foreach (var table in new[] { "seen_local", "seen_remote" })
         {
@@ -336,14 +351,14 @@ internal static class RepairChecks
                 cmd.CommandText = $"CREATE TEMP TABLE fill(data); CREATE TEMP TRIGGER fill_stage BEFORE INSERT ON {table} BEGIN INSERT INTO fill VALUES(zeroblob({pageBytes})); END; PRAGMA temp.max_page_count=1";
                 cmd.ExecuteNonQuery();
             }
-            try { await Repair.RunAsync(pair, scope, volume, store, cloud, false, null, log, default); throw new InvalidDataException("Full stage returned a partial Repair"); }
+            try { await Repair.RunAsync(pair, volume, store, cloud, false, null, log, default); throw new InvalidDataException("Full stage returned a partial Repair"); }
             catch (InsufficientSpaceException e) when (e.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: SQLitePCL.raw.SQLITE_FULL }) { }
         }
     }
 
-    private sealed class BlockedStage(Side full) : IRepairSession
+    private sealed class BlockedStage(Side full, PathScope scope) : IRepairSession
     {
-        public ObservationTrace? Trace { set { } }
+        public PathScope Scope => scope;
         private readonly TaskCompletionSource siblingEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -363,9 +378,8 @@ internal static class RepairChecks
         }
         public Task AddLocalAsync(IReadOnlyList<LocalSeen> rows, CancellationToken ct) => Stage(Side.Local, ct);
         public Task AddRemoteAsync(IReadOnlyList<RemoteSeen> rows, CancellationToken ct) => Stage(Side.Remote, ct);
-        public Task AddUnreadAsync(string key, bool folder, CancellationToken ct) => throw new NotSupportedException();
         public Task AddDeletedNamesAsync(IReadOnlyList<string> keys, CancellationToken ct) => throw new NotSupportedException();
-        public Task<int> MergeAsync(bool local, bool remote, CancellationToken ct) => throw new InvalidDataException("Full stage reached merge");
+        public Task<int> MergeAsync(bool local, bool remote, CancellationToken ct, JournalPosition? start = null) => throw new InvalidDataException("Full stage reached merge");
         public ValueTask DisposeAsync() {
             Check.Require(siblingExited, "Repair disposed staging before the sibling exited");
             return ValueTask.CompletedTask;
@@ -375,21 +389,23 @@ internal static class RepairChecks
     private static async Task FullStageJoinsSibling(PairDef pair, PathScope scope, VolumeFeed volume, FakeDropbox cloud, ILog log)
     {
         foreach (var side in new[] { Side.Local, Side.Remote }) {
-            var activity=PairActivitySlot.Current.Value=new(); var stage = new BlockedStage(side);
+            var activity=PairActivitySlot.Current.Value=new(); var stage = new BlockedStage(side, scope);
             var store = System.Reflection.DispatchProxy.Create<IObservedStore, PreparedStore>();
             ((PreparedStore)(object)store).Session = stage;
-            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var run = Repair.RunAsync(pair, scope, volume, store, cloud, false, null, log, stop.Token);
+            using var stop = new CancellationTokenSource();
+            var run = Repair.RunAsync(pair, volume, store, cloud, false, null, log, stop.Token); // The failing scan, not the caller, must cancel the sibling.
             try {
-                await stage.Cancelled.Task.WaitAsync(stop.Token);
+                await Host.HostWaits.Comes("the failed scan cancelled its sibling", stage.Cancelled.Task, run);
                 lock(activity) Check.Require(activity.RepairFolder==pair.LocalRoot && (side==Side.Local?activity.RemoteReadToken:activity.LocalReadToken)>0,"Remaining reader lost its scan flag");
                 Check.Require(!run.IsCompleted, "Repair returned after a failed scan while its sibling was still held");
-                stop.Token.ThrowIfCancellationRequested(); // The failing scan, not the caller, must cancel the sibling.
-            } finally {
                 stage.Release.TrySetResult();
-                try { await run; throw new InvalidDataException("Staging failure was lost"); }
+                try { await Host.HostWaits.Comes("the Repair ended after its sibling", run); throw new InvalidDataException("Staging failure was lost"); }
                 catch (InsufficientSpaceException) { }
                 lock(activity) Check.Require(activity.LocalReadToken==0 && activity.RemoteReadToken==0 && activity.RepairFolder==null,"Repair leaked scan facts after failure");
+            } finally {
+                // After a failure above, the Repair may still wait for a sibling that never started. That failure is the one to report, not how the Repair ends.
+                stage.Release.TrySetResult(); stop.Cancel();
+                await Check.Within("the stopped Repair ended", ct => Task.WhenAny(run).WaitAsync(ct));
             }
         }
     }
@@ -397,19 +413,17 @@ internal static class RepairChecks
     internal static async Task LostBinding()
     {
         using var pc = new Convergence.PcUser();
-        var root = Directory.CreateDirectory(pc.At("pair")).FullName;
-        var account = new FakeDropbox(TimeProvider.System);
-        var pair = await Bound(root, account);
+        var (pair, account) = await Bound(pc);
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
         await db.Pairs.AddAsync(pair, default);
-        var log = new Log(); var scope = new PathScope(pair, DriveType.Fixed);
-        await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
+        var log = new Log();
+        await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
         const string name = "gone";
         var previous = new LocalFacts(false, 1, 1, DateTime.UnixEpoch.Ticks, FileAttributes.Offline);
         await db.Observed.ApplyLocalAsync(pair.Id, [new(name, previous)], null, default);
         foreach (var range in new string?[] { null, name })
         {
-            var walk = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, range, log, default, owned: true);
+            var walk = await Repair.RunAsync(pair, volume, db.Observed, account, false, range, log, default, owned: true);
             using var read = db.Connect();
             Check.Require(!walk.LocalComplete && read.Find(pair.Id, PathNames.Key(name))?.Local == previous,
                 "A full or ranged walk admitted an absence after the registration disappeared");
@@ -417,30 +431,32 @@ internal static class RepairChecks
     }
 
     // Pre-upgrade observations exist even though today's intake would ignore the file.
-    private static void SeedLock(Db db, PairDef pair, string path)
+    private static void SeedLock(Db db, PairDef pair, string path, int size = 1)
     {
         using var c = db.Connect(); using var cmd = c.Connection.CreateCommand();
-        cmd.CommandText = "INSERT INTO item(pair_id,key,path,local_exists,local_file_id,local_size,local_mtime,remote_exists,remote_id,remote_size,remote_modified,base_exists,last_error) VALUES($p,$k,$path,1,1,1,0,1,'id',1,0,1,$error)";
+        cmd.CommandText = "INSERT INTO item(pair_id,key,path,local_exists,local_file_id,local_size,local_mtime,remote_exists,remote_id,remote_size,remote_modified,base_exists,last_error) VALUES($p,$k,$path,1,1,$size,0,1,'id',1,0,1,$error)";
         cmd.Parameters.AddWithValue("$p", pair.Id); cmd.Parameters.AddWithValue("$k", PathNames.Key(path));
-        cmd.Parameters.AddWithValue("$path", path); cmd.Parameters.AddWithValue("$error", nameof(TextKey.FailLocalInUse)); cmd.ExecuteNonQuery();
+        cmd.Parameters.AddWithValue("$path", path); cmd.Parameters.AddWithValue("$size", size); cmd.Parameters.AddWithValue("$error", nameof(TextKey.FailLocalInUse)); cmd.ExecuteNonQuery();
     }
 
-    private static async Task IgnoredFailure(PairDef pair, Db db, PathScope scope, VolumeFeed volume, FakeDropbox account, ILog log)
+    private static async Task IgnoredFailure(PairDef pair, Db db, VolumeFeed volume, FakeDropbox account, ILog log)
     {
         const string path = "~$locked";
         using var held = new FileStream(Path.Combine(pair.LocalRoot, path), FileMode.CreateNew, FileAccess.Write, FileShare.None);
         held.WriteByte(1); SeedLock(db, pair, path);
-        const string protectedPath = "unread/~$locked";
+        const string protectedPath = "unread/~$locked", unreadPath = "~$unread";
+        SeedLock(db, pair, unreadPath, size: -1);
         SeedLock(db, pair, protectedPath); account.User.CreateFolder("/Parent/unread"); account.SeedUnreadable("/Parent/unread");
         account.User.CreateFolder("/Parent/.~gone"); account.User.Delete("/Parent/.~gone");
         // Deleted names belong to the pending whole-pair range that owns them.
         await db.Pairs.SetRulesAsync(pair.Id, r => r with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] }, default);
         await db.Pairs.BeginFirstSyncAsync(pair.Id, "", default);
-        await Repair.RunAsync(pair, scope, volume, db.Observed, account, true, null, log, default);
+        await Repair.RunAsync(pair, volume, db.Observed, account, true, null, log, default);
         Check.Require(await db.Observed.IsDeletedNameAsync(pair.Id, PathNames.Key(".~gone"), default), "First Repair lost a possible folder tombstone");
         using var c = db.Connect();
         Check.Require(c.Find(pair.Id, PathNames.Key(path)) is { LastError: null } && held.Length == 1 &&
             c.Find(pair.Id, PathNames.Key(protectedPath))?.LastError == nameof(TextKey.FailLocalInUse), "Repair did not retire the ignored file failure without touching the file");
+        Check.Require(c.Find(pair.Id, PathNames.Key(unreadPath)) is { LastError: null, Local.Size: -1 }, "Repair kept the notice of an ignored file that could not be read");
     }
 
     private static async Task CarriedChild(PairDef pair, Db db, PathScope scope, FakeDropbox account, ILog log, Side destination)
@@ -476,12 +492,12 @@ internal static class RepairChecks
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":"invalid_grant"}""") });
         }));
         var api = Dropbox.DropboxProviderChecks.BoundApi(http, TimeProvider.System);
-        var token = SyncShark.Dropbox.SignIn.AccessTokenSource(api.SendAsync, vault, id, "fixture", "root", "home");
+        var token = SyncShark.Dropbox.SignIn.AccessTokenSource(api, vault, id, "fixture", "root", "home");
         var scoped = api.CreateAccountScope(log, token, "root");
         var provider = new SyncShark.Dropbox.DropboxProvider(scoped, new SyncShark.Dropbox.Dispatcher(scoped));
-        await new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (provider, provider), SettingsParser.Load(), log, TimeProvider.System).RunAsync(default);
+        await Check.Within("the pair stopped", new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((provider, provider)), SettingsParser.Load(), log, TimeProvider.System).RunAsync);
         var notice = false;
-        await foreach (var n in db.Pairs.NoticesAsync(pair.Id, default)) notice |= n.Path == null && n.Error == nameof(TextKey.AccountMissing);
+        await foreach (var n in db.Notices.NoticesAsync(pair.Id, default)) notice |= n.Path == null && n.Error == nameof(TextKey.AccountMissing);
         Check.Require(calls == 1 && notice, "Rejected refresh did not stop with an account notice");
     }
 
@@ -496,8 +512,8 @@ internal static class RepairChecks
         });
         // The pair's bound roots are valid; only the local journal-head read has no volume.
         await using var volume = new VolumeFeed(string.Empty, db.Observed, log);
-        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (account, account), SettingsParser.Load(), log, new TestDoubles.FakeTimeProvider());
-        try { await loop.RunAsync(stop.Token); } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((account, account)), SettingsParser.Load(), log, new FakeTimeProvider());
+        try { await Check.Within("the end of the failed walk", loop.RunAsync, stop.Token); } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         var records = lines.Select(line => line.Split(LogLine.FieldSeparator)).ToArray();
         try { volume.Head(); throw new InvalidDataException("Expected the empty volume to reject a journal read"); }
         catch (ArgumentException cause)

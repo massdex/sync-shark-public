@@ -1,4 +1,3 @@
-using Massdex.SyncShark.Desktop.Text;
 
 namespace Massdex.SyncShark.Desktop.Services;
 
@@ -10,7 +9,40 @@ public sealed record ConfirmRequest(
     string CancelText,
     bool IsDestructive, string? AlternateText = null, bool IsAlternateDestructive = false, ViewModels.FolderPairs.SyncChoices? Choices=null)
 {
-    /// <summary>Deleting a refused PC version, with separate dialog and action wording.</summary>
-    internal static ConfirmRequest DeletePcFile(string label, string pair, string path) => new(ClientText.Get(ClientKey.NoticeDeleteTitle),
-        DesktopText.Format("DeleteConfirmation", pair, path), label, DesktopText.Get("CancelSafe"), true);
+    /// <summary>Deleting a refused PC version, naming its pair and its full path.</summary>
+    internal static ConfirmRequest DeletePcFile(string label, string pair, string path) => new(label,
+        ClientText.Format(ClientKey.DeleteConfirmation, pair, path, Text.DesktopText.Device), label, ClientText.Get(ClientKey.Cancel), true);
+
+    /// <summary>A change to one pair, naming it and its folders.</summary>
+    internal static ConfirmRequest ForPair(PairDef pair, ClientKey label, ClientKey title, ViewModels.FolderPairs.SyncChoices? choices = null) => new(ClientText.Get(title),
+        string.Join(Environment.NewLine, ClientText.Get(label), pair.Name, pair.LocalRoot, pair.RemoteRoot), ClientText.Get(ClientKey.ConfirmChange), ClientText.Get(ClientKey.Cancel), true, Choices: choices);
+
+    /// <summary>Keeping a pair's roots, or, given first-sync choices, starting it afresh.</summary>
+    internal static ConfirmRequest Roots(PairDef pair, ViewModels.FolderPairs.SyncChoices? choices) => choices == null
+        ? ForPair(pair, ClientKey.ConfirmKeepRoots, ClientKey.ConfirmKeepRootsTitle) : ForPair(pair, ClientKey.ConfirmResetRoots, ClientKey.ConfirmResetRootsTitle, choices);
+
+    /// <summary>Asks to keep or reset a pair's roots and sends it. A Yes to Reset, or to the download it needs, counts as No when the stopped pair recovered while the question was open; the log says so.</summary>
+    internal static async Task<ApiResult> AskRoots(IDialogService dialogs, Host.IStructuredHost host, PairDef pair, ViewModels.FolderPairs.SyncChoices? choices, Func<bool, Task<ApiResult>> send)
+    {
+        bool Stopped() => host.Pairs.Any(p => p.Definition.Id == pair.Id && p.Definition.LastError != null);
+        var stopped = Stopped();
+        return Confirm(Roots(pair, choices)) ? await SendOrAskDownload(Confirm, send) : new(ApiResult.Cancelled);
+
+        bool Confirm(ConfirmRequest question)
+        {
+            if (!dialogs.Confirm(question)) return false;
+            if (choices == null || !stopped || Stopped()) return true;
+            global::SyncShark.Cli.Shared.LogFiles.Result(Host.HostMethods.PairAcceptRoots, ApiResult.Faults.Stale, detail: pair.Id);
+            return false;
+        }
+    }
+
+    /// <summary>Sends a change to a pair. When the host answers that online-only files must be downloaded first, asks that question and sends the change again on Yes.</summary>
+    internal static async Task<ApiResult> SendOrAskDownload(Func<ConfirmRequest, bool> confirm, Func<bool, Task<ApiResult>> send)
+    {
+        var reply = await send(false);
+        if (reply is not { Status: ApiResult.Choice, Reason: { } question }) return reply;
+        return confirm(new(ClientText.Get(ClientKey.OnlineOnlyDownloadTitle), question, ClientText.Get(ClientKey.FilesDownload), ClientText.Get(ClientKey.Cancel), false))
+            ? await send(true) : new(ApiResult.Cancelled);
+    }
 }

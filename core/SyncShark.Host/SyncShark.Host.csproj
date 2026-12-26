@@ -19,16 +19,18 @@
     <Using Include="SyncShark.Core.Contracts" />
     <!-- The shared convergence driver reads real pair roots. -->
     <InternalsVisibleTo Include="SyncShark.Cases.Tests" />
-    <!-- Every client renders the Desktop wording from this one table. -->
-    <EmbeddedResource Include="Presentation/desktop-strings.json" LogicalName="SyncShark.DesktopStrings.json" />
+    <!-- Every client renders its wording from this one table. -->
+    <EmbeddedResource Include="Presentation/client-strings.json" LogicalName="SyncShark.ClientStrings.json" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
     <None Include="$(ApplicationIcon)" Link="Assets/SyncShark.ico" />
+    <EmbeddedResource Include="Presentation/client-strings-windows.json" LogicalName="SyncShark.ClientStringsWindows.json" />
     <EmbeddedResource Include="../../ExplorerMenu/contract.json" LogicalName="ExplorerMenu.contract.json" />
     <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../SyncShark.Cli/Shared/**/*.cs" LinkBase="Shared" />
+    <Compile Remove="../SyncShark.Cli/Shared/HostLaunch.cs" />
     <Compile Remove="../SyncShark.Cli/Shared/Update/**/*.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">

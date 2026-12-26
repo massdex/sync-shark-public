@@ -1,6 +1,6 @@
-using SyncShark.Core.Tests.Fakes;
+using SyncShark.Cases.Tests.Fakes;
 
-namespace SyncShark.Core.Tests.Convergence;
+namespace SyncShark.Cases.Tests.Convergence;
 
 /// <summary>The tag for rows that need Windows: NTFS links and ACLs, share-mode locks, Cloud Files residency, the shell bin,
 /// removable volumes and Windows file names. Another platform's runner skips a tagged row with this reason; Windows checks its required device capabilities at run time.</summary>
@@ -15,7 +15,7 @@ public static class WindowsOnly
         var tags = new HashSet<string>(StringComparer.Ordinal);
         if (row.Random?.Family == RandomFamily.OnlineOnly) tags.Add("online_only");
         if (row.RemovableVolumeOnly) tags.Add("removable_volume");
-        if (row.Expected.SelectMany(e => e.Notices).Any(n => n.Cause == TextKey.FailNameForbidden && n.Path != null && !PathNames.IsWindowsTransferPath(n.Path))) tags.Add("windows_filename");
+        if (row.Expected.SelectMany(e => e.Notices).Any(n => n.Cause == TextKey.FailNameForbidden && n.Path != null && !WindowsNames.IsWindowsTransferPath(n.Path))) tags.Add("windows_filename");
         foreach (var entry in row.Setup.PcTree.Concat(row.Setup.Pairs.SelectMany(p => p.RemoteTree)).Concat(row.Expected.SelectMany(e => e.PcTree.Concat(e.RemoteTree))))
             Tag(entry.Access, tags);
         foreach (var step in row.Steps)
@@ -27,7 +27,6 @@ public static class WindowsOnly
                     break;
                 case InjectFault i:
                     if (i.Fault.Kind == FaultKind.AccessDenied) tags.Add("acl");
-                    if (i.Fault.Kind == FaultKind.FileInUse) tags.Add("open_file_sharing");
                     if (i.OnFire is { } f) Op(f, tags);
                     break;
                 case CreateJunction: tags.Add("junction"); break;

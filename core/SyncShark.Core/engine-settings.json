@@ -5,6 +5,8 @@
   "DiagnosticLogMaxBytes": 5000000,
   "DiagnosticDiskReserveBytes": 10000000,
   "LogReadBufferBytes": 4096,
+  "StreamCopyBufferBytes": 81920,
+  "QuietSeconds": 30,
   "JournalPageBufferBytes": 1048576,
   "DefaultFirstRunPolicy": "NewestWins",
   "DefaultOneSidePolicy": "RespectDeletes",
