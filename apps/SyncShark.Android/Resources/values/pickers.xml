@@ -1,0 +1,12 @@
+<resources>
+  <item type="id" name="picker_child_name"/>
+  <!-- Cancel and Save of a folder page stand in the page's own bar. -->
+  <item type="id" name="folder_cancel"/>
+  <item type="id" name="folder_save"/>
+  <item type="id" name="folder_system"/>
+  <!-- From the approved drawings of the folder pages. -->
+  <dimen name="folder_row_height">60dp</dimen>
+  <dimen name="folder_indent">20dp</dimen>
+  <dimen name="crumb_arrow">16dp</dimen>
+  <dimen name="crumb_gap">6dp</dimen>
+</resources>
