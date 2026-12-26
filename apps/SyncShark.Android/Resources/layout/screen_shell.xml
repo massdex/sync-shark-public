@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/screen_shell" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:background="?attr/colorSurface">
+  <com.google.android.material.appbar.MaterialToolbar android:id="@+id/screen_bar" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="?attr/actionBarSize" app:titleTextAppearance="@style/TextAppearance.Material3.TitleLarge" app:subtitleTextAppearance="@style/PageSubtitle">
+    <ImageButton android:id="@+id/add_pair_fab" style="@style/ShellIconAction" android:layout_gravity="end" android:visibility="gone" />
+  </com.google.android.material.appbar.MaterialToolbar>
+  <TextView android:id="@+id/screen_message" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="@dimen/shell_gap" android:accessibilityLiveRegion="polite" android:visibility="gone" />
+  <FrameLayout android:id="@+id/peer_frame" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <FrameLayout android:id="@+id/screen_body" android:layout_width="match_parent" android:layout_height="match_parent" />
+  </FrameLayout>
+  <LinearLayout android:id="@+id/page_actions" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+    <View android:layout_width="match_parent" android:layout_height="@dimen/shell_outline_width" android:background="?attr/colorOutlineVariant"/>
+    <LinearLayout android:id="@+id/page_buttons" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="@dimen/page_actions_height" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="@dimen/shell_gutter" android:paddingVertical="@dimen/shell_gap"/>
+  </LinearLayout>
+  <com.google.android.material.bottomnavigation.BottomNavigationView android:id="@+id/peer_navigation" android:layout_width="match_parent" android:layout_height="wrap_content" app:menu="@menu/peer_navigation" app:labelVisibilityMode="labeled" android:background="?attr/colorSurfaceContainer" />
+</LinearLayout>
