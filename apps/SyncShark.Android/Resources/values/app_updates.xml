@@ -1,0 +1,4 @@
+<resources>
+  <!-- Android updater 2.0.3, AppUpdateManager.isStalled: display only, not a retry deadline. -->
+  <integer name="update_stall_seconds">45</integer>
+</resources>
