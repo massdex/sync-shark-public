@@ -1,7 +1,29 @@
 <resources>
   <style name="ShellAction" parent="Widget.Material3.Button.OutlinedButton">
     <item name="android:textColor">?attr/colorOnSurface</item>
+    <item name="strokeColor">?attr/colorOutline</item>
+    <item name="android:textSize">15sp</item>
+    <item name="android:textFontWeight">600</item>
     <item name="android:minHeight">@dimen/touch_target</item>
+    <item name="android:insetTop">0dp</item>
+    <item name="android:insetBottom">0dp</item>
+  </style>
+  <style name="ShellMainAction" parent="Widget.Material3.Button">
+    <item name="android:textSize">15sp</item>
+    <item name="android:textFontWeight">600</item>
+    <item name="android:minHeight">@dimen/touch_target</item>
+    <item name="android:insetTop">0dp</item>
+    <item name="android:insetBottom">0dp</item>
+  </style>
+  <!-- Removes a copy: red words and sign, never a fill. -->
+  <style name="ShellDangerAction" parent="ShellAction">
+    <item name="android:textColor">?attr/colorError</item>
+    <item name="iconTint">?attr/colorError</item>
+  </style>
+  <!-- A 40dp circle; the insets of the parent keep the touch area at 48dp. -->
+  <style name="ShellRoundAction" parent="Widget.Material3.Button.IconButton.Filled.Tonal">
+    <item name="android:layout_width">@dimen/touch_target</item>
+    <item name="android:layout_height">@dimen/touch_target</item>
   </style>
   <style name="ShellIconAction" parent="Widget.AppCompat.ImageButton">
     <item name="android:layout_width">@dimen/touch_target</item>

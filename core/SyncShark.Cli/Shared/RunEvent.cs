@@ -21,19 +21,13 @@ public readonly record struct RunEvent(RunEventKind Kind, string What, string Pa
     internal bool FullRepair => RepairStage && Path.Length == 0;
     internal bool RepairStage => Kind == RunEventKind.Stage && What == nameof(TextKey.StageRepair);
 
-    internal bool SuccessfulRepairEnd {
-        get {
-            if (!RepairStage || Outcome != LogLine.EndedOutcome) return false;
-            var facts = Detail.Split(LogLine.FactSeparator, StringSplitOptions.None);
-            return facts.Contains("local=1") && Array.Exists(facts, fact => fact is "remote=1" or "remote=skipped");
-        }
-    }
+    /// <summary>How the Repair this line ends came out, in the words of <see cref="RunHistory"/>: cancelled by the user, completed or failed. Null for any other line.</summary>
+    internal string? RepairEnd => !RepairStage || Outcome != LogLine.EndedOutcome ? null :
+        Detail == LogLine.Stopped ? LogLine.Stopped : LogLine.RepairSucceeded(Detail) ? RunHistory.Completed : RunHistory.Failure;
+    internal bool SuccessfulRepairEnd => RepairEnd == RunHistory.Completed;
 
     /// <summary>The count of items a Repair stage marked for comparison, or null when this line reports none. A method, so it stays out of the JSON wire shape.</summary>
-    internal int? RepairDirtied() => RepairStage && Detail.Split(LogLine.FactSeparator, StringSplitOptions.None).FirstOrDefault(fact => fact.StartsWith(DirtiedFact, StringComparison.Ordinal)) is { } fact
-        && int.TryParse(fact.AsSpan(DirtiedFact.Length), out var count) ? count : null;
-
-    private const string DirtiedFact = "dirtied=";
+    internal int? RepairDirtied() => RepairStage ? LogLine.RepairDirtied(Detail) : null;
 
     internal static bool TryParseStored(string? line, out DateTimeOffset at, out RunEvent item)
     {

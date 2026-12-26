@@ -7,7 +7,7 @@ Add-Type -Path (Join-Path $PSScriptRoot 'SyncShark.IdentityPackage.cs')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $dll = Join-Path $BuildRoot 'desktop-build/native/SyncShark.Explorer.dll'
 $roles = (Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'tools/SyncShark.SignerIdentity.json') | ConvertFrom-Json).roles
-$appName = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json).AppName
+$appName = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../core/SyncShark.Host/Presentation/client-strings.json') | ConvertFrom-Json).AppName
 . (Join-Path $PSScriptRoot 'Invoke-SyncSharkIdentityPackage.ps1')
 & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Test-SyncSharkIdentityContract.ps1') -BuildRoot $BuildRoot -Output $Output -Version $Version -Publisher $roles.package.subject -AppName $appName -Dll $dll
 if ($LASTEXITCODE) { throw 'Explorer package fixture failed.' }
@@ -43,15 +43,17 @@ foreach ($exe in 'Sync Shark Desktop.exe','Sync Shark.exe') {
 & {
     $runtime=Split-Path $Output; $installed=Split-Path $dll
     $identity=$manifest.Package.Identity
-    $keys=@{}; $state=@{package=$null; packageSigner=$roles.package.subject; packagePin=$roles.package.thumbprints[-1]; dllSigner=$roles.publisher.subject; wrongHash=$false; adds=0; removes=0; roots=$false}
+    $keys=@{}; $state=@{package=$null; packageSigner=$roles.package.subject; packagePin=$roles.package.thumbprints[-1]; status='Valid'; untrustedRoot=$true; wrongHash=$false; adds=0; removes=0; roots=$false}
     $key='HKCU:\Software\Classes\*\shell\Massdex.SyncShark'; $other='HKCU:\Software\Classes\Directory\shell\Unrelated'
     $contract=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'contract.json') | ConvertFrom-Json)
+    $facts=[pscustomobject]@{contract=$contract;launcher=[SyncSharkIdentityPackage]::LauncherName;packageFile=(Split-Path -Leaf $Output);package=[pscustomobject]@{subject=$roles.package.subject;thumbprint=$roles.package.thumbprints[-1]}}
     $keys[$other]='foreign'; $expectedProjection="HKCU:\$($contract.ProjectionKey)"
     function Get-SyncSharkCurrentFamily($Name,$Publisher) { if ($Name -cne $manifest.Package.Identity.Name -or $Publisher -cne $roles.package.subject) { throw 'Wrong family query.' }; if ($state.package) { $state.package } }
     function Get-AuthenticodeSignature($LiteralPath) {
-        $subject = if ($LiteralPath -ieq $Output) { $state.packageSigner } elseif ($LiteralPath -ieq $dll) { $state.dllSigner } else { throw 'Unexpected signature target.' }
-        @{Status='Valid';SignerCertificate=@{Subject=$subject;Thumbprint=$state.packagePin}}
+        if ($LiteralPath -ine $Output) { throw 'Unexpected signature target.' }
+        @{Status=$state.status;SignerCertificate=@{Subject=$state.packageSigner;Thumbprint=$state.packagePin}}
     }
+    function Test-ExplorerUntrustedRoot($Signature) { $Signature.Status -eq 'UnknownError' -and $state.untrustedRoot }
     function Add-AppxPackage($Path,$ExternalLocation,$ErrorAction,[switch]$ForceTargetApplicationShutdown) {
         if (!$ForceTargetApplicationShutdown) { throw 'Registration must request shutdown of target package processes.' }
         if ($Path -ine $Output -or $PSBoundParameters.ContainsKey('ExternalLocation')) { throw 'Wrong registration target.' }
@@ -66,10 +68,22 @@ foreach ($exe in 'Sync Shark Desktop.exe','Sync Shark.exe') {
     function Remove-ItemProperty($LiteralPath,$Name,$ErrorAction) { if ($LiteralPath -ne $expectedProjection -or $Name -cne 'LocalRoots') { throw 'Unexpected projection removal.' };$state.roots=$false }
     function Remove-Item($LiteralPath,[switch]$Recurse,$ErrorAction) { if ($keys[$LiteralPath] -cne 'Massdex.SyncShark') { throw 'Foreign removal.' };$keys.Remove($LiteralPath) }
     function Get-FileHash($LiteralPath,$InputStream,$Algorithm) { if ($InputStream) { Microsoft.PowerShell.Utility\Get-FileHash -InputStream $InputStream } elseif ($state.wrongHash) { @{Hash='tampered'} } else { Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath } }
-    function Apply($op) { Invoke-ExplorerPackage $op $runtime $Version 'Sync Shark Desktop.exe' $roles.package.subject $roles.publisher.subject $contract ([SyncSharkIdentityPackage]::LauncherName) $roles.package.thumbprints[-1] }
+    function Apply($op) {
+        switch ($op) {
+            Candidate { Read-ExplorerCandidate $runtime $Version $facts }
+            Register { Register-ExplorerPackage $runtime $Version 'Sync Shark Desktop.exe' $facts }
+            Verify { Assert-ExplorerPackage $runtime $Version 'Sync Shark Desktop.exe' $facts }
+            Remove { Remove-ExplorerPackage $facts }
+            VerifyAbsent { Assert-ExplorerAbsent $facts }
+        }
+    }
     function Reject($op,$message) { try { Apply $op; throw 'Unexpected acceptance.' } catch { if ($_.Exception.Message -notlike $message) { throw } } }
     $state.packageSigner=$roles.publisher.subject;Reject Register '*signer mismatch*';if ($state.adds) { throw 'Registered before signer check.' };$state.packageSigner=$roles.package.subject
     $state.packagePin=$roles.package.thumbprints[0];Reject Candidate '*signer mismatch*';if ($state.adds) {throw 'Wrong leaf changed registration.'};$state.packagePin=$roles.package.thumbprints[-1]
+    # Our own certificate that Windows does not trust is no fault: the menu is left out. A changed file is one.
+    $state.status='UnknownError';Apply Register;Apply Verify;if ($state.adds) { throw 'Registered a package Windows does not trust.' }
+    $state.untrustedRoot=$false;Reject Register '*signer mismatch*'
+    $state.status='HashMismatch';Reject Register '*signer mismatch*';$state.status='Valid'
     Apply Register;Apply Verify;Apply Register
     $state.package.EffectivePath=$installed+'\'; Apply Verify; Apply Register
     $state.package.EffectivePath=$installed; $state.package.InstalledLocation.Path=$installed+'\'; Apply Verify; Apply Register
@@ -80,7 +94,6 @@ foreach ($exe in 'Sync Shark Desktop.exe','Sync Shark.exe') {
     $state.package.Id.Version=[version]'0.0.0.0';$keys[$key]='Massdex.SyncShark';Apply Register;Apply Verify
     if ($state.adds -ne 4 -or $state.removes -ne 1) { throw 'Only sparse conversion should remove the registered family before adding.' }
     if ($keys.ContainsKey($key)) { throw 'Owned legacy key was not removed.' }
-    $state.dllSigner=$roles.package.subject;Reject Verify '*differs from the signed package*';$state.dllSigner=$roles.publisher.subject
     $state.wrongHash=$true;Reject Verify '*differs from the signed package*';$state.wrongHash=$false
     $keys[$key]='foreign';Reject Remove '*ownership collision*';if (!$state.package -or $keys[$key] -cne 'foreign') { throw 'Collision changed registration.' };$keys[$key]='Massdex.SyncShark'
     $state.roots=$true;Apply Remove;Apply VerifyAbsent

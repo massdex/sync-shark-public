@@ -10,12 +10,14 @@ using Microsoft.Win32.SafeHandles;
 /// <summary>The host and the installer reserve the same local first pipe instance.</summary>
 public static class HostPipeAdmission
 {
+    internal const int AccessDenied=5; // winerror.h ERROR_ACCESS_DENIED
     public static NamedPipeServerStream Listen(string name, bool first)
     {
-        // .NET 8 NamedPipeServerStream.Windows passes PipeOptions as open flags, not pipe modes.
+        // NamedPipeServerStream passes PipeOptions as open flags, not pipe modes.
         // Match its CurrentUserOnly DACL and owner; reject network clients in CreateNamedPipeW itself.
         using (var identity=WindowsIdentity.GetCurrent()) {
-            var owner=identity.Owner; if (owner == null) throw new UnauthorizedAccessException();
+            var owner=identity.Owner;
+            if (owner == null) throw new UnauthorizedAccessException();
             var security=new PipeSecurity();
             security.SetOwner(owner);
             security.AddAccessRule(new PipeAccessRule(owner,PipeAccessRights.FullControl,AccessControlType.Allow));
@@ -30,15 +32,22 @@ public static class HostPipeAdmission
                     if(handle.IsInvalid) {
                         int hr=Marshal.GetHRForLastWin32Error();
                         var error=new Win32Exception(hr & ushort.MaxValue);
-                        if(error.NativeErrorCode==5) throw new UnauthorizedAccessException(error.Message,error); // winerror.h ERROR_ACCESS_DENIED
+                        if(error.NativeErrorCode==AccessDenied) throw new UnauthorizedAccessException(error.Message,error);
                         throw new IOException(error.Message,hr);
                     }
                     return new NamedPipeServerStream(PipeDirection.InOut,true,false,handle);
-                } catch {handle.Dispose();throw;}
+                } catch {
+                    handle.Dispose();
+                    throw;
+                }
             } finally {pinned.Free();}
         }
     }
-    [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int Inherit; }
+    [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes {
+        public int Length;
+        public IntPtr Descriptor;
+        public int Inherit;
+    }
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern SafePipeHandle CreateNamedPipe(string name,int openMode,uint pipeMode,uint instances,uint output,uint input,uint timeout,ref SecurityAttributes attributes);
 
 }

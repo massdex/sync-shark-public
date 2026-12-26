@@ -25,10 +25,19 @@ internal sealed partial class HostDrives
     }
     internal ApiResult ChildList(Child c,Stream pipe) {
         lock(children) {
-            if(!Live(c)) { if(c.Lifetime==pipe) Cli.Shared.LogFiles.Result(nameof(ChildList),ApiResult.Refused); return new(ApiResult.Refused); }
+            if(!Live(c)) {
+                if(c.Lifetime==pipe) Cli.Shared.LogFiles.Result(nameof(ChildList),ApiResult.Refused);
+                return new(ApiResult.Refused);
+            }
             if(c.Lifetime==pipe) {
-                if(c.Draining || c.Mounted) { Cli.Shared.LogFiles.Result(nameof(ChildList),ApiResult.Refused); return new(ApiResult.Refused); }
-                Cli.Shared.LogFiles.Result(nameof(ChildList),ApiResult.Ok); c.Mounted=true;c.Ready.TrySetResult(); host.Changed();
+                if(c.Draining || c.Mounted) {
+                    Cli.Shared.LogFiles.Result(nameof(ChildList),ApiResult.Refused);
+                    return new(ApiResult.Refused);
+                }
+                Cli.Shared.LogFiles.Result(nameof(ChildList),ApiResult.Ok);
+                c.Mounted=true;
+                c.Ready.TrySetResult(null);
+                host.Changes.Changed();
             }
             var state=DriveState(c.Account);
             return new(ApiResult.Ok,new[]{state with { Preference=new DrivePreference(c.Letter,state.Preference?.Title ?? c.Title) }});
@@ -41,8 +50,7 @@ internal sealed partial class HostDrives
         if(!slot.Gate.Wait(TimeSpan.Zero,ct))return new(ApiResult.Refused);
         try {
             if(!Live(c) || c.Draining || !c.Mounted) return new(ApiResult.Refused);
-            await SaveDrive(c.Account,pref,ct);
-            return new(ApiResult.Ok);
+            return await SaveDrive(c.Account,pref,ct);
         }
         finally { slot.Gate.Release(); }
     }

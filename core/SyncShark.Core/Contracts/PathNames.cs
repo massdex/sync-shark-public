@@ -4,7 +4,7 @@ using System.Text;
 namespace SyncShark.Core.Contracts;
 
 // One path-identity owner: the frozen case table backs the key, comparison and spelling rules, and the name, parent, child and bounds helpers are the same path grammar every caller uses.
-/// <summary>Defines frozen path identity, relative path grammar and Windows name mapping.</summary>
+/// <summary>Defines frozen path identity and relative path grammar.</summary>
 public static partial class PathNames
 {
     /// <summary>The engine's relative-path separator, always '/'.</summary>
@@ -89,7 +89,7 @@ public static partial class PathNames
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string Name(string path)
     {
-        _ = path.Length; // the old LastIndexOf threw NullReferenceException for a null path
+        _ = path.Length; // A null path throws here; as a span it would read as empty.
         var cut = LastSeparator(path);
         return cut < 0 ? path : path[(cut + 1)..];
     }
@@ -97,12 +97,6 @@ public static partial class PathNames
     /// <summary>The spelling up to and including the last '/'; "" at top level. Folder(p) + Name(p) == p.</summary>
     public static string Folder(string path) => path[..(LastSeparator(path) + 1)];
 
-    /// <summary>Whether the leaf names have identical spelling, ignoring ancestor spelling without allocating names.</summary>
-    public static bool SameName(string left, string right)
-    {
-        left = Composed(left); right = Composed(right);
-        return left.AsSpan(LastSeparator(left) + 1).SequenceEqual(right.AsSpan(LastSeparator(right) + 1));
-    }
     /// <summary>Immediate children outside the selected continuation branches, in listing order.</summary>
     public static IEnumerable<string> SiblingExclusions(IEnumerable<string> children, IEnumerable<string> continuations) => children.Except(continuations, Comparer);
 
@@ -110,7 +104,7 @@ public static partial class PathNames
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string Parent(string path)
     {
-        _ = path.Length; // the old LastIndexOf threw NullReferenceException for a null path
+        _ = path.Length; // A null path throws here; as a span it would read as empty.
         var cut = LastSeparator(path);
         return cut < 0 ? "" : path[..cut];
     }
@@ -139,7 +133,7 @@ public static partial class PathNames
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Depth(string path)
     {
-        _ = path.Length; // a null path must throw NullReferenceException, as the old separator count did
+        _ = path.Length; // A null path throws here; as a span it would read as empty.
         return path.AsSpan().Count(PathSeparator[0]) + 1;
     }
 
@@ -203,7 +197,7 @@ public static partial class PathNames
         var outer = NormalizeLocalPath(root);
         var inner = NormalizeLocalPath(candidate);
         var prefix = outer.EndsWith(Path.DirectorySeparatorChar) ? outer : outer + Path.DirectorySeparatorChar;
-        return inner.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        return inner.Length >= prefix.Length && SameSpelling(inner.AsSpan(0, prefix.Length), prefix)
             ? inner[prefix.Length..].Replace(Path.DirectorySeparatorChar, PathSeparator[0])
             : null;
     }
@@ -213,8 +207,8 @@ public static partial class PathNames
     {
         ArgumentException.ThrowIfNullOrEmpty(value);
         var path = value.AsSpan().Trim("/\\");
-        if (path.IsEmpty || Path.IsPathRooted(path)) throw new ArgumentException(Text.Get(TextKey.RelativePathRequired), nameof(value));
-        if (!RelativePaths.ValidSegments(path, out var changed)) throw new ArgumentException(Text.Get(TextKey.UnsafePathSegment), nameof(value));
+        if (path.IsEmpty || Path.IsPathRooted(path)) throw new ArgumentException(Text.Get(TextKey.RelativePathRequired));
+        if (!RelativePaths.ValidSegments(path, out var changed)) throw new ArgumentException(Text.Get(TextKey.UnsafePathSegment));
         return changed ? RelativePaths.JoinSegments(path) : path.Length == value.Length ? value : path.ToString();
     }
 
@@ -224,11 +218,11 @@ public static partial class PathNames
     /// <summary>A stored notice can have a bare drive name, such as A:, that is ambiguous in other commands.</summary>
     public static string NormalizeCommandPath(string value, bool allowDriveName)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        ArgumentException.ThrowIfNullOrEmpty(value);
         var path = value.AsSpan().Trim("/\\");
         // check the untrimmed value too: trimming would turn a UNC path (\\server\share) into a relative one
         if (path.IsEmpty || Path.IsPathFullyQualified(value) || Path.IsPathFullyQualified(path) ||
-            (!allowDriveName && Path.IsPathRooted(path) && Path.GetPathRoot(path).Length == path.Length)) throw new ArgumentException(Text.Get(TextKey.RelativePathRequired), nameof(value));
+            (!allowDriveName && Path.IsPathRooted(path) && Path.GetPathRoot(path).Length == path.Length)) throw new ArgumentException(Text.Get(TextKey.RelativePathRequired));
         return NormalizeInventoryPath(RelativePaths.JoinSegments(path));
     }
 
@@ -236,63 +230,8 @@ public static partial class PathNames
     public static string NormalizeInventoryPath(string value)
     {
         ArgumentException.ThrowIfNullOrEmpty(value);
-        // SQLite's text functions stop at NUL, so a stored path never holds one.
-        if (value.StartsWith('/') || value.Contains('\\') ||
-            value.Contains('\0') || value.Split('/').Any(part => part.Length == 0 || part is "." or ".."))
-            throw new ArgumentException(Text.Get(TextKey.InvalidInventoryPath), nameof(value));
+        if (!value.Split('/').All(RelativePaths.IsStoredPart)) throw new ArgumentException(Text.Get(TextKey.InvalidInventoryPath));
         return value;
-    }
-
-    /// <summary>Whether the path is already in canonical Windows transfer form.</summary>
-    public static bool IsWindowsTransferPath(string value)
-    {
-        try { return string.Equals(NormalizeRelative(value), value, StringComparison.Ordinal); }
-        catch (ArgumentException) { return false; }
-    }
-
-    /// <summary>What replaces each part of a name Windows cannot use unless the user chooses otherwise.</summary>
-    public const string DefaultReplacement = "_";
-
-    /// <summary>The refused parts that are not a character: a final dot, a final space, a reserved name.</summary>
-    public const string EndsWithDot = RelativePaths.EndsWithDot, EndsWithSpace = RelativePaths.EndsWithSpace, ReservedName = RelativePaths.ReservedName;
-
-    /// <summary>Null when Windows can use every segment of the path; otherwise the path up to and including its first refused segment,
-    /// and that segment's first refused part.</summary>
-    public static (string Target, string Part)? WindowsTarget(string path)
-    {
-        for (var start = 0; ; )
-        {
-            var end = path.IndexOf(PathSeparator[0], start);
-            if (RelativePaths.RefusedPart(path.AsSpan(start, (end < 0 ? path.Length : end) - start)) is { } part) return (end < 0 ? path : path[..end], part);
-            if (end < 0) return null;
-            start = end + 1;
-        }
-    }
-
-    /// <summary>The name with each part Windows refuses repaired: a refused character or a final dot or space becomes the replacement, and a
-    /// reserved stem gets the replacement after it. The given part uses its own replacement. The result may still be unusable; check it.</summary>
-    public static string WindowsName(string name, string replacement, string? part = null, string? partReplacement = null) =>
-        RelativePaths.Repair(name, refused => refused == part ? partReplacement ?? replacement : replacement);
-
-    /// <summary>Every part of the name Windows refuses, each once, as <see cref="WindowsName"/> repairs them.</summary>
-    public static IReadOnlySet<string> WindowsParts(string name)
-    {
-        var parts = new SortedSet<string>(StringComparer.Ordinal);
-        RelativePaths.Repair(name, refused => { parts.Add(refused); return refused; });
-        return parts;
-    }
-
-    /// <summary>True when the text is a part <see cref="WindowsTarget"/> reports: a refused character or one of the other refused parts.</summary>
-    public static bool IsWindowsPart(string part) => part is EndsWithDot or EndsWithSpace or ReservedName || part.Length == 1 && RelativePaths.IsRefusedCharacter(part[0]);
-
-    /// <summary>True when the name is one segment Windows can use.</summary>
-    public static bool IsWindowsName(string name) => IsSingleSegment(name) && RelativePaths.RefusedPart(name) == null;
-
-    /// <summary>The first character of the text that Windows refuses in a name, a slash included, or null.</summary>
-    public static char? RefusedCharacter(string text)
-    {
-        foreach (var c in text) if (c == PathSeparator[0] || RelativePaths.IsRefusedCharacter(c)) return c;
-        return null;
     }
 
     /// <summary>Removes the case-hop suffix if the name contains a nonempty original name.</summary>

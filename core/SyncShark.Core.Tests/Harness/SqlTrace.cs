@@ -14,10 +14,32 @@ internal sealed class SqlTrace
 
     // Native hooks reach the private connections SQLite opens inside the store, which no managed handle above exposes.
     internal delegate int OpenHook(nint db, nint error, nint api);
-    internal delegate void Statement(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql);
+    private delegate void Statement(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql);
     [DllImport("e_sqlite3")] internal static extern int sqlite3_auto_extension(OpenHook hook);
     [DllImport("e_sqlite3")] internal static extern int sqlite3_cancel_auto_extension(OpenHook hook);
-    [DllImport("e_sqlite3")] internal static extern nint sqlite3_trace(nint db, Statement trace, nint context);
+    [DllImport("e_sqlite3")] private static extern nint sqlite3_trace(nint db, Statement trace, nint context);
+
+    /// <summary>Hands on every statement of each connection that opens while the work runs, after showing that connection to <paramref name="opened"/>.</summary>
+    internal static async Task TraceOpened(Action<string> heard, Func<Task> work, Action<nint>? opened = null)
+    {
+        Statement statement = (_, sql) => heard(sql);
+        OpenHook open = (db, _, _) => { opened?.Invoke(db); sqlite3_trace(db, statement, 0); return 0; };
+        // A connection can outlive the work, and SQLite does not keep its callbacks from being collected: they stay until the process ends.
+        GCHandle.Alloc(open);
+        Check.Require(sqlite3_auto_extension(open) == 0, "Could not trace the opened connections");
+        try { await work(); }
+        finally { sqlite3_cancel_auto_extension(open); }
+    }
+
+    /// <summary>The steps by which SQLite would run a command.</summary>
+    internal static List<string> Plan(SqliteCommand command)
+    {
+        command.CommandText = "EXPLAIN QUERY PLAN " + command.CommandText;
+        using var reader = command.ExecuteReader();
+        var steps = new List<string>();
+        while (reader.Read()) steps.Add(reader.GetString(3));
+        return steps;
+    }
 
     private SqlTrace() => _trace = (_, text) =>
     {

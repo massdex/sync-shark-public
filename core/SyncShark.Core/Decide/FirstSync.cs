@@ -3,7 +3,7 @@ using SyncShark.Core.Contracts;
 namespace SyncShark.Core.Decide;
 
 /// <summary>The first-sync lines that need more than the side facts: a PC-only item under Respect deletes, and a one-sided Sync again.</summary>
-public sealed class FirstSync
+internal static class FirstSync
 {
     // Respect deletes: Dropbox deleted-file history proves the PC copy was deleted later.
     internal static Step LocalOnly(DecideInput input, LocalFacts local)
@@ -13,11 +13,13 @@ public sealed class FirstSync
         var whole = range.Path.Length == 0;
         if (!whole && range.Since is null) return Decider.FromLocal(row);
         // only a whole-pair first sync recycles a PC folder that Dropbox shows deleted.
-        if (local.IsFolder) return !whole || row.LastError?.Split('\t', 2)[0] == nameof(TextKey.InfoFolderKept) ? Decider.FromLocal(row) : new(Op.DeleteLocal, row);
+        if (local.IsFolder) return !whole || SavedNotice.Read(row.LastError).Reason == nameof(TextKey.InfoFolderKept) ? Decider.FromLocal(row) : new(Op.DeleteLocal, row);
         var modified = new DateTimeOffset(local.MtimeTicks, TimeSpan.Zero);
         if (!TimeRules.Unreliable(modified, input.Now) && input.Clock is not null)
         {
             if (input.Deletion is null) return new(Op.NeedDeletion, row);
+            // Deleted, and nothing about when or what: Dropbox does not give this history.
+            if (input.Deletion is { IsDeleted: true, DeletedAt: null, LastHash: null }) return Decider.FromLocal(row, nameof(TextKey.InfoHistoryUnread));
             if (input.Deletion is { IsDeleted: true, DeletedAt: { } deleted, LastHash: { } hash } &&
                 TimeRules.DefinitelyDeletedLater(modified, deleted, input.Clock) &&
                 (range.Since is not { } since || TimeRules.DefinitelyDeletedLater(since, deleted, input.Clock)))
@@ -39,7 +41,7 @@ public sealed class FirstSync
         if (local != null && remote != null && local.IsFolder == remote.IsFolder)
         {
             if (local.IsFolder) return Decider.Spelling(input);
-            var same = Decider.Same(input, local, remote, Decider.Order(input, local, remote));
+            var same = Decider.Same(input, local, remote);
             if (same != false) return same == null ? new(Op.NeedHash, row) : Decider.Spelling(input);
         }
         return new(Op.Fail, row, Note: nameof(TextKey.FailBothCopiesKept));

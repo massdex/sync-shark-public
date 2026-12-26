@@ -1,5 +1,3 @@
-using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Services;
 
 namespace Massdex.SyncShark.Desktop.ViewModels;
@@ -8,8 +6,7 @@ namespace Massdex.SyncShark.Desktop.ViewModels;
 /// One small owner for reply freshness. A caller takes a generation when it starts a read or
 /// command, then passes the reply to <see cref="ApplyAsync"/>; the final generation check and the
 /// apply run together inside one UI-dispatcher invocation. Advancing the generation drops every
-/// older reply still in flight. A background check followed by a later apply is never allowed (R02,
-/// R03, R05, R07, R20).
+/// older reply still in flight. A background check followed by a later apply is never allowed.
 /// </summary>
 public sealed class FreshnessGate
 {
@@ -23,54 +20,9 @@ public sealed class FreshnessGate
         _dispatcher = dispatcher;
     }
 
-    /// <summary>
-    /// List a pair's logs that can hold lines from <paramref name="since"/> on and read each in turn. A log that ended before the period
-    /// holds nothing to show: only its local day goes to <paramref name="earlier"/>. Returns the failed reply when the listing stopped
-    /// short, including a continuation that does not advance; null when it completed or this generation was replaced.
-    /// </summary>
-    public async Task<ApiResult?> ReadLogsAsync(IHostClient host, long generation, string pair, DateTime since,
-        Func<RunInfo,Task> read, Action<DateTime>? earlier = null, CancellationToken ct = default)
-    {
-        using var scope=CancellationTokenSource.CreateLinkedTokenSource(ct,_scope.Token);
-        string? after=null;
-        do {
-            if(!IsCurrent(generation)) return null;
-            var reply=await host.ListLogsAsync(new(pair,after,since.ToUniversalTime()),scope.Token);
-            if(!IsCurrent(generation)) return null;
-            if(!reply.IsOk() || HostOutcomeText.Data<Page<RunInfo>>(reply) is not {} page) return reply.IsOk() ? new(ApiResult.Malformed) : reply;
-            foreach(var log in page.Items) {
-                if(log.PreviousUtc is {} old) earlier?.Invoke(old.LocalDateTime.Date); else await read(log);
-                if(!IsCurrent(generation)) return null;
-            }
-            if(page.Next!=null && string.CompareOrdinal(page.Next,after)<=0) return new(ApiResult.Malformed);
-            after=page.Next;
-        } while(after!=null);
-        return null;
-    }
-
-    /// <summary>
-    /// Stream a selected log or Repair span once, keeping only the current page. The caller retains its visible matches. When a page
-    /// ends the log, <paramref name="atEnd"/> gets its position and last line number, so live lines continue from there.
-    /// </summary>
-    public async Task ReadHistoryAsync(IHostClient host, long generation, RunLines target,
-        Action<ApiResult,IReadOnlyList<RunLine>> publish, CancellationToken ct = default, Action<long,long>? atEnd = null)
-    {
-        using var scope=CancellationTokenSource.CreateLinkedTokenSource(ct,_scope.Token);
-        long ordinal=0;
-        void Publish(ApiResult result) {
-            var page=result.IsOk() || result.Status==ApiResult.Malformed ? HostOutcomeText.Data<LinePage>(result) : null;
-            var rows=page?.Items.Select(row=>new RunLine(++ordinal,target.Pair,target.Log,row.At,row.Event)).ToArray()??[];
-            publish(result.IsOk() && page==null ? new(ApiResult.Malformed) : result,rows);
-            if(result.IsOk() && page is {Next:null}) atEnd?.Invoke(page.Position,ordinal);
-        }
-        if(!IsCurrent(generation)) return;
-        await ApplyAsync(generation,token=>host.ReadLines(target,token,page=>DispatchAsync(generation,
-            new ApiResult(ApiResult.Ok,page),Publish,_=>!scope.IsCancellationRequested)),Publish,
-            accept:_=>!scope.IsCancellationRequested,cancellationToken:scope.Token,onError:error=>publish(new(ApiResult.Unavailable,Reason:error.Message),[]));
-    }
-
-    /// <summary>The current generation.</summary>
+    /// <summary>Cancelled when the current generation is replaced.</summary>
     internal CancellationToken Token => _scope.Token;
+    /// <summary>The current generation.</summary>
     public long Generation => Interlocked.Read(ref _generation);
 
     /// <summary>Starts a new scope; every reply carrying an older generation is dropped.</summary>
@@ -141,13 +93,9 @@ public sealed class FreshnessGate
         return completion.Task;
     }
 
-    /// <summary>Checks and applies one already-received reply on the UI thread.</summary>
-    public bool Apply<T>(long generation, T value, Action<T> apply, Func<T, bool>? accept = null)
-    {
-        var applied = false;
-        _dispatcher.Invoke(() => applied = ApplyCurrent(generation, value, apply, accept));
-        return applied;
-    }
+    /// <summary>Checks and applies one already-received reply on the UI thread, which may run after this call returned.</summary>
+    public void Apply<T>(long generation, T value, Action<T> apply) =>
+        _dispatcher.Invoke(() => ApplyCurrent(generation, value, apply, null));
 
     private bool ApplyCurrent<T>(long generation, T value, Action<T> apply, Func<T, bool>? accept)
     {

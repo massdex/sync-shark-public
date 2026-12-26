@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
+
 namespace SyncShark.Cli.Shared.Api;
 
-/// <summary>Wire input for DeleteRefusedVersion.</summary>
-public sealed record DeleteRefusedVersion([property: System.Text.Json.Serialization.JsonRequired] string Pair, [property: System.Text.Json.Serialization.JsonRequired] string Path, [property: System.Text.Json.Serialization.JsonRequired] string Version);
+/// <summary>Deletes for good the version the recovery bin refused, only while the notice still names it.</summary>
+public sealed record DeleteRefusedVersion([property: JsonRequired] string Pair, [property: JsonRequired] string Path, [property: JsonRequired] string Version);

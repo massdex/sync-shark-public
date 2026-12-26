@@ -1,13 +1,24 @@
 """History-free, conservative one-to-one identity matching for snapshot CI.
 
-The committed manifest describes the original baseline source, not private Git
-history. Source text is never stored. Digests are split into short pieces for the
+The manifest describes the measured release, not private Git history. Source text
+is never stored. Digests are split into short pieces for the
 privacy guard. A missing file can transfer its existing ceilings only to a new
 path: never a copy, never two destinations. Ambiguous best matches fail closed.
 """
 import hashlib
 import json
 import re
+
+import spec_cslex as lex
+from spec_members import type_declarations
+from spec_reviews import SOURCE_ROOTS
+
+
+def safe_key(text):
+    """Injective splitting: escape existing separators first, then split long runs."""
+    text = text.replace('~', '~~')
+    return re.sub(r'[A-Za-z0-9_-]{33,}|[0-9a-fA-F]{16,}',
+                  lambda m: '~'.join(m[0][i:i + 12] for i in range(0, len(m[0]), 12)), text)
 
 
 def type_prefix(relative, masked):
@@ -16,9 +27,9 @@ def type_prefix(relative, masked):
     return project + ':' + (namespace[1] + '.' if namespace else '')
 
 
-def describe(relative, source, lex, declarations):
+def describe(relative, source):
     masked = lex.mask(source)
-    types = sorted(declarations(masked), key=lambda t: t[2])
+    types = sorted(type_declarations(masked), key=lambda t: t[2])
     prefix = type_prefix(relative, masked)
     owners = sorted({prefix + t[0] for t in types
                      if not any(p[3] < t[2] < p[4] for p in types)})
@@ -34,11 +45,10 @@ def describe(relative, source, lex, declarations):
 
 def data_owner(relative):
     parts = relative.split('/')
-    return ('Storage' in parts if parts[0] == 'src' else
-            parts[:3] == ['core', 'SyncShark.Core', 'Store'] or parts[:2] == ['core', 'SyncShark.Import'])
+    return parts[:3] == ['core', 'SyncShark.Core', 'Store']
 
 
-def source_files(root, source_roots=('src',), suffixes=('.cs',)):
+def source_files(root, source_roots=SOURCE_ROOTS, suffixes=('.cs',)):
     def walk(folder, folder_root):
         for child in sorted(folder.iterdir(), key=lambda p: p.name + ('/' if p.is_dir() else '')):
             if child.is_symlink():
@@ -54,22 +64,23 @@ def source_files(root, source_roots=('src',), suffixes=('.cs',)):
             yield from walk(folder_root, folder_root)
 
 
-def write_manifest(root, path, lex, declarations, safe_key, source_roots=('src',)):
-    """Fixture/one-time generation helper, deliberately not a ratchet CLI option."""
+def write_manifest(root, path, source_roots=SOURCE_ROOTS):
+    """Describe every source file of a measured tree."""
     with path.open('w', encoding='utf-8', newline='\n') as stream:
         for file in source_files(root, source_roots):
-            row = describe(file.relative_to(root).as_posix(), file.read_text(encoding='utf-8-sig'), lex, declarations)
-            write_identity(stream, row, safe_key)
+            row = describe(file.relative_to(root).as_posix(), file.read_text(encoding='utf-8-sig'))
+            write_identity(stream, row)
 
 
-def write_identity(stream, row, safe_key):
+def write_identity(stream, row):
     row = dict(row)
     row['path'] = safe_key(row['path'])
     row['types'] = [safe_key(owner) for owner in row['types']]
     stream.write(json.dumps(row, ensure_ascii=True) + '\n')
 
 
-def match_paths(root, manifest, connection, lex, declarations, safe_key, source_roots=('src',)):
+# One function over 40 lines on purpose: every statement reads the temporary tables the statements before it filled.
+def match_paths(root, manifest, connection, source_roots=SOURCE_ROOTS):
     for table in ('baseline_files', 'present_files'):
         connection.execute('CREATE TABLE ' + table +
                            ' (path TEXT PRIMARY KEY, types TEXT, fingerprint TEXT, features TEXT)')
@@ -84,7 +95,7 @@ def match_paths(root, manifest, connection, lex, declarations, safe_key, source_
         if connection.execute('SELECT 1 FROM baseline_files WHERE path=?', (path,)).fetchone():
             connection.execute('INSERT INTO present_files(path) VALUES (?)', (path,))
             continue
-        row = describe(file.relative_to(root).as_posix(), file.read_text(encoding='utf-8-sig'), lex, declarations)
+        row = describe(file.relative_to(root).as_posix(), file.read_text(encoding='utf-8-sig'))
         connection.execute('INSERT INTO present_files VALUES (?, ?, ?, ?)',
                            (path, json.dumps([safe_key(t) for t in row['types']]),
                             json.dumps(row['fingerprint']), json.dumps(row['features'])))
@@ -112,7 +123,7 @@ def match_paths(root, manifest, connection, lex, declarations, safe_key, source_
                 overlap = len(old_set & new_set) / max(1, len(old_set | new_set))
                 if old_types != '[]' and old_types == new_types:
                     score = 1.0 + overlap
-                elif overlap >= 0.5:
+                elif overlap >= 0.5:  # at least as many shared lines as differing ones; below, it is another file
                     score = overlap
                 else:
                     continue

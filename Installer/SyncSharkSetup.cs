@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using Massdex.SyncShark;
 
-// Embedded-resource setup shell adapted from LiminalInstaller; no UI or elevation.
+// The setup executable: unpacks its embedded setup, runs it with Windows PowerShell and removes it again. Asks for no elevation.
 internal static class SyncSharkSetup
 {
     private const ushort ImageFileMachineArm64 = 0xaa64;
@@ -18,6 +18,8 @@ internal static class SyncSharkSetup
     private const string ExtractionPrefix = "SyncShark-Setup-";
     private const string PayloadPrefix = "payload-";
     private const string ZipExtension = ".zip";
+    private const string PayloadFile = "payload.zip";
+    private const string SetupScript = "setup.ps1";
     private const string NoProfileSwitch = "-NoProfile";
     private const string ExecutionPolicySwitch = "-ExecutionPolicy";
     private const string NonInteractiveSwitch = "-NonInteractive";
@@ -52,94 +54,93 @@ internal static class SyncSharkSetup
         // A PowerShell 7 parent would leak its module path into Windows PowerShell and load the wrong Archive module.
         start.EnvironmentVariables.Remove("PSModulePath");
         start.Arguments = (interactive ? "" : NonInteractiveSwitch + " ") + string.Join(" ", NoProfileSwitch, ExecutionPolicySwitch, "Bypass",
-            "-File", "\"" + Path.Combine(root, "setup.ps1") + "\"", "-Payload", "\"" + Path.Combine(root, "payload.zip") + "\"");
+            "-File", "\"" + Path.Combine(root, SetupScript) + "\"", "-Payload", "\"" + Path.Combine(root, PayloadFile) + "\"");
         return start;
     }
 
-    private static void ExtractVerifiedResources(string root, string payload, List<SetupFileSystem> held, Dictionary<SetupFileSystem, string> resources)
+    // Everything embedded is part of setup; only the payload gets a name without its architecture.
+    // Holds each written file read-only, so nobody can change it before Windows PowerShell has read it.
+    private static void ExtractResources(string root, string payload, List<SetupFileSystem> files)
     {
-        foreach (string name in new[] { "payload.zip", "setup.ps1", "HostPipeAdmission.cs", "SetupFileSystem.cs", "SetupMessages.cs", "setup-strings.xml" })
+        foreach (string name in Assembly.GetExecutingAssembly().GetManifestResourceNames())
         {
-            using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name == "payload.zip" ? payload : name))
+            using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
             {
-                if (input == null) throw new InvalidDataException(SetupMessages.Text("shell.payload"));
-                string path = Path.Combine(root, name);
-                SetupFileSystem member;
-                using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
-                {
-                    input.CopyTo(output);
-                    member = SetupFileSystem.HoldResource(output);
-                    held.Add(member);
-                }
-                var guard = SetupFileSystem.OpenFile(path);
-                held.Add(guard);
+                string path = Path.Combine(root, name == payload ? PayloadFile : name);
+                using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output);
+                var file = SetupFileSystem.OpenFile(path);
+                files.Add(file);
                 input.Position = 0;
-                using (var sha = SHA256.Create())
-                {
-                    string hash = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "");
-                    if (guard.Identity != member.Identity || guard.Hash() != hash) throw new InvalidDataException(SetupMessages.Text("recovery.changed", path));
-                    resources.Add(member, hash);
-                }
+                if (file.Hash() != SetupFileSystem.Hash(input)) throw new InvalidDataException(SetupMessages.Text("recovery.changed", path));
             }
         }
     }
 
-    // Whole-object deletion would erase foreign NTFS streams, even on the original file or empty directory.
-    private static void ReleaseResourceBytes(List<SetupFileSystem> held, Dictionary<SetupFileSystem, string> resources)
+    // Deletes exactly the files this run wrote and its folder. A folder with anything else in it stays and is named.
+    private static void RemoveResources(string root, List<SetupFileSystem> files, bool interactive)
     {
-        foreach (var item in held)
-            if (!resources.ContainsKey(item)) item.Dispose();
-        foreach (var entry in resources)
+        try
         {
-            try
+            foreach (var file in files)
             {
-                using (var writer = entry.Key.OpenResourceWriter())
-                    if (entry.Key.Hash() == entry.Value) writer.SetLength(0);
+                file.Dispose();
+                using (var own = SetupFileSystem.OpenMutableFile(file.Path))
+                    if (own.Identity == file.Identity) own.Delete();
             }
-            catch (Exception error) { Console.Error.WriteLine(error.Message); }
+            using (var folder = SetupFileSystem.OpenMutableDirectory(root)) folder.Delete();
         }
+        catch (Exception error)
+        {
+            Report(error.Message + Environment.NewLine + SetupMessages.Text("preparation.retained", root), interactive, MessageBoxIcon.Warning);
+        }
+    }
+
+    // The console closes with this process, so an interactive user could not read the text there.
+    private static void Report(string text, bool interactive, MessageBoxIcon icon)
+    {
+        Console.Error.WriteLine(text);
+        if (interactive) MessageBox.Show(text, AppDomain.CurrentDomain.FriendlyName, MessageBoxButtons.OK, icon);
     }
 
     // Extracts the embedded setup into a fresh temporary folder and returns the Windows PowerShell setup's exit code.
     // The wait is synchronous: this console shell has no work of its own and no cancellation source besides process exit.
     private static int Main(string[] args)
     {
-        var held = new List<SetupFileSystem>();
-        var resources = new Dictionary<SetupFileSystem, string>();
+        bool interactive = Environment.UserInteractive && !Console.IsInputRedirected && !Console.IsOutputRedirected && !Console.IsErrorRedirected;
         try
         {
             if (args.Length != 0) throw new ArgumentException(SetupMessages.Text("shell.arguments"));
-            string payload = PayloadName();
-            string root = Path.Combine(Path.GetTempPath(), ExtractionPrefix + Guid.NewGuid().ToString("N"));
-            held.AddRange(SetupFileSystem.OpenAncestry(Path.GetDirectoryName(root), false));
-            if (!CreateDirectory(root, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception();
-            Console.Error.WriteLine(SetupMessages.Text("preparation.retained", root));
-            held.Add(SetupFileSystem.OpenDirectory(root));
-            ExtractVerifiedResources(root, payload, held, resources);
-            bool interactive = Environment.UserInteractive && !Console.IsInputRedirected && !Console.IsOutputRedirected && !Console.IsErrorRedirected;
-            var start = SetupStartInfo(root, interactive);
-            // Only a refused native launch or a completed wait rules out a live reader.
-            var pending = resources;
-            resources = null;
-            Process process;
-            try { process = Process.Start(start); }
-            catch (System.ComponentModel.Win32Exception) { resources = pending; throw; }
-            using (process)
-            {
-                process.WaitForExit();
-                resources = pending;
-                return process.ExitCode;
-            }
+            return RunSetup(PayloadName(), interactive);
         }
         catch (Exception error)
         {
-            Console.Error.WriteLine(error.Message);
+            Report(error.Message, interactive, MessageBoxIcon.Error);
             return 1;
         }
-        finally
+    }
+
+    private static int RunSetup(string payload, bool interactive)
+    {
+        string root = Path.Combine(Path.GetTempPath(), ExtractionPrefix + Guid.NewGuid().ToString("N"));
+        var folders = SetupFileSystem.OpenAncestry(Path.GetDirectoryName(root), false);
+        var files = new List<SetupFileSystem>();
+        try
         {
-            try { if (resources != null) ReleaseResourceBytes(held, resources); }
-            finally { foreach (var item in held) item.Dispose(); }
+            if (!CreateDirectory(root, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception();
+            try
+            {
+                using (SetupFileSystem.OpenDirectory(root))
+                {
+                    ExtractResources(root, payload, files);
+                    using (var process = Process.Start(SetupStartInfo(root, interactive)))
+                    {
+                        process.WaitForExit();
+                        return process.ExitCode;
+                    }
+                }
+            }
+            finally { RemoveResources(root, files, interactive); }
         }
+        finally { foreach (var folder in folders) folder.Dispose(); }
     }
 }

@@ -15,6 +15,9 @@ public static partial class LocalWalk
     private const int FileIdBothDirectoryInformation = 37;
     private const int ErrorNoMoreFiles = 18; // winerror.h ERROR_NO_MORE_FILES
     private const string NativeLibrary = "ntdll.dll";
+    private const uint ObjCaseInsensitive = 0x00000040; // ntdef.h OBJ_CASE_INSENSITIVE
+    // wdm.h FILE_OPEN_NO_RECALL, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT.
+    private const uint FileOpenNoRecall = 0x00400000, FileOpenReparsePoint = 0x00200000, FileSynchronousIoNonalert = 0x00000020;
     private const uint FileOpenForBackupIntent = 0x00004000; // wdm.h FILE_OPEN_FOR_BACKUP_INTENT: the native form of FILE_FLAG_BACKUP_SEMANTICS for one leaf open
     // FILE_ID_BOTH_DIR_INFO offsets (Windows SDK default packing; identical on x86/x64/ARM64):
     // NextEntryOffset 0, LastWriteTime 24, EndOfFile 40, FileAttributes 56, FileNameLength 60, EaSize 64,
@@ -44,13 +47,15 @@ public static partial class LocalWalk
     internal static LocalSeen? ReadRangeRoot(string root, RootIds expected, string range,bool nominate,PathScope scope,Action<string,long,bool>? reconcile)
     {
         using var reading=PairActivitySlot.Current.Value?.At(PairActivityKind.ReadLocal,range);
-        var names = PathNames.Composed(PathNames.NormalizeRelative(range)).Split('/');
+        var names = PathNames.Composed(range).Split('/');
         var dir = DriveIdentity.Open(root, list: true, expectedRoot: Expected(expected));
         try
         {
             var path = string.Empty;
             for (var i = 0; ; i++)
             {
+                // Nothing on the PC can be reached under such a name. A reserved name or a final dot or space can be there and is looked up.
+                if (WindowsNames.RefusedCharacter(names[i]) != null || names[i].Length > MaxNameCharacters) return new(range, null);
                 var row = Named(dir, names[i]);
                 if (row == null && PathNames.Alternate(names[i], LocalStat.CheckAlternate) is { } other)
                 {
@@ -61,7 +66,9 @@ public static partial class LocalWalk
                 }
                 if (row == null) return new(range, null);
                 path = PathNames.Child(path, row.Name);
-                if (LeftOut(scope,path,row.Attributes,row.FileId,reconcile)) return null;
+                var (hidden, excluded) = LeftOut(scope,path,row.Attributes.HasFlag(FileAttributes.Directory));
+                MatchPin(scope,path,row.Attributes,row.FileId,excluded,reconcile);
+                if (hidden) return null;
                 if (i == names.Length - 1) return ReadLeaf(dir, row, path, nominate);
                 if (!row.Attributes.HasFlag(FileAttributes.Directory)) return KnownSpecial(row) ? null : new(range, null);
                 var child = OpenListed(dir, row.Name, row.FileId, path, out _, out var skip, out _, out _);
@@ -77,18 +84,18 @@ public static partial class LocalWalk
         var folder = row.Attributes.HasFlag(FileAttributes.Directory);
         try
         {
-            if (KnownSpecial(row)) return new(path, LocalFacts.Unread(folder, Placeholders.Skip(row.Attributes, row.ReparseTag)));
+            if (KnownSpecial(row)) return new(path, LocalFacts.Unread(folder, Placeholders.Skip(row.Attributes, row.ReparseTag), row.FileId));
             using var leaf = OpenListed(dir, row.Name, row.FileId, path, out var basic, out var skip, out _, out var needsMark, folder, nominate);
-            return skip is null ? Observed(path, row, basic, folder, needsMark, nominate) : new(path, LocalFacts.Unread(folder, skip));
+            return skip is null ? Observed(path, row, basic, folder, needsMark, nominate) : new(path, LocalFacts.Unread(folder, skip, row.FileId));
         }
         catch (Exception e) when (e is ChangedUnderneathException || LocalErrors.IsFileFailure(e) && !InsufficientSpaceException.IsDiskFull(e))
         {
-            return new(path, LocalFacts.Unread(folder));
+            return new(path, LocalFacts.Unread(folder, listedId: row.FileId));
         }
     }
 
     /// <summary>Walks the physical tree without rules. Blocking names prevent materialization from completing.</summary>
-    public static async IAsyncEnumerable<(IReadOnlyList<LocalSeen> Seen, IReadOnlyList<(string Key, bool IsFolder)> Blocking)> WalkAsync(
+    public static async IAsyncEnumerable<(IReadOnlyList<LocalSeen> Seen, IReadOnlyList<LocalSeen> Blocking)> WalkAsync(
         string pcRoot, RootIds expected, [EnumeratorCancellation] CancellationToken ct)
     {
         await foreach (var batch in WalkAsync(pcRoot, expected, null, null, ct)) yield return (batch.Seen, batch.Unread);
@@ -100,10 +107,11 @@ public static partial class LocalWalk
     {
         ct.ThrowIfCancellationRequested();
         await Task.CompletedTask;
+        if (selected is { Facts: not { IsFolder: true, Size: >= 0 } }) yield break;
         using var root = DriveIdentity.Open(pcRoot, list: true, expectedRoot: Expected(expected));
         var held = new Stack<SafeFileHandle>();
         var frames = new Stack<(string Path, SafeFileHandle Handle, IEnumerator<DirectoryEntryInfo> Rows)>();
-        var seen = new List<LocalSeen>(); var unread = new List<(string,bool)>();
+        var seen = new List<LocalSeen>(); var unread = new List<LocalSeen>();
         var limit = (settings ?? SettingsParser.Load()).StoreBatchRows;
         try
         {
@@ -118,7 +126,8 @@ public static partial class LocalWalk
                     if (failure is not null)
                     {
                         if (frame.Path == path && scope is not null) throw new InventoryIncompleteException(failure.Message,failure);
-                        unread.Add((frame.Path,true));
+                        // The folder is still the current row of the folder above it.
+                        unread.Add(new(frame.Path,LocalFacts.Unread(true,listedId:frames.TryPeek(out var above) ? above.Rows.Current.FileId : 0)));
                     }
                 }
                 else Visit(frame,scope,nominate,reconcile,held,frames,seen,unread);
@@ -139,11 +148,11 @@ public static partial class LocalWalk
         try
         {
             Marshal.StructureToPtr(unicode, buffer, false);
-            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), Root = parent.DangerousGetHandle(), Name = buffer, Flags = 0x40 }; // OBJ_CASE_INSENSITIVE
+            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), Root = parent.DangerousGetHandle(), Name = buffer, Flags = ObjCaseInsensitive };
             // FILE_DIRECTORY_FILE restricts the allowed open options; require directory kind on the held handle below instead. A file adds
             // FILE_OPEN_FOR_BACKUP_INTENT, the native form of the FILE_FLAG_BACKUP_SEMANTICS every other leaf open here uses (DriveIdentity.Open, LocalNative.Open).
-            var openOptions = 0x00400000u | 0x00200000 | 0x20 | (folder ? 0u : FileOpenForBackupIntent); // FILE_OPEN_NO_RECALL | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT [| FILE_OPEN_FOR_BACKUP_INTENT]
-            var status = NtOpenFile(out var child, (uint)(FileSystemRights.Synchronize | FileSystemRights.ReadAttributes | (folder ? FileSystemRights.ListDirectory : (FileSystemRights)0)), ref attributes, out _, folder ? FileShare.ReadWrite : FileShare.ReadWrite | FileShare.Delete, openOptions);
+            var openOptions = FileOpenNoRecall | FileOpenReparsePoint | FileSynchronousIoNonalert | (folder ? 0u : FileOpenForBackupIntent);
+            var status = NtOpenFile(out var child, (uint)(FileSystemRights.Synchronize | FileSystemRights.ReadAttributes | (folder ? FileSystemRights.ListDirectory : (FileSystemRights)0)), ref attributes, out _, FileShare.ReadWrite | FileShare.Delete, openOptions);
             GC.KeepAlive(parent);
             try
             {
@@ -239,7 +248,8 @@ public static partial class LocalWalk
     private static DirectoryEntryInfo? Decode(IntPtr record)
     {
         var nameLength = Marshal.ReadInt32(record, FileNameLengthOffset);
-        if (nameLength <= 0 || nameLength > MaxNameCharacters * sizeof(char) || nameLength % sizeof(char) != 0) throw new IOException();
+        if (nameLength <= 0 || nameLength > MaxNameCharacters * sizeof(char) || nameLength % sizeof(char) != 0) throw new IOException(Text.Get(TextKey.WindowsReplyInvalid,
+            (TextArg.Operation, nameof(DirectoryEntryInfo)), (TextArg.Name, nameof(nameLength)), (TextArg.Value, nameLength.ToString())));
         var name = Marshal.PtrToStringUni(record + FileNameOffset, nameLength / sizeof(char));
         if (name is null or "." or "..") return null;
         var attributes = (FileAttributes)(uint)Marshal.ReadInt32(record, FileAttributesOffset);
@@ -264,10 +274,10 @@ public static partial class LocalWalk
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct IoStatusBlock
+    internal struct IoStatusBlock
     {
         public IntPtr Status;
-        public UIntPtr Information;
+        public nuint Information;
     }
 
     [DllImport(NativeLibrary)]
@@ -277,10 +287,9 @@ public static partial class LocalWalk
         ref UnicodeString fileName, [MarshalAs(UnmanagedType.U1)] bool restartScan);
 
     [DllImport(NativeLibrary)]
-    private static extern uint RtlNtStatusToDosError(int status);
+    internal static extern uint RtlNtStatusToDosError(int status);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle hFile, int fileInformationClass,
         IntPtr lpFileInformation, uint dwBufferSize);
-
 }

@@ -1,10 +1,12 @@
 using System.Globalization;
+using System.Text.Json;
 
 namespace SyncShark.Cli.Shared;
 
 /// <summary>Stream one fixed-length snapshot of a local run log without connecting to the host.</summary>
 public static class LogRead
 {
+    /// <summary>Prints the log the command names and returns the exit code.</summary>
     public static async Task<int> ReadAsync(CliInvocation invocation, ILogFiles files, TextWriter output, CancellationToken ct)
     {
         var pair = invocation.Value(OptionKeys.Pair);
@@ -23,10 +25,11 @@ public static class LogRead
                 {
                     number++;
                     if (valid && line == null) continue;
-                    if (valid && RunEvent.TryParseStored(line, out var at, out var item))
+                    var parsed = RunEvent.TryParseStored(line, out var at, out var item);
+                    if (valid && parsed && !showFiles && item.Kind == RunEventKind.Effect) continue;
+                    if (valid && parsed && Rendered(item, at) is { } text)
                     {
-                        if ((showFiles || item.Kind != RunEventKind.Effect) && LogText.Format(item, at) is { Length: > 0 } text)
-                            output.WriteLine(text);
+                        if (text.Length > 0) output.WriteLine(text);
                     }
                     else output.WriteLine(Text.Get(TextKey.HumanMalformedRecord, (TextArg.Value, number.ToString(CultureInfo.InvariantCulture))));
                 }
@@ -41,5 +44,12 @@ public static class LogRead
         }
         output.WriteLine(Text.Get(TextKey.HumanLogNotFound, (TextArg.Pair, LogLine.EscapeDisplay(pair)), (TextArg.Run, LogLine.EscapeDisplay(run))));
         return CliSyntax.TransientExitCode;
+    }
+
+    // A run boundary carries a nested record that can be damaged on its own.
+    private static string? Rendered(RunEvent item, DateTimeOffset at)
+    {
+        try { return LogText.Format(item, at); }
+        catch (Exception e) when (e is JsonException or FormatException) { return null; }
     }
 }

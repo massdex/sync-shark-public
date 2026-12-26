@@ -1,8 +1,7 @@
-using Massdex.SyncShark.Desktop.Text;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.ViewModels.Home;
+using LogFiles = SyncShark.Cli.Shared.LogFiles;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Connections;
 
@@ -13,60 +12,71 @@ public sealed class ConnectionsViewModel : ViewModelBase
     private readonly Func<string> accountScope;
     private IReadOnlyDictionary<string,AccountInfo> facts = new Dictionary<string,AccountInfo>();
     /// <summary>Binds connection commands to the supplied released host.</summary>
-    public ConnectionsViewModel(IStructuredHost host, Services.IExternalActions external, Func<string>? accountScope = null)
+    public ConnectionsViewModel(IStructuredHost host, Services.IExternalActions external, Func<string>? accountScope = null, IDialogService? dialogs = null)
     {
         this.accountScope = accountScope ?? (() => string.Empty);
         CopyId = Command<string>(external.CopyText);
-        Manage = Bind(target => { external.OpenLink(Services.DropboxFolderLink.Account); return Task.CompletedTask; },
+        Manage = Bind(target => { external.OpenLink(DropboxFolderLink.Account); return Task.CompletedTask; },
             target => target is string id && Names.ContainsKey(id));
-        RefreshAccount = Bind(target => LoadAccounts(target as string), target => target == null || target is string id && Ids.Contains(id));
+        RefreshAccount = Bind(target => {
+            // Retry after a failed read asks for every account, so it passes none.
+            LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, (target == null ? ClientKey.Retry : ClientKey.RefreshAccount).ToString());
+            return LoadAccounts(target as string);
+        }, target => target == null || target is string id && Ids.Contains(id));
         this.host = host; Connect = Restarting(() => ConnectAccount(reply => ErrorMessage = reply.IsOk() ? null : HostOutcomeText.Display(reply)));
         Disconnect = Bind(async target => {
-            if (target is not string id) return;
-            var reply = await host.Call(HostMethods.AccountDisconnect, new AccountId(id));
+            if (target is not string id || dialogs?.Confirm(new(ClientText.Get(ClientKey.DisconnectAction), AccountName.Label(Names, id),
+                ClientText.Get(ClientKey.DisconnectAction), ClientText.Get(ClientKey.Cancel), true)) != true) return;
+            var reply = await Send(HostMethods.AccountDisconnect, new AccountId(id));
             ErrorMessage = reply.IsOk() ? null : HostOutcomeText.Display(reply);
-            if (reply.Status is ApiResult.Ok or ApiResult.Partial) await LoadAccounts();
+            if (reply.Status is ApiResult.Ok or ApiResult.Partial) { disconnects++; await LoadAccounts(); }
         }, target => target is string id && Names.ContainsKey(id));
         Refresh();
     }
     public AsyncRelayCommand CopyId { get; }
     /// <summary>Opens account management in the default browser.</summary>
     public AsyncRelayCommand Manage { get; }
-    private readonly FreshnessGate connects = new(new WpfUiDispatcher());
+    private int connects;
     /// <summary>Starts a sign-in; one started while another is pending replaces it in the host. Only the newest sign-in
     /// publishes: its account rows and its outcome (<paramref name="show"/>) are applied only while it is still current.</summary>
     internal async Task ConnectAccount(Action<ApiResult> show)
     {
-        async Task<ApiResult> Connect() => await host.Call(HostMethods.AccountConnect,new Empty());
-        var generation = connects.Advance();
-        var connect = Connect();
-        await ((Task)connect).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-        if (connect.IsCompletedSuccessfully && connect.Result.IsOk()) await LoadAccounts(current: () => connects.IsCurrent(generation));
-        // The one freshness check covers both outcomes: only a current sign-in shows its reply or rethrows its failure.
-        connects.Apply(generation, connect, done => show(done.GetAwaiter().GetResult()));
+        var generation = ++connects;
+        var reply = await Send(HostMethods.AccountConnect, new Empty());
+        if (reply.IsOk()) await LoadAccounts(current: () => generation == connects);
+        // The one freshness check covers every outcome: only a current sign-in shows its reply.
+        if (generation == connects) show(reply);
+    }
+
+    // A call that throws is logged here under its own method, also when a newer sign-in has replaced it, and becomes a reply with our wording.
+    private async Task<ApiResult> Send<T>(string method, T input)
+    {
+        try { return await host.Call(method, input); }
+        catch (Exception e) when (e is not OutOfMemoryException) { return new(global::SyncShark.Cli.Shared.LogFiles.Unconfirmed, Reason: global::SyncShark.Cli.Shared.LogFiles.Report(method, e)); }
     }
 
     public string? ReadFailure {get;private set;}
-    private int reads;
+    private int reads, disconnects;
     public bool Reading => reads!=0;
     internal async Task LoadAccounts(string? id = null, Func<bool>? current = null)
     {
         async Task<ApiResult> Read() => await host.Call(HostMethods.For<AccountList>(),new AccountList(id));
+        var before = disconnects;
         reads++; OnPropertyChanged(nameof(Reading));
         var read = Read();
         await ((Task)read).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
         reads--; OnPropertyChanged(nameof(Reading));
-        // One freshness guard for both outcomes: a stale read publishes neither its rows nor its failure.
-        if (current?.Invoke() == false) return;
+        // One freshness guard for both outcomes: a stale read, or one asked before an account was disconnected, publishes neither its rows nor its failure.
+        if (before != disconnects || current?.Invoke() == false) return;
         try {
             var reply = await read;
             if (!reply.IsOk()) { ReadFailure = HostOutcomeText.Display(reply); return; }
-            var rows = HostOutcomeText.Data<AccountInfo[]>(reply) ?? [];
+            var rows = ApiExchange.Optional<AccountInfo[]>(reply) ?? [];
             facts = (id == null ? rows : facts.Values.Where(a => a.Id != id).Concat(rows.Where(a => a.Id == id))).ToDictionary(a => a.Id);
             Names = facts.Values.ToDictionary(a => a.Id, AccountName.Readable);
             ReadFailure = null;
         }
-        catch (Exception e) { ReadFailure = e.Message; return; }
+        catch (Exception e) when (e is not OutOfMemoryException) { ReadFailure = Report(e); return; }
         finally { OnPropertyChanged(nameof(ReadFailure)); }
         OnPropertyChanged(nameof(Names));
         Refresh();
@@ -88,21 +98,6 @@ public sealed class ConnectionsViewModel : ViewModelBase
     /// <summary>Connection rows join saved accounts to the pairs referencing each ID.</summary>
     public IReadOnlyList<AccountRow> Rows { get; private set; } = [];
     public IEnumerable<string> Ids => Rows.Select(row => row.Id);
-
-    /// <summary>Display facts for one stable connection; an absent account has no confirmed status.</summary>
-    public sealed record AccountRow(string Id, AccountInfo? Facts, int PairCount)
-    {
-        public string Title => Facts == null ? Id : AccountName.Readable(Facts);
-        public string Provider => Facts?.Provider switch { global::SyncShark.Dropbox.DropboxProtocol.ProviderId => ClientText.Get(ClientKey.Dropbox), {} other => other, null => ClientText.Get(ClientKey.Unavailable) };
-        public string Icon => Facts?.Provider == global::SyncShark.Dropbox.DropboxProtocol.ProviderId ? global::SyncShark.Dropbox.DropboxProtocol.ProviderId : "cloud";
-        public string Space => FormatSpace("FilesSpaceFormat");
-        public string Status => ClientText.Get(Facts == null ? ClientKey.Unavailable : ClientKey.AccountConfigured);
-        public string Storage => FormatSpace("AccountStorageFormat");
-        private string FormatSpace(string format) => Facts?.UsedBytes == null && Facts?.TotalBytes == null ? ClientText.Get(ClientKey.Unavailable) : DesktopText.Format(format, Bytes(Facts?.UsedBytes), Bytes(Facts?.TotalBytes));
-        public string Plan => Facts?.AccountType ?? ClientText.Get(ClientKey.Unavailable);
-        public string Pairs => DesktopText.Format("AccountPairsFormat", PairCount);
-        private static string Bytes(ulong? value) => value is {} bytes ? ClientText.FormatSize(bytes) : ClientText.Get(ClientKey.Unavailable);
-    }
 
     /// <summary>Labels for connected accounts, keyed by stable connection ID.</summary>
     public IReadOnlyDictionary<string,string> Names { get; private set; } = new Dictionary<string,string>();

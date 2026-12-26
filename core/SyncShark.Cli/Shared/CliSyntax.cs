@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SyncShark.Core.Contracts;
 
 namespace SyncShark.Cli.Shared;
 
@@ -18,21 +19,24 @@ public static class CliSyntax
     public const int TransientExitCode = 1;
 
     private sealed record Option(string Key, string Flag, bool TakesValue, string[] Values);
-    private sealed record Command(string Key, string CommandText, string Usage, string Effect, string[] Options);
-    private static readonly (Command[] Commands, Dictionary<string, Option> Options, Dictionary<string,string> Methods) Catalog = Load();
+    private sealed record Command(string Key, string CommandText, string Usage, string Effect, string[] Options, string[] Choices);
+    private static readonly (Command[] Commands, Dictionary<string, Option> Options, Dictionary<string,string> Methods, HashSet<string> Reads) Catalog = Load();
 
-    private static (Command[], Dictionary<string, Option>, Dictionary<string,string>) Load()
+    private static (Command[], Dictionary<string, Option>, Dictionary<string,string>, HashSet<string>) Load()
     {
-        using var doc = CliCatalogResource.Load(typeof(Text).Assembly, ResourceNames.Cli);
+        using var doc = EmbeddedJson.Load(typeof(Text).Assembly, ResourceNames.Cli);
         var root = doc.RootElement;
         static string Word(JsonElement e, string key) => e.GetProperty(key).GetString() ?? throw new InvalidDataException(ResourceNames.Cli);
         static string[] Words(JsonElement e, string key) => e.GetProperty(key).EnumerateArray()
             .Select(v => v.GetString() ?? throw new InvalidDataException(ResourceNames.Cli)).ToArray();
         var commands = root.GetProperty("commands").EnumerateArray().Select(e => new Command(Word(e, "key"),
-            Word(e, "command"), Word(e, "usage"), Word(e, "effect"), Words(e, "options"))).ToArray();
+            Word(e, "command"), Word(e, "usage"), Word(e, "effect"), Words(e, "options"),
+            e.TryGetProperty("choices", out _) ? Words(e, "choices") : [])).ToArray();
         var options = root.GetProperty("options").EnumerateArray().Select(e => new Option(Word(e, "key"),
             Word(e, "flag"), e.GetProperty("takesValue").GetBoolean(), Words(e, "values"))).ToDictionary(o => o.Flag, StringComparer.Ordinal);
-        return (commands, options, CliCatalogResource.Methods(root));
+        var reads = root.GetProperty("operations").EnumerateArray().Where(e => !CliCatalogResource.ChangesState(Word(e, "kind")))
+            .SelectMany(e => Words(e, "cli")).ToHashSet(StringComparer.Ordinal);
+        return (commands, options, CliCatalogResource.Methods(root), reads);
     }
 
     /// <summary>Each usage is a full line, followed by its catalog description.</summary>
@@ -74,13 +78,15 @@ public static class CliSyntax
             }
             if (option.Key == OptionKeys.Confirm) isPreview = true;
         }
-        return Accepts(command, values, ref problem) ? new CliInvocation(command.Key, values, flags, isPreview) : null;
+        return Accepts(command, values, ref problem) ? new CliInvocation(command.Key, values, flags, isPreview, command.Choices) : null;
     }
 
     private static bool Accepts(Command command, Dictionary<string, string> values, ref string? problem)
     {
         if (command.Key == CommandKeys.SettingsBinDays && (!int.TryParse(values[OptionKeys.Days], System.Globalization.NumberStyles.None,
             System.Globalization.CultureInfo.InvariantCulture, out var days) || days < 1)) return false;
+        // The usage brackets each flag on its own, but a folder answers for one pair.
+        if (command.Key == CommandKeys.SettingsRestore && values.ContainsKey(OptionKeys.Pair) != values.ContainsKey(OptionKeys.Local)) return false;
         if (command.Key == CommandKeys.NoticesExclude && values.GetValueOrDefault(OptionKeys.Keep) == OptionKeys.PcValue) {
             problem = Text.Get(TextKey.NoticeKeepPcRefused);
             return false;
@@ -92,11 +98,10 @@ public static class CliSyntax
         }
         return true;
     }
+    internal static string Verb(string key) => Catalog.Commands.First(c => c.Key == key).CommandText;
     internal static string Effect(string key) => Catalog.Commands.First(c => c.Key == key).Effect;
     internal static string Method(string key) => Catalog.Methods[key];
 
     /// <summary>Identifies read commands that report an absent host instead of starting it.</summary>
-    public static bool IsRead(string key) =>
-        key is CommandKeys.DropboxRoutes or CommandKeys.Activity or CommandKeys.DrivesList or CommandKeys.FailedSaveNotices || key == CommandKeys.Status || key == CommandKeys.Notices || key == CommandKeys.IgnoredNotices || key == CommandKeys.PairsList ||
-        key == CommandKeys.PairsExclusions || key == CommandKeys.IgnoresList || key == CommandKeys.OnlineOnlyList;
+    public static bool IsRead(string key) => Catalog.Reads.Contains(key);
 }

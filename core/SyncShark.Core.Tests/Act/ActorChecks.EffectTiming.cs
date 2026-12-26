@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using SyncShark.Core.Act;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.LocalFeed;
 
 namespace SyncShark.Core.Tests.Act;
@@ -33,7 +32,7 @@ internal static partial class ActorChecks
             var attempts = new ConcurrentQueue<string>();
             var actor=new Actor(pair,()=>scope,db.Observed,db.Base,Convergence.PcUser.Device(),provider,provider,SettingsParser.Load(),new Loop.RepairChecks.Log(line=>{log.Line(line);if(line.StartsWith("Issue\t",StringComparison.Ordinal))attempts.Enqueue(line);}),TimeProvider.System,()=>{});
             ItemRow Row(string path)=>db.Pairs.Find(pair.Id,PathNames.Key(path))!;
-            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30)); var watch=timeout.Token;
+            using var timeout=new CancellationTokenSource(Check.HangLimit); var watch=timeout.Token;
             var previous=PairActivitySlot.Current.Value;
             var counted=Signal();
             var counts=new List<long>();

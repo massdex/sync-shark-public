@@ -31,7 +31,7 @@ public partial class MainWindow : Window
         if (Application.Current is App app && !app.IsQuitting)
         {
             e.Cancel = true;
-            if (DataContext is Massdex.SyncShark.Desktop.ViewModels.IWorkspace shell) shell.HideWindow.Execute((Action)Hide);
+            if (DataContext is ViewModels.ShellViewModel shell) shell.HideWindow.Execute((Action)Hide);
             else Hide();
         }
     }

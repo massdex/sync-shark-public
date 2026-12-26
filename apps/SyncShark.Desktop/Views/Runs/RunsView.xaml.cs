@@ -9,6 +9,7 @@ using Massdex.SyncShark.Desktop.ViewModels.Runs;
 
 namespace Massdex.SyncShark.Desktop.Views.Runs;
 
+/// <summary>The Activity list: scrolls its window through the history and keeps the reading position when rows change.</summary>
 public partial class RunsView : UserControl
 {
     private ScrollViewer? viewport;

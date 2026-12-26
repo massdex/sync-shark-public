@@ -1,7 +1,7 @@
 using SyncShark.Core.Loop;
 using SyncShark.Core.Store;
 
-namespace SyncShark.Core.Tests.Convergence;
+namespace SyncShark.Cases.Tests.Convergence;
 
 /// <summary>What a platform supplies to the shared convergence driver: its local files, its observer, the user's native changes,
 /// snapshots and bin, all stamped by the driver's one clock. Members with a body serve only steps <see cref="WindowsOnly"/> tags.</summary>
@@ -25,15 +25,6 @@ public interface IDeviceFixture : IDisposable
     /// <summary>Makes one user change under <paramref name="root"/>.</summary>
     void Apply(string root, Stimulus change);
 
-    /// <summary>Swaps a fixture root using the same native move and creation as ordinary user changes.</summary>
-    void ChangeRoot(string root, Stimulus change) {
-        bool restore = change.Operation == StimulusKind.RestoreRoot;
-        var saved = root + "-original";
-        Apply("", change with { Operation = StimulusKind.Move, Path = root, Target = restore ? root + "-replacement" : saved });
-        Apply("", restore ? change with { Operation = StimulusKind.Move, Path = saved, Target = root }
-            : change with { Operation = StimulusKind.CreateFolder, Path = root });
-    }
-
     /// <summary>Reads the tree under <paramref name="root"/>; <paramref name="inFlight"/> skips engine stages and items that vanish while read.</summary>
     IEnumerable<TreeEntry> Local(string root, bool inFlight = false);
 
@@ -53,10 +44,10 @@ public interface IDeviceFixture : IDisposable
     void Disconnect() { }
 
     /// <summary>Refuses new names in a native folder until <see cref="Unblock"/>, so the engine's next install there fails.</summary>
-    void DenyAddFile(string folder);
+    void DenyAddFile(string folder) => throw new NotSupportedException(nameof(DenyAddFile));
 
     /// <summary>Lifts a <see cref="DenyAddFile"/> or <see cref="Block"/>.</summary>
-    void Unblock(string path);
+    void Unblock(string path) => throw new NotSupportedException(nameof(Unblock));
 
     /// <summary>Whether this machine can run the row; prints why not.</summary>
     bool CanRun(CaseRow row) => true;

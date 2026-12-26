@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as folder:
     subprocess.run(command, cwd=root, check=True)
     with baseline.open('w', encoding='utf-8') as stream:
         for row in scan().items():
-            check['spec']['write_row'](stream, row)
+            check['comparison'].write_row(stream, row)
     result = subprocess.run(command, cwd=root, capture_output=True, text=True)
     assert result.returncode == 1 and 'NEW baseline' in result.stdout, result
 print('PASS baseline comparisons')

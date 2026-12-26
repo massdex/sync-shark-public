@@ -1,15 +1,23 @@
+using System.Globalization;
+using SyncShark.Core.Contracts;
+
 namespace SyncShark.Cli.Shared;
 
+/// <summary>The lines the command line prints for pairs, their rules and the outcome of an action.</summary>
 public sealed class CommandText
 {
+    /// <summary>A number as the command line prints it, the same in every region.</summary>
+    internal static string Count(long number) => number.ToString(CultureInfo.InvariantCulture);
+    /// <summary>How removing a pair ended, or the choices it needs first.</summary>
     public static string Removed(string effect, string name) => effect switch {
         Api.Removal.NeedsChoice => Text.Get(TextKey.OnlineOnlyRemoveChoices),
-        Api.ApiResult.Cancelled => Text.Get(TextKey.ResultPairNotRemoved,(TextArg.Pair,name),(TextArg.Reason,OptionKeys.CancelValue)),
-        "removed" => Text.Get(TextKey.ResultPairRemoved,(TextArg.Pair,name)),
-        "forgotten" => Text.Get(TextKey.HumanResultForgotten), _ => throw new System.Text.Json.JsonException() };
+        Api.ApiResult.Cancelled => Text.Get(TextKey.ResultPairNotRemoved,(TextArg.Pair,name)),
+        Api.Removal.Removed => Text.Get(TextKey.ResultPairRemoved,(TextArg.Pair,name)), _ => throw new System.Text.Json.JsonException() };
+    /// <summary>One line with a pair's id, name, folders, account and first-sync choice.</summary>
     public static string Pair(PairDef pair) => Text.Get(pair.Rules.Paused ? TextKey.ResultPairLinePaused : TextKey.ResultPairLine,
         (TextArg.Pair, pair.Id), (TextArg.Name, pair.Name), (TextArg.LocalRoot, pair.LocalRoot), (TextArg.DropboxRoot, pair.RemoteRoot),
         (TextArg.Account, pair.ConnectionId), (TextArg.FirstRun, string.Join(' ', pair.Rules.FirstSyncs.Where(r => r.Path.Length == 0).Select(r => r.Differs + " " + r.OneSide))));
+    /// <summary>One line for an item left out of sync, with the side that keeps it.</summary>
     public static string Excluded(Exclusion rule) => Text.Get(TextKey.ResultStatusExclusion,
         (TextArg.Side, Kept(rule.Kept)), (TextArg.Path, rule.Path));
     /// <summary>The wire and command word for a folder state.</summary>
@@ -23,7 +31,8 @@ public sealed class CommandText
     public static string Outcome(string word) => Refusal(word) ?? word;
     /// <summary>Why a notice row is not done, or null for an outcome word that is not a refusal (such as a Save's planned effect).</summary>
     public static string? Refusal(string word) => Outcomes.TryGetValue(word, out var key) ? Text.Get(key) : null;
+    /// <summary>The ignore rules of a pair, one to a line, with a heading.</summary>
     public static string Ignores(PairDef pair) => string.Join(Environment.NewLine, pair.Rules.Ignores.Select(i =>
         Text.Get(TextKey.ResultIgnoreRuleLine, (TextArg.Value, IgnoreRule.Format(i)))).Prepend(
-        Text.Get(TextKey.ResultIgnoreRulesHeader, (TextArg.Pair, pair.Name))).Append(Text.Get(TextKey.ResultIgnoreRulesDefaults)));
+        Text.Get(TextKey.ResultIgnoreRulesHeader, (TextArg.Pair, pair.Name))));
 }

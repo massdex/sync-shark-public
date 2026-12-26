@@ -1,13 +1,9 @@
 using System.IO;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Contracts;
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.Text;
-using Massdex.SyncShark.Desktop.ViewModels;
 
 namespace Massdex.SyncShark.Desktop.Tests.Host;
 
+/// <summary>Checks that Desktop waits while setup holds its exclusive claim.</summary>
 public sealed class SetupClaimTests
 {
     /// <summary>A failed status read needs no preceding setup wait to schedule another read.</summary>
@@ -58,9 +54,9 @@ public sealed class SetupClaimTests
         await shell.LoadAsync();
         shell.Tray.SetFeedOpen(true);
         Assert.True(shell.ShowConnectionPanel);
-        Assert.Equal(DesktopText.Get("UpdateInProgress"),shell.ConnectionTitle);
+        Assert.Equal(ClientText.Get(ClientKey.UpdateInProgress),shell.ConnectionTitle);
         Assert.Null(shell.ConnectionDetail);
-        Assert.False(shell.StartHostCommand.CanExecute(null)); Assert.False(shell.ShowCheckAgainButton);
+        Assert.False(shell.StartHostCommand.CanExecute(null));
         Assert.Equal(shell.ConnectionTitle,shell.Tray.HeaderStatus); Assert.Null(shell.Tray.FeedError);
         Assert.False(shell.Tray.CanAct);
         reader.StatusHook = _ => Task.FromResult<StatusRead>(new(new(ApiResult.NotRunning),null,[]));

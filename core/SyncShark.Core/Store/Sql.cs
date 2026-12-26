@@ -15,7 +15,7 @@ internal static class Sql
 
     private static IReadOnlyDictionary<SqlKey, string> Load()
     {
-        using var doc = CliCatalogResource.Load(typeof(Sql).Assembly, ResourceNames.Sql);
+        using var doc = EmbeddedJson.Load(typeof(Sql).Assembly, ResourceNames.Sql);
         var map = new Dictionary<SqlKey, string>();
         // Resolved entries in file order, so a {Key} reference can only name a key already loaded.
         var entries = new List<(string Name, string Value)>
@@ -28,7 +28,7 @@ internal static class Sql
             // Exact declared names only (no numeric spellings, no case folding); a repeated key is an error.
             if (!EnumNames.TryExact<SqlKey>(property.Name, out var key)) throw new InvalidDataException(property.Name);
             var text = property.Value.GetString() ?? throw new InvalidDataException(property.Name);
-            var value = CliCatalogResource.Fill(text, entries);
+            var value = TextTemplate.Fill(text, entries);
             var unresolved = System.Text.RegularExpressions.Regex.Match(value, @"\{[A-Za-z][A-Za-z0-9]*\}");
             if (unresolved.Success) throw new InvalidDataException(unresolved.Value);
             if (!map.TryAdd(key, value)) throw new InvalidDataException(property.Name);

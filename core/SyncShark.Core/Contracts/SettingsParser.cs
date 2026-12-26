@@ -8,9 +8,10 @@ public static class SettingsParser
     // USN_RECORD_V2 has a 60-byte header and at most 255 UTF-16 units, aligned to 8 bytes after the next-USN field.
     internal const int MinimumJournalPageBytes = sizeof(ulong) + (60 + 255 * sizeof(char) + sizeof(ulong) - 1) / sizeof(ulong) * sizeof(ulong);
 
+    /// <summary>Reads and validates every setting; a missing or invalid one throws, naming it.</summary>
     public static EngineSettings Load()
     {
-        using var doc = CliCatalogResource.Load(typeof(EngineSettings).Assembly, ResourceNames.Settings);
+        using var doc = EmbeddedJson.Load(typeof(EngineSettings).Assembly, ResourceNames.Settings);
         var root = doc.RootElement;
         return ReadInitProperties(root, ReadRecord(root));
     }
@@ -55,6 +56,8 @@ public static class SettingsParser
             DiagnosticLogMaxBytes = ReadInt(root,nameof(EngineSettings.DiagnosticLogMaxBytes)),
             DiagnosticDiskReserveBytes = ReadInt(root,nameof(EngineSettings.DiagnosticDiskReserveBytes)),
             LogReadBufferBytes = ReadInt(root,nameof(EngineSettings.LogReadBufferBytes)),
+            StreamCopyBufferBytes = ReadInt(root,nameof(EngineSettings.StreamCopyBufferBytes)),
+            QuietSeconds = ReadInt(root,nameof(EngineSettings.QuietSeconds)),
             JournalPageBufferBytes = ReadInt(root,nameof(EngineSettings.JournalPageBufferBytes)),
             DropboxConnectAllowanceSeconds = ReadInt(root,nameof(EngineSettings.DropboxConnectAllowanceSeconds)),
             HostPipeConnectTimeoutMilliseconds = ReadInt(root,nameof(EngineSettings.HostPipeConnectTimeoutMilliseconds)),

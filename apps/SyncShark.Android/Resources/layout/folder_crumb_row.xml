@@ -1,0 +1,7 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+  <HorizontalScrollView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:scrollbars="none">
+    <LinearLayout android:id="@+id/folder_crumbs" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
+  </HorizontalScrollView>
+  <ImageButton android:id="@+id/folder_search" style="@style/ShellIconAction" android:contentDescription="@string/picker_search" android:tooltipText="@string/picker_search"/>
+  <ImageButton android:id="@+id/folder_new" style="@style/ShellIconAction"/>
+</LinearLayout>

@@ -16,6 +16,23 @@ public static class RunEventText
     private static bool MovePaths(RunEvent item) => item.Path.Length != 0 && item.Detail.Length != 0 &&
         MoveOperation.IsMove(item.What);
 
+    /// <summary>Whether the event is something that failed.</summary>
+    public static bool IsFailure(RunEvent item) => ActivityMatch.Operation(item) == nameof(ClientKey.RunOutcomeFailed);
+
+    private const string NoticeShort = nameof(NoticeShort);
+
+    /// <summary>The short words for a notice reason, the same in Notices and on a failed row; null for a reason without them.</summary>
+    public static string? ShortReason(string? reason, string device) => ClientText.Find(NoticeShort + reason, device);
+
+    /// <summary>The notice reason a failed item was recorded with; null when the line holds none. Its values or an error can follow it.</summary>
+    public static TextKey? Reason(RunEvent item) => IsFailure(item) &&
+        EnumNames.TryExact<TextKey>(string.Concat(item.Detail.TakeWhile(char.IsAsciiLetterOrDigit)), out var reason) ? reason : null;
+
+    /// <summary>The whole sentence for a recorded reason, about the past where that is agreed.</summary>
+    public static string Sentence(TextKey reason, string path) => reason == TextKey.FailDropboxNoPermission
+        ? ClientText.Format(ClientKey.FailedDropboxNoPermissionThen, PathNames.Name(path))
+        : Text.Get(reason, (TextArg.Path, path), (TextArg.Message, "")).TrimEnd();
+
     private static string FailureKey(RunEvent item) => nameof(RunEventKind.Failed) + item.What;
 
     /// <summary>Whether the event is a failure of the Explorer status bookkeeping rather than of a file change.</summary>
@@ -26,7 +43,7 @@ public static class RunEventText
     public static string ActionText(RunEvent item, string device, string bin)
     {
         if (item.Kind == RunEventKind.Wait) return item.What switch {
-            "" => ClientText.Get(ClientKey.ActivityRateWait),
+            "" => ClientText.Get(ClientKey.ActivityRateWaited),
             DropboxProtocol.ListFolder or DropboxProtocol.ListFolderContinue or DropboxProtocol.ListFolderLongpoll => ClientText.Get(ClientKey.ActivityListingWait),
             _ => ClientText.Find(nameof(RunEventKind.Wait) + item.What, device, bin) ?? ClientText.Get(ClientKey.ActivitySessionWait) };
         if (item.Kind == RunEventKind.Failed || item.Outcome == nameof(RunEventKind.Failed))

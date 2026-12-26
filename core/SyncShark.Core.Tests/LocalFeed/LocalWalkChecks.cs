@@ -81,7 +81,7 @@ internal static class LocalWalkChecks
                 "Scoped observation must record the exclusion root itself and no descendant");
             List<LocalSeen> seen=[]; List<string> blocked=[];
             await foreach (var batch in LocalWalk.WalkAsync(root.FullName,pair.Roots!,default))
-            { seen.AddRange(batch.Seen); blocked.AddRange(batch.Blocking.Select(row=>row.Key)); }
+            { seen.AddRange(batch.Seen); blocked.AddRange(batch.Blocking.Select(row=>row.Path)); }
             // The junction is reported as an item that is never read through (unknown size), the same as scoped observation reports it.
             Check.Require(seen.Select(row=>row.Path).SequenceEqual(["excluded","excluded/junction"]) && seen[1].Facts is { Size: -1 } && blocked.SequenceEqual(["excluded/denied"]),
                 "Physical walk must report the unread name, never cross or block on a junction");

@@ -13,6 +13,9 @@ internal static class ActivityIconTests
     internal static void Run(Main main)
     {
         DropboxRow(main);
+        using var link=ActivityIcon.Sign(main,GlyphPaths.Link);
+        Check.Require(main.Navigation.Menu.FindItem(Resource.Id.tab_pairs)!.Icon is global::Android.Graphics.Drawables.BitmapDrawable pairs &&
+            link.Bitmap!.SameAs(pairs.Bitmap),"Pairs navigation uses the Home link");
         var toolbar=main.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!;
         var original=toolbar.LayoutDirection;
         try {
@@ -25,12 +28,12 @@ internal static class ActivityIconTests
         } finally {toolbar.LayoutDirection=original;main.PairsChanged();}
         var ink=MaterialColors.GetColor(main,Resource.Attribute.colorOnSurface,nameof(Run));
         var tone=main.GetColor(Resource.Color.mark_watching);
-        foreach (var style in Enum.GetValues<Appearance.Mark>()) {
-            using var mark=ActivityIcon.Draw(main,TrayState.Watching,style);
+        foreach (var style in Enum.GetValues<StatusIconStyle>()) {
+            using var mark=ActivityIcon.Mark(main,TrayState.Watching,style);
             var image=mark.Bitmap!;
             int Pixel(int x,int y)=>image.GetPixel(x*image.Width/100,y*image.Height/100);
-            Check.Require(Pixel(56,48)==(style==Appearance.Mark.Symbol?ink:tone),style+" fin");
-            Check.Require((Color.GetAlphaComponent(Pixel(80,94))!=0)==(style!=Appearance.Mark.Colour),style+" corner");
+            Check.Require(Pixel(56,48)==(style==StatusIconStyle.Symbol?ink:tone),style+" fin");
+            Check.Require((Color.GetAlphaComponent(Pixel(80,94))!=0)==(style!=StatusIconStyle.Colour),style+" corner");
         }
         (FileGroup Group,string Name)[] cases=[(FileGroup.Documents,"notes.docx"),(FileGroup.Spreadsheets,"cost.csv"),
             (FileGroup.Presentations,"deck.pptx"),(FileGroup.Pdf,"paper.pdf"),(FileGroup.Images,"photo.png"),
@@ -41,6 +44,14 @@ internal static class ActivityIconTests
             var line=new RunLine(0,null,null,null,new(RunEventKind.Effect,op.ToString(),name,"",""));
             Check.Require(ActivityIcon.ItemPath(line)==GlyphPaths.For(group),name);
         }
+        FailedDot(main,new(0,null,null,null,new(RunEventKind.Effect,Op.Upload.ToString(),"notes.docx","","")));
+    }
+    private static void FailedDot(Main main,RunLine line)
+    {
+        using var fine=ActivityIcon.Item(main,line,false); using var failed=ActivityIcon.Item(main,line,true);
+        int At(Bitmap image,int x,int y)=>image.GetPixel(x*image.Width/24,y*image.Height/24);
+        Check.Require(At(failed.Bitmap!,18,5)==MaterialColors.GetColor(main,Resource.Attribute.colorError,nameof(FailedDot)) &&
+            At(fine.Bitmap!,18,5)!=At(failed.Bitmap!,18,5),nameof(FailedDot));
     }
     private static void DropboxRow(Main main)
     {

@@ -1,5 +1,3 @@
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Xml;
 using Massdex.SyncShark.Desktop.Presentation;
@@ -14,7 +12,7 @@ namespace Massdex.SyncShark.Desktop.Tests.Layout;
 /// <summary>
 /// XAML string-ownership fence: every valid XAML attribute form is parsed with an XML
 /// parser; an explicit formatting-only list is the only allowance. The C# side is checked against
-/// the compiled assembly in DesktopCompiledFencesTests. The source folder is supplied by the build
+/// the compiled assembly in CompiledWordingTests. The source folder is supplied by the build
 /// as assembly metadata, so the check works from any checkout location and a redirected build.</summary>
 public sealed class SourceTextFenceTests
 {
@@ -30,13 +28,13 @@ public sealed class SourceTextFenceTests
     public void Xaml_attributes_do_not_hardcode_product_words()
     {
         var app = DesktopSource();
-        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation", "desktop-strings.json")));
+        var names = CatalogNames(app);
         var offenders = new List<string>();
         foreach (var file in Directory.EnumerateFiles(app, "*.xaml", SearchOption.AllDirectories))
         {
             var text = File.ReadAllText(file);
             foreach (var key in CatalogKeys(XDocument.Parse(text)))
-                if (!catalog.RootElement.TryGetProperty(key, out _)) offenders.Add(Path.GetFileName(file) + ": unknown key " + key);
+                if (!names.Contains(key)) offenders.Add(Path.GetFileName(file) + ": unknown key " + key);
             foreach (var value in LiteralAttributeValues(text))
             {
                 if (!FormattingOnly.Contains(value))
@@ -47,6 +45,18 @@ public sealed class SourceTextFenceTests
         }
 
         Assert.Empty(offenders);
+    }
+
+    /// <summary>The keys of the two text files the Desktop reads: the shared one and the Windows one.</summary>
+    internal static HashSet<string> CatalogNames(string app)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in new[] { "client-strings.json", "client-strings-windows.json" })
+        {
+            using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation", file)));
+            names.UnionWith(catalog.RootElement.EnumerateObject().Select(key => key.Name));
+        }
+        return names;
     }
 
     [Fact]
@@ -103,7 +113,7 @@ public sealed class SourceTextFenceTests
         {
             if (IsText(element.Name.Namespace) && element.Name.LocalName is "Text" or "TextExtension" && element.Attribute("Key") is {} key) yield return key.Value;
             foreach (var a in element.Attributes())
-            foreach (Match m in Regex.Matches(a.Value, @"\{([\w.-]+):Text(?:Extension)?\s+(?:Key\s*=\s*)?['""]?([\w.-]+)['""]?\s*\}"))
+            foreach (Match m in Regex.Matches(a.Value, @"\{([\w.-]+):Text(?:Extension)?\s+(?:Key\s*=\s*)?['""]?([\w.-]+)['""]?\s*(?:,\s*Device\s*=\s*True\s*)?\}"))
                 if (IsText(element.GetNamespaceOfPrefix(m.Groups[1].Value))) yield return m.Groups[2].Value;
         }
     }
@@ -116,9 +126,10 @@ public sealed class SourceTextFenceTests
             <Root xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:o="clr-namespace:Other.Desktop.Text">
                 <Button Content="{t:TextExtension Key = 'First'}" ToolTip="{o:Text Key=Ignored}"/>
                 <t:TextExtension Key="Second"/>
+                <Button Content="{t:Text Key=Third, Device=True}" ToolTip="{o:Text Key=Ignored, Device=True}"/>
             </Root>
             """);
-        Assert.Equal(["First", "Second"], CatalogKeys(document));
+        Assert.Equal(["First", "Second", "Third"], CatalogKeys(document));
     }
 
     [Fact]
@@ -135,9 +146,11 @@ public sealed class SourceTextFenceTests
         var themes = Path.Combine(root, "Themes");
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var palettes = Directory.GetFiles(themes, "*Theme.xaml").ToDictionary(file => file,
-            file => XDocument.Load(file).Root!.Elements().Select(e => (string)e.Attribute(x + "Key")!).ToHashSet());
+            file => ThemeEntries(file).Select(e => (string)e.Attribute(x + "Key")!).ToHashSet());
         var reference = palettes[Path.Combine(themes, "LightTheme.xaml")];
         foreach (var palette in palettes) Assert.True(reference.SetEquals(palette.Value), palette.Key);
+        // A colour is one of Windows or written without transparency.
+        Assert.All(palettes.Keys.SelectMany(ThemeEntries).Attributes("Color"), colour => Assert.Matches(@"^(\{x:Static SystemColors\.\w+\}|#[0-9A-F]{6})$", colour.Value));
         foreach (var file in Directory.EnumerateFiles(root, "*.xaml", SearchOption.AllDirectories).Except(palettes.Keys))
         foreach (var element in XDocument.Load(file).Descendants())
         foreach (var attribute in element.Attributes())
@@ -151,6 +164,13 @@ public sealed class SourceTextFenceTests
             Assert.True(value.StartsWith(token, StringComparison.Ordinal) && value.EndsWith('}') && reference.Contains(value[token.Length..^1]),
                 $"{file}: {property} = {value}");
         }
+    }
+
+    // A theme's own entries and those of the theme it builds on.
+    private static IEnumerable<XElement> ThemeEntries(string file)
+    {
+        var entries = XDocument.Load(file).Root!.Elements().ToLookup(e => e.Name.LocalName == "ResourceDictionary.MergedDictionaries");
+        return entries[false].Concat(entries[true].Elements().SelectMany(e => ThemeEntries(Path.Combine(Path.GetDirectoryName(file)!, (string)e.Attribute("Source")!))));
     }
 
     internal static bool HouseKind(Type? type) => type != null &&

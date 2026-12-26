@@ -7,7 +7,8 @@ namespace SyncShark.Android.Screens;
 /// <summary>Only the current folder query can publish to its view.</summary>
 internal sealed class FolderQuery(ScreenActivity ui)
 {
-    private CancellationTokenSource current;
+    private CancellationTokenSource? current;
+    internal bool Running => current != null;
     internal void Cancel() => current?.Cancel();
     internal void Start(Func<CancellationToken,Task> read)
     {

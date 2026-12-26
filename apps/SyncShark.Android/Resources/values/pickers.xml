@@ -1,16 +1,12 @@
 <resources>
   <item type="id" name="picker_child_name"/>
-  <string name="picker_search">Search folders</string>
-  <string name="picker_new">New Folder</string>
-  <string name="picker_system">Open system picker ↗</string>
-  <string name="picker_discard">Discard changes to the folder selection?</string>
-  <string name="picker_confirm_discard">Discard</string>
-  <string name="picker_keep_editing">Keep editing</string>
-  <string name="picker_create">Create</string>
-  <string name="picker_name">Folder name</string>
-  <string name="picker_invalid">Enter one folder name, not a path.</string>
-  <string name="picker_conflict">A folder or file with that name already exists.</string>
-  <string name="picker_uncertain">Creation could not be confirmed. Check the refreshed folder list before trying again.</string>
-  <string name="picker_primary">Choose a readable, writable folder in internal storage.</string>
-  <string name="picker_root">/</string>
+  <!-- Cancel and Save of a folder page stand in the page's own bar. -->
+  <item type="id" name="folder_cancel"/>
+  <item type="id" name="folder_save"/>
+  <item type="id" name="folder_system"/>
+  <!-- From the approved drawings of the folder pages. -->
+  <dimen name="folder_row_height">60dp</dimen>
+  <dimen name="folder_indent">20dp</dimen>
+  <dimen name="crumb_arrow">16dp</dimen>
+  <dimen name="crumb_gap">6dp</dimen>
 </resources>

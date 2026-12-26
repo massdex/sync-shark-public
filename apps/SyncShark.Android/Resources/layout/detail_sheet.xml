@@ -1,7 +1,14 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="@dimen/shell_gutter">
-  <TextView android:id="@+id/sheet_title" android:drawableStart="@drawable/shark_fin" android:drawablePadding="@dimen/shell_gap" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/SectionTitle" android:accessibilityHeading="true" />
-  <ScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_weight="1">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="@dimen/touch_target" android:gravity="center_vertical" android:layout_marginBottom="@dimen/shell_gap" android:orientation="horizontal">
+    <!-- The sign, not its touch area, stands at the edge of the text. -->
+    <ImageButton android:id="@+id/sheet_close" style="@style/ShellIconAction" android:layout_marginStart="-12dp" android:contentDescription="@string/close" android:tooltipText="@string/close"/>
+    <TextView android:id="@+id/sheet_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textAppearance="@style/SheetTitle" android:accessibilityHeading="true" />
+    <ImageView android:id="@+id/sheet_sign" android:layout_width="@dimen/shell_icon_size" android:layout_height="@dimen/shell_icon_size" android:layout_marginStart="12dp" android:src="@drawable/shark_fin" android:importantForAccessibility="no"/>
+  </LinearLayout>
+  <!-- Only the middle gives way: the line at its end shows that more follows. -->
+  <ScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_weight="1" android:scrollIndicators="bottom">
     <LinearLayout android:id="@+id/sheet_body" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
   </ScrollView>
-  <LinearLayout android:id="@+id/sheet_actions" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="end" android:orientation="horizontal" />
+  <FrameLayout android:id="@+id/sheet_summary" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="@dimen/shell_gap" android:visibility="gone"/>
+  <LinearLayout android:id="@+id/sheet_actions" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="@dimen/shell_gap" android:gravity="end" android:orientation="horizontal" />
 </LinearLayout>

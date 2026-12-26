@@ -1,10 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Android.App;
 using Android.Content;
 using Android.OS;
 using Android.Provider;
+using Android.Views;
+using Android.Widget;
+using Google.Android.Material.Color;
+using SyncShark.Android.Screens;
 using SyncShark.Android.Storage;
+using SyncShark.Cli.Shared;
+using Settings = Android.Provider.Settings;
 
 namespace SyncShark.Android.Runtime;
 
@@ -17,7 +24,7 @@ public static class BatterySetup
 
     /// <summary>Reads Android's exemption, never the unreadable manufacturer launch switches.</summary>
     public static bool ShouldWarn(Context context) =>
-        !((PowerManager)context.GetSystemService(Context.PowerService)).IsIgnoringBatteryOptimizations(context.PackageName);
+        !((PowerManager)context.GetSystemService(Context.PowerService)!).IsIgnoringBatteryOptimizations(context.PackageName);
 
     /// <summary>Offers notification permission and battery setup once; Settings remains available.</summary>
     public static void ShowFirstRun(Activity activity)
@@ -35,46 +42,111 @@ public static class BatterySetup
     {
         try { File.WriteAllText(Marker(activity), value); return true; }
         catch (Exception e) when (SyncShark.Core.Contracts.LocalErrors.IsManagedIoFailure(e)) {
-            Screens.DetailSheet.Confirmation(activity).SetMessage(Resource.String.storage_operation_failed)
+            SyncShark.Cli.Shared.LogFiles.Result(nameof(Answer), SyncShark.Cli.Shared.Api.ApiResult.Failed, detail: SyncShark.Host.RunLog.FailureTag(e));
+            Screens.DetailSheet.Confirmation(activity).SetTitle(Resource.String.background_setup).SetMessage(Resource.String.storage_operation_failed)
                 .SetPositiveButton(Resource.String.close, (_, _) => { }).Show();
             return false;
         }
     }
     private static bool NeedsPermission(Activity activity) => OperatingSystem.IsAndroidVersionAtLeast(33) &&
         activity.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications) != global::Android.Content.PM.Permission.Granted;
-    private static void Request(Activity activity) => activity.RequestPermissions([global::Android.Manifest.Permission.PostNotifications], NotificationRequest);
+    private static void Request(Activity activity)
+    {
+        activity.RequestPermissions([global::Android.Manifest.Permission.PostNotifications], NotificationRequest);
+        LogFiles.Result(nameof(NotificationRequest), LogLine.Requested);
+    }
 
     internal static void FixNotifications(Activity activity)
     {
         if (NeedsPermission(activity) && (!File.Exists(Marker(activity)) || File.ReadAllText(Marker(activity)) != Denied ||
             activity.ShouldShowRequestPermissionRationale(global::Android.Manifest.Permission.PostNotifications))) Request(activity);
-        else if (((NotificationManager)activity.GetSystemService(Context.NotificationService)).AreNotificationsEnabled())
-            activity.StartActivity(new Intent(Settings.ActionChannelNotificationSettings).PutExtra(Settings.ExtraAppPackage,activity.PackageName)
+        else if (((NotificationManager)activity.GetSystemService(Context.NotificationService)!).AreNotificationsEnabled())
+            FolderAccess.OpenSettings(activity, new Intent(Settings.ActionChannelNotificationSettings).PutExtra(Settings.ExtraAppPackage,activity.PackageName)
                 .PutExtra(Settings.ExtraChannelId,SyncService.Channel));
         else OpenNotifications(activity);
     }
 
     internal static void PermissionResult(Activity activity, int code, global::Android.Content.PM.Permission[] grants, bool guidance)
     {
-        if (code != NotificationRequest || grants.Length == 0) return;
-        if (Answer(activity, grants[0] == global::Android.Content.PM.Permission.Granted ? "" : Denied) && guidance) ShowGuidance(activity);
+        if (code != NotificationRequest) return;
+        var granted = grants.Length > 0 && grants[0] == global::Android.Content.PM.Permission.Granted;
+        if (grants.Length > 0 && Answer(activity, granted ? "" : Denied) && guidance) ShowGuidance(activity);
+        LogFiles.Result(nameof(NotificationRequest), grants.Length == 0 ? LogLine.Stopped : granted ? ApiResult.Ok : ApiResult.Refused);
     }
 
     /// <summary>Opens the system's per-app notification controls, including after a denial.</summary>
-    internal static void OpenNotifications(Activity activity) => activity.StartActivity(
-        new Intent(Settings.ActionAppNotificationSettings).PutExtra(Settings.ExtraAppPackage, activity.PackageName));
+    internal static void OpenNotifications(Activity activity) =>
+        FolderAccess.OpenSettings(activity, new Intent(Settings.ActionAppNotificationSettings).PutExtra(Settings.ExtraAppPackage, activity.PackageName));
 
-    internal static void ShowGuidance(Activity activity, Func<bool> answered = null)
+    /// <summary>The numbered steps with their present state. They are read again whenever the sheet is back in front, so a step that was just done says so.</summary>
+    internal static void ShowGuidance(Activity activity, Func<bool>? answered = null)
     {
-        string guidance = activity.GetString(Resource.String.battery_guidance);
-        if (ManualLaunch) guidance = string.Format(activity.GetString(Resource.String.guidance_paragraphs), guidance, activity.GetString(Resource.String.manual_launch_steps));
-        Screens.DetailSheet.Confirmation(activity).SetTitle(Resource.String.background_sync).SetMessage(guidance)
-            .SetPositiveButton(Resource.String.open_app_settings, (_, _) => { if (answered?.Invoke() == false) return; activity.StartActivity(new Intent(Settings.ActionApplicationDetailsSettings,
-                global::Android.Net.Uri.FromParts("package", activity.PackageName, null))); })
-            .SetNegativeButton(Resource.String.close, (_, _) => answered?.Invoke()).Show();
+        var sheet = DetailSheet.Create(activity, activity.GetString(Resource.String.background_setup), out var body, out _);
+        var steps = new List<View>();
+        var checks = HealthChecks.Background(activity);
+        foreach (var check in checks)
+        {
+            var kind = check.Kind;
+            var step = HealthActivity.CreateRow(body, _ =>
+            {
+                if (answered?.Invoke() == false) return;
+                // The answer to Android's question opens these steps again.
+                if (kind == HealthChecks.Check.Notifications && NeedsPermission(activity)) sheet.Dismiss();
+                Fix(activity, kind);
+            });
+            steps.Add(step);
+            Number((LinearLayout)step, steps.Count);
+            body.AddView(step);
+        }
+        Paint();
+        body.ViewTreeObserver!.WindowFocusChange += (_, e) =>
+        {
+            if (!e.HasFocus) return;
+            checks = HealthChecks.Background(activity);
+            Paint();
+        };
+        sheet.FindViewById(Resource.Id.sheet_close)!.Click += (_, _) => answered?.Invoke();
+        sheet.Show();
+
+        void Paint()
+        {
+            for (var i = 0; i < steps.Count; i++)
+            {
+                HealthActivity.BindRow(steps[i], checks[i]);
+                HealthActivity.Mark(steps[i], checks[i].Level);
+            }
+        }
     }
 
-    internal static bool ManualLaunch => IsManualBrand(Build.Manufacturer) || IsManualBrand(Build.Brand);
-    private static bool IsManualBrand(string brand) => string.Equals(brand, "HONOR", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(brand, "HUAWEI", StringComparison.OrdinalIgnoreCase);
+    // The number stands in a circle in place of the sign.
+    private static void Number(LinearLayout step, int number)
+    {
+        var sign = step.FindViewById(Resource.Id.row_icon)!;
+        sign.Visibility = ViewStates.Gone;
+        var size = sign.LayoutParameters!.Width;
+        var circle = new global::Android.Graphics.Drawables.GradientDrawable();
+        circle.SetShape(global::Android.Graphics.Drawables.ShapeType.Oval);
+        circle.SetColor(MaterialColors.GetColor(step, Resource.Attribute.colorSecondaryContainer));
+        var text = new TextView(step.Context) { Text = number.ToString(), Gravity = GravityFlags.Center, Background = circle };
+        text.SetTextAppearance(Resource.Style.RowText);
+        text.SetTextColor(new global::Android.Graphics.Color(MaterialColors.GetColor(step, Resource.Attribute.colorOnSecondaryContainer)));
+        text.SetMinWidth(size);
+        text.SetMinHeight(size);
+        step.AddView(text, 0, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
+            { MarginEnd = ((ViewGroup.MarginLayoutParams)sign.LayoutParameters).MarginEnd });
+    }
+
+    /// <summary>Opens what lets the user put one of these checks right.</summary>
+    internal static void Fix(Activity activity, HealthChecks.Check check)
+    {
+        if (check == HealthChecks.Check.Notifications) FixNotifications(activity);
+        else FolderAccess.OpenSettings(activity, check == HealthChecks.Check.Battery ? Settings.ActionRequestIgnoreBatteryOptimizations : Settings.ActionApplicationDetailsSettings);
+    }
+
+    /// <summary>Whether this is an HONOR phone, whose system can show running work in its pill.</summary>
+    internal static readonly bool IsHonor = MatchesBrand(Build.Manufacturer, Build.Brand, "HONOR");
+    // The brands whose phones start background apps only after a manual launch switch.
+    internal static bool ManualLaunch => IsHonor || MatchesBrand(Build.Manufacturer, Build.Brand, "HUAWEI");
+    internal static bool MatchesBrand(string? manufacturer, string? brand, string expected) =>
+        string.Equals(manufacturer, expected, StringComparison.OrdinalIgnoreCase) || string.Equals(brand, expected, StringComparison.OrdinalIgnoreCase);
 }

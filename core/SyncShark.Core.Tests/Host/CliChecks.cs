@@ -137,7 +137,14 @@ public static class CliChecks
             }));
             using var output = new StringWriter(); using var error = new StringWriter();
             var invocation = CliSyntax.Parse(confirm ? ["update", "--confirm"] : ["update"])!;
-            var result = await cli::SyncShark.Cli.UpdateCommand.RunAsync(invocation, new ReleaseUpdates(http, scratch.FullName), output, error, default);
+            var logs = Directory.CreateTempSubdirectory(); int result; string[] lines;
+            try {
+                using (LogFiles.OpenApp(logs.FullName)) {
+                    result = await cli::SyncShark.Cli.UpdateCommand.RunAsync(invocation, new ReleaseUpdates(http, scratch.FullName), output, error, default);
+                    if (!confirm) LogFiles.Result("preview", "ok"); // A preview writes nothing, so no file would exist.
+                }
+                lines = RunLogChecks.ProcessLines(logs.FullName);
+            } finally { logs.Delete(true); }
             var expected = Text.Get(status, (TextArg.Value, version.ToString()));
             if (status == TextKey.UpdateAvailable) expected += Environment.NewLine + "Release notes";
             Check.Require(output.ToString().TrimEnd() == expected, "Unexpected update preview or false launch claim");
@@ -146,6 +153,9 @@ public static class CliChecks
             if (download) requests.AddRange([prefix + "SHA256SUMS", prefix + setup]);
             Check.Require(calls.SequenceEqual(requests) && result == (download ? CliSyntax.TransientExitCode : CliSyntax.SuccessExitCode),
                 "Unexpected update request or result");
+            var cause = obstruct ? nameof(HttpRequestException) + ": " : nameof(InvalidDataException) + ": ";
+            Check.Require(lines.Length == 1 && lines[0].Contains(download ? cause : confirm ? "\tUpdate\t" : "\tpreview\t", StringComparison.Ordinal),
+                "A failed installation is not one log line with its cause: " + string.Join(" | ", lines));
             var diagnostic = error.ToString().TrimEnd();
             if (obstruct) Check.Require(diagnostic.StartsWith(Text.Get(TextKey.UpdateOffline) + Environment.NewLine +
                 Text.Get(TextKey.UpdateCleanup, (TextArg.Message, "")), StringComparison.Ordinal), "Cleanup hid the original failure");

@@ -1,3 +1,4 @@
+using SyncShark.Cases.Tests.Convergence;
 using SyncShark.Core.LocalFeed;
 using System.Security.Principal;
 using System.Text;
@@ -33,10 +34,11 @@ public sealed class RecycleBinReader
             yield return (meta,payload,relative);
         }
     }
-    public IEnumerable<string> RecoveredVersions(string runRoot) => RecoveredFiles(runRoot).Select(v => v.Digest);
-    internal IEnumerable<(string? Path, string Digest)> RecoveredFiles(string runRoot) {
-        if (!Directory.Exists(PcUser.Bin)) yield break;
-        foreach (var entry in Directory.EnumerateDirectories(PcUser.Bin))
+    /// <summary>Content IDs in one private bin; a check reads the bin its own case wrote to.</summary>
+    public IEnumerable<string> RecoveredVersions(string bin) => RecoveredFiles(bin).Select(v => v.Digest);
+    internal IEnumerable<(string? Path, string Digest)> RecoveredFiles(string bin) {
+        if (!Directory.Exists(bin)) yield break;
+        foreach (var entry in Directory.EnumerateDirectories(bin))
             foreach (var file in PcUser.Local(entry))
                 if (file is { Access: EntryAccess.Normal, Bytes: {} bytes }) yield return (null, VersionLedger.Id(bytes));
     }
@@ -57,36 +59,6 @@ public sealed class RecycleBinReader
         }
         var remaining = await files.TrimBinAsync([],clock,days,ct);
         TreeCompare.Multiset(step.ExpectedSurvivors,remaining.Select(id=>names[id]),"trim survivors");
-        await CheckLegacyTrim(pc,clock,step,ct,files,days,cutoff);
-    }
-    // Only the disposable mapped volume may be trimmed, never the host drive.
-    private static async Task CheckLegacyTrim(PcUser pc,TimeProvider clock,TrimBin step,CancellationToken ct,ILocalFiles files,int days,DateTimeOffset cutoff) {
-        var sandbox=Directory.CreateDirectory(pc.At("trim-volume")).FullName;
-        var drive=Enumerable.Range('A','Z'-'A'+1).Reverse().Select(c=>(char)c+":").First(d=>!DriveInfo.GetDrives().Any(v=>v.Name.StartsWith(d,StringComparison.OrdinalIgnoreCase)));
-        var root=drive+Path.DirectorySeparatorChar;
-        var marker=Guid.NewGuid().ToString("N");
-        File.WriteAllText(Path.Combine(sandbox,marker),marker);
-        Map(sandbox);
-        try {
-            Check.Require(File.ReadAllText(Path.Combine(root,marker))==marker,"Trim volume is not the fixture");
-            var bin=Directory.CreateDirectory(Path.Combine(sandbox,ResourceNames.RootBinFolder)).FullName;
-            foreach(var item in step.Entries) {
-                Check.Require(PathNames.IsSingleSegment(item.Entry.Path),item.Entry.Path);
-                var path=Path.Combine(bin,item.Entry.Path);
-                if(item.Entry.Bytes==null) Directory.CreateDirectory(path); else File.WriteAllBytes(path,item.Entry.Bytes);
-                File.SetCreationTimeUtc(path,(cutoff+item.CreationOffsetFromCutoff).UtcDateTime);
-            }
-            await files.TrimBinAsync([root],clock,days,ct);
-            TreeCompare.Multiset(step.ExpectedSurvivors,Directory.EnumerateFileSystemEntries(bin).Select(p=>Path.GetFileName(p)!),"trim survivors");
-        } finally { Map("/D"); }
-        void Map(string arg) {
-            var info=new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"subst.exe")){UseShellExecute=false};
-            info.ArgumentList.Add(drive);
-            info.ArgumentList.Add(arg);
-            using var process=System.Diagnostics.Process.Start(info)!;
-            process.WaitForExit();
-            Check.Require(process.ExitCode==0,"Could not map or release fixture volume");
-        }
     }
     internal static void CleanInvocation() {
         if (!PcUser.InvocationRoot.IsValueCreated) return;

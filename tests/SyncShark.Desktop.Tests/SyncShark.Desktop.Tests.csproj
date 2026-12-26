@@ -13,6 +13,7 @@
     <IncludePackageReferencesDuringMarkupCompilation>false</IncludePackageReferencesDuringMarkupCompilation>
     <DebugType Condition="'$(ArtifactsPath)' != ''">none</DebugType>
     <DebugSymbols Condition="'$(ArtifactsPath)' != ''">false</DebugSymbols>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
     <DesktopSourceDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\apps\SyncShark.Desktop'))</DesktopSourceDir>
   </PropertyGroup>
   <ItemGroup>
@@ -31,5 +32,10 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\apps\SyncShark.Desktop\SyncShark.Desktop.csproj" />
+    <ProjectReference Include="..\..\core\SyncShark.Core\SyncShark.Core.csproj" />
+    <!-- The sample host takes folder outcomes and notice actions from the real host's rules. The library build of the host has no
+         executable to start by accident, and the alias keeps its copies of the shared types apart from the Desktop's. -->
+    <ProjectReference Include="..\..\core\SyncShark.Host\SyncShark.Host.csproj" SetTargetFramework="TargetFramework=net10.0" Aliases="realhost" />
+    <EmbeddedResource Include="Host\Fake\fake-strings.json" />
   </ItemGroup>
 </Project>

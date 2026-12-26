@@ -1,8 +1,3 @@
-using Massdex.SyncShark.Desktop.Host.Contracts;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.Text;
-using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Files;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
@@ -22,7 +17,7 @@ public sealed class ShellConnectionGateTests
         var files = (FilesViewModel)entry.ViewModel;
         shell.WindowShown(true);
         shell.SelectedNavigation = entry;
-        var folder = new FilesViewModel.Location("account", "Folder");
+        var folder = new Location("account", "Folder");
         await files.Go.ExecuteAsync(folder);
         var pending = source.Reads.Last();
         var cursor = Assert.IsType<FolderChanges>(pending.Input).Cursor;
@@ -93,19 +88,22 @@ public sealed class ShellConnectionGateTests
         Assert.Equal(1, changes);
     }
 
+    /// <summary>A host that starts or stops offers no Start; the next status read that finds it ready opens the window.</summary>
     [Theory]
     [InlineData("starting")]
     [InlineData("stopping")]
-    public async Task A_transient_host_can_be_checked_again(string state)
+    public async Task A_transient_host_opens_the_window_once_it_is_ready(string state)
     {
         var proxy = new TestHostProxy(TestHost.CreateHost());
         proxy.StatusHook = _ => Task.FromResult<StatusRead>(new(new("ok"), new("fixture", ApiWire.Version, [], state, null, 0), []));
         using var shell = Create(proxy);
         await shell.LoadAsync();
         Assert.False(shell.IsInteractionEnabled);
-        Assert.True(shell.ShowCheckAgainButton);
+        Assert.True(shell.ShowConnectionPanel);
+        Assert.False(shell.ShowStartButton);
         proxy.StatusHook = null;
-        await shell.CheckAgainCommand.ExecuteAsync();
+        await shell.RefreshAsync();
+        Assert.False(shell.ShowConnectionPanel);
         Assert.True(shell.IsInteractionEnabled);
     }
 
@@ -193,6 +191,12 @@ public sealed class ShellConnectionGateTests
         Assert.Empty(shell.Tray.Pairs);
         Assert.Empty(shell.Runs.Runs);
         Assert.Equal(reads, proxy.RecentRunsCalls);
+        Assert.Equal("after success", shell.ConnectionDetail);
+
+        proxy.StatusHook = null;
+        await shell.RefreshAsync();
+        Assert.False(shell.ShowConnectionPanel);
+        Assert.Null(shell.ErrorMessage);
     }
 
     [Fact]
@@ -214,29 +218,32 @@ public sealed class ShellConnectionGateTests
 
         await shell.StartHostCommand.ExecuteAsync();
 
-        Assert.Equal(DesktopText.Get("HostNotTrustedHeading"), shell.ConnectionTitle);
-        Assert.NotEqual(DesktopText.Get("StartUncertainTitle"), shell.ConnectionTitle);
-        Assert.False(shell.ShowCheckAgainButton);
+        Assert.Equal(ClientText.Get(ClientKey.HostNotTrustedHeading), shell.ConnectionTitle);
+        Assert.NotEqual(ClientText.Get(ClientKey.StartUncertainTitle), shell.ConnectionTitle);
+        Assert.False(shell.ShowStartButton);
+    }
+
+    private static readonly HostStartResult Unclear = new(HostStartStatus.Uncertain, "The start may have taken effect.");
+
+    // The host did not run, and Start was pressed once with this effect.
+    private static async Task<ShellViewModel> Started(Func<FakeHostClient, HostStartResult> start)
+    {
+        var host = TestHost.CreateHost();
+        host.SetReachability(HostReachability.NotRunning);
+        var shell = Create(new TestHostProxy(host) { StartHook = _ => Task.FromResult(start(host)) });
+        await shell.LoadAsync();
+        await shell.StartHostCommand.ExecuteAsync();
+        return shell;
     }
 
     [Fact]
     public async Task A_fresh_startup_refusal_outranks_an_earlier_uncertain_start()
     {
-        var host = TestHost.CreateHost();
-        host.SetReachability(HostReachability.NotRunning);
-        var proxy = new TestHostProxy(host)
+        var shell = await Started(host =>
         {
-            StartHook = _ =>
-            {
-                host.SetReachability(HostReachability.Ok, "The host refused startup: state damaged.", true);
-                return Task.FromResult(new HostStartResult(HostStartStatus.Uncertain,
-                    "The start may have taken effect."));
-            },
-        };
-        var shell = Create(proxy);
-        await shell.LoadAsync();
-
-        await shell.StartHostCommand.ExecuteAsync();
+            host.SetReachability(HostReachability.Ok, "The host refused startup: state damaged.", true);
+            return Unclear;
+        });
 
         Assert.True(shell.HasBanner);
         Assert.Contains("state damaged", shell.BannerText);
@@ -246,48 +253,69 @@ public sealed class ShellConnectionGateTests
     [Fact]
     public async Task A_fresh_incompatibility_outranks_an_earlier_uncertain_start()
     {
-        var host = TestHost.CreateHost();
-        host.SetReachability(HostReachability.NotRunning);
-        var proxy = new TestHostProxy(host)
+        var shell = await Started(host =>
         {
-            StartHook = _ =>
-            {
-                host.SetReachability(HostReachability.Ok);
-                host.SetCompatibility(HostCompatibility.Incompatible, "Version mismatch after start.");
-                return Task.FromResult(new HostStartResult(HostStartStatus.Uncertain,
-                    "The start may have taken effect."));
-            },
-        };
-        var shell = Create(proxy);
-        await shell.LoadAsync();
-
-        await shell.StartHostCommand.ExecuteAsync();
+            host.SetReachability(HostReachability.Ok);
+            host.SetCompatibility(HostCompatibility.Incompatible, "Version mismatch after start.");
+            return Unclear;
+        });
 
         Assert.True(shell.ShowConnectionPanel);
-        Assert.Equal(DesktopText.Get("HostIncompatibleHeading"), shell.ConnectionTitle);
+        Assert.Equal(ClientText.Get(ClientKey.HostIncompatibleHeading), shell.ConnectionTitle);
         Assert.Contains("Version mismatch", shell.ConnectionDetail);
     }
 
     [Fact]
     public async Task A_start_uncertain_answer_survives_the_immediate_status_reread()
     {
-        var host = TestHost.CreateHost();
-        host.SetReachability(HostReachability.NotRunning);
-        var proxy = new TestHostProxy(host)
+        var starts = 0;
+        var shell = await Started(host =>
         {
-            StartHook = _ => Task.FromResult(new HostStartResult(HostStartStatus.Uncertain,
-                "The start may have taken effect.")),
-        };
-        var shell = Create(proxy);
-        await shell.LoadAsync();
+            if (++starts == 1) return Unclear;
+            host.SetReachability(HostReachability.Ok);
+            return new(HostStartStatus.Ready, null);
+        });
+
+        Assert.True(shell.ShowConnectionPanel);
+        Assert.Equal(ClientText.Get(ClientKey.StartUncertainTitle), shell.ConnectionTitle);
+        Assert.Contains("may have taken effect", shell.ConnectionDetail);
+        Assert.True(shell.ShowStartButton);
+        Assert.True(shell.StartHostCommand.CanExecute(null));
+        Assert.Equal(1, starts);
 
         await shell.StartHostCommand.ExecuteAsync();
 
-        Assert.True(shell.ShowConnectionPanel);
-        Assert.Equal(DesktopText.Get("StartUncertainTitle"), shell.ConnectionTitle);
-        Assert.Contains("may have taken effect", shell.ConnectionDetail);
-        Assert.False(shell.ShowStartButton);
-        Assert.True(shell.ShowCheckAgainButton);
+        Assert.Equal(2, starts);
+        Assert.False(shell.ShowConnectionPanel);
+        Assert.True(shell.IsInteractionEnabled);
+    }
+
+    /// <summary>A host that was still starting when its start stayed unclear opens the window at a later status read, without another start.</summary>
+    [Fact]
+    public async Task An_unclear_start_that_answers_later_connects_without_another_start()
+    {
+        var host = TestHost.CreateHost();
+        host.SetReachability(HostReachability.NotRunning);
+        var starts = 0;
+        var proxy = new TestHostProxy(host);
+        proxy.StartHook = _ =>
+        {
+            starts++;
+            host.SetReachability(HostReachability.Ok);
+            proxy.StatusHook = _ => Task.FromResult<StatusRead>(new(new("ok"), new("fixture", ApiWire.Version, [], "starting", null, 0), []));
+            return Task.FromResult(new HostStartResult(HostStartStatus.Uncertain, null));
+        };
+        var shell = Create(proxy);
+        await shell.LoadAsync();
+        await shell.StartHostCommand.ExecuteAsync();
+        Assert.Equal(ClientText.Get(ClientKey.StartUncertainDetail), shell.ConnectionDetail);
+
+        proxy.StatusHook = null;
+        await shell.RefreshAsync();
+
+        Assert.Equal(1, starts);
+        Assert.False(shell.ShowConnectionPanel);
+        Assert.True(shell.IsInteractionEnabled);
     }
 
     [Fact]
@@ -305,7 +333,7 @@ public sealed class ShellConnectionGateTests
 
         await shell.StartHostCommand.ExecuteAsync();
 
-        Assert.Equal(DesktopText.Get("HostUnavailableHeading"), shell.ConnectionTitle);
+        Assert.Equal(ClientText.Get(ClientKey.HostUnavailableHeading), shell.ConnectionTitle);
         Assert.Contains("specific reason", shell.ConnectionDetail);
     }
 

@@ -1,4 +1,5 @@
 {
   "windows": { "device": "PC", "bin": "private recovery bin", "os": "Windows" },
-  "android": { "device": "phone", "bin": "app-private bin", "os": "Android" }
+  "android": { "device": "phone", "bin": "bin", "os": "Android" },
+  "harmonyos": { "device": "device", "bin": "hidden bin", "os": "HarmonyOS" }
 }

@@ -2,9 +2,7 @@ using SyncShark.Core.Act;
 using SyncShark.Core.Decide;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Convergence;
-using SyncShark.Core.Tests.Fakes;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -17,6 +15,7 @@ internal static class RenameTurnCheck
     {
         await Records();
         await Turn();
+        await FailedAfterRename();
         await Automatic();
     }
 
@@ -36,13 +35,13 @@ internal static class RenameTurnCheck
         await db.Base.RecordAsync(pair.Id, [.. rows.Select(r => new Recorded(r, RecordKind.Failed, r.Local, r.Remote, null, Names, 1))], default);
         ItemRow Row(string path) => db.Pairs.Find(pair.Id, PathNames.Key(path))!;
         var scope = new PathScope(pair with { Rules = pair.Rules with { Exclusions = [new("w:.txt", Kept.Remote)] } }, DriveType.Fixed);
-        var clock = new TestDoubles.FakeTimeProvider();
+        var clock = new FakeTimeProvider();
         var settings = SettingsParser.Load();
         settings = settings with { Backoff = settings.Backoff with { BackoffJitter = 0 } };
         var retryAt = (clock.GetUtcNow() + settings.Backoff.RetryDelay(Row(paths[0]).Tries + 1)).ToUnixTimeMilliseconds();
         var actor = new Actor(pair, () => scope, db.Observed, db.Base, PcUser.Device(), cloud, cloud, settings, new RepairChecks.Log(), clock, () => { });
         cloud.Faults.Add(new(nameof(FakeDropbox.MoveAsync), 1, 1, FaultKind.Changed));
-        var outcomes = await actor.RenameAsync([.. paths.Select(p => new Step(Op.RenameRemote, Row(p), PathNames.WindowsName(p, "_")))], default);
+        var outcomes = await actor.RenameAsync([.. paths.Select(p => new Step(Op.RenameRemote, Row(p), WindowsNames.WindowsName(p, "_")))], default);
         Check.Require(outcomes.SequenceEqual([RenameOutcome.Done, RenameOutcome.Changed, RenameOutcome.Done, RenameOutcome.Changed]),
             "The outcomes were " + string.Join(",", outcomes));
         var due = DueBatch.Read(db, pair.Id, retryAt - 1, 10, default).Batch.Rows.Select(r => r.Path).ToArray();
@@ -52,14 +51,14 @@ internal static class RenameTurnCheck
         Check.Require(paths.All(p => Row(p) is { Base: null, LastError: Names }), "A rename changed a note or wrote a baseline");
         Check.Require(Row("y?.txt").Tries == 1 && Row("w:.txt").Tries == 1, "A rename that was not done counted a try");
         foreach (var (path, renamed) in new[] { ("x:.txt", true), ("y?.txt", false), ("z*.txt", true), ("w:.txt", false) })
-            Check.Require(await At(PathNames.WindowsName(path, "_")) != null == renamed && await At(path) != null != renamed,
+            Check.Require(await At(WindowsNames.WindowsName(path, "_")) != null == renamed && await At(path) != null != renamed,
                 $"{path} was {(renamed ? "not " : "")}renamed in Dropbox");
     }
 
     // Case 15 (turn) and case 13 (provider clash): a running pair renames after the feed caught up; the feed then brings the new name to this PC.
     private static async Task Turn()
     {
-        var clock = new TestDoubles.FakeTimeProvider();
+        var clock = new FakeTimeProvider();
         using var pc = new PcUser(clock);
         var (pair, cloud) = await RepairChecks.Bound(pc); var root = pair.LocalRoot;
         cloud.User.CreateFolder("/Parent/f:"); cloud.User.Create("/Parent/f:/c.txt", [1]);
@@ -93,10 +92,38 @@ internal static class RenameTurnCheck
         }
     }
 
+    // Dropbox did the rename and its record then fails: the answer is that it is unconfirmed, never that nothing was done.
+    private static async Task FailedAfterRename()
+    {
+        var clock = new FakeTimeProvider();
+        using var pc = new PcUser(clock); var (pair, cloud) = await RepairChecks.Bound(pc);
+        cloud.User.Create("/Parent/q:.txt", [1]);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60)); var ct = stop.Token;
+        await using var db = await Db.OpenAsync(pc.At("failed.db"), ct, clock); await db.Pairs.AddAsync(pair, ct);
+        var log = new RepairChecks.Log();
+        await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
+        var (loop, work, until) = RepairChecks.Start(pair, db, volume, cloud, log, clock, ct);
+        try {
+            await until(() => db.Pairs.VisibleNotice(pair.Id, "q:.txt") != null && RepairChecks.Quiet(loop, db, pair, ct));
+            var row = db.Pairs.VisibleNotice(pair.Id, "q:.txt")!;
+            cloud.BeforeMove = _ => {
+                cloud.BeforeMove = null;
+                Store.SettingsFileChecks.Raw(db, "CREATE TRIGGER refuse BEFORE UPDATE ON item WHEN OLD.path='q:.txt' BEGIN SELECT RAISE(ABORT,'refused'); END");
+            };
+            var outcomes = await loop.RenameAsync([RenameChecks.Resolve(row.Path, row.LastError, k => db.Pairs.Find(pair.Id, k))!], ct);
+            Store.SettingsFileChecks.Raw(db, "DROP TRIGGER refuse");
+            Check.Require((await cloud.ReadOneAsync("/Parent/q_.txt", ct)).Facts != null && outcomes is [RenameOutcome.Unconfirmed],
+                "A rename that Dropbox did was answered with " + (outcomes == null ? "nothing was done" : string.Join(",", outcomes)));
+        } finally {
+            stop.Cancel();
+            try { await work; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+    }
+
     // Case 16: with the setting on, the turn renames each names notice it records through the same checks; the pair's choice overrides the app's.
     private static async Task Automatic()
     {
-        var clock = new TestDoubles.FakeTimeProvider();
+        var clock = new FakeTimeProvider();
         using var pc = new PcUser(clock);
         var (pair, cloud) = await RepairChecks.Bound(pc); var root = pair.LocalRoot;
         cloud.User.Create("/Parent/o:.txt", [1]); cloud.User.Create("/Parent/c:.txt", [2]); cloud.User.Create("/Parent/s.txt", [3]);
@@ -106,7 +133,7 @@ internal static class RenameTurnCheck
         var app = false; var failures = 0;
         var log = new RepairChecks.Log(line => { if (line.StartsWith("Failed\tDownload\tc:.txt\t", StringComparison.Ordinal)) Interlocked.Increment(ref failures); });
         await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
-        var loop = new PairLoop(pair, db, volume, PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, clock, fixNamesApp: () => Volatile.Read(ref app));
+        var loop = new PairLoop(pair, db, volume, PcUser.Device(), _ => new((cloud, cloud)), SettingsParser.Load(), log, clock, fixNamesApp: () => Volatile.Read(ref app));
         var pump = volume.RunAsync(ct); var running = loop.RunAsync(ct);
         var until = RepairChecks.Until(pump, running, ct);
         async Task Choose(bool? fix) { clock.AdvanceSave(); await db.Pairs.SetRulesAsync(pair.Id, r => r with { FixWindowsNames = fix }, ct); }

@@ -83,6 +83,15 @@ internal static class LogFilesChecks
             try { await LogFiles.ExportAsync(logs,path,3,default); throw new InvalidDataException("Existing export replaced"); } catch(IOException) { }
             Check.Require(File.ReadAllBytes(path).SequenceEqual(original),"Collision changed the previous export");
             try { await LogFiles.ExportAsync(logs,path+"-cancel",3,new CancellationToken(true)); throw new InvalidDataException("Cancelled export succeeded"); } catch(OperationCanceledException) { }
+            var downloads = Directory.CreateDirectory(Path.Combine(root,"downloads")).FullName;
+            using (var output = new StringWriter()) using (var error = new StringWriter()) {
+                Check.Require(await cli::SyncShark.Cli.DiagnosticsCommand.RunAsync(root,downloads,output,error,default) == CliSyntax.SuccessExitCode && error.ToString().Length == 0 &&
+                    Directory.GetFiles(downloads) is [var saved] && output.ToString().Trim() == saved && File.ReadAllBytes(saved).SequenceEqual(original),"The export command did not save what the app saves, or did not print its place");
+                Check.Require(await cli::SyncShark.Cli.DiagnosticsCommand.RunAsync(root,Path.Combine(root,"absent"),output,error,default) == CliSyntax.TransientExitCode &&
+                    error.ToString().Length != 0,"A failed export was reported as saved");
+                // Stopped before it writes, so the command is seen to run here, without a host, and leaves nothing in Downloads.
+                Check.Require(await Client.RunAsync(["diagnostics","export"],new LogFiles(),output,error,new(true)) == CliSyntax.TransientExitCode,"The export command is not run by the command line itself");
+            }
             using var held = File.Open(run,FileMode.Open,FileAccess.Read,FileShare.None);
             try { await LogFiles.ExportAsync(logs,path+"-locked",3,default); throw new InvalidDataException("Unreadable source skipped"); } catch(IOException) { }
         } finally { dir.Delete(true); }

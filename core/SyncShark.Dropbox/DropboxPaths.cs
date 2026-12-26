@@ -1,17 +1,12 @@
 namespace SyncShark.Dropbox;
 
-/// <summary>Maps namespace paths without discarding the spelling reported by Dropbox.</summary>
-public sealed class DropboxPaths
+/// <summary>Refuses an answer about another place than the one that was asked.</summary>
+internal static class DropboxPaths
 {
-    public static string Remote(string root, string relative) => PathNames.RootedDropboxPath(root, relative.Length == 0 ? relative : ContainedRelative(relative));
-    public static string ContainedRelative(string relative)
+    // Parsing a path makes each part of it storable, so only its place is asked here.
+    internal static void RequireUnder(string root, string path)
     {
-        try { return PathNames.NormalizeInventoryPath(relative); }
-        catch (ArgumentException) { throw new InvalidDataException(); }
-    }
-    public static string Relative(string root, string path)
-    {
-        root = PathNames.TrimDropboxRoot(root);
-        return PathNames.Same(path, root) ? "" : ContainedRelative(PathNames.RelativeUnderDropboxRoot(root, path) ?? throw new InvalidDataException());
+        if (PathNames.RelativeUnderDropboxRoot(root, path) == null && !PathNames.Same(path, root))
+            throw new InvalidDataException();
     }
 }

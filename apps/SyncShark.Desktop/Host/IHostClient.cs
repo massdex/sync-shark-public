@@ -14,18 +14,14 @@ public interface IHostClient
     /// <summary>The host and every pair, and a change signal through <see cref="HostChanged"/>.</summary>
     Task<StatusRead> GetStatusAsync(CancellationToken cancellationToken);
 
-    /// <summary>A pair's recent runs.</summary>
-    Task<ApiResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken);
-
     /// <summary>Discover one page of retained logs for a pair, starting after the host continuation.</summary>
-    Task<ApiResult> ListLogsAsync(RunList request, CancellationToken ct) => request.After == null
-        ? GetRecentRunsAsync(request.Pair,ct) : Task.FromResult(new ApiResult(ApiResult.Unsupported));
+    Task<ApiResult> ListLogsAsync(RunList request, CancellationToken ct);
 
     /// <summary>Stream intermediate retained pages on one connection and return the terminal result.</summary>
     Task<ApiResult> ReadLines(RunLines target, CancellationToken ct, Func<LinePage,Task<bool>> more) => Task.FromResult(new ApiResult(ApiResult.Unsupported));
 
     /// <summary>
-    /// M11: start an absent host and learn ready, ready-but-refused, failed or uncertain. An
+    /// Start an absent host and learn whether it is ready, failed or uncertain. An
     /// uncertain result means the request may have started the host but no answer arrived; it is
     /// distinct from a confirmed failure and must not be resent.
     /// </summary>

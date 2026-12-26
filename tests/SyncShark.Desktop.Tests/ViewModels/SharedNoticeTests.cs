@@ -15,7 +15,7 @@ public sealed class SharedNoticeTests
         Assert.True(NoticeOffer.Row(item, false, NoticeOffer.Mute));
         Assert.False(NoticeOffer.Row(item, true, NoticeOffer.Mute));
         Assert.False(NoticeOffer.Row(item with { Path="" }, false, NoticeOffer.Mute));
-        Assert.Equal("Always ignored (1)",NoticeFilter.ReasonLabel(new(null,nameof(TextKey.MutedItem),"Always ignored",Count:1),"phone","bin"));
+        Assert.Equal("Always ignored (1)",NoticeFilter.ReasonLabel(new(null,nameof(TextKey.MutedItem),"Always ignored",Count:1),"phone"));
         Assert.False(NoticeOffer.Row(item, true, NoticeOffer.Ignore));
         Assert.True(NoticeOffer.Row(item, true, NoticeOffer.Restore));
         Assert.False(NoticeOffer.Row(item, false, NoticeOffer.Restore));
@@ -31,6 +31,18 @@ public sealed class SharedNoticeTests
         Assert.Equal(5, NoticeOffer.Count(scope));
     }
 
+    /// <summary>Every word a host can list for a notice has its row in the one table of actions, and the Windows list takes each from there.</summary>
+    [Fact]
+    public void Every_action_word_has_a_row_in_the_shared_table()
+    {
+        static T[] Fields<T>(Type owner) => [.. owner.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).Select(field => field.GetValue(null)).OfType<T>()];
+        var table = Fields<NoticeAction>(typeof(NoticeAction));
+        Assert.Equal(Fields<string>(typeof(NoticeOffer)).Order(StringComparer.Ordinal), table.Select(action => action.Word).Distinct().Order(StringComparer.Ordinal));
+        Assert.All(table, action => Assert.Equal(action.State == null, action.Effect == null));
+        Assert.Equal(table.Except([NoticeAction.MuteFolder]).OrderBy(action => action.Word, StringComparer.Ordinal),
+            Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeActionDisplay.All.Select(shown => shown.Action).OrderBy(action => action.Word, StringComparer.Ordinal));
+    }
+
     [Fact]
     public void A_chosen_reason_and_character_stay_at_zero_and_set_requests_carry_the_search()
     {
@@ -42,7 +54,7 @@ public sealed class SharedNoticeTests
         var kept = Assert.Single(filter.Scope);
         Assert.Equal(0, kept.Count);
         Assert.False(NoticeOffer.Set(filter.Scope, NoticeOffer.Rename));
-        Assert.Equal("Invalid name (0)", NoticeFilter.ReasonLabel(kept, "phone", "bin"));
+        Assert.Equal("Invalid name (0)", NoticeFilter.ReasonLabel(kept, "phone"));
         filter.Show([new(null, nameof(TextKey.FailNameForbidden), Actions: Words, Count: 4)], [new(null, ":", Count: 3), new(null, "?", Count: 1)]);
         filter.ChoosePart("?");
         Assert.Equal(ItemList.ByCharacter, filter.GroupBy);
@@ -52,6 +64,66 @@ public sealed class SharedNoticeTests
         filter.ChooseReason(null);
         var page = filter.SetPage("p", true, new(null, "r"), "doc");
         Assert.Equal((ItemList.Ignored, ItemList.ByReason, "r", "doc"), (page.View, page.GroupBy, page.Group, page.Search));
+    }
+
+    /// <summary>A page ends inside or between pairs and the next one goes on there; every page counts the whole filter, with a pair's own notice apart.</summary>
+    [Fact]
+    public async Task A_page_over_several_pairs_continues_at_its_pair_and_counts_every_pair()
+    {
+        const string own = nameof(TextKey.FailRootChanged), busy = nameof(TextKey.FailLocalInUse);
+        var a = TestHost.Pair("a", "Pair A", @"C:\A", "/A", "account");
+        PairInfo[] pairs = [a with { Definition = a.Definition with { LastError = own + "\tdetail" } }, TestHost.Pair("b", "Pair B", @"C:\B", "/B", "account")];
+        var sent = new List<ItemList>();
+        ApiResult? refusal = null; var refusedPair = "b";
+        Task<ApiResult> Call(ItemList query, CancellationToken ct)
+        {
+            sent.Add(query);
+            if (refusal != null && query.Pair == refusedPair) return Task.FromResult(refusal);
+            Page<ItemInfo> page = (query.Pair, query.GroupBy, query.After) switch {
+                ("a", ItemList.ByReason, _) => new([new(null, own, Actions: [NoticeOffer.Ignore], Count: 3)], null),
+                ("b", ItemList.ByReason, null) => new([new(null, busy, Count: 1)], "rest"),
+                ("b", ItemList.ByReason, _) => new([new(null, own, Actions: [NoticeOffer.Ignore], Count: 1)], null),
+                ("a", _, _) => new([new("a1"), new("a2")], null),
+                (_, _, null) => new([new("b1")], "more"),
+                _ => new([new("b2")], null) };
+            return Task.FromResult(new ApiResult(ApiResult.Ok, page));
+        }
+        var read = ((string, string?)? start, int size = 2) => NoticePages.Read(Call, pairs, new NoticeFilter().Page("", false, null, null), false, false, start, size, default);
+
+        var first = await read(null);
+        Assert.Equal(["a1", "a2"], first.Rows.Select(row => row.Item.Path));
+        Assert.Equal("b", first.Next?.Pair);
+        Assert.Null(first.Next?.Key);
+        Assert.Equal([("a", own, 2L, true), ("a", own, 1L, false), ("b", busy, 1L, false), ("b", own, 1L, true)],
+            first.Reasons.Select(row => (row.Owner.Definition.Id, row.Item.Code!, row.Item.Count!.Value, row.Item.Actions != null)));
+        var second = await read(first.Next);
+        Assert.Equal(["b1"], second.Rows.Select(row => row.Item.Path));
+        Assert.Equal(("b", "more"), (second.Next?.Pair, second.Next?.Key));
+        sent.Clear();
+        var last = await read(second.Next);
+        Assert.Equal(("b", "b2"), (Assert.Single(last.Rows).Owner.Definition.Id, last.Rows[0].Item.Path));
+        Assert.Null(last.Next);
+        Assert.Equal(4, last.Reasons.Count);
+        Assert.Equal(("b", "more"), (sent[^1].Pair, sent[^1].After)); // The cursor goes only to the pair it belongs to.
+        Assert.Single(sent, query => query.GroupBy == null);
+        sent.Clear();
+        await read(("a", "a0"), 3);
+        Assert.Equal([("a", "a0"), ("b", null)], sent.Where(query => query.GroupBy == null).Select(query => (query.Pair, query.After)));
+        refusal = new(ApiResult.Failed);
+        var refused = await read(null);
+        Assert.Same(refusal, refused.Failed);
+        Assert.Null(refused.Next);
+        // The pair that can be read keeps its rows, wherever the other one stands and also when the page starts there.
+        Assert.Equal(["a1", "a2"], refused.Rows.Select(row => row.Item.Path));
+        refusedPair = "a";
+        foreach (var start in new (string, string?)?[] { null, ("a", "a0") })
+        {
+            refused = await read(start);
+            Assert.Same(refusal, refused.Failed);
+            Assert.Equal(["b1"], refused.Rows.Select(row => row.Item.Path));
+            Assert.Equal(("b", "more"), (refused.Next?.Pair, refused.Next?.Key));
+            Assert.All(refused.Reasons, row => Assert.Equal("b", row.Owner.Definition.Id));
+        }
     }
 
     [Fact]
@@ -72,7 +144,8 @@ public sealed class SharedNoticeTests
     [Fact]
     public void Notice_labels_activity_and_rename_words_take_the_clients_device_and_bin_words()
     {
-        Assert.Equal("bin failed (2)", NoticeFilter.ReasonLabel(new(null, nameof(TextKey.RecycleFailed), Count: 2), "phone", "bin"));
+        Assert.Equal("Moving to Bin Failed (2)", NoticeFilter.ReasonLabel(new(null, nameof(TextKey.RecycleFailed), Count: 2), "phone"));
+        Assert.Equal("Sync Again…", ClientText.Get(NoticeAction.SyncAgain.Label));
         Assert.Equal("Deletion synced to phone (in bin)", RunEventText.ActionText(new(global::SyncShark.Cli.Shared.RunEventKind.Effect, "DeleteLocal", "a", "", "Local"), "phone", "bin"));
         Assert.Equal("Retrying phone change scan", RunEventText.ActionText(new(global::SyncShark.Cli.Shared.RunEventKind.Wait, "Apply", "", "", "Transient"), "phone", "bin"));
         Assert.EndsWith("then copies it to this phone. Other devices see the new name.", RenameCheck.Explanation([new RenameLine("a:", "r", "a_")], "phone"));

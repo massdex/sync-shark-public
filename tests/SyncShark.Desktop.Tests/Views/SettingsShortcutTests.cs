@@ -1,8 +1,4 @@
 using System.Reflection;
-using System.Windows;
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
 using Massdex.SyncShark.Desktop.Views.Settings;
 
@@ -21,7 +17,10 @@ public sealed class SettingsShortcutTests(WpfTestApp wpf)
         var window = new Window { DataContext = shell, Content = view, ShowActivated = false, ShowInTaskbar = false };
         try {
             window.Show(); window.UpdateLayout();
-            Assert.Equal(new[] { ThemeMode.System, ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled, ThemeMode.HighContrast }, settings.Choices);
+            Assert.Equal(new[] { ThemeMode.System, ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled, ThemeMode.HighContrast }, settings.Choices.Keys);
+            var theme = XamlSmokeTests.FindVisualChildren<System.Windows.Controls.ComboBox>(view).Single(b => ReferenceEquals(b.ItemsSource, settings.Choices));
+            Assert.Equal(settings.Choice.Value, theme.SelectedValue);
+            Assert.Equal(["System", "Light", "Dark", "AMOLED", "High contrast"], theme.Items.Cast<KeyValuePair<ThemeMode, string>>().Select(c => c.Value));
             Assert.Equal(TrayState.Watching,view.FinPreview.Content);
             Assert.Same(view.FindResource("StatusMark"),view.FinPreview.ContentTemplate);
             Assert.Same(shell.Tray.PauseResumeCommand, view.PauseResume.Command);

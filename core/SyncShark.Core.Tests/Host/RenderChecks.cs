@@ -1,5 +1,4 @@
 using SyncShark.Cli.Shared.Api;
-using SyncShark.Core.Store;
 using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Host;

@@ -1,3 +1,4 @@
+# Requires Windows PowerShell 5.1, NTFS and the .NET Framework 4.x C# compiler. Test-SyncSharkSetup.ps1 loads it.
 param([Parameter(Mandatory)][string]$Root)
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path $PSScriptRoot
@@ -7,7 +8,6 @@ $script:SetupHost='Sync Shark.exe'
 $script:SetupCli='syncshark.exe'
 $script:SetupStatus='status'; $script:SetupHostStart='host start'; $script:SetupHostAbsent='3'
 $script:SetupUninstall='tools/SyncShark.Uninstall.ps1'
-$script:SetupLayout=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('["Sync Shark.exe","syncshark.exe","content.txt","tools/SyncShark.Uninstall.ps1"]'))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 function Assert($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Refuses([scriptblock]$Action, [string]$Message, [string]$Expected) {
@@ -59,37 +59,22 @@ Invoke-SetupInstall $old $install
 $retainedImage=Join-Path $install 'Drive images/run/image/body/recovered.txt'
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($retainedImage));[IO.File]::WriteAllText($retainedImage,'retained')
 Assert ((Active-Version $install) -ceq '1.2.3') 'First install did not publish the launcher.'
-# Recreate the previous release's layout with an actual junction and disposable registration.
-[void][IO.Directory]::CreateDirectory((Join-Path $install 'versions/.staging'))
-[IO.Directory]::Move((Join-Path $install 'app'),(Join-Path $install 'versions/1.2.3'))
-New-Item -ItemType Junction -Path (Join-Path $install 'active') -Target (Join-Path $install 'versions/1.2.3') | Out-Null
-[void][IO.Directory]::CreateDirectory((Join-Path $install 'versions/1.0.0'))
 $state = Join-Path $install 'host-state.txt'
 [IO.File]::WriteAllText($state, '1.2.3')
-$registration = Import-Module (Join-Path $PSScriptRoot 'SyncShark.Registration.psm1') -PassThru -Force
-$run = [pscustomobject]@{'Sync Shark'=('"' + (Join-Path $install 'active/Sync Shark.exe') + '" --notify-ready')}
 Invoke-SetupInstall $new $install -Register {
-    param($version,$previous)
-    & $registration {
-        param($root,$previous,$run)
-        function Get-ItemProperty { param($LiteralPath,$ErrorAction) $run }
-        function Set-ItemProperty { param($LiteralPath,$Name,$Value) $run.$Name=$Value }
-        Update-SyncSharkStartup (Join-Path $root 'active') $previous (Join-Path $root 'app') 'Sync Shark.exe' 'Sync Shark Desktop.exe'
-    } $install $previous $run
     Assert ([IO.File]::ReadAllText($state) -ceq 'stopped') 'Host restarted before registration.'
 } -Stop {
-    param($candidate,$obsolete)
-    Assert ([IO.File]::ReadAllText((Join-Path $install 'active/content.txt')) -ceq '1.2.3' -and $obsolete.Count -eq 2) 'Stop must see both predecessors before switching.'
+    param($candidate,$predecessor)
+    Assert ($predecessor -ceq (Join-Path $install 'app') -and (Active-Version $install) -ceq '1.2.3') 'Stop must see the predecessor before it is replaced.'
     & (Join-Path $candidate $script:SetupCli) host stop
 }
 Assert ([IO.File]::ReadAllText($retainedImage) -ceq 'retained') 'Upgrade changed user-retained drive image bytes.'
-Assert ($run.'Sync Shark' -ceq ('"' + (Join-Path $install 'app/Sync Shark.exe') + '" --notify-ready')) 'Startup no longer points to the installed host.'
 Assert ([IO.File]::ReadAllText($state) -ceq '1.2.4') 'Upgrade did not restart the previously running host from the new version.'
-Assert (-not (Test-Path (Join-Path $install 'versions')) -and -not (Test-Path (Join-Path $install 'active'))) 'Legacy layout remains after upgrade.'
-Assert ((Active-Version $install) -ceq '1.2.4') 'Upgrade did not retarget the launcher.'
+Assert ((Active-Version $install) -ceq '1.2.4') 'Upgrade did not replace the program.'
 Assert (-not ((Get-Item (Join-Path $install 'app')).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Program directory is not ordinary.'
 Refuses { Invoke-SetupInstall $older $install } 'Direct downgrade was accepted.' ([Massdex.SyncShark.SetupMessages]::Text('version.upgrade',[object[]]@()))
-Assert ((Active-Version $install) -ceq '1.2.4') 'Downgrade changed the active launcher.'
+Assert ((Active-Version $install) -ceq '1.2.4') 'Downgrade changed the installed program.'
+Assert (@(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Force).Count -eq 0) 'A refused or finished setup left its unpacked program behind.'
 Assert (-not (Test-Path -LiteralPath (Join-Path $install 'product-root.txt'))) 'Setup created a data pointer.'
 Assert (-not (Test-Path -LiteralPath (Join-Path $install 'engine'))) 'Setup created product data.'
 
@@ -121,23 +106,17 @@ $retry = Make-Payload '1.2.6'
 Refuses { Invoke-SetupInstall $retry $install -Stop { param($candidate) & (Join-Path $candidate $script:SetupCli) host stop } -Register { throw 'interrupted registration' } } 'Registration interruption was ignored.' 'interrupted registration'
 Assert ([IO.File]::ReadAllText($state) -ceq 'stopped') 'Fixture did not interrupt a stopped upgrade.'
 # The retry's stage is unused; a file added to it after its check is not package content and stays.
-$checkPayload = ${function:Assert-SetupPayload}
-function Assert-SetupPayload($Tree, [string]$Archive) {
-    & $checkPayload $Tree $Archive
-    foreach ($stage in [IO.Directory]::GetDirectories((Join-Path $install '.staging'), '????????????????????????????????')) {
-        $foreign = Join-Path $stage 'foreign.txt'
-        $content = Join-Path $stage 'content.txt'
-        if ([IO.File]::Exists($content) -and [IO.File]::ReadAllText($content) -ceq '1.2.6' -and -not [IO.File]::Exists($foreign)) {
-            [IO.File]::WriteAllText($foreign, 'not package content')
-            # A list rewritten after the check is not trusted, even when it names the added file with its true hash.
-            $hash = (Get-FileHash -LiteralPath $foreign -Algorithm SHA256).Hash
-            $list = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @(@{ Path = 'foreign.txt'; Hash = $hash }) -Compress)))
-            [IO.File]::WriteAllText((Join-Path $stage $script:SetupUninstall), "`$script:PackageMembers = '$list'")
-        }
+$checkTree = ${function:Open-SetupTree}
+function Open-SetupTree([string]$Root, $Package) {
+    $opened = & $checkTree $Root $Package
+    if ($Root -like '*\.staging\*') {
+        $foreign = Join-Path $Root 'foreign.txt'
+        [IO.File]::WriteAllText($foreign, 'not package content')
     }
+    return ,$opened
 }
 Invoke-SetupInstall $retry $install
-${function:Assert-SetupPayload} = $checkPayload
+${function:Open-SetupTree} = $checkTree
 Assert ([IO.File]::ReadAllText($state) -ceq '1.2.6' -and -not (Test-Path (Join-Path $install 'setup.restart'))) 'Retry did not consume the restart intent.'
 $foreign = @(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Recurse -Filter foreign.txt)
 Assert ($foreign.Count -eq 1 -and [IO.File]::ReadAllText($foreign[0].FullName) -ceq 'not package content') 'Retry cleanup removed a file that is not package content.'
@@ -194,7 +173,7 @@ Invoke-SetupInstall $streamUpgrade $install -Stop { param($candidate) & (Join-Pa
 }
 Assert ([IO.File]::ReadAllText($state) -ceq '1.3.1' -and (Get-Item -LiteralPath $unowned -Stream foreign).Length -eq 0) 'Setup deleted its restart intent together with a foreign stream.'
 [IO.File]::Delete($unowned)
-Write-Host 'PASS fixed-folder install, legacy upgrade and startup migration, host restart policy, downgrade refusal and untouched data.'
+Write-Host 'PASS fixed-folder install and upgrade, host restart policy, downgrade refusal and untouched data.'
 
 # Competing implicit or explicit starters must win the same first instance before opening their store.
 $probe = Join-Path $Root 'cold-upgrade'; Invoke-SetupInstall $old $probe
@@ -222,7 +201,7 @@ foreach ($suffix in '', '-wal','-shm','-journal') { Assert ([IO.File]::ReadAllTe
 
 if ($Mutant) { return }
 # Interrupt each remaining install stage after a verified copy, using only synthetic predecessors.
-foreach ($fault in 'publication','registration','restart','legacy') { & {
+foreach ($fault in 'publication','registration','restart') { & {
     $target = Join-Path $Root $fault
     $prior = [IO.Directory]::CreateDirectory((Join-Path $target 'backups/update-1.2.2-20260101T0000000000000Z')).FullName
     $member = Join-Path $prior 'core-v1.db'; [IO.File]::WriteAllText($member,'prior')
@@ -234,10 +213,10 @@ foreach ($fault in 'publication','registration','restart','legacy') { & {
     $expectedError = $fault; $register = $null
     switch ($fault) {
         'publication' {
-            $check = ${function:Assert-SetupChildren}
-            function Assert-SetupChildren($Root,$Manifest) {
+            $check = ${function:Open-SetupTree}
+            function Open-SetupTree([string]$Root,$Package) {
                 if ($Root -eq (Join-Path $target 'app')) { throw 'publication' }
-                & $check $Root $Manifest
+                & $check $Root $Package
             }
         }
         'registration' { $register = { throw 'registration' } }
@@ -245,15 +224,10 @@ foreach ($fault in 'publication','registration','restart','legacy') { & {
             [IO.File]::WriteAllText($fixtureState,'fail-start')
             $expectedError = [Massdex.SyncShark.SetupMessages]::Text('host.restart',[object[]]@('1.2.4',1))
         }
-        'legacy' {
-            [void][IO.Directory]::CreateDirectory((Join-Path $target 'versions'))
-            [IO.Directory]::Move((Join-Path $target 'app'),(Join-Path $target 'versions/1.2.3'))
-            New-Item -ItemType Junction -Path (Join-Path $target 'active') -Target (Join-Path $target 'versions/1.2.3') | Out-Null
-            function Remove-SetupLegacyLayout { throw 'legacy' }
-        }
     }
     $output = @(Refuses { Invoke-SetupInstall $new $target -Stop {} -Register $register } "Ignored $fault failure." $expectedError)
     Assert (-not $output.Count) "Reported success after $fault failure."
+    Assert (@(Get-ChildItem -LiteralPath (Join-Path $target '.staging') -Force).Count -eq 0) "Left a program copy after $fault failure."
     if ($fault -eq 'publication') { Assert ((Active-Version $target) -ceq '1.2.3') 'Publication failure did not restore the predecessor.' }
     $attempt = @(Get-ChildItem -LiteralPath (Join-Path $target 'backups') -Directory -Filter 'update-1.2.4-*')
     Assert ($attempt.Count -eq 1 -and [IO.File]::ReadAllText($member) -ceq 'prior' -and [IO.File]::ReadAllText((Join-Path $attempt[0].FullName 'core-v1.db')) -ceq 'attempt') "Lost a backup on $fault failure."
@@ -286,6 +260,7 @@ New-Item -ItemType HardLink -Path (Join-Path $paths.link 'core-v2.db') -Target $
 [IO.File]::SetAttributes((Join-Path $paths.readonly 'core-v1.db'),'ReadOnly')
 $lockedMember = Join-Path $paths.locked 'core-v1.db-wal'; [IO.File]::WriteAllText($lockedMember,'locked')
 $lock = [IO.File]::Open($lockedMember,'Open','Read','Read')
+[IO.File]::WriteAllText($fixtureState,'stopped') # The restart fault above left the sample host marked fail-start.
 try { $result = @(Invoke-SetupInstall $old $store -Stop {} 3>&1) } finally { $lock.Dispose() }
 Assert ($result[-1] -eq [version]'1.2.3' -and [IO.File]::ReadAllText($fixtureState) -ceq 'stopped' -and -not [IO.Directory]::Exists($paths.eligible)) 'Cleanup failure blocked reinstall or independent pruning.'
 foreach ($kind in 'foreign','invalid','unknown','nested','link','locked','readonly') {
@@ -294,7 +269,7 @@ foreach ($kind in 'foreign','invalid','unknown','nested','link','locked','readon
 foreach ($kind in 'unknown','nested','link','junction','locked','readonly') {
     Assert (@($result | Where-Object { $_ -is [Management.Automation.WarningRecord] -and $_.Message.Contains($paths[$kind]) }).Count -eq 1) "Missing warning for $kind."
 }
-$sharingError = [ComponentModel.Win32Exception]::new(32).Message # ERROR_SHARING_VIOLATION
+$sharingError = [ComponentModel.Win32Exception]::new([SetupFileSystem]::SharingViolation).Message
 Assert ([IO.File]::ReadAllText($lockedMember) -ceq 'locked' -and ($result -join ' ').Contains($sharingError)) 'Locked member or sharing violation reason lost.'
 Assert ([IO.File]::ReadAllText((Join-Path $pool 'core-v1.db')) -ceq 'loose' -and [IO.File]::ReadAllText($outsideMember) -ceq 'outside') 'Changed loose or outside file.'
 Assert ([IO.File]::ReadAllText((Join-Path $paths.unknown 'notes')) -ceq 'keep' -and [IO.Directory]::Exists((Join-Path $paths.nested 'core-v2.db')) -and [IO.File]::Exists((Join-Path $paths.link 'core-v2.db')) -and ([IO.File]::GetAttributes($paths.junction) -band [IO.FileAttributes]::ReparsePoint)) 'Changed foreign entries.'

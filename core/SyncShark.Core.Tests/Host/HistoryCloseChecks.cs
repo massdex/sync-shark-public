@@ -4,7 +4,7 @@ using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Host;
 
-/// <summary>T8: the last byte of the retired log is proved after the command, not at member removal.</summary>
+/// <summary>The last byte of the retired log is proved after the command, not at member removal.</summary>
 internal static class HistoryCloseChecks
 {
     internal static async Task Run(){
@@ -21,13 +21,12 @@ internal static class HistoryCloseChecks
             // Cross an interval before retiring so Growth must request the final append, not just the current writer.
             log.Line(LogLine.Of("Stage","work","",new string('a',host.Settings.LogReadBufferBytes),""));
             log.Line(LogLine.Effect("Upload",label,"","Remote",1));
-            await change();var wake=ApiExchange.Optional<Wake>(await Call("host.watch",new Watch(host.Generation,pair.Id,log.Id,cursor)))!;
+            await change();var wake=ApiExchange.Optional<Wake>(await HostWaits.Comes("the retired log's end reached its follower",Call("host.watch",new Watch(host.Changes.Generation,pair.Id,log.Id,cursor))))!;
             Check.Require(wake.Closed && wake.Available && wake.Position>cursor && wake.Fault==null,"missing proved final boundary");
             // A follower whose writer went unavailable watches with no position; the retired log still owes it the proved final boundary.
-            using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30))){ // the same check guard as ActionStageChecks
-                var closing=await host.Watch(new Watch(host.Generation,pair.Id,log.Id){FollowActivity=false},deadline.Token);
-                Check.Require(closing.Closed && closing.Available && closing.Position==wake.Position && closing.Fault==null,"recovering watch missed the proved final boundary");
-            }
+            var closing=await HostWaits.Comes("the retired log's end reached a follower without a position",
+                host.Changes.Watch(new Watch(host.Changes.Generation,pair.Id,log.Id){FollowActivity=false},default));
+            Check.Require(closing.Closed && closing.Available && closing.Position==wake.Position && closing.Fault==null,"recovering watch missed the proved final boundary");
             var activity = ApiExchange.Optional<ActivityPage>(await Call("activity.page",before.Next with {
                 Action = ActivityRead.Newer, Growth = new(pair.Id,log.Id,wake.Position) }))!;
             Check.Require(activity.Rows.Count(r => r.Line.Event.Path == label && r.Line.Log == log.Id) == 1 &&
@@ -47,11 +46,11 @@ internal static class HistoryCloseChecks
         await Close(()=>Call("pair.acceptRoots",new AcceptRoots(pair.Id,OptionKeys.FirstSyncValue,Local:replacement)),false);
         // A retired ID with no readable final marker has no proof to wait for: both request shapes end at once with the read fault.
         var unproved=ResourceNames.NewId();
-        using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30))){
-            var positioned=await host.Watch(new Watch(host.Generation,pair.Id,unproved,0){FollowActivity=false},deadline.Token);
-            var recovering=await host.Watch(new Watch(host.Generation,pair.Id,unproved){FollowActivity=false},deadline.Token);
-            Check.Require(!positioned.Available && !positioned.Closed && positioned.Fault==ApiResult.Missing,"unproved retired log answered a positioned watch with progress");
-            Check.Require(recovering.Available && recovering.Position==null && !recovering.Closed && recovering.Fault==ApiResult.Missing,"unproved retired log kept a recovering watch waiting");
-        }
+        var positioned=await HostWaits.Comes("an unproved log answered its follower",
+            host.Changes.Watch(new Watch(host.Changes.Generation,pair.Id,unproved,0){FollowActivity=false},default));
+        var recovering=await HostWaits.Comes("an unproved log answered a follower without a position",
+            host.Changes.Watch(new Watch(host.Changes.Generation,pair.Id,unproved){FollowActivity=false},default));
+        Check.Require(!positioned.Available && !positioned.Closed && positioned.Fault==ApiResult.Missing,"unproved retired log answered a positioned watch with progress");
+        Check.Require(recovering.Available && recovering.Position==null && !recovering.Closed && recovering.Fault==ApiResult.Missing,"unproved retired log kept a recovering watch waiting");
     }
 }

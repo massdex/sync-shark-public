@@ -1,3 +1,4 @@
+using System.Windows.Input;
 using System.Windows.Threading;
 
 namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
@@ -39,13 +40,27 @@ public sealed class WpfTestApp : IDisposable
 
     internal void Run(Action<App> test) => application.Dispatcher.Invoke(() => test(application));
 
+    /// <summary>Runs the test under one shipped theme and puts the previous one back.</summary>
+    internal void Run(string theme, Action<App> test) => Run(app =>
+    {
+        var themes = app.Resources.MergedDictionaries;
+        var previous = themes[0];
+        themes[0] = new System.Windows.ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
+        try { test(app); }
+        finally { themes[0] = previous; }
+    });
+
     public void Dispose()
     {
         var dispatcher = application.Dispatcher;
-        dispatcher.Invoke(() => application.Shutdown());
+        // A closing menu can still hold the mouse; WPF would release it after its pen thread has ended, and wait for ever.
+        dispatcher.Invoke(() =>
+        {
+            Mouse.Capture(null);
+            application.Shutdown();
+        });
         dispatcher.Thread.Join();
-        // The run's proof that no window or popup reached a monitor.
-        System.IO.File.WriteAllLines(System.IO.Path.Combine(AppContext.BaseDirectory, "offscreen-windows.log"),
-            OffscreenWindows.Shown.Select(rect => $"{rect} onScreen={OffscreenWindows.OnAnyScreen(rect)}"));
+        // No window or popup may have reached a monitor; a failure here fails the run.
+        Assert.DoesNotContain(OffscreenWindows.Shown, OffscreenWindows.OnAnyScreen);
     }
 }

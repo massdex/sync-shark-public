@@ -19,7 +19,7 @@ internal static class PathLabel
         Apply(view);
     }
 
-    private static void OnLayoutChange(object sender, View.LayoutChangeEventArgs e) => Apply((TextView)sender);
+    private static void OnLayoutChange(object? sender, View.LayoutChangeEventArgs e) => Apply((TextView)sender!);
 
     private static void Apply(TextView view)
     {

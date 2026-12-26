@@ -1,4 +1,3 @@
-#nullable enable
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -6,20 +5,22 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using Android.Systems;
 using Microsoft.Win32.SafeHandles;
-using SyncShark.Core.Contracts;
 
 namespace SyncShark.Android.Storage;
 
 /// <summary>The native queue, watches and wake descriptor for one observed pair.</summary>
 internal sealed class InotifyQueue : IDisposable
 {
-    // linux/inotify.h: file data, attribute, close-write, rename, create, delete and watch lifetime events.
-    private const uint FileChanges = 0x2 | 0x4 | 0x8 | MovedFrom | Arrived | Delete;
-    internal const uint SelfChanges = 0x400 | MoveSelf;
-    private const uint Unmount = 0x2000, Overflow = 0x4000, Ignored = 0x8000, DirectoryEvent = 0x40000000;
-    private const uint Delete = 0x200, MovedFrom = 0x40, MovedTo = 0x80, Arrived = MovedTo | 0x100, MoveSelf = 0x800;
-    private const uint WatchMask = FileChanges | SelfChanges | 0x01000000 | 0x02000000; // IN_ONLYDIR | IN_DONT_FOLLOW
+    // linux/inotify.h event and option bits.
+    private const uint Modify = 0x2, Attributes = 0x4, CloseWrite = 0x8, MovedFrom = 0x40, MovedTo = 0x80, Create = 0x100, Delete = 0x200;
+    private const uint DeleteSelf = 0x400, MoveSelf = 0x800, Unmount = 0x2000, Overflow = 0x4000, Ignored = 0x8000, DirectoryEvent = 0x40000000;
+    private const uint OnlyDirectory = 0x01000000, NoFollow = 0x02000000;
+    private const uint Arrived = MovedTo | Create;
+    private const uint FileChanges = Modify | Attributes | CloseWrite | MovedFrom | Arrived | Delete;
+    internal const uint SelfChanges = DeleteSelf | MoveSelf;
+    private const uint WatchMask = FileChanges | SelfChanges | OnlyDirectory | NoFollow;
     // Android bionic fcntl.h: O_NONBLOCK and O_CLOEXEC. read() on an empty nonblocking queue returns EAGAIN.
     private const int Nonblocking = 0x800, CloseOnExec = 0x80000, Again = 11, Interrupted = 4;
     [DllImport("libc", SetLastError = true)] private static extern int inotify_init1(int flags);
@@ -65,16 +66,19 @@ internal sealed class InotifyQueue : IDisposable
         }
     }
 
-    internal bool Watch(string folder, out int wd)
+    /// <summary>Watches one folder; false when its descriptor still carries another name. Any folder below the root can be refused alone,
+    /// at the system's limit of watches too: <paramref name="refused"/> then says why and every other watch stands.</summary>
+    internal bool Watch(string folder, out int wd, out Win32Exception? refused)
     {
+        refused = null;
         wd = inotify_add_watch(fd, Path.Combine(root, folder), WatchMask);
-        if (wd < 0)
-        {
-            var error = Marshal.GetLastPInvokeError();
-            if (folder.Length != 0 && error == global::Android.Systems.OsConstants.Enoent) return true; // Already removed; its parent remains watched.
-            throw new IOException(folder, new Win32Exception(error));
-        }
-        return folders.TryAdd(wd, folder) || Maps(wd, folder);
+        if (wd >= 0) return folders.TryAdd(wd, folder) || Maps(wd, folder);
+        var error = Marshal.GetLastPInvokeError();
+        // inotify_add_watch(2): EBADF and EINVAL name the queue, not the folder. ENOSPC is the limit of watches, not a full disk.
+        if (folder.Length == 0 || error == OsConstants.Ebadf || error == OsConstants.Einval)
+            throw new IOException(error == OsConstants.Enospc ? Text.Get(TextKey.RootLocalNoWatchLeft) : folder, new Win32Exception(error));
+        if (error != OsConstants.Enoent) refused = new(error); // Already removed otherwise; its parent remains watched.
+        return true;
     }
 
     internal bool Maps(int wd, string folder) => folders.TryGetValue(wd, out var path) && path == folder;
@@ -95,11 +99,10 @@ internal sealed class InotifyQueue : IDisposable
         }
     }
 
-    internal string? Decode(ref Span<byte> bytes, out string folder, out string? leaf, out bool arrival, out string? kind)
+    internal string? Decode(ref Span<byte> bytes, out string folder, out string? leaf, out bool arrival)
     {
         leaf = null;
         arrival = false;
-        kind = null;
         folder = string.Empty;
         // struct inotify_event: int wd; uint32_t mask, cookie, len; char name[len].
         const int word = sizeof(uint), header = 4 * word;
@@ -125,7 +128,6 @@ internal sealed class InotifyQueue : IDisposable
         if (!name.IsEmpty)
         {
             leaf = Encoding.UTF8.GetString(name[..name.IndexOf((byte)0)]);
-            kind = (mask & MovedFrom) != 0 ? nameof(MovedFrom) : (mask & MovedTo) != 0 ? nameof(MovedTo) : (mask & Delete) != 0 ? nameof(Delete) : null;
             arrival = (mask & DirectoryEvent) != 0 && (mask & Arrived) != 0;
             if ((mask & DirectoryEvent) != 0) return MapMove(mask, cookie, folder, leaf) ? null : nameof(MapMove);
         }
@@ -163,7 +165,8 @@ internal sealed class InotifyQueue : IDisposable
     internal struct PollFd(SafeHandle handle)
     {
         private int fd = handle.DangerousGetHandle().ToInt32();
-        private short events = 1; // poll.h POLLIN
+        private const short Readable = 1; // poll.h POLLIN
+        private short events = Readable;
         internal short Revents = 0;
     }
     [DllImport("libc", SetLastError = true)] private static extern int poll([In, Out] PollFd[] fds, nuint count, int timeout);

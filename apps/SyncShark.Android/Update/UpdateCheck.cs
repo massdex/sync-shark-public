@@ -1,54 +1,19 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using Android.App;
-using SyncShark.Android.Storage;
-using static SyncShark.Cli.Shared.ReleaseMetadata;
+using SyncShark.Cli.Shared;
 
 namespace SyncShark.Android.Update;
 
-/// <summary>Serializes the screen and completion receiver's changes to the one saved offer and selection.</summary>
-internal sealed class UpdateCheck(string path, AndroidReleaseFeed feed, Version installed)
+/// <summary>Runs one release check at a time and hands its answer to the saved selection.</summary>
+internal sealed class UpdateCheck(UpdateSelection updates, AndroidReleaseFeed feed)
 {
-    private static UpdateCheck instance;
-    internal static UpdateCheck Current => instance ??= Create();
-    internal Version Installed => installed;
-    internal UpdateState State { get; private set; } = UpdateState.Read(path);
+    private static UpdateCheck? current;
+    internal static UpdateCheck Current => current ??= new(UpdateSelection.Current, AndroidReleaseFeed.Default);
     internal int? Phase { get; private set; }
-    internal UpdateDownloadState Progress { get; private set; }
-    internal event Action Changed;
-
-    private static UpdateCheck Create()
-    {
-        var context = Application.Context;
-        using var info = UpdatePackageVerifier.Installed(context);
-        return new(Path.Combine(FolderAccess.DataRoot(context), "app-update.json"),
-            new AndroidReleaseFeed(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })), Stable(info.VersionName));
-    }
-
-    private void Save(UpdateState state)
-    {
-        state.Save(path);
-        State = state;
-        Changed?.Invoke();
-    }
-
-    internal void Select(UpdateJob expected, UpdateJob next)
-    {
-        if (State.Job != expected) throw Invalid();
-        if (next == null) Progress = null;
-        Save(State with { Job = next });
-    }
-
-    internal void Display(UpdateDownloadState sample)
-    {
-        Progress = sample;
-        Changed?.Invoke();
-    }
+    internal event Action? Changed;
 
     private void Show(int? phase)
     {
@@ -56,27 +21,25 @@ internal sealed class UpdateCheck(string path, AndroidReleaseFeed feed, Version 
         Changed?.Invoke();
     }
 
-    internal static bool Failure(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException
-        or HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException or FormatException
-        or KeyNotFoundException or Java.Lang.RuntimeException or Java.IO.IOException
-        or global::Android.Content.PM.PackageManager.NameNotFoundException or System.Security.Cryptography.CryptographicException;
-
-    internal async Task Run(Action<int> feedback = null, CancellationToken visit = default)
+    internal async Task Run(Action<int>? feedback = null, CancellationToken visit = default)
     {
         if (Phase.HasValue) return;
         Show(Resource.String.update_tags);
         int? message = null;
         try
         {
-            Save(State with { Attempt = DateTimeOffset.UtcNow });
+            updates.Begin();
             // A visit owns the answer, not the lifetime of the app-wide request.
             var release = await feed.Latest(() => Show(Resource.String.update_release), CancellationToken.None);
-            Save(State with { Latest = release });
-            if (State.Offer(installed) == null) message = Resource.String.update_current;
+            updates.Accept(release);
+            if (updates.State.Offer(updates.Installed) == null) message = Resource.String.update_current;
+            LogFiles.Result(nameof(UpdateCheck), ApiResult.Ok, detail: release.Version.ToString());
         }
-        catch (Exception error) when (Failure(error))
+        catch (Exception error) when (UpdateFailure.Explains(error))
         {
-            message = error switch {
+            UpdateFailure.Log(nameof(UpdateCheck), error);
+            message = error switch
+            {
                 HttpRequestException or OperationCanceledException => Resource.String.update_network,
                 IOException or UnauthorizedAccessException => Resource.String.update_storage,
                 _ => Resource.String.update_invalid
@@ -86,5 +49,5 @@ internal sealed class UpdateCheck(string path, AndroidReleaseFeed feed, Version 
         if (message.HasValue && !visit.IsCancellationRequested) feedback?.Invoke(message.Value);
     }
 
-    internal Task<string> Notes(CancellationToken visit) => feed.Notes(installed, State.Latest, visit);
+    internal Task<string?> Notes(CancellationToken visit) => feed.Notes(updates.Installed, updates.State.Latest, visit);
 }

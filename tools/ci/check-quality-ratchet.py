@@ -5,13 +5,20 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
-import runpy
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-spec = runpy.run_path(str(HERE / 'check-spec-ratchet.py'))
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))  # python -I leaves the script folder out
+import spec_comparison as comparison
+import spec_cslex as lex
+from spec_file_identity import safe_key
+import spec_members as members
+import spec_reviews as reviews
+from spec_trust import git
 
 
 def clone_rows(report, cwd, root=ROOT):
@@ -32,15 +39,15 @@ def clone_rows(report, cwd, root=ROOT):
     for path, endpoints in sites.items():
         relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding='utf-8-sig')
-        members, _ = spec['member_index'](spec['lex'].mask(source), path)
+        declared, _ = members.member_index(lex.mask(source))
         offsets = list(accumulate(map(len, source.splitlines(keepends=True)), initial=0))
         for site in endpoints:
-            member = spec['enclosing'](members, offsets[site['start'] - 1] + site['startLoc']['column'] - 1)
-            site['identity'] = relative, spec['safe_key'](member.owner + '.' + member.key()) if member else '@file'
+            member = members.enclosing(declared, offsets[site['start'] - 1] + site['startLoc']['column'] - 1)
+            site['identity'] = relative, safe_key(member.owner + '.' + member.key()) if member else '@file'
     rows = Counter()
     for clone in data['duplicates']:
         left, right = sorted(clone[side]['identity'] for side in ('firstFile', 'secondFile'))
-        digest = spec['reviews'].content_hash(clone['fragment'], spec['lex'])
+        digest = reviews.content_hash(clone['fragment'], lex)
         rows[(*left, right[0], right[1] + ':' + digest)] += 1
     return rows
 
@@ -67,22 +74,21 @@ def main():
     if args.kind == 'clone':
         current = clone_rows(args.evidence, Path.cwd())
     else:
-        current = Counter({tuple(spec['safe_key'](part) for part in json.loads(line)): 1
+        current = Counter({tuple(safe_key(part) for part in json.loads(line)): 1
                            for line in args.evidence.read_text(encoding='utf-8-sig').splitlines()})
-    allowed = Counter(dict(spec['baseline_rows'](baseline)))
+    allowed = Counter(dict(comparison.baseline_rows(baseline)))
     failures = compare(current, allowed, args.kind)
     if args.measured:
         with args.measured.open('w', encoding='utf-8', newline='\n') as stream:
-            for row in sorted(current.items(), key=spec['order_key']):
-                spec['write_row'](stream, row)
+            for row in sorted(current.items(), key=comparison.order_key):
+                comparison.write_row(stream, row)
     relative = baseline.relative_to(ROOT).as_posix()
-    git = spec['trust'].git
     # An absent file in a verified base tree is first adoption, not a missing Git object.
     if git(ROOT, 'ls-tree', '--name-only', args.base, '--', relative):
         with tempfile.TemporaryDirectory() as folder:
             prior = Path(folder) / baseline.name
             prior.write_bytes(subprocess.check_output(['git', '-C', str(ROOT), 'show', args.base + ':' + relative]))
-            failures += excess(allowed, Counter(dict(spec['baseline_rows'](prior))), 'NEW baseline')
+            failures += excess(allowed, Counter(dict(comparison.baseline_rows(prior))), 'NEW baseline')
     print('FAIL' if failures else 'PASS', args.kind, 'findings=', current.total(), 'regressions=', failures)
     return int(bool(failures))
 

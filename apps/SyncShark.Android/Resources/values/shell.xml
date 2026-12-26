@@ -1,8 +1,16 @@
 <resources>
+  <!-- A button made in code takes its look from the theme. -->
+  <attr name="shellMainAction" format="reference"/>
+  <attr name="shellDangerAction" format="reference"/>
   <style name="ShellTheme" parent="Theme.Material3.DayNight.NoActionBar">
     <item name="bottomSheetDialogTheme">@style/ThemeOverlay.SyncShark.Sheet</item>
     <item name="android:popupMenuStyle">@style/ShellPopupMenu</item>
     <item name="materialButtonStyle">@style/ShellAction</item>
+    <item name="shellMainAction">@style/ShellMainAction</item>
+    <item name="snackbarStyle">@style/ShellMessage</item>
+    <item name="snackbarTextViewStyle">@style/ShellMessageText</item>
+    <item name="snackbarButtonStyle">@style/ShellMessageAction</item>
+    <item name="shellDangerAction">@style/ShellDangerAction</item>
     <item name="android:windowBackground">@color/shell_canvas</item>
     <item name="android:colorAccent">@color/shell_accent</item>
     <item name="colorPrimary">@color/shell_accent</item>
@@ -16,7 +24,9 @@
     <item name="colorSurfaceContainerHigh">@color/shell_raised</item>
     <item name="colorOnSurface">@color/shell_ink</item>
     <item name="colorOnSurfaceVariant">@color/shell_muted</item>
+    <item name="colorOutline">@color/shell_edge</item>
     <item name="colorOutlineVariant">@color/shell_outline</item>
+    <item name="colorError">@color/shell_danger</item>
     <item name="android:textColorPrimary">?attr/colorOnSurface</item>
   </style>
   <style name="ThemeOverlay.SyncShark.Popup" parent="ThemeOverlay.Material3">
@@ -26,6 +36,10 @@
     <item name="android:textColorSecondary">?attr/colorOnSurfaceVariant</item>
     <item name="android:colorControlActivated">?attr/colorPrimary</item>
   </style>
+  <!-- The surface of a menu, with its edge; a tint would paint over the edge. -->
+  <style name="ShellMessage" parent="Widget.Material3.Snackbar"><item name="android:background">@drawable/popup_surface</item><item name="backgroundTint">@null</item></style>
+  <style name="ShellMessageText" parent="Widget.Material3.Snackbar.TextView"><item name="android:textColor">?attr/colorOnSurface</item></style>
+  <style name="ShellMessageAction" parent="Widget.Material3.Button.TextButton.Snackbar"><item name="android:textColor">?attr/colorPrimary</item></style>
   <style name="ShellListPopup" parent="@android:style/Widget.Material.ListPopupWindow">
     <item name="android:popupBackground">@drawable/popup_surface</item>
   </style>
@@ -52,7 +66,7 @@
     <item name="elevationOverlayEnabled">false</item>
     <item name="colorSurfaceContainer">@android:color/black</item><item name="colorSurfaceContainerHigh">@android:color/black</item>
     <item name="colorOnSurface">@android:color/white</item><item name="colorOnSurfaceVariant">@android:color/white</item>
-    <item name="colorOutlineVariant">@android:color/white</item><item name="colorSecondaryContainer">@android:color/white</item>
+    <item name="colorOutline">@android:color/white</item><item name="colorOutlineVariant">@android:color/white</item><item name="colorSecondaryContainer">@android:color/white</item>
     <item name="colorOnSecondaryContainer">@android:color/black</item>
   </style>
   <!-- Material spacing and the Android minimum touch target. -->
@@ -61,14 +75,15 @@
   <dimen name="shell_gutter">16dp</dimen>
   <dimen name="shell_gap">8dp</dimen>
   <dimen name="touch_target">48dp</dimen>
+  <dimen name="shell_card_corner">12dp</dimen>
+  <dimen name="shell_card_pad">12dp</dimen>
+  <dimen name="row_height">72dp</dimen>
+  <dimen name="row_state_size">18dp</dimen>
+  <dimen name="page_actions_height">64dp</dimen>
+  <dimen name="empty_mark_size">40dp</dimen>
   <item type="id" name="notices_action" />
-  <string name="empty_pairs">No folder pairs yet. Add a pair to start syncing.</string>
-  <string name="loading_pairs">Loading folder pairs…</string>
-  <string name="this_phone">This Phone</string>
-  <string name="glyph_check" translatable="false">✓</string>
-  <string name="pair_action">{0}: {1}</string>
-  <string name="pair_command_done">{0}: {1} completed.</string>
-  <string name="pair_command_unknown">{0}: Sync Shark could not confirm that {1} completed.</string>
   <item type="id" name="activity_filter"/>
-  <style name="SectionTitle" parent="TextAppearance.Material3.TitleMedium"/>
+  <style name="PageSubtitle" parent="RowText"/>
+  <style name="SectionTitle" parent="TextAppearance.Material3.TitleMedium"><item name="android:textSize">16sp</item><item name="android:textFontWeight">600</item></style>
+  <style name="SheetTitle" parent="SectionTitle"><item name="android:textSize">19sp</item></style>
 </resources>

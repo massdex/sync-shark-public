@@ -1,5 +1,4 @@
 using SyncShark.Core.LocalFeed;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.TestDoubles;
 using System.Security.AccessControl;
 namespace SyncShark.Core.Tests.LocalFeed;
@@ -7,13 +6,15 @@ internal static partial class VolumeFeedChecks
 {
     public static async Task Run()
     {
-        using(var replayDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)))
+        using(var replayDeadline=new CancellationTokenSource(Check.HangLimit))
         {
             await MatchedActivity(replayDeadline.Token);
+            await UnnamedRename(replayDeadline.Token);
+            await RenameHalves(replayDeadline.Token);
             await ReplayOutcomes(replayDeadline.Token);
         }
-        // A fixture with only a few journal records must finish within one quiet-report interval.
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        // A fixture with only a few journal records; the limit ends only a wait for something that never comes.
+        using var deadline = new CancellationTokenSource(Check.HangLimit);
         try { await CheckVolume(deadline.Token); }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested) {
             throw new TimeoutException("VolumeFeedChecks timed out waiting for the journal rename or catch-up boundary");
@@ -21,16 +22,16 @@ internal static partial class VolumeFeedChecks
     }
     private static async Task CheckVolume(CancellationToken ct)
     {
-        await LostBinding(ct);
+        await LostBinding(ct); await LostBindingOfUnreadFolder(ct);
         await CursorProgress();
         await MoveBeforeWalk(ct);
         var dir=Directory.CreateTempSubdirectory();
         try
         {
-            var journal=new UsnJournal(); var start=journal.Current(dir.FullName);
+            var journal=new UsnJournal(); var start=journal.Retained(dir.FullName).Tail;
             var name="probe"; var path=Path.Combine(dir.FullName,name); File.WriteAllText(path,"journal fixture");
             var file=unchecked((ulong)LocalStat.Read(path)!.FileId); var parent=DriveIdentity.Read(dir.FullName).Identity.FileId;
-            var end=journal.Current(dir.FullName); var position=start; var found=false;
+            var end=journal.Retained(dir.FullName).Tail; var position=start; var found=false;
             while(position.NextUsn<end.NextUsn)
             {
                 var page=await journal.ReadAsync(dir.FullName,position,end,SettingsParser.Load().JournalPageBufferBytes,ct);
@@ -39,6 +40,12 @@ internal static partial class VolumeFeedChecks
                 position=position with {NextUsn=page.ConsumedNextUsn};
             }
             Check.Require(found,"Hosted NTFS journal did not return the closed fixture's V2 record");
+            // The feed alone judges a saved position: beyond the end the drive was put back, which must stop the pair and not start a Repair.
+            foreach(var lost in new[]{end with {JournalId=end.JournalId^1},end with {NextUsn=long.MaxValue}})
+            {
+                var page=await journal.ReadAsync(dir.FullName,lost,null,SettingsParser.Load().JournalPageBufferBytes,ct);
+                Check.Require(page is {Status:NtfsUsnPageStatus.Unavailable,Records:null},$"The reader judged the position {lost} itself: {page.Status}, native error {page.NativeError}");
+            }
             var pair=LocalWalkChecks.Pair(dir.FullName); var store=new Recorder();
             await using var feed=new VolumeFeed(dir.FullName,store,store);
             var alias=Path.Combine(dir.FullName,"alias"); IdentityPathsChecks.Link(alias,path);
@@ -96,15 +103,28 @@ internal static partial class VolumeFeedChecks
         var loss=new TaskCompletionSource<(string Cause,int? Native)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var start=feed.Head(); await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(cause,native)=>loss.TrySetResult((cause,native)),ct,owned:true);
         File.Delete(leaf);
-        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct); var running=feed.RunAsync(stop.Token);
-        try { await loss.Task.WaitAsync(ct); }
-        finally { stop.Cancel(); try { await running; } catch(OperationCanceledException) when(stop.IsCancellationRequested){} }
+        await RunUntil(feed,loss.Task,ct);
         Check.Require(store.Saves.Count==1 && store.Saves.Single().Position==start && store.Seen[pair.Id].Count==0,
             "An absence under a lost binding must not publish rows or advance the cursor");
         // The fixture root has no registration: the callback reports the binding query's own native result, not a blank.
         var (cause,native)=await loss.Task;
         Check.Require(cause==nameof(CloudFiles.Binding) && native==CloudFiles.ReadRootInfo(root,out _,out _) && native!=0,
             "A lost binding must report the Cloud Files query's native result");
+    }
+    // A folder that was unread is listed whole under a lost binding: what is missing in it proves nothing, so nothing of the listing is stored.
+    private static async Task LostBindingOfUnreadFolder(CancellationToken ct)
+    {
+        using var pc=new Convergence.PcUser(); var root=Directory.CreateDirectory(pc.At("pair")).FullName;
+        var pair=LocalWalkChecks.Pair(root); var store=new Recorder(); await using var feed=new VolumeFeed(root,store,store);
+        var folder=Directory.CreateDirectory(Path.Combine(root,"folder")).FullName; var id=LocalStat.Read(folder)!.FileId;
+        store.Known[id]=["folder"];
+        await store.ApplyLocalAsync(pair.Id,[new("folder",LocalFacts.Unread(true,listedId:id))],null,ct);
+        var loss=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var start=feed.Head(); await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(cause,_)=>loss.TrySetResult(cause),ct,owned:true);
+        File.SetAttributes(folder,FileAttributes.Directory|FileAttributes.NotContentIndexed);
+        await RunUntil(feed,loss.Task,ct);
+        Check.Require(await loss.Task==nameof(CloudFiles.Binding) && store.Seen[pair.Id]["folder"] is {Size:-1} && store.Saves.Last(s=>s.Position!=null).Position==start,
+            "A listing under a lost binding was stored or advanced the cursor");
     }
     private static async Task CursorProgress()
     {
@@ -116,7 +136,7 @@ internal static partial class VolumeFeedChecks
         File.WriteAllText(pc.At("unrelated"),"advance journal outside pair"); var end=feed.Head();
         var reached=feed.ReachedAsync(pair.Id,end); Check.Require(end.NextUsn>start.NextUsn && !reached.IsCompleted,"Unobserved cursor released early");
         using var stop=new CancellationTokenSource(); var running=feed.RunAsync(stop.Token);
-        try { await reached.WaitAsync(TimeSpan.FromSeconds(30));
+        try { await reached.WaitAsync(Check.HangLimit);
             Check.Require(notifications==0 && feed.CaughtUp(pair.Id,end),"Cursor-only page needed a relevant change");
             Check.Require(!feed.ReachedAsync(pair.Id,end with {JournalId=end.JournalId^1}).IsCompleted,"A different journal satisfied the waiter"); }
         finally {stop.Cancel(); try {await running;} catch(OperationCanceledException) when(stop.IsCancellationRequested){} }
@@ -151,6 +171,17 @@ internal static partial class VolumeFeedChecks
         }
         finally { dir.Delete(true); }
     }
+    // What a listing merges is recorded as one write, and nothing of a listing that is not merged.
+    private sealed class Listing(Recorder store,string pair) : IRepairSession
+    {
+        private readonly List<LocalSeen> rows=[];
+        public PathScope Scope => throw new NotSupportedException();
+        public Task AddLocalAsync(IReadOnlyList<LocalSeen> batch,CancellationToken ct) { rows.AddRange(batch); return Task.CompletedTask; }
+        public Task AddRemoteAsync(IReadOnlyList<RemoteSeen> batch,CancellationToken ct) => throw new NotSupportedException();
+        public Task AddDeletedNamesAsync(IReadOnlyList<string> keys,CancellationToken ct) => throw new NotSupportedException();
+        public async Task<int> MergeAsync(bool localComplete,bool remoteComplete,CancellationToken ct,JournalPosition? start=null) { await store.ApplyLocalAsync(pair,rows,null,ct); return rows.Count; }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
     private sealed class Recorder : IObservedStore, ILog
     {
         public Task<(string Entry, string Path)?> RecoveryAsync(string id, string hash, string after, CancellationToken ct) => throw new NotSupportedException();
@@ -165,6 +196,7 @@ internal static partial class VolumeFeedChecks
             foreach(var id in fileIds) Lookups[(pairId,id)]=Lookups.GetValueOrDefault((pairId,id))+1;
             return Task.FromResult(fileIds.SelectMany(id=>(Known.GetValueOrDefault(id) ?? []).Select(path=>(id,path))).ToLookup(r=>r.id,r=>r.path));
         }
+        public Task<IReadOnlyList<string>> UnreadFoldersAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
         public Task ApplyLocalAsync(string pairId,IReadOnlyList<LocalSeen> seen,JournalPosition? cursor,CancellationToken ct)
         {
             if(!Seen.TryGetValue(pairId,out var rows)) Seen[pairId]=rows=new(PathNames.Comparer);
@@ -176,12 +208,15 @@ internal static partial class VolumeFeedChecks
         public Task<bool?> PinnedAncestorAsync(string pairId, string key, CancellationToken ct) => throw new NotSupportedException();
         public IAsyncEnumerable<ItemRow> OnlineOnlyListAsync(string pairId, CancellationToken ct, string after = "") => throw new NotSupportedException();
         public Task ApplyRemoteAsync(string pairId, IReadOnlyList<RemoteSeen> seen, string? cursor, CancellationToken ct) => throw new NotSupportedException();
-        public Task<IRepairSession> OpenRepairAsync(string pairId, bool firstSync, string? rangeKey, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IRepairSession> OpenRepairAsync(string pairId, bool firstSync, string? rangeKey, CancellationToken ct) => Task.FromResult<IRepairSession>(new Listing(this, pairId));
         public IAsyncEnumerable<DirtyKey> DirtyKeysAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
         public Task<JournalPosition?> LocalCursorAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
         public Task<string?> RemoteCursorAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
         public IAsyncEnumerable<ItemRow> SubtreeAsync(string pairId, string key, CancellationToken ct, string after = "") => throw new NotSupportedException();
+        public Task<LocalFacts?> LocalAsync(string pairId, string path, CancellationToken ct) => Task.FromResult(Seen.GetValueOrDefault(pairId)?.GetValueOrDefault(path));
         public Task<long?> NextDueAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlySet<string>> MovedOutAsync(string pairId, IReadOnlyList<string> keys, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyDictionary<string, long>> MovedInDropboxAsync(string pairId, string key, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> IsDeletedNameAsync(string pairId, string key, CancellationToken ct) => throw new NotSupportedException();
         public IAsyncEnumerable<ItemRow> RemovalTargetsAsync(string pairId, string key, CancellationToken ct) => throw new NotSupportedException();
     }

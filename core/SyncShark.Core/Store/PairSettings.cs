@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
-using SyncShark.Core.Contracts;
 
 namespace SyncShark.Core.Store;
 
@@ -20,11 +19,17 @@ internal sealed record PairSettings(string Name, string LocalRoot, string Remote
         var id = (string)r["id"];
         if (!settings.Pairs.TryGetValue(id, out var d)) return null;
         var state = JsonSerializer.Deserialize<PairRules>((string)r["state_json"], PairStore.Json) ?? throw new InvalidDataException(id);
+        return d.Pair(id, state, StoreConnection.Num(r, "local_volume_serial") is long serial
+                ? new(serial, (string)r["local_root_file_id"], (string)r["remote_root_id"], (string)r["remote_namespace_id"]) : null,
+            StoreConnection.Str(r, "last_error"), (DriveType?)StoreConnection.Num(r, "local_drive_type"));
+    }
+    /// <summary>The pair with this definition and the given sync state. When an exclusion began is state, so a date in the settings is ignored.</summary>
+    internal PairDef Pair(string id, PairRules state, RootIds? roots = null, string? lastError = null, DriveType? type = null)
+    {
         var since = state.Exclusions.ToLookup(e => PathNames.Key(e.Path), e => e.Since);
-        var rules = state with { Exclusions = [.. d.Exclusions.Select(e => e with { Since = since[PathNames.Key(e.Path)].FirstOrDefault() })], Ignores = d.Ignores,
-            NewFilesOnlineOnly = d.NewFilesOnlineOnly, DropboxIcon = d.DropboxIcon, Paused = d.Paused || state.ResumeAt != null, FixWindowsNames = d.FixWindowsNames };
-        return new(id, d.Name, d.LocalRoot, d.RemoteRoot, d.Provider, d.ConnectionId, rules, StoreConnection.Num(r, "local_volume_serial")is long serial ? new(serial, (string)r["local_root_file_id"], (string)r["remote_root_id"], (string)r["remote_namespace_id"]) : null, StoreConnection.Str(r, "last_error"))
-            { LocalDriveType = (DriveType?)StoreConnection.Num(r, "local_drive_type") };
+        var rules = state with { Exclusions = [.. Exclusions.Select(e => e with { Since = since[PathNames.Key(e.Path)].FirstOrDefault() })], Ignores = Ignores,
+            NewFilesOnlineOnly = NewFilesOnlineOnly, DropboxIcon = DropboxIcon, Paused = Paused || state.ResumeAt != null, FixWindowsNames = FixWindowsNames };
+        return new(id, Name, LocalRoot, RemoteRoot, Provider, ConnectionId, rules, roots, lastError) { LocalDriveType = type };
     }
     /// <summary>The pair's definition as the settings file holds it.</summary>
     internal static PairSettings Definition(PairDef pair) => new(pair.Name, pair.LocalRoot, pair.RemoteRoot, pair.Provider, pair.ConnectionId,

@@ -1,6 +1,4 @@
-using Massdex.SyncShark.Desktop.Host.Contracts;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels;
+using Massdex.SyncShark.Desktop.Host;
 using SyncShark.Cli.Shared;
 
 namespace Massdex.SyncShark.Desktop.Tests.Host;
@@ -21,13 +19,14 @@ public sealed class RetainedHistoryTests
                 var frame=await PipeFrame.ReadAsync(server,ct);
                 var request=System.Text.Json.JsonSerializer.Deserialize<ApiCall>(frame.AsSpan(1),ApiWire.Json)!;
                 Assert.Equal(after,request.Params.GetProperty("after").GetInt64());
+                Assert.False(ApiWire.Input<RunLines>(request.Params).ShowFiles);
                 if(after!=0)Assert.Equal(4000,request.Params.GetProperty("end").GetInt64());
                 var result=new ApiResult(ApiResult.Ok,new LinePage(Enumerable.Repeat(item,2000).ToArray(),after+2000,after==0?2000:null,End:4000));
                 await PipeFrame.WriteAsync(server,ApiWire.Frame(PipeFrame.Result,result),ct);
             }
         }
         var serving=Serve(); int published=0;
-        var reply=await Massdex.SyncShark.Desktop.Host.LiveHost.ReadLines(client,"instance",new("pair","log"),ct,page=>{ published+=page.Items.Count; return Task.FromResult(true); });
+        var reply=await Massdex.SyncShark.Desktop.Host.LogReader.ReadPages(client,"instance",new("pair","log"),ct,page=>{ published+=page.Items.Count; return Task.FromResult(true); });
         await serving; Assert.Equal(2000,published); Assert.Equal(2000,Assert.IsType<LinePage>(reply.Value).Items.Count);
     }
 
@@ -46,10 +45,10 @@ public sealed class RetainedHistoryTests
                 : new ApiResult(ApiResult.Malformed,new LinePage([item],66,null)));
         };
         List<string> statuses=[];
-        await gate.ReadHistoryAsync(host,gate.Generation,target,(result,rows)=>{
+        await LogReader.ReadHistory(host,target,apply=>gate.FinishReadAsync(gate.Generation,apply),(result,rows)=>{
             statuses.Add(result.Status);
             Assert.Equal(new RunLine(statuses.Count,target.Pair,target.Log,item.At,item.Event),Assert.Single(rows));
-        });
+        },gate.Token);
         Assert.Equal(1,host.HistoryReads);
         Assert.Equal(new long[]{12,44},offsets);
         Assert.Equal(new[]{ApiResult.Ok,ApiResult.Malformed},statuses);
@@ -63,7 +62,8 @@ public sealed class RetainedHistoryTests
         CancellationToken sent=default;
         var host=new TestHostProxy(TestHost.CreateHost()){ReadPageHook=(_,ct)=>{sent=ct;return reply.Task;}};
         var published=false;
-        var read=gate.ReadHistoryAsync(host,gate.Generation,new("pair","log"),(_,_)=>published=true);
+        var generation=gate.Generation;
+        var read=LogReader.ReadHistory(host,new("pair","log"),apply=>gate.FinishReadAsync(generation,apply),(_,_)=>published=true,gate.Token);
         gate.Advance();
         Assert.True(sent.IsCancellationRequested);
         reply.SetResult(new(ApiResult.Ok,new LinePage([new(DateTimeOffset.UnixEpoch,new(RunEventKind.Effect,"Upload","late","","ok"))],1,null)));

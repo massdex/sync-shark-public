@@ -30,17 +30,17 @@ internal static class UpdateArtifact
             throw Invalid();
     }
 
-    internal static async Task Verify(UpdateJob job, Func<Stream, Task> submit, CancellationToken token)
+    internal static async Task Verify(UpdateSelection updates, UpdateJob job, Func<Stream, Task> submit, CancellationToken token)
     {
-        using var source = UpdateDownload.Open(job);
+        using var source = UpdateDownload.Open(updates, job);
         var context = Application.Context;
-        var path = Path.Combine(context.CacheDir.AbsolutePath, Guid.NewGuid().ToString("N") + ".apk");
+        var path = Path.Combine(context.CacheDir!.AbsolutePath, Guid.NewGuid().ToString("N") + ".apk");
         using var snapshot = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read,
             bufferSize: 0, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
         await Copy(source, snapshot, job.Asset, token);
         await Task.Run(() => UpdatePackageVerifier.Verify(context, path), token);
         token.ThrowIfCancellationRequested();
-        if (!UpdateDownload.Complete(job)) throw Invalid();
+        if (!UpdateDownload.Complete(updates, job)) throw Invalid();
         snapshot.Position = 0;
         await submit(snapshot);
     }

@@ -1,5 +1,3 @@
-using SyncShark.Core.Decide;
-
 namespace SyncShark.Core.Tests.Decide;
 
 internal static class TimeRulesChecks

@@ -14,7 +14,6 @@ public sealed class WpfUiDispatcher : IUiDispatcher
         _dispatcher = Application.Current?.Dispatcher;
     }
 
-    /// <inheritdoc />
     /// <summary>Runs the supplied action through this dispatcher's execution context.</summary>
     public void Invoke(Action action)
     {

@@ -1,5 +1,6 @@
 namespace SyncShark.Core.Contracts;
 
+/// <summary>One sync pair: its name, both roots, the account, its rules, the identities its roots were bound to, and the error that holds the whole pair.</summary>
 public sealed record PairDef(string Id, string Name, string LocalRoot, string RemoteRoot, string Provider, string ConnectionId, PairRules Rules, RootIds? Roots, string? LastError)
 {
     /// <summary>The local volume classification recorded with this binding, not part of the client definition.</summary>

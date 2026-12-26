@@ -1,3 +1,4 @@
+# Requires: PowerShell 7 and git; dot-sourced by Test-PreReview.ps1.
 # Resolve citations against the tree being reviewed.
 function Get-BasenameMap {
     param([string]$Root, [string]$Commit)
@@ -81,6 +82,32 @@ function Get-SymbolCandidates {
     @($candidates | Sort-Object -Unique)
 }
 
+function Get-CitedLineNumbers([Text.RegularExpressions.Match]$Match) {
+    $numbers = @($Match.Groups['lines'].Value -split ',' | ForEach-Object { [int]$_.Trim() })
+    $numbers
+    if ($Match.Groups['end'].Success) {
+        for ($n = $numbers[0] + 1; $n -le [int]$Match.Groups['end'].Value; $n++) { $n }
+    }
+}
+
+# The files whose cited lines exist and, when the report names a symbol before the citation, hold it.
+function Find-CitedFile {
+    param([string]$Root, [string[]]$Files, [string]$Commit, [int[]]$Numbers, [string[]]$Symbols, [hashtable]$Cache)
+    $accepted = [System.Collections.Generic.List[string]]::new()
+    $outOfRange = 0
+    $firstLine = ''
+    foreach ($file in $Files) {
+        $cacheKey = if ($Commit) { $Commit + ':' + $file } else { $file }
+        if (-not $Cache.ContainsKey($cacheKey)) { $Cache[$cacheKey] = @(Get-CitationLines -Root $Root -Path $file -Commit $Commit) }
+        $content = $Cache[$cacheKey]
+        if (@($Numbers | Where-Object { $_ -lt 1 -or $_ -gt $content.Count }).Count -gt 0) { $outOfRange++; continue }
+        if ($Symbols.Count -and -not $firstLine) { $firstLine = $content[$Numbers[0] - 1].Trim() }
+        $cited = @($Numbers | ForEach-Object { $content[$_ - 1] })
+        if ($Symbols.Count -eq 0 -or @($Symbols | Where-Object { $symbol = $_; @($cited | Where-Object { $_.Contains($symbol) }).Count }).Count) { $accepted.Add($file) }
+    }
+    [pscustomobject]@{ Accepted = $accepted; OutOfRange = $outOfRange; FirstLine = $firstLine }
+}
+
 function Get-StaleCitations {
     param([string]$Root, [string]$ReportPath, [string]$Commit)
     # shortcut: explicit file.ext:line citations only; upgrade if reports start using bare :line after a path.
@@ -96,12 +123,7 @@ function Get-StaleCitations {
         foreach ($match in [regex]::Matches($text, $pattern)) {
             $file = $match.Groups['file'].Value
             if ($file -match '^[0-9a-f]{7,40}:') { continue }  # base-side citation carries its commit; skipped
-            $numbers = [System.Collections.Generic.List[int]]::new()
-            foreach ($part in ($match.Groups['lines'].Value -split ',')) { $numbers.Add([int]$part.Trim()) }
-            if ($match.Groups['end'].Success) {
-                $last = [int]$match.Groups['end'].Value
-                for ($n = $numbers[0] + 1; $n -le $last; $n++) { $numbers.Add($n) }
-            }
+            $numbers = @(Get-CitedLineNumbers $match)
             $resolvedList = @(Resolve-CitationCandidates -Root $Root -File $file -BasenameMap $basenameMap -FileSet $fileSet)
             if ($resolvedList.Count -eq 0) {
                 $where = if ($Commit) { "at $Commit" } else { 'in the checkout' }
@@ -109,25 +131,8 @@ function Get-StaleCitations {
                 continue
             }
             $symbols = @(Get-SymbolCandidates -Line $text -BeforeIndex $match.Index)
-            $accepted = [System.Collections.Generic.List[string]]::new()
-            $outOfRange = 0
-            $firstLine = ''
-            foreach ($resolved in $resolvedList) {
-                $cacheKey = if ($Commit) { $Commit + ':' + $resolved } else { $resolved }
-                if (-not $fileCache.ContainsKey($cacheKey)) { $fileCache[$cacheKey] = @(Get-CitationLines -Root $Root -Path $resolved -Commit $Commit) }
-                $content = $fileCache[$cacheKey]
-                if (@($numbers | Where-Object { $_ -lt 1 -or $_ -gt $content.Count }).Count -gt 0) { $outOfRange++; continue }
-                if ($symbols.Count -eq 0) { $accepted.Add($resolved); continue }
-                if (-not $firstLine) { $firstLine = $content[$numbers[0] - 1].Trim() }
-                $hit = $false
-                foreach ($number in $numbers) {
-                    foreach ($symbol in $symbols) {
-                        if ($content[$number - 1].Contains($symbol)) { $hit = $true; break }
-                    }
-                    if ($hit) { break }
-                }
-                if ($hit) { $accepted.Add($resolved) }
-            }
+            $found = Find-CitedFile -Root $Root -Files $resolvedList -Commit $Commit -Numbers $numbers -Symbols $symbols -Cache $fileCache
+            $accepted = $found.Accepted
             if ($accepted.Count -eq 1) { continue }
             if ($accepted.Count -gt 1) {
                 if ($symbols.Count -gt 0) {
@@ -135,13 +140,13 @@ function Get-StaleCitations {
                 }
                 continue  # prose citation with several same-named files: nothing to verify
             }
-            if ($outOfRange -eq $resolvedList.Count) {
+            if ($found.OutOfRange -eq $resolvedList.Count) {
                 $findings.Add([pscustomobject]@{ ReportLine = $lineNumber; Citation = $match.Value; Reason = 'line out of range in every candidate file' })
             } else {
                 $findings.Add([pscustomobject]@{
                     ReportLine = $lineNumber
                     Citation = $match.Value
-                    Reason = "none of [$($symbols -join ', ')] is on the cited line: '$firstLine'"
+                    Reason = "none of [$($symbols -join ', ')] is on the cited line: '$($found.FirstLine)'"
                 })
             }
         }

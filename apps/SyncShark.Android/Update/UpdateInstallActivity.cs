@@ -2,49 +2,59 @@ using System;
 using System.Threading;
 using Android.App;
 using Android.Content;
+using Android.Content.PM;
 using Android.OS;
 using Android.Widget;
 using AndroidX.AppCompat.App;
 using SyncShark.Android.Screens;
+using SyncShark.Android.Storage;
+using SyncShark.Cli.Shared;
+using SyncShark.Host.Presentation;
 using static SyncShark.Cli.Shared.ReleaseMetadata;
 using SystemSettings = Android.Provider.Settings;
 
 namespace SyncShark.Android.Update;
 
 /// <summary>Owns the user-requested verification, per-source permission and Android confirmation handoff.</summary>
-[Activity(Exported = false, Theme = "@style/ShellTheme")]
+// A turned or resized screen keeps this instance, so the running check goes on instead of ending with it.
+[Activity(Exported = false, Theme = "@style/ShellTheme", ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize |
+    ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.KeyboardHidden)]
 public sealed class UpdateInstallActivity : AppCompatActivity
 {
     private readonly CancellationTokenSource lifetime = new();
-    private TextView stage;
-    private UpdateJob selected;
+    private TextView stage = null!;
+    private UpdateJob? selected;
     private bool waiting;
     private bool verifying;
     private const int PermissionRequest = 1; // This screen has only the install-source settings result.
 
     internal static Intent For(Context context, long id) => new Intent(context, typeof(UpdateInstallActivity))
-        .SetIdentifier(id.ToString()).PutExtra(DownloadManager.ExtraDownloadId, id);
+        .SetIdentifier(id.ToString())!.PutExtra(DownloadManager.ExtraDownloadId, id)!;
 
     /// <summary>Binds this installation to its originating download.</summary>
-    protected override void OnCreate(Bundle state)
+    protected override void OnCreate(Bundle? state)
     {
         base.OnCreate(state);
         stage = new TextView(this) { Gravity = global::Android.Views.GravityFlags.Center };
         SetContentView(stage);
-        if (UpdateInstallResult.Owner != null) { Finish(); return; }
+        if (UpdateInstallResult.Owner != null) { Finish(); LogFiles.Result(nameof(UpdateInstallActivity), ApiResult.Refused); return; }
         waiting = state?.GetBoolean(nameof(waiting)) == true;
         try
         {
-            var updates = UpdateCheck.Current;
+            var updates = UpdateSelection.Current;
             var job = updates.State.Job;
-            if (job == null || job.Asset.Version <= updates.Installed || job.Id != Intent.GetLongExtra(DownloadManager.ExtraDownloadId, -1) || !UpdateDownload.Complete(job)) throw Invalid();
+            if (job == null || job.Asset.Version <= updates.Installed || job.Id != Intent!.GetLongExtra(DownloadManager.ExtraDownloadId, -1) || !UpdateDownload.Complete(updates, job)) throw Invalid();
             if (job.Session is int previous) UpdateInstallerSession.Abandon(previous);
             selected = job with { InstallWhenReady = false, Session = null };
             if (selected != job) updates.Select(job, selected);
             UpdateInstallResult.Owner = this;
             UpdateDownloadReceiver.Dismiss(job);
         }
-        catch (Exception error) when (UpdateCheck.Failure(error)) { Fail(Resource.String.update_verify_failed); }
+        catch (Exception error) when (UpdateFailure.Explains(error))
+        {
+            UpdateFailure.Log(nameof(UpdateInstallActivity), error);
+            Fail(Resource.String.update_verify_failed);
+        }
     }
 
     /// <summary>Preserves the outstanding system permission request.</summary>
@@ -58,7 +68,7 @@ public sealed class UpdateInstallActivity : AppCompatActivity
     protected override void OnResume()
     {
         base.OnResume();
-        if (selected != null && !waiting && !verifying && !lifetime.IsCancellationRequested) Verify();
+        if (selected is {} job && !waiting && !verifying && !lifetime.IsCancellationRequested) Verify(job);
     }
 
     /// <summary>Cancel an interrupted verification, except during the permission round trip.</summary>
@@ -81,38 +91,43 @@ public sealed class UpdateInstallActivity : AppCompatActivity
         base.OnDestroy();
     }
 
-    private async void Verify()
+    private async void Verify(UpdateJob job)
     {
         verifying = true;
         stage.SetText(Resource.String.update_verifying);
         try
         {
-            if (!PackageManager.CanRequestPackageInstalls())
+            if (!PackageManager!.CanRequestPackageInstalls())
             {
                 stage.SetText(Resource.String.update_allow);
                 waiting = true;
-                using var settings = new Intent(SystemSettings.ActionManageUnknownAppSources,
-                    global::Android.Net.Uri.FromParts("package", PackageName, null));
-                StartActivityForResult(settings, PermissionRequest);
+                FolderAccess.OpenSettings(this, SystemSettings.ActionManageUnknownAppSources, PermissionRequest);
                 return;
             }
             var token = lifetime.Token;
-            await UpdateArtifact.Verify(selected, stream => {
+            await UpdateArtifact.Verify(UpdateSelection.Current, job, stream => {
                 if (UpdateForeground.Visible != this) throw Invalid();
                 stage.SetText(Resource.String.update_submitting);
-                return UpdateInstallerSession.Submit(selected, stream, token);
+                return UpdateInstallerSession.Submit(UpdateSelection.Current, job, stream, token);
             }, token);
         }
-        catch (Exception error) when (UpdateCheck.Failure(error)) { Fail(Resource.String.update_verify_failed); }
+        catch (Exception error) when (UpdateFailure.Explains(error))
+        {
+            UpdateFailure.Log(nameof(UpdateInstallActivity), error);
+            Fail(Resource.String.update_verify_failed);
+        }
     }
 
     /// <summary>Handles denial before verification can resume.</summary>
-    protected override void OnActivityResult(int requestCode, Result resultCode, Intent data)
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
         if (requestCode != PermissionRequest || !waiting || lifetime.IsCancellationRequested) return;
         waiting = verifying = false;
-        if (!PackageManager.CanRequestPackageInstalls()) Fail(Resource.String.update_allow);
+        var allowed = PackageManager!.CanRequestPackageInstalls();
+        LogFiles.Result(nameof(PermissionRequest), allowed ? ApiResult.Ok : ApiResult.Refused);
+        if (allowed) return;
+        Fail(Resource.String.update_allow);
     }
 
     internal void Fail(int message)
@@ -120,7 +135,7 @@ public sealed class UpdateInstallActivity : AppCompatActivity
         if (IsFinishing || IsDestroyed || lifetime.IsCancellationRequested) return;
         lifetime.Cancel();
         stage.SetText(message);
-        DetailSheet.Confirmation(this).SetTitle(Resource.String.app_updates).SetMessage(message)
-            .SetPositiveButton(Resource.String.close, (_, _) => Finish()).SetCancelable(false).Show();
+        DetailSheet.Confirmation(this).SetTitle(ClientText.Get(ClientKey.UpdatesTitle)).SetMessage(message)
+            .SetPositiveButton(Resource.String.close, (_, _) => Finish())!.SetCancelable(false)!.Show();
     }
 }

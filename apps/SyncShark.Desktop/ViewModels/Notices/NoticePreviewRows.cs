@@ -1,12 +1,10 @@
-using Massdex.SyncShark.Desktop.Host;
-
 namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 
 internal static class NoticePreviewRows
 {
     // Rows of the same search stay until their pair's page replaces them, so a refresh never blanks the list and a slow pair holds up no other;
     // a pair no longer admitted (PreviewPairs is empty while the view is hidden or unusable), or another search's rows, leave at once.
-    internal static async Task ReadPreview(NoticesViewModel view, IStructuredHost host, IReadOnlyList<PairInfo> owners,long read,CancellationToken ct) {
+    internal static async Task ReadPreview(NoticesViewModel view, IReadOnlyList<PairInfo> owners,long read,CancellationToken ct) {
         view.Reading=true; view.ShowReadError(null);
         Dictionary<string,NoticeRow[]> kept=view.PreviewSearch==view.HostSearch ? view.Roots.GroupBy(r=>r.Target.PairId).ToDictionary(g=>g.Key,g=>g.ToArray()) : new();
         view.PreviewSearch=view.HostSearch;
@@ -16,8 +14,8 @@ internal static class NoticePreviewRows
         string? error=null;
         async Task ReadOne(int at) {
             IReadOnlyList<ItemInfo> items=[]; string? failed=null;
-            try { var page=await NoticeQuery.Read(host,view.Choices.Filter.Page(owners[at].Definition.Id,false,null,view.HostSearch),false,ct); items=page.Rows; failed=page.Error; }
-            catch(Exception) when(!ct.IsCancellationRequested) {failed=ClientText.Get(ClientKey.NoticeUnreadable);}
+            try { var page=await NoticePages.Read(view.ReadList,view.Choices.Filter.Page(owners[at].Definition.Id,false,null,view.HostSearch),false,ct); items=page.Rows; failed=page.Failed is {} reply ? NoticesViewModel.ReadFailure(reply) : null; }
+            catch(Exception e) when(!ct.IsCancellationRequested) {view.Report(e); failed=ClientText.Get(ClientKey.NoticeUnreadable);}
             error??=failed;
             if(read!=view.Generation) return;
             // A failed read keeps the pair's shown notices, under the pair's current name, until a complete reply replaces them.

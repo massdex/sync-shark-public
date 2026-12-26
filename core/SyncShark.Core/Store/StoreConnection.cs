@@ -65,7 +65,22 @@ internal sealed class StoreConnection : IDisposable
     internal static long? Num(SqliteDataReader r, string name) => r[name] as long? ;
     // For files, every stored cloud bit except kept and reparse marks a pointer or a pending release.
     internal const int OnlineFileMask = (int)(LocalFacts.CloudMask & ~(LocalFacts.Pinned | FileAttributes.ReparsePoint));
-    internal static ItemRow Row(SqliteDataReader r) => new((string)r["key"], (string)r["path"], Str(r, "local_name"), Str(r, "remote_name"), Num(r, "local_exists") == 1 ? new(Num(r, "local_is_folder") == 1, Num(r, "local_file_id") ?? 0, Num(r, "local_size") ?? -1, Num(r, "local_mtime") ?? 0, (FileAttributes)(long)r["local_cloud"]) : null, Num(r, "remote_exists") == 1 ? new(Num(r, "remote_is_folder") == 1, Str(r, "remote_id") ?? string.Empty, Str(r, "remote_rev"), Str(r, "remote_hash"), Num(r, "remote_size") ?? -1, Num(r, "remote_modified") ?? 0) : null, Num(r, "base_exists") == 1 ? new(Num(r, "base_is_folder") == 1, Num(r, "base_local_file_id"), Num(r, "base_local_size"), Num(r, "base_local_mtime"), Str(r, "base_remote_id"), Str(r, "base_remote_rev"), Str(r, "base_remote_hash"), Num(r, "base_remote_size"), Num(r, "base_remote_modified")) : null, checked((int)(long)r["tries"]), Str(r, "last_error"));
+    internal static ItemRow Row(SqliteDataReader r) => new(
+        (string)r["key"], (string)r["path"], Str(r, "local_name"), Str(r, "remote_name"),
+        Num(r, "local_exists") == 1
+            ? new(Num(r, "local_is_folder") == 1, Num(r, "local_file_id") ?? 0, Num(r, "local_size") ?? -1, Num(r, "local_mtime") ?? 0,
+                (FileAttributes)(long)r["local_cloud"])
+            : null,
+        Num(r, "remote_exists") == 1
+            ? new(Num(r, "remote_is_folder") == 1, Str(r, "remote_id") ?? string.Empty, Str(r, "remote_rev"), Str(r, "remote_hash"),
+                Num(r, "remote_size") ?? -1, Num(r, "remote_modified") ?? 0)
+            : null,
+        Num(r, "base_exists") == 1
+            ? new(Num(r, "base_is_folder") == 1, Num(r, "base_local_file_id"), Num(r, "base_local_size"), Num(r, "base_local_mtime"),
+                Str(r, "base_remote_id"), Str(r, "base_remote_rev"), Str(r, "base_remote_hash"),
+                Num(r, "base_remote_size"), Num(r, "base_remote_modified"))
+            : null,
+        checked((int)(long)r["tries"]), Str(r, "last_error"));
     internal static void Facts(SqliteCommand cmd, LocalFacts? l, RemoteFacts? r, string? ln, string? rn, string prefix = "")
     {
         void Add(string n, object? v) => Bind(cmd, prefix + n, v);
@@ -102,13 +117,16 @@ internal sealed class StoreConnection : IDisposable
     internal IEnumerable<Notice> Appeared(PairDef pair)
     {
         foreach (var rule in pair.Rules.Exclusions)
-            if (rule.Kept != Kept.Both && Rows(SqlKey.UnmutedRow, Row, ("p", pair.Id), ("k", PathNames.Key(rule.Path))).SingleOrDefault() is { } root && rule.AppearanceReason(root) is {} reason)
-                yield return new(pair.Id, rule.Path, reason, null, 0, 0, root, root.Local?.IsFolder ?? root.Remote?.IsFolder ?? root.Base?.IsFolder ?? false);
+            if (rule.Kept != Kept.Both
+                && Rows(SqlKey.UnmutedRow, Row, ("p", pair.Id), ("k", PathNames.Key(rule.Path))).SingleOrDefault() is { } root
+                && rule.AppearanceReason(root) is { } reason)
+                yield return new(pair.Id, rule.Path, reason, null, 0, 0, root,
+                    root.Local?.IsFolder ?? root.Remote?.IsFolder ?? root.Base?.IsFolder ?? false);
     }
     internal static Notice ReadNotice(SqliteDataReader r)
     {
-        var parts = r.GetString(2).Split('\t', 2);
-        return new Notice(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), parts[0], parts.ElementAtOrDefault(1), r.GetInt32(3), r.GetInt64(4), IsFolder: Num(r, "is_folder") == 1);
+        var (reason, detail) = SavedNotice.Read(r.GetString(2));
+        return new Notice(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), reason!, detail, r.GetInt32(3), r.GetInt64(4), IsFolder: Num(r, "is_folder") == 1);
     }
     internal ItemRow? Find(string p, string k) => Rows(SqlKey.ReadRow, Row, ("p", p), ("k", k)).SingleOrDefault();
     internal ItemRow? VisibleNotice(string pairId, string path) =>
@@ -124,9 +142,10 @@ internal sealed class StoreConnection : IDisposable
             var asked = keys.Where(k => !rows.ContainsKey(k)).Distinct(StringComparer.Ordinal).ToArray();
             if (asked.Length == 0) return;
             foreach (var key in asked) rows[key] = (null, false);
-            foreach (var (row, visible) in Rows(SqlKey.ReadRows, r => (Row(r), r.GetBoolean(r.GetOrdinal("visible"))), ("p", pairId), ("keys", System.Text.Json.JsonSerializer.Serialize(asked))))
-                rows[row.Key] = (row, visible);
+            foreach (var read in Read(asked)) rows[read.Row!.Key] = read;
         }
+        IEnumerable<(ItemRow? Row, bool Visible)> Read(string[] keys) =>
+            Rows(SqlKey.ReadRows, r => ((ItemRow?)Row(r), r.GetBoolean(r.GetOrdinal("unignored"))), ("p", pairId), ("keys", System.Text.Json.JsonSerializer.Serialize(keys)));
         (ItemRow? Row, bool Visible) Snapshot(string key)
         {
             if (rows!.TryGetValue(key, out var hit)) return hit;
@@ -134,7 +153,7 @@ internal sealed class StoreConnection : IDisposable
             return rows[key];
         }
         return (key => rows == null ? Find(pairId, key) : Snapshot(key).Row,
-            path => rows == null ? VisibleNotice(pairId, path) : Snapshot(PathNames.Key(path)) is (var row, true) ? row : null, Load);
+            path => (rows == null ? Read([PathNames.Key(path)]).SingleOrDefault() : Snapshot(PathNames.Key(path))) is (var row, true) ? row : null, Load);
     }
     public void Dispose() => Connection.Dispose();
 }

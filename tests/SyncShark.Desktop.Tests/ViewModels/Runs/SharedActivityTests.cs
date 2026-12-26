@@ -1,5 +1,3 @@
-using Massdex.SyncShark.Desktop.Presentation;
-using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using SyncShark.Cli.Shared;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Runs;
@@ -18,6 +16,48 @@ public sealed class SharedActivityTests
         Assert.Equal((since.ToUniversalTime(), until.ToUniversalTime(), runs, true), (read.Since!.Value.UtcDateTime, read.Until!.Value.UtcDateTime, read.RunWindow, read.ShowFiles));
     }
 
+    /// <summary>A run names only the totals that are not zero, failures first; totals nobody has yet never read as zero.</summary>
+    [Fact]
+    public void Run_totals_leave_out_zeros_and_start_with_failures()
+    {
+        var run = new RunHistory(RunHistory.AutoSync, global::SyncShark.Core.Contracts.LogLine.Automatic, DateTimeOffset.UnixEpoch, RunHistory.Completed);
+        Assert.Equal("No changes", RunLineText.Counts(run));
+        Assert.Equal("5 failed, 1 uploaded, 2 downloaded, 3 deleted, 4 moved", RunLineText.Counts(run with { Uploads = 1, Downloads = 2, Deletions = 3, Moves = 4, Failed = 5 }));
+        Assert.All(new[] { RunHistory.Running, RunHistory.Unexpected }, outcome => Assert.Equal("Not available yet", RunLineText.Counts(run with { Outcome = outcome })));
+    }
+
+    /// <summary>A row says how a run went: since when it watches, its totals when it completed, else its outcome; one without an end names no totals. A run that watches has the mark of a watch.</summary>
+    [Theory]
+    [InlineData(RunHistory.AutoSync, RunHistory.Running, "Watching since ", TrayState.Watching)]
+    [InlineData(RunHistory.Repair, RunHistory.Running, "Running", TrayState.Working)]
+    [InlineData(RunHistory.AutoSync, RunHistory.Unexpected, "Ended unexpectedly", TrayState.NeedsAttention)]
+    [InlineData(RunHistory.Repair, RunHistory.Completed, "2 uploaded", TrayState.Watching)]
+    [InlineData(RunHistory.AutoSync, RunHistory.Paused, "Stopped by Pause: 2 uploaded", TrayState.Paused)]
+    public void A_run_row_says_only_what_is_known(string kind, string outcome, string expected, TrayState mark)
+    {
+        var run = new RunHistory(kind, global::SyncShark.Core.Contracts.LogLine.Automatic, DateTimeOffset.UnixEpoch, outcome, Uploads: 2);
+        if (outcome == RunHistory.Running && kind == RunHistory.AutoSync) expected += RunLineText.LocalTime(run.Start);
+        Assert.Equal((expected, mark), (RunLineText.Subtitle(Stage(1, run), run, "phone", "bin"), RunLineText.Mark(run)!.Value));
+    }
+
+    /// <summary>A failed item names its recorded reason, whatever follows it in the line, and has the sign of its file; other lines name none.</summary>
+    [Theory]
+    [InlineData("FailDropboxNoPermission", "No Dropbox permission", "Dropbox did not allow changes to a.txt.")]
+    [InlineData("FailNameForbidden\tother/name", "Invalid name", null)]
+    [InlineData("DownloadIncomplete; IOException: lost", "Download incomplete", "The download of folder/a.txt was incomplete.")]
+    [InlineData("denied", null, null)]
+    [InlineData("", null, null)]
+    public void A_failed_item_names_its_recorded_reason(string detail, string? words, string? sentence)
+    {
+        var item = new RunEvent(RunEventKind.Failed, "Upload", "folder/a.txt", detail, "Failed");
+        var reason = RunEventText.Reason(item);
+        Assert.Equal(words, RunEventText.ShortReason(reason?.ToString(), "phone"));
+        if (sentence != null) Assert.Equal(sentence, RunEventText.Sentence(reason!.Value, item.Path));
+        Assert.Equal("a.txt", RunLineText.FileName(new(1, "p", "log", null, item)));
+        Assert.Null(RunLineText.FileName(new(1, "p", "log", null, item with { What = "RefuseRoot" })));
+        Assert.Null(RunEventText.Reason(item with { Kind = RunEventKind.Effect, Outcome = "Remote" }));
+    }
+
     [Fact]
     public void A_run_end_replaces_its_start_across_pages_with_any_row_type()
     {
@@ -28,7 +68,7 @@ public sealed class SharedActivityTests
         void Add(RunHistory run, long sequence) { if (projection.Project(new(sequence, "p", "log", at, RunEvent.Parse(run.Line())), "Runs", (l, r) => Tuple.Create(l, r!.Outcome + ":" + RunLineText.Counts(r)), rows, t => t.Item1, out _) is {} row) rows.Add(row); }
         Add(start, 1);
         Add(start with { Outcome = RunHistory.Completed, Uploads = 2 }, 2);
-        Assert.Equal([RunHistory.Completed + ":" + "Uploads: 2 · Downloads: 0 · Deletions: 0 · Moves: 0 · Failed: 0"], rows.Select(t => t.Item2));
+        Assert.Equal([RunHistory.Completed + ":" + "2 uploaded"], rows.Select(t => t.Item2));
         Assert.Null(projection.Project(new(3, "p", "log", at, new(RunEventKind.Effect, "Upload", "a.txt", "", "Remote")), "Runs", (l, _) => Tuple.Create(l, "row"), [], t => t.Item1, out _));
     }
 
@@ -61,33 +101,6 @@ public sealed class SharedActivityTests
     private static RunLine Effect(long sequence, double hours) => new(sequence, "p", "log", new DateTimeOffset(Since.AddHours(hours)), new(RunEventKind.Effect, "Upload", "a.txt", "", "Remote"));
     private static RunLine Stage(long sequence, RunHistory run) => new(sequence, "p", "log", run.Start, RunEvent.Parse(run.Line()));
 
-    /// <summary>Desktop Home as it calls Accept keeps the newest completed rows up to the preview capacity, newest first.</summary>
-    [Theory, InlineData(2, new long[] { 2, 3 }, 3), InlineData(0, new long[0], 0)]
-    public void Home_keeps_its_newest_completed_rows_up_to_the_preview_capacity(int capacity, long[] kept, int completed)
-    {
-        var projection = new ActivityHistory<RunLineRowViewModel>(current: true);
-        var rows = new List<RunLineRowViewModel>(); var link = new AsyncRelayCommand(_ => Task.CompletedTask); int readied = 0;
-        foreach (var line in new[] { Effect(1, 10), Effect(2, 12), Effect(3, 11), Effect(4, -1), Effect(5, 9) })
-            projection.Accept(line, ActivityFilter.AllActivity, Since, Until, rows, capacity, r => r.Line, (shown, run) => new(shown, new("p", "Pair A", false), run),
-                row => { readied++; row.OpenPairCommand = link; return true; });
-        Assert.Equal(kept, rows.Select(r => r.Line.Sequence));
-        Assert.All(rows, r => Assert.Same(link, r.OpenPairCommand));
-        Assert.Equal(completed, readied);
-    }
-
-    /// <summary>The tray as it calls Accept shows no rejected row, and each shown row is complete when the collection announces it.</summary>
-    [Fact]
-    public void Tray_shows_only_searched_rows_and_each_is_complete_when_announced()
-    {
-        var projection = new ActivityHistory<RunLineRowViewModel>(current: true);
-        var history = new System.Collections.ObjectModel.ObservableCollection<RunLineRowViewModel>(); var link = new AsyncRelayCommand(_ => Task.CompletedTask);
-        history.CollectionChanged += (_, e) => Assert.All(e.NewItems?.Cast<RunLineRowViewModel>() ?? [], r => Assert.Same(link, r.OpenPairCommand));
-        foreach (var line in new[] { Effect(1, 10), Effect(2, 12), Effect(3, 11) })
-            projection.Accept(line, ActivityFilter.AllActivity, Since, Until, history, 2, r => r.Line, (shown, run) => new(shown, new("p", "Pair A", false), run),
-                row => { if (row.Line.Sequence == 2) return false; row.OpenPairCommand = link; return true; });
-        Assert.Equal([3L, 1L], history.Select(r => r.Line.Sequence));
-    }
-
     /// <summary>Android Home as it calls Accept keeps only file changes, with a run's start taken back by its end, newest capacity rows kept.</summary>
     [Fact]
     public void Android_home_keeps_its_newest_file_rows_and_no_runs()
@@ -97,6 +110,17 @@ public sealed class SharedActivityTests
         foreach (var line in new[] { Stage(1, start), Effect(2, 9), Effect(3, 11), Stage(4, start with { Outcome = RunHistory.Completed }), Effect(5, 10) })
             projection.Accept(line, ActivityFilter.FileChanges, Since, Until, preview, 2, e => e.Line, (l, r) => new(l, r, "Pair A"), _ => true);
         Assert.Equal([3L, 5L], preview.Select(e => e.Line.Sequence));
+    }
+
+    /// <summary>Only a row that takes a place is completed: a line outside the period, one older than a full list and any line of a hidden list cost nothing.</summary>
+    [Theory, InlineData(2, new long[] { 2, 3 }, 3), InlineData(0, new long[0], 0)]
+    public void Only_a_row_that_is_kept_is_completed(int capacity, long[] kept, int completed)
+    {
+        var projection = new ActivityHistory<HistoryRow>(current: true); var rows = new List<HistoryRow>(); int readied = 0;
+        foreach (var line in new[] { Effect(1, 10), Effect(2, 12), Effect(3, 11), Effect(4, -1), Effect(5, 9) })
+            projection.Accept(line, ActivityFilter.AllActivity, Since, Until, rows, capacity, e => e.Line, (l, r) => new(l, r, "Pair A"), _ => { readied++; return true; });
+        Assert.Equal(kept, rows.Select(e => e.Line.Sequence));
+        Assert.Equal(completed, readied);
     }
 
     /// <summary>A run's end replaces its shown start in the kept rows, as on Desktop Home and the tray with runs shown.</summary>

@@ -1,5 +1,4 @@
 using SyncShark.Core.Act;
-using SyncShark.Core.Store;
 
 namespace SyncShark.Core.Tests.Act;
 
@@ -12,12 +11,25 @@ internal static class RemovalChecks
     private sealed class Pages(params RemotePage[] pages) : IRemoteReader, IRemoteWriter
     {
         public List<DeleteItem> Deletes { get; } = [];
+        // What another client or the user does while the nth delete waits for its turn, before the last check.
+        public Action<int>? WhileWaiting;
+        public bool Offline;
+        public Func<string, RemoteFacts?> Seen = _ => new RemoteFacts(true, "fid", null, null, 0, 0);
+        private int waits;
         public string Provider => "fixture";
+        public IRemoteReader ForObserver() => this;
         public (TimeSpan Offset, TimeSpan Uncertainty)? Clock => null;
         public int UploadBatchMaximum => 1;
-        public Task<RemoteSeen> ReadOneAsync(string remotePath, CancellationToken ct) => Task.FromResult(new RemoteSeen(remotePath, new RemoteFacts(true, "fid", null, null, 0, 0)));
+        public Task<RemoteSeen> ReadOneAsync(string remotePath, CancellationToken ct) => Task.FromResult(new RemoteSeen(remotePath, Seen(remotePath)));
         public async IAsyncEnumerable<RemotePage> ChildrenAsync(string remotePath, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool retry = true) { foreach (var page in pages) { await Task.Yield(); yield return page; } }
-        public Task<IReadOnlyList<WriteResult>> DeleteAsync(IReadOnlyList<DeleteItem> items, CancellationToken ct) { Deletes.AddRange(items); return Task.FromResult<IReadOnlyList<WriteResult>>(items.Select(_ => new WriteResult(Outcome.Done, null, null, null)).ToArray()); }
+        public async Task<IReadOnlyList<WriteResult>> DeleteAsync(IReadOnlyList<DeleteItem> items, CancellationToken ct)
+        {
+            WhileWaiting?.Invoke(++waits);
+            if (Offline) return items.Select(_ => new WriteResult(Outcome.Transient, null, nameof(TextKey.DropboxRefused), null)).ToArray();
+            foreach (var item in items) if (await FakeDropbox.Stopped(item, ct) is { } stopped) return items.Select(_ => stopped).ToArray();
+            Deletes.AddRange(items);
+            return items.Select(_ => new WriteResult(Outcome.Done, null, null, null)).ToArray();
+        }
         public Task<(string FolderId, string NamespaceId)> RootIdAsync(string remoteRoot, CancellationToken ct) => throw new NotSupportedException();
         public IAsyncEnumerable<RemotePage> ListAsync(string remotePath, bool includeDeleted, CancellationToken ct) => throw new NotSupportedException();
         public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) => throw new NotSupportedException();
@@ -38,129 +50,372 @@ internal static class RemovalChecks
         public override bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => throw new UnauthorizedAccessException(path);
     }
 
-    private static async Task CancelledRecycle(ILocalFiles files, PairDef pair)
+    private static Actor Engine(Db db, PairDef pair, IRemoteReader reader, IRemoteWriter writer, ILocalFiles? files = null, ILog? log = null, ILog? appLog = null) =>
+        new(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base, files ?? Convergence.PcUser.Device(), reader, writer, SettingsParser.Load(), log ?? new Sink(), TimeProvider.System, () => { }, appLog);
+
+    // The removal of this item as the user confirmed it: bound to the item the store knows on that side.
+    private static PendingRemoval Confirmed(Db db, PairDef pair, string name, Side side)
     {
-        var drive = new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!);
-        Check.Require(drive.DriveType == DriveType.Fixed && drive.DriveFormat == "NTFS", "Recycle check needs a fixed NTFS volume");
-        var path = Path.Combine(pair.LocalRoot, "held");
-        var original = "original"u8.ToArray();
-        File.WriteAllBytes(path, original);
-        var expected = files.Read(pair, "held")!;
-        // Every volume now uses the same custody operation.
-        using var held = File.OpenRead(path);
-        var cancelled = new CancellationToken(canceled: true);
-        foreach (var type in new DriveType?[] { DriveType.Fixed, null, DriveType.Removable })
+        var row = db.Pairs.Find(pair.Id, PathNames.Key(name))!;
+        return new(name, side, side == Side.Local ? row.Local!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture) : row.Remote!.Id);
+    }
+
+    // Records the item as synced with these two copies. Unless observed, the feed has not told of the Dropbox copy.
+    private static async Task Synced(Db db, PairDef pair, string name, LocalFacts local, RemoteFacts remote, bool observed = true)
+    {
+        await db.Observed.ApplyLocalAsync(pair.Id, [new(name, local)], null, default);
+        if (observed) await db.Observed.ApplyRemoteAsync(pair.Id, [new(name, remote)], null, default);
+        await db.Base.RecordAsync(pair.Id, [new(db.Pairs.Find(pair.Id, PathNames.Key(name))!, RecordKind.Synced, local, remote, null, null, 0)], default);
+    }
+
+    // The Dropbox copies of the items that Mirrored recorded.
+    private static Pages Mirror() => new() { Seen = path => path.TrimStart('/') is var name && name.EndsWith(".txt", StringComparison.Ordinal) ? new(false, "r-" + name, "rev", "h", 1, 1) : new(true, "r-" + name, null, null, 0, 0) };
+
+    // Records items that lie on the PC as synced with their copies in Mirror.
+    private static async Task Mirrored(Db db, PairDef pair, bool observed, params string[] names)
+    {
+        foreach (var name in names)
         {
-            try
-            {
-                await files.Recycle(pair with { LocalDriveType = type }, "held", expected, cancelled);
-                throw new InvalidDataException("Recycle ignored cancellation");
-            }
-            catch (OperationCanceledException e) when (e.CancellationToken == cancelled) { }
-            Check.Require(File.ReadAllBytes(path).SequenceEqual(original), "Recycle changed the held file");
+            var facts = SyncShark.Core.LocalFeed.LocalStat.Read(Path.Combine(pair.LocalRoot, name))!;
+            await Synced(db, pair, name, facts, new(facts.IsFolder, "r-" + name, facts.IsFolder ? null : "rev", facts.IsFolder ? null : "h", facts.Size, 1), observed);
         }
     }
 
-    public static async Task Run()
+    private static async Task CancelledRecycle(Db db, PairDef pair)
     {
-        var dir = Directory.CreateTempSubdirectory();
-        try
+        ILocalFiles files = Convergence.PcUser.Device();
+        var path = Path.Combine(pair.LocalRoot, "leaf"); File.WriteAllText(path, "original");
+        var cancelled = new CancellationToken(canceled: true);
+        try { await files.Recycle(pair, "leaf", files.Read(pair, "leaf")!, cancelled); throw new InvalidDataException("Recycle ignored cancellation"); }
+        catch (OperationCanceledException e) when (e.CancellationToken == cancelled) { }
+        Check.Require(File.ReadAllText(path) == "original", "A cancelled recycle changed the file");
+    }
+
+    // Another folder now stands at the pair's place: nothing in it is removed or replaced.
+    private static async Task ReplacedRoot(Db db, PairDef pair)
+    {
+        ILocalFiles files = Convergence.PcUser.Device();
+        var stale = pair with { LocalRoot = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, "other")).FullName };
+        var leaf = Path.Combine(stale.LocalRoot, "leaf"); File.WriteAllText(leaf, "original");
+        var expected = SyncShark.Core.LocalFeed.LocalStat.Read(leaf)!;
+        try { await files.Recycle(stale, "leaf", expected, default); throw new InvalidDataException("Recycled under a replacement root"); }
+        catch (ChangedUnderneathException) { }
+        using var hash = new SyncShark.Dropbox.ContentHash();
+        try { await files.Place(stale, "leaf", new(false, "file", "rev", "hash", 0, 0), expected, Stream.Null, hash, () => Task.FromResult(true), default); throw new InvalidDataException("Replaced under a different root"); }
+        catch (ChangedUnderneathException) { }
+        Check.Require(File.ReadAllText(leaf) == "original", "A replacement root lost its file");
+    }
+
+    // The copy the PC keeps: a removal in Dropbox takes only what the PC holds too.
+    private static LocalFacts OnPc(PairDef pair, string name, bool folder)
+    {
+        var path = Path.Combine(pair.LocalRoot, name);
+        if (folder) Directory.CreateDirectory(path); else File.WriteAllBytes(path, [1]);
+        return SyncShark.Core.LocalFeed.LocalStat.Read(path)!;
+    }
+
+    // The kept side is read again at the removal: a file it lost or changed, one without a record, and one Dropbox cannot tell about stays on the other side.
+    // A file that waits although both sides hold the recorded version goes.
+    private static async Task KeptSideDecides(Db db, PairDef pair)
+    {
+        foreach (var side in new[] { Side.Local, Side.Remote }) foreach (var proven in new[] { false, true })
         {
-            var root = Directory.CreateDirectory(Path.Combine(dir.FullName, "pair")).FullName;
-            var pair = LocalFeed.LocalWalkChecks.Pair(root);
-            var impostor = dir.CreateSubdirectory("other");
-            var leaf = Path.Combine(impostor.FullName, "leaf"); File.WriteAllText(leaf, "original");
-            var expected = SyncShark.Core.LocalFeed.LocalStat.Read(leaf)!;
-            ILocalFiles files = Convergence.PcUser.Device();
-            await CancelledRecycle(files, pair);
-            foreach (var type in new[] { DriveType.Fixed, DriveType.Removable }) {
-                var classified = pair with { LocalDriveType = type };
-                Check.Require(PathScope.EffectiveType(classified.LocalRoot, classified.LocalDriveType) == type, "Scope lost the stored legacy classification");
-                var stale = classified with { LocalRoot = impostor.FullName };
-                try { await files.Recycle(stale, "leaf", expected, default); throw new InvalidDataException("Recycled under a replacement root"); }
-                catch (ChangedUnderneathException) { }
-                using var hash = new SyncShark.Dropbox.ContentHash();
-                try { await files.Place(stale, "leaf", new(false,"file","rev","hash",0,0), expected, Stream.Null, hash, () => Task.FromResult(true), default);
-                    throw new InvalidDataException("Replaced under a different root"); }
-                catch (ChangedUnderneathException) { }
-                Check.Require(File.ReadAllText(leaf) == "original", "Stored classification authorized an impostor");
-            }
-            await using var db = await Db.OpenAsync(Path.Combine(dir.FullName, "state.db"), default);
-            await db.Pairs.AddAsync(pair, default);
-            string Full(string p) => Path.Combine(root, p);
-            Directory.CreateDirectory(Full("F/S"));
-            foreach (var name in new[] { "F/a.txt", "F/b.txt", "F/S/d.txt", "Other/a.txt" }) { Directory.CreateDirectory(Path.GetDirectoryName(Full(name))!); File.WriteAllText(Full(name), name); }
-            // Recorded and clean at the Save commit: F, F/S and three files; a sibling rule's identical old rows are never touched.
-            foreach (var name in new[] { "F", "F/S", "F/a.txt", "F/b.txt", "F/S/d.txt", "Other", "Other/a.txt" })
+            var name = "kept-" + side + proven; var cloud = new FakeDropbox(TimeProvider.System);
+            foreach (var file in new[] { "", "/gone.txt", "/newer.txt", "/unrecorded.txt", "/waits.txt" })
             {
-                var facts = SyncShark.Core.LocalFeed.LocalStat.Read(Full(name))!;
-                await db.Observed.ApplyLocalAsync(pair.Id, [new(name, facts)], null, default);
-                var row = db.Pairs.Find(pair.Id, PathNames.Key(name))!;
-                await db.Base.RecordAsync(pair.Id, [new(row, RecordKind.Synced, facts, new RemoteFacts(facts.IsFolder, "r-" + name, facts.IsFolder ? null : "rev", facts.IsFolder ? null : "h", facts.Size, 1), null, null, 0)], default);
+                var remote = file == "" ? cloud.User.CreateFolder("/" + name) : cloud.User.Create("/" + name + file, [1]);
+                var local = OnPc(pair, name + file, file == "");
+                if (side == Side.Local && file == "/gone.txt") cloud.User.Delete("/" + name + file);
+                if (side == Side.Local && file == "/newer.txt") cloud.User.Edit("/" + name + file, [2, 3]);
+                if (side == Side.Remote && file == "/gone.txt") File.Delete(Path.Combine(pair.LocalRoot, name + file));
+                if (side == Side.Remote && file == "/newer.txt") File.WriteAllBytes(Path.Combine(pair.LocalRoot, name + file), [2, 3]);
+                await db.Observed.ApplyLocalAsync(pair.Id, [new(name + file, local)], null, default); await db.Observed.ApplyRemoteAsync(pair.Id, [new(name + file, remote)], null, default);
+                var row = db.Pairs.Find(pair.Id, PathNames.Key(name + file))!;
+                if (file != "/unrecorded.txt") await db.Base.RecordAsync(pair.Id, [new(row, RecordKind.Synced, row.Local, row.Remote, null, null, 0, Again: file == "/waits.txt")], default);
+                // What the feed knew when the Save hid the folder.
+                if (proven && side == Side.Local && file == "/gone.txt") await db.Observed.ApplyRemoteAsync(pair.Id, [new(name + file, null)], null, default);
+                if (proven && side == Side.Local && file == "/newer.txt") await db.Observed.ApplyRemoteAsync(pair.Id, [new(name + file, (await cloud.ReadOneAsync("/" + name + file, default)).Facts)], null, default);
             }
-            File.WriteAllText(Full("F/b.txt"), "changed after the Save");
-            File.WriteAllText(Full("F/new.txt"), "never synced");
-            var rootId = SyncShark.Core.LocalFeed.LocalStat.Read(Full("F"))!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var stub = new Pages();
-            var actor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,Convergence.PcUser.Device(), stub, stub, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
-            Check.Require(await actor.RemoveAsync(new("F", Side.Local, rootId), false, () => false, default) == null && File.Exists(Full("F/a.txt")), "A removal whose entry a later Save deleted must stop before any item");
-            var left = await actor.RemoveAsync(new("F", Side.Local, rootId), false, () => true, default);
-            Check.Require(!File.Exists(Full("F/a.txt")) && !File.Exists(Full("F/S/d.txt")) && !Directory.Exists(Full("F/S")), "Pinned items matching their saved version are removed, an emptied folder last");
-            Check.Require(File.Exists(Full("F/b.txt")) && File.Exists(Full("F/new.txt")) && Directory.Exists(Full("F")) && left == 2, $"Changed and never-synced items stay, so the root stays: left {left}");
-            Check.Require(await db.Observed.RecoveryAsync("r-F/a.txt", "h", "", default) == null, "Indexed an exclusion removal");
-            Check.Require(File.Exists(Full("Other/a.txt")), "A sibling with identical old rows is never touched");
-            File.Delete(Full("F/b.txt")); File.Delete(Full("F/new.txt"));
-            var replaced = await actor.RemoveAsync(new("F", Side.Local, "999"), false, () => true, default);
-            Check.Require(replaced == 1 && Directory.Exists(Full("F")), $"A replacement root folder is never removed: left {replaced}");
-            Check.Require(await actor.RemoveAsync(new("F", Side.Local, rootId), false, () => true, default) == 0 && !Directory.Exists(Full("F")), "The confirmed root goes once a complete look finds it empty");
-            // The fast path removes a clean folder that both sides hold, ignored content included, but only while the removal is still confirmed.
-            Directory.CreateDirectory(Full("H")); File.WriteAllText(Full("H/a.txt"), "a"); File.WriteAllText(Full("H/~$lock"), "ignored");
-            foreach (var name in new[] { "H", "H/a.txt" })
-            {
-                var facts = SyncShark.Core.LocalFeed.LocalStat.Read(Full(name))!;
-                await db.Observed.ApplyLocalAsync(pair.Id, [new(name, facts)], null, default);
-                await db.Observed.ApplyRemoteAsync(pair.Id, [new(name, new RemoteFacts(facts.IsFolder, "r-" + name, facts.IsFolder ? null : "rev", facts.IsFolder ? null : "h", facts.Size, 1))], null, default);
-                var row = db.Pairs.Find(pair.Id, PathNames.Key(name))!;
-                await db.Base.RecordAsync(pair.Id, [new(row, RecordKind.Synced, row.Local, row.Remote, null, null, 0)], default);
-            }
-            var hId = SyncShark.Core.LocalFeed.LocalStat.Read(Full("H"))!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            int asks = 0;
-            Check.Require(await actor.RemoveAsync(new("H", Side.Local, hId), true, () => ++asks < 2, default) == null && File.Exists(Full("H/~$lock")),
-                "A removal cancelled during the fast path still ran");
-            Check.Require(await actor.RemoveAsync(new("H", Side.Local, hId), true, () => true, default) == 0 && !Directory.Exists(Full("H")),
-                "A confirmed removal of a clean two-sided folder did not take it whole, ignored content included");
-            // A folder with no record (something reappeared after the first removal) is not removed whole; it stays with the notice.
-            Directory.CreateDirectory(Full("J")); File.WriteAllText(Full("J/new.txt"), "new");
-            await db.Observed.ApplyLocalAsync(pair.Id, [new("J", SyncShark.Core.LocalFeed.LocalStat.Read(Full("J")))], null, default);
-            var jId = SyncShark.Core.LocalFeed.LocalStat.Read(Full("J"))!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            Check.Require(await actor.RemoveAsync(new("J", Side.Local, jId), true, () => true, default) == 1 && File.Exists(Full("J/new.txt")), "A reappeared folder was removed whole");
-            // An unreadable item is never counted as already removed, even where the platform's own existence probe says no.
-            Directory.CreateDirectory(Full("K")); File.WriteAllText(Full("K/a.txt"), "a");
-            foreach (var name in new[] { "K", "K/a.txt" })
-            {
-                var facts = SyncShark.Core.LocalFeed.LocalStat.Read(Full(name))!;
-                await db.Observed.ApplyLocalAsync(pair.Id, [new(name, facts)], null, default);
-                var row = db.Pairs.Find(pair.Id, PathNames.Key(name))!;
-                await db.Base.RecordAsync(pair.Id, [new(row, RecordKind.Synced, facts, new RemoteFacts(facts.IsFolder, "r-" + name, facts.IsFolder ? null : "rev", facts.IsFolder ? null : "h", facts.Size, 1), null, null, 0)], default);
-            }
-            var kId = SyncShark.Core.LocalFeed.LocalStat.Read(Full("K"))!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            Directory.Delete(Full("K"), true); // Hidden from the probe, as an inaccessible folder is on a platform without access.
-            var failures = new List<string>();
-            var denied = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base, new Denied(Convergence.PcUser.Device()), stub, stub, SettingsParser.Load(), new Loop.RepairChecks.Log(failures.Add), TimeProvider.System, () => { });
-            var unread = await denied.RemoveAsync(new("K", Side.Local, kId), false, () => true, default);
-            Check.Require(unread == 2, $"An item the local files could not read was counted as removed: left {unread}");
-            Check.Require(failures.SequenceEqual(new[] { "K/a.txt", "K" }.Select(path =>
-                LogLine.Of("Failed", "RemoveAsync", path, "UnauthorizedAccessException: " + path, "Transient"))), "Missing removal error or wrong item");
-            // Dropbox: a first page that is empty but has more entries is not empty.
-            var more = new Pages(new RemotePage([], "c1", true), new RemotePage([new("/Pair/F/x", new RemoteFacts(false, "x", "r", "h", 1, 1))], "c2", false));
-            var remoteActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,Convergence.PcUser.Device(), more, more, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
-            Check.Require(await remoteActor.RemoveAsync(new("G", Side.Remote, "fid"), false, () => true, default) == 1 && more.Deletes.Count == 0, "A first empty page with more to come is not an empty folder");
-            var empty = new Pages(new RemotePage([], "c1", true), new RemotePage([], "c2", false));
-            var run = new List<string>(); var app = new List<string>();
-            var emptyActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,Convergence.PcUser.Device(), empty, empty, SettingsParser.Load(), new Loop.RepairChecks.Log(run.Add), TimeProvider.System, () => { }, new Loop.RepairChecks.Log(app.Add));
-            Check.Require(await emptyActor.RemoveAsync(new("G", Side.Remote, "fid"), false, () => true, default) == 0 && empty.Deletes.Single().ParentRev == null, "Every page empty: the folder is deleted");
-            Check.Require(run.Count == 0 && app.SequenceEqual([LogLine.Of("Issue", "RemoveAsync", "G", pair.Id, "DeleteAsync")]), "Successful removal must appear only in process diagnostics");
+            var actor = Engine(db, pair, cloud, cloud);
+            var left = await actor.RemoveAsync(Confirmed(db, pair, name, side), proven, () => true, default);
+            async Task<bool> There(string file) => side == Side.Local ? File.Exists(Path.Combine(pair.LocalRoot, name + file)) : (await cloud.ReadOneAsync("/" + name + file, default)).Facts != null;
+            Check.Require(await There("/gone.txt") && await There("/newer.txt") && await There("/unrecorded.txt") && !await There("/waits.txt") && left == 3,
+                $"{name}: gone {await There("/gone.txt")}, newer {await There("/newer.txt")}, unrecorded {await There("/unrecorded.txt")}, waits {await There("/waits.txt")}, left {left}");
         }
-        finally { dir.Delete(true); }
+    }
+
+    // Three folders that cannot go whole although every known item in them is the same on both sides: the folder above was not listed, so a file nobody
+    // has seen can lie inside; Dropbox refuses that many files at once; the PC does not move the folder. Item by item only the unseen file stays.
+    private static async Task WholeIsRefused(Db db, PairDef pair)
+    {
+        foreach (var reason in new[] { "unlisted", "too-many", "unmovable" })
+        {
+            var name = "above-" + reason + "/f"; var cloud = new FakeDropbox(TimeProvider.System); var side = reason == "too-many" ? Side.Remote : Side.Local;
+            foreach (var path in new[] { "above-" + reason, name, name + "/a.txt" })
+            {
+                var remote = path.EndsWith(".txt", StringComparison.Ordinal) ? cloud.User.Create("/" + path, [1]) : cloud.User.CreateFolder("/" + path);
+                await Synced(db, pair, path, OnPc(pair, path, remote.IsFolder), remote);
+            }
+            if (reason == "unlisted") { OnPc(pair, name + "/unseen.txt", false); await db.Observed.ApplyLocalAsync(pair.Id, [new("above-unlisted", LocalFacts.Unread(true))], null, default); }
+            var asked = 0;
+            var writer = new ActorChecks.Provider { Delete = async item => ++asked == 1 ? new(Outcome.Permanent, null, nameof(TextKey.FailDropboxTooManyFiles), null) : (await cloud.DeleteAsync([item], default)).Single() };
+            ILocalFiles files = reason == "unmovable" ? new FolderHeld(Convergence.PcUser.Device()) : Convergence.PcUser.Device();
+            var actor = Engine(db, pair, cloud, writer, files);
+            var left = await actor.RemoveAsync(Confirmed(db, pair, name, side), true, () => true, default);
+            var known = side == Side.Local ? File.Exists(Path.Combine(pair.LocalRoot, name, "a.txt")) : (await cloud.ReadOneAsync("/" + name, default)).Facts != null;
+            Check.Require(!known && left == (reason == "unlisted" ? 1 : 0) && (reason != "unlisted" || File.Exists(Path.Combine(pair.LocalRoot, name, "unseen.txt"))), $"{reason}: the known item stayed {known}, left {left}");
+        }
+    }
+
+    // Local files that refuse to move a folder that still holds something, as Windows does while a program has a file in it open.
+    private sealed class FolderHeld(ILocalFiles files) : TestDoubles.PortableNames(files), ILocalFiles
+    {
+        Task<(string Entry, string Path)?> ILocalFiles.Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash) =>
+            expected.IsFolder && HasEntries(pair, path) ? throw new ItemFailedException(path, TextKey.RecycleFailed, null) : Recycle(pair, path, expected, ct, newHash);
+    }
+
+    // Local files to which something comes between the look into an emptied folder and its removal.
+    private sealed class FilledLate(ILocalFiles files, Func<PairDef, string, LocalFacts, CancellationToken, Task> recycle) : TestDoubles.PortableNames(files), ILocalFiles
+    {
+        Task ILocalFiles.RecycleEmptied(PairDef pair, string path, LocalFacts expected, CancellationToken ct) => recycle(pair, path, expected, ct);
+    }
+
+    // An emptied folder goes to the bin only while it is empty: a file that arrives after the look keeps the folder, and both stay at their place.
+    private static async Task FilledAfterTheLook(Db db, PairDef pair)
+    {
+        const string name = "filled-late";
+        var full = Path.Combine(pair.LocalRoot, name); var late = Path.Combine(full, "late.txt");
+        using var pc = new Convergence.PcUser(); var device = pc.Files;
+        var id = OnPc(pair, name, true).FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var cloud = new Pages();
+        var filled = new FilledLate(device, (p, path, expected, ct) => { File.WriteAllText(late, "late"); return device.RecycleEmptied(p, path, expected, ct); });
+        var left = await Engine(db, pair, cloud, cloud, filled).RemoveAsync(new(name, Side.Local, id), false, () => true, default);
+        Check.Require(left == 1 && File.ReadAllText(late) == "late" && SyncShark.Core.LocalFeed.LocalStat.Read(full)!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture) == id,
+            $"A folder filled after the look was removed with its new file or counted as removed: left {left}");
+        File.Delete(late);
+        left = await Engine(db, pair, cloud, cloud, device).RemoveAsync(new(name, Side.Local, id), false, () => true, default);
+        Check.Require(left == 0 && !Directory.Exists(full) && Directory.EnumerateDirectories(pc.OwnBin).Count(entry => Directory.Exists(Path.Combine(entry, name))) == 1, $"An emptied folder did not go to the bin: left {left}");
+    }
+
+    private static readonly WriteResult Busy = new(Outcome.Transient, null, nameof(TextKey.WaitTooManyRequests), TimeSpan.FromSeconds(1));
+
+    // The pass ended as a failed one, so the removal is taken up again.
+    private static async Task<bool> Unfinished(Task<int?> pass)
+    {
+        try { await pass; return false; } catch (IOException e) when (e.Message == Text.Get(TextKey.WaitItemRetry)) { return true; }
+    }
+
+    // Each Dropbox delete is asked once more when its wait is over: the folder must still be at the confirmed place and the removal still wanted.
+    private static async Task AskedAfterWaiting(Db db, PairDef pair)
+    {
+        var folder = new RemoteFacts(true, "fid", null, null, 0, 0); var inner = folder with { Id = "did" };
+        var file = new RemoteFacts(false, "cid", "rev", "h", 1, 1);
+        var facts = new Dictionary<string, RemoteFacts> { ["W"] = folder, ["W/d"] = inner, ["W/c.txt"] = file };
+        foreach (var (name, remote) in facts) await Synced(db, pair, name, OnPc(pair, name, remote.IsFolder), remote);
+        RemoteFacts? AtPlace(string path) => facts.GetValueOrDefault(PathNames.NormalizeRelative(path.TrimStart('/')));
+        foreach (var oneStep in new[] { true, false })
+        {
+            var deletes = oneStep ? 1 : facts.Count;
+            var wanted = true;
+            Pages pages = null!;
+            Task<int?> Remove(Action<int> whileWaiting)
+            {
+                wanted = true;
+                pages = new Pages(new RemotePage([], "c", false)) { Seen = AtPlace, WhileWaiting = whileWaiting };
+                var actor = Engine(db, pair, pages, pages);
+                return actor.RemoveAsync(new("W", Side.Remote, "fid"), oneStep, () => wanted, default);
+            }
+            // The root waits last. In one step the later item pass finds the place empty; item by item the folder counts as left.
+            Check.Require(await Remove(nth => { if (nth == deletes) pages.Seen = address => address == folder.Id ? folder : null; }) == (oneStep ? 0 : 1) && pages.Deletes.Count == deletes - 1,
+                $"A folder moved while its delete waited was deleted at its new place: one step {oneStep}");
+            for (int cancelled = 1; cancelled <= deletes; cancelled++)
+                Check.Require(await Remove(nth => { if (nth == cancelled) wanted = false; }) == null && pages.Deletes.Count == cancelled - 1,
+                    $"A removal cancelled while delete {cancelled} waited still ran or was counted as left: one step {oneStep}");
+            // A place that cannot be read ends the pass with the read's own failure, so nothing counts as left.
+            bool unread = false; var slowed = new RefusedReadException("unread", null, null, Busy);
+            try { await Remove(nth => { if (nth == deletes) pages.Seen = _ => throw slowed; }); }
+            catch (HttpRequestException e) when (e == slowed) { unread = true; }
+            Check.Require(unread && pages.Deletes.Count == deletes - 1, $"A folder whose place could not be read was deleted or counted as left: one step {oneStep}");
+            // No connection before the question: that is no answer about the folder, so the pass ends unfinished.
+            Check.Require(await Unfinished(Remove(nth => pages.Offline = nth >= deletes)) && pages.Deletes.Count == deletes - 1, $"A delete that got no connection ended the removal: one step {oneStep}");
+            Check.Require(await Remove(_ => { }) == 0 && pages.Deletes.Count == deletes, $"A confirmed removal did not finish: one step {oneStep}");
+        }
+    }
+
+    // What happens in Dropbox while a file's confirmed removal waits: it takes the file only at the place and in the version it was confirmed in.
+    private static async Task ChangedWhileWaiting(Db db, PairDef pair)
+    {
+        foreach (var change in new[] { "none", "moved", "parent-moved", "replaced" })
+        {
+            var cloud = new FakeDropbox(TimeProvider.System);
+            var path = change + "/f.txt";
+            var folder = cloud.User.CreateFolder("/" + change); var file = cloud.User.Create("/" + path, [1]);
+            foreach (var (name, facts) in new[] { (change, folder), (path, file) }) await Synced(db, pair, name, OnPc(pair, name, facts.IsFolder), facts);
+            var waited = false;
+            var writer = new ActorChecks.Provider { Delete = async item => {
+                if (!waited)
+                {
+                    waited = true;
+                    if (change == "moved") cloud.User.Move("/" + path, "/" + change + "/away.txt");
+                    if (change == "parent-moved") cloud.User.Move("/" + change, "/" + change + "-away");
+                    if (change == "replaced") { cloud.User.Delete("/" + path); file = cloud.User.Create("/" + path, [2]); }
+                }
+                return (await cloud.DeleteAsync([item], default)).Single();
+            } };
+            var actor = Engine(db, pair, cloud, writer);
+            var left = await actor.RemoveAsync(new(path, Side.Remote, file.Id, file.Rev), false, () => true, default);
+            var now = (await cloud.ReadOneAsync(file.Id, default)).Facts;
+            Check.Require(waited && (change == "none" ? left == 0 && now == null : left == 1 && now?.Rev == file.Rev), $"A removal did not follow what it was confirmed for: {change}, left {left}, file {now?.Rev}");
+        }
+    }
+
+    // A child added in Dropbox while the folder's delete waits keeps the folder and itself. One step sees it once the feed has recorded it.
+    private static async Task FilledWhileWaiting(Db db, PairDef pair)
+    {
+        foreach (var oneStep in new[] { true, false })
+        {
+            var name = "filled-" + oneStep; var cloud = new FakeDropbox(TimeProvider.System);
+            var folder = cloud.User.CreateFolder("/" + name); RemoteFacts? child = null;
+            await db.Observed.ApplyRemoteAsync(pair.Id, [new(name, folder)], null, default);
+            await db.Base.RecordAsync(pair.Id, [new(db.Pairs.Find(pair.Id, PathNames.Key(name))!, RecordKind.Synced, null, folder, null, null, 0, Again: true)], default);
+            var writer = new ActorChecks.Provider { Delete = async item => {
+                if (child == null)
+                {
+                    child = cloud.User.Create("/" + name + "/new.txt", [1]);
+                    if (oneStep) await db.Observed.ApplyRemoteAsync(pair.Id, [new(name + "/new.txt", child)], null, default);
+                }
+                return (await cloud.DeleteAsync([item], default)).Single();
+            } };
+            var actor = Engine(db, pair, cloud, writer);
+            var left = await actor.RemoveAsync(new(name, Side.Remote, folder.Id), oneStep, () => true, default);
+            Check.Require(child != null && left == 1 && (await cloud.ReadOneAsync(folder.Id, default)).Facts != null && (await cloud.ReadOneAsync(child.Id, default)).Facts == child,
+                $"A child added while the folder's delete waited went with it: one step {oneStep}, left {left}");
+        }
+    }
+
+    // After a lost reply only the folder's identity tells whether the delete took effect: its path says the opposite in both cases.
+    private static async Task LostFolderReply(Db db, PairDef pair)
+    {
+        foreach (var gone in new[] { true, false })
+        {
+            var cloud = new FakeDropbox(TimeProvider.System);
+            cloud.User.CreateFolder("/L");
+            var id = (await cloud.ReadOneAsync("/L", default)).Facts!.Id;
+            var writer = new ActorChecks.Provider { Delete = async item => {
+                if (await FakeDropbox.Stopped(item, default) is { } stopped) return stopped;
+                if (gone) { cloud.User.Delete("/L"); cloud.User.CreateFolder("/L"); } else cloud.User.Move("/L", "/L-away");
+                return new(Outcome.Lost, null, nameof(TextKey.FailDropboxOutcomeUnknown), null);
+            } };
+            var actor = Engine(db, pair, cloud, writer);
+            int? left = null;
+            try { left = await actor.RemoveAsync(new("L", Side.Remote, id), false, () => true, default); }
+            catch (ItemFailedException e) when (e.Cause == TextKey.FailDropboxOutcomeUnknown) { }
+            Check.Require(left == (gone ? 0 : (int?)null) && ((await cloud.ReadOneAsync(id, default)).Facts == null) == gone,
+                $"A lost folder delete was settled without reading its identity: gone {gone}");
+        }
+    }
+
+    // Neither a "busy" answer to the delete nor a refused look before it is an answer about the item, so the removal stays pending.
+    private static async Task BusyAndUnread(Db db, PairDef pair)
+    {
+        async Task<(bool Waits, int Sent, bool Refused)> Remove(Func<string, IAsyncEnumerable<RemotePage>> children)
+        {
+            int sent = 0;
+            var cloud = new ActorChecks.Provider { Seen = _ => new RemoteFacts(true, "fid", null, null, 0, 0), Children = children };
+            cloud.Delete = async item => { if (await FakeDropbox.Stopped(item, default) is { } stopped) return stopped; sent++; return Busy; };
+            var actor = Engine(db, pair, cloud, cloud);
+            try { return (await Unfinished(actor.RemoveAsync(new("G", Side.Remote, "fid"), false, () => true, default)), sent, false); }
+            catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.Forbidden) { return (false, sent, true); }
+        }
+        Check.Require(await Remove(_ => new Pages(new RemotePage([], "c", false)).ChildrenAsync("", default)) == (true, 1, false), "A busy answer to a removal's delete ended the removal");
+        var refusal = new RefusedReadException("refused", null, System.Net.HttpStatusCode.Forbidden, new(Outcome.Permanent, null, nameof(TextKey.DropboxRefused), null));
+        Check.Require(await Remove(_ => throw refusal) == (false, 0, true), "A refused listing ended the removal or counted the folder as left");
+    }
+
+    // Items that still are what was recorded go, an emptied folder last; a changed and a never synced item stay, and with them the folder.
+    private static async Task ItemByItem(Db db, PairDef pair)
+    {
+        string Full(string p) => Path.Combine(pair.LocalRoot, p);
+        Directory.CreateDirectory(Full("F/S"));
+        foreach (var name in new[] { "F/a.txt", "F/b.txt", "F/S/d.txt", "Other/a.txt" }) { Directory.CreateDirectory(Path.GetDirectoryName(Full(name))!); File.WriteAllText(Full(name), name); }
+        // Recorded and clean at the Save commit: F, F/S and three files; a sibling rule's identical old rows are never touched.
+        await Mirrored(db, pair, false, "F", "F/S", "F/a.txt", "F/b.txt", "F/S/d.txt", "Other", "Other/a.txt");
+        File.WriteAllText(Full("F/b.txt"), "changed after the Save");
+        File.WriteAllText(Full("F/new.txt"), "never synced");
+        var confirmed = Confirmed(db, pair, "F", Side.Local);
+        var mirror = Mirror(); var actor = Engine(db, pair, mirror, mirror);
+        Check.Require(await actor.RemoveAsync(confirmed, false, () => false, default) == null && File.Exists(Full("F/a.txt")), "A removal whose entry a later Save deleted must stop before any item");
+        var left = await actor.RemoveAsync(confirmed, false, () => true, default);
+        Check.Require(!File.Exists(Full("F/a.txt")) && !File.Exists(Full("F/S/d.txt")) && !Directory.Exists(Full("F/S")), "Pinned items matching their saved version are removed, an emptied folder last");
+        Check.Require(File.Exists(Full("F/b.txt")) && File.Exists(Full("F/new.txt")) && Directory.Exists(Full("F")) && left == 2, $"Changed and never-synced items stay, so the root stays: left {left}");
+        Check.Require(await db.Observed.RecoveryAsync("r-F/a.txt", "h", "", default) == null, "Indexed an exclusion removal");
+        Check.Require(File.Exists(Full("Other/a.txt")), "A sibling with identical old rows is never touched");
+        File.Delete(Full("F/b.txt")); File.Delete(Full("F/new.txt"));
+        var replaced = await actor.RemoveAsync(new("F", Side.Local, "999"), false, () => true, default);
+        Check.Require(replaced == 1 && Directory.Exists(Full("F")), $"A replacement root folder is never removed: left {replaced}");
+        Check.Require(await actor.RemoveAsync(confirmed, false, () => true, default) == 0 && !Directory.Exists(Full("F")), "The confirmed root goes once a complete look finds it empty");
+    }
+
+    // The fast path removes a clean folder that both sides hold, ignored content included, but only while the removal is still confirmed.
+    private static async Task CleanFolderGoesWhole(Db db, PairDef pair)
+    {
+        string Full(string p) => Path.Combine(pair.LocalRoot, p);
+        Directory.CreateDirectory(Full("H")); File.WriteAllText(Full("H/a.txt"), "a"); File.WriteAllText(Full("H/~$lock"), "ignored");
+        await db.Pairs.SetRulesAsync(pair.Id, r => r with { Ignores = IgnoreRule.Defaults }, default); pair = db.Pairs.Find(pair.Id)!;
+        await Mirrored(db, pair, true, "H", "H/a.txt");
+        // Without the rule this file is a new one, and the folder is not removed whole.
+        await db.Observed.ApplyLocalAsync(pair.Id, [new("H/~$lock", SyncShark.Core.LocalFeed.LocalStat.Read(Full("H/~$lock")))], null, default);
+        var confirmed = Confirmed(db, pair, "H", Side.Local); int asks = 0;
+        var mirror = Mirror(); var actor = Engine(db, pair, mirror, mirror);
+        Check.Require(await actor.RemoveAsync(confirmed, true, () => ++asks < 2, default) == null && File.Exists(Full("H/~$lock")),
+            "A removal cancelled during the fast path still ran");
+        Check.Require(await actor.RemoveAsync(confirmed, true, () => true, default) == 0 && !Directory.Exists(Full("H")),
+            "A confirmed removal of a clean two-sided folder did not take it whole, ignored content included");
+    }
+
+    // A folder with no record (something reappeared after the first removal) is not removed whole; it stays with the notice.
+    private static async Task ReappearedFolder(Db db, PairDef pair)
+    {
+        string Full(string p) => Path.Combine(pair.LocalRoot, p);
+        Directory.CreateDirectory(Full("J")); File.WriteAllText(Full("J/new.txt"), "new");
+        await db.Observed.ApplyLocalAsync(pair.Id, [new("J", SyncShark.Core.LocalFeed.LocalStat.Read(Full("J")))], null, default);
+        var mirror = Mirror();
+        Check.Require(await Engine(db, pair, mirror, mirror).RemoveAsync(Confirmed(db, pair, "J", Side.Local), true, () => true, default) == 1 && File.Exists(Full("J/new.txt")), "A reappeared folder was removed whole");
+    }
+
+    // An unreadable item is never counted as already removed, even where the platform's own existence probe says no.
+    private static async Task UnreadableItem(Db db, PairDef pair)
+    {
+        string Full(string p) => Path.Combine(pair.LocalRoot, p);
+        Directory.CreateDirectory(Full("K")); File.WriteAllText(Full("K/a.txt"), "a");
+        await Mirrored(db, pair, false, "K", "K/a.txt");
+        Directory.Delete(Full("K"), true); // Hidden from the probe, as an inaccessible folder is on a platform without access.
+        var failures = new List<string>(); var mirror = Mirror();
+        var denied = Engine(db, pair, mirror, mirror, new Denied(Convergence.PcUser.Device()), new Loop.RepairChecks.Log(failures.Add));
+        var unread = await denied.RemoveAsync(Confirmed(db, pair, "K", Side.Local), false, () => true, default);
+        Check.Require(unread == 2, $"An item the local files could not read was counted as removed: left {unread}");
+        Check.Require(failures.SequenceEqual(new[] { "K/a.txt", "K" }.Select(path =>
+            LogLine.Of("Failed", "RemoveAsync", path, "UnauthorizedAccessException: " + path, "Transient"))), "Missing removal error or wrong item");
+    }
+
+    // Dropbox: a first page that is empty but has more entries is not empty.
+    private static async Task ListedToTheEnd(Db db, PairDef pair)
+    {
+        PendingRemoval confirmed = new("G", Side.Remote, "fid");
+        var more = new Pages(new RemotePage([], "c1", true), new RemotePage([new("/Pair/F/x", new RemoteFacts(false, "x", "r", "h", 1, 1))], "c2", false));
+        Check.Require(await Engine(db, pair, more, more).RemoveAsync(confirmed, false, () => true, default) == 1 && more.Deletes.Count == 0, "A first empty page with more to come is not an empty folder");
+        var empty = new Pages(new RemotePage([], "c1", true), new RemotePage([], "c2", false));
+        var run = new List<string>(); var app = new List<string>();
+        var actor = Engine(db, pair, empty, empty, log: new Loop.RepairChecks.Log(run.Add), appLog: new Loop.RepairChecks.Log(app.Add));
+        Check.Require(await actor.RemoveAsync(confirmed, false, () => true, default) == 0 && empty.Deletes.Single().ParentRev == null, "Every page empty: the folder is deleted");
+        Check.Require(run.Count == 0 && app.SequenceEqual([LogLine.Of("Issue", "RemoveAsync", "G", pair.Id, "DeleteAsync")]), "Successful removal must appear only in process diagnostics");
+    }
+
+    public static Task Run()
+    {
+        // Each check has a pair and a store of its own.
+        static Check On(Func<Db, PairDef, Task> check) => new(check.Method.Name, () => ActorChecks.WithPair((pair, _, db, _, _, _) => check(db, pair)));
+        return Check.All(On(CancelledRecycle), On(ReplacedRoot), On(ItemByItem), On(CleanFolderGoesWhole), On(ReappearedFolder), On(UnreadableItem), On(ListedToTheEnd),
+            On(KeptSideDecides), On(WholeIsRefused), On(AskedAfterWaiting), On(ChangedWhileWaiting), On(FilledWhileWaiting), On(FilledAfterTheLook), On(LostFolderReply), On(BusyAndUnread));
     }
 }

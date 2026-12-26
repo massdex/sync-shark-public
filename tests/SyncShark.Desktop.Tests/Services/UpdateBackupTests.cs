@@ -6,6 +6,7 @@ using SyncShark.Core.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Tests.Services;
 
+/// <summary>Checks that setup's copy of the store opens with every committed row.</summary>
 public sealed class UpdateBackupTests
 {
     [Fact]

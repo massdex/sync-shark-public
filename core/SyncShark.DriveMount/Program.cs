@@ -10,12 +10,25 @@ internal static class Program
         try {
             switch(args) {
                 case [InstallerNames.DriveProbe]: return WinFspRuntime.Ready()?Success:Failed;
-                case [InstallerNames.DriveInstall]: var sent = await WinFspInstaller.Install(default); LogFiles.Result(InstallerNames.DriveInstall,sent ? LogLine.Requested : ApiResult.Failed); return sent?Success:Failed;
+                case [InstallerNames.DriveInstall]:
+                    var stop = new CancellationTokenSource();
+                    // The host closes this input to give up the set-up; once Windows Installer has the package, Install stays until it ends.
+                    _ = Task.Run(() => {
+                        Console.OpenStandardInput().ReadByte();
+                        stop.Cancel();
+                    });
+                    var sent = await WinFspInstaller.Install(stop.Token);
+                    LogFiles.Result(InstallerNames.DriveInstall,sent ? LogLine.Requested : ApiResult.Failed);
+                    return sent?Success:Failed;
                 case [InstallerNames.MountVerb,var instance,var account,[var letter],var title,var directory]:
                     var pref=new DrivePreference(letter,title).Validate();
-                    await new DriveClient(new(instance,ApiWire.Version,Environment.ProcessId,account,pref.Letter,directory)).Mount(pref);return Success;
+                    await new DriveClient(new(instance,ApiWire.Version,Environment.ProcessId,account,pref.Letter,directory)).Mount(pref);
+                    return Success;
                 default:return Failed;
             }
-        } catch(Exception e) when(e is not OutOfMemoryException) {LogFiles.Result(nameof(DriveClient),e.GetType().Name);Console.Error.WriteLine(e.GetBaseException().Message);return Failed;}
+        } catch(Exception e) when(e is not OutOfMemoryException) {
+            Console.Error.WriteLine(LogFiles.Report(nameof(DriveClient),e.GetBaseException()));
+            return Failed;
+        }
     }
 }

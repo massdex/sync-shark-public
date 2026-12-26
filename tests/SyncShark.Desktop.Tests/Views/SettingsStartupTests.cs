@@ -1,12 +1,10 @@
 using System.IO;
-using System.Windows;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
-using System.Windows.Controls;
 using System.Windows.Threading;
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.Text;
+using Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
 using Massdex.SyncShark.Desktop.Views.Settings;
 using Microsoft.Win32;
@@ -22,17 +20,55 @@ public sealed class SettingsStartupTests(WpfTestApp wpf)
     {
         var directory = Directory.CreateTempSubdirectory();
         using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
-        var host = new Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost([]);
+        var host = new PairsViewModelTests.RecordingHost(new([]));
+        bool[] Previews() { var sent = host.Sent.Cast<EmptyBin>().Select(bin => bin.Preview).ToArray(); host.Sent.Clear(); return sent; }
         var dialogs = new RecordingDialogService { ConfirmResult = false };
         var settings = new SettingsViewModel(themes, new RecordingExternalActions(), host, dialogs: dialogs);
-        settings.BinAction.Execute(null);
-        Assert.Equal(1, host.Sends); Assert.Empty(dialogs.Confirmations); Assert.NotNull(settings.BinSize);
-        settings.BinAction.Execute("empty");
-        Assert.True(Assert.Single(dialogs.Confirmations).IsDestructive); Assert.Equal(2, host.Sends);
-        dialogs.ConfirmResult = true; settings.BinAction.Execute("empty");
-        Assert.Equal(5, host.Sends); Assert.Null(settings.ErrorMessage);
+        settings.Bin.Action.Execute(null);
+        Assert.Equal([true], Previews()); Assert.Empty(dialogs.Confirmations); Assert.Matches(@"^\S+ \S*B now\.$", settings.Bin.Size);
+        settings.Bin.Action.Execute("empty");
+        Assert.True(Assert.Single(dialogs.Confirmations).IsDestructive); Assert.Equal([true], Previews());
+        dialogs.ConfirmResult = true; settings.Bin.Action.Execute("empty");
+        Assert.Equal([true, false, true], Previews()); Assert.Null(settings.Bin.ErrorMessage);
         directory.Delete(true);
     });
+
+    /// <summary>See Size leaves one line; the measuring before the question of Empty leaves none.</summary>
+    [Fact]
+    public async Task A_press_that_measures_the_bin_leaves_one_line()
+    {
+        var bin = new RecoveryBin(new PairsViewModelTests.RecordingHost(new([])), new RecordingDialogService { ConfirmResult = false });
+        await FailureLog.Presses(() => bin.Action.ExecuteAsync(), nameof(ClientKey.SeeBinSize));
+        await FailureLog.Presses(() => bin.Action.ExecuteAsync("empty"));
+    }
+
+    /// <summary>When emptying and measuring both fail, the row says why emptying failed too.</summary>
+    [Fact]
+    public void A_failed_empty_keeps_its_reason_when_measuring_fails() => wpf.Run(app =>
+    {
+        var host = new FailingBin();
+        var directory = Directory.CreateTempSubdirectory();
+        using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
+        var settings = new SettingsViewModel(themes, new RecordingExternalActions(), host, dialogs: new RecordingDialogService());
+        settings.Bin.Action.Execute("empty");
+        Assert.Contains("Bin is in use", settings.Bin.ErrorMessage);
+        Assert.Contains("Bin cannot be measured", settings.Bin.ErrorMessage);
+        Assert.Equal([true, false, true], host.Previews);
+        directory.Delete(true);
+    });
+
+    // Emptying fails, and so does every measurement after it.
+    private sealed class FailingBin() : ForwardingHost(new([]))
+    {
+        internal List<bool> Previews { get; } = [];
+        public override Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        {
+            var preview = Assert.IsType<EmptyBin>(input).Preview;
+            Previews.Add(preview);
+            return Task.FromResult<ApiResult>(!preview ? new(ApiResult.Failed, Reason: "Bin is in use")
+                : Previews.Contains(false) ? new(ApiResult.Failed, Reason: "Bin cannot be measured") : new(ApiResult.Ok, 1L));
+        }
+    }
 
     [Fact]
     public void The_rename_setting_is_read_from_the_host_and_saved_by_it() => wpf.Run(app =>
@@ -91,7 +127,7 @@ public sealed class SettingsStartupTests(WpfTestApp wpf)
             click.Toggle();
             view.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
             Assert.False(toggle.IsChecked);
-            Assert.Equal(DesktopText.Get("StartupEntryInUse"), error.Text);
+            Assert.Equal(ClientText.Get(ClientKey.StartupEntryInUse), error.Text);
             Assert.True(error.IsVisible);
             Assert.Null(settings.ErrorMessage);
             var tabs = Assert.Single(((Grid)view.Content).Children.OfType<TabControl>());

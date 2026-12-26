@@ -10,7 +10,7 @@ public sealed class DesktopSizes : ResourceDictionary
     /// <summary>Loads the dimensions once when Workspace is constructed.</summary>
     public DesktopSizes()
     {
-        using var sizes = CliCatalogResource.Load(typeof(DesktopSizes).Assembly, "SyncShark.DesktopSizes.json");
+        using var sizes = EmbeddedJson.Load(typeof(DesktopSizes).Assembly, "SyncShark.DesktopSizes.json");
         foreach (var entry in sizes.RootElement.EnumerateObject())
         {
             var key = entry.Name;

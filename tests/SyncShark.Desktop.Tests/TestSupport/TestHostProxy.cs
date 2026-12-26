@@ -1,5 +1,4 @@
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 
@@ -18,7 +17,6 @@ public sealed class TestHostProxy : IHostClient, IStructuredHost
     /// <summary>The wrapped host.</summary>
     public IHostClient Inner { get; }
 
-
     internal List<ActivityRequest> ActivityCalls { get; } = [];
     internal Func<ActivityRequest,CancellationToken,Task<ApiResult>>? ActivityRequestHook { get; set; }
     string? IStructuredHost.UnavailableReason => ((IStructuredHost)Inner).UnavailableReason;
@@ -27,8 +25,17 @@ public sealed class TestHostProxy : IHostClient, IStructuredHost
         add => ((IStructuredHost)Inner).Changed += value;
         remove => ((IStructuredHost)Inner).Changed -= value;
     }
-    Task<ApiResult> IStructuredHost.Call<T>(string method, T input, CancellationToken ct) =>
-        ((IStructuredHost)Inner).Call(method, input, ct);
+    /// <summary>The waits on a log or on the status that were sent, in order.</summary>
+    internal List<Watch> Watches { get; } = [];
+    internal Func<Watch,CancellationToken,Task<ApiResult>>? WatchHook { get; set; }
+    Task<ApiResult> IStructuredHost.Call<T>(string method, T input, CancellationToken ct)
+    {
+        if (input is Watch watch) {
+            Watches.Add(watch);
+            if (WatchHook != null) return WatchHook(watch, ct);
+        }
+        return ((IStructuredHost)Inner).Call(method, input, ct);
+    }
     Task<ApiResult> IStructuredHost.StreamAsync<T>(string method, T input, Func<System.Text.Json.JsonElement,Task> output, CancellationToken ct)
     {
         if (input is ActivityRequest request) {
@@ -39,21 +46,14 @@ public sealed class TestHostProxy : IHostClient, IStructuredHost
         return ((IStructuredHost)Inner).StreamAsync(method, input, output, ct);
     }
 
-    /// <summary>Number of recent-runs reads sent through the proxy.</summary>
+    /// <summary>Number of log listings sent through the proxy.</summary>
     public int RecentRunsCalls { get; private set; }
-
-
 
     /// <summary>Optional host-start hook.</summary>
     public Func<CancellationToken, Task<HostStartResult>>? StartHook { get; set; }
 
     /// <summary>Optional status hook.</summary>
     public Func<CancellationToken, Task<StatusRead>>? StatusHook { get; set; }
-
-    /// <summary>Optional recent-runs hook.</summary>
-    public Func<string, CancellationToken, Task<ApiResult>>? RecentRunsHook { get; set; }
-
-
 
     public Func<RunLines,CancellationToken,Task<ApiResult>>? ReadPageHook { get; set; }
     public int HistoryReads { get; private set; }
@@ -70,11 +70,11 @@ public sealed class TestHostProxy : IHostClient, IStructuredHost
     }
     /// <summary>Optional log-listing hook.</summary>
     public Func<RunList,CancellationToken,Task<ApiResult>>? ListLogsHook { get; set; }
-    public Task<ApiResult> ListLogsAsync(RunList request,CancellationToken ct) => ListLogsHook?.Invoke(request,ct) ?? Inner.ListLogsAsync(request,ct);
-
-
-
-
+    public Task<ApiResult> ListLogsAsync(RunList request,CancellationToken ct)
+    {
+        RecentRunsCalls++;
+        return ListLogsHook?.Invoke(request,ct) ?? Inner.ListLogsAsync(request,ct);
+    }
 
     /// <inheritdoc />
     public event EventHandler? HostChanged
@@ -97,24 +97,6 @@ public sealed class TestHostProxy : IHostClient, IStructuredHost
             ? StatusHook(cancellationToken)
             : Inner.GetStatusAsync(cancellationToken);
     }
-
-
-
-
-
-
-
-
-    /// <inheritdoc />
-    public Task<ApiResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken)
-    {
-        RecentRunsCalls++;
-        return RecentRunsHook is not null
-            ? RecentRunsHook(pairId, cancellationToken)
-            : Inner.GetRecentRunsAsync(pairId, cancellationToken);
-    }
-
-
 
     /// <inheritdoc />
     public Task<HostStartResult> StartHostAsync(CancellationToken cancellationToken)

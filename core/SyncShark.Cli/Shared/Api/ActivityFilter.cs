@@ -27,8 +27,13 @@ public static class ActivityFilter
     public const string DefaultPeriod = Today;
     /// <summary>Whether the selection differs from the unfiltered defaults.</summary>
     public static bool IsActive(string show, string period, string? pairId) => show != DefaultShow || period != DefaultPeriod || !string.IsNullOrEmpty(pairId);
-    /// <summary>The width of a fixed period in local days.</summary>
-    public static int Days(string period) => period switch { SevenDays => 7, ThirtyDays => 30, _ => 1 };
+    /// <summary>The width of a fixed period in local days; Retention has no fixed width, so it is refused like an unknown word.</summary>
+    public static int Days(string period) => period switch {
+        Today => 1,
+        SevenDays => 7,
+        ThirtyDays => 30,
+        _ => throw new ArgumentOutOfRangeException(nameof(period), period, null)
+    };
 
     /// <summary>The local-time interval covering the selected days, including the last day.</summary>
     public static (DateTime Since, DateTime Until) Bounds(DateTime lastDay, int days)
@@ -40,8 +45,8 @@ public static class ActivityFilter
 
     /// <summary>
     /// The retained read of one log for the local-time period [<paramref name="since"/>, <paramref name="until"/>): its lines, and, unless
-    /// only file changes show, whole runs that overlap it, so a run started before the period still shows. File lines always come,
-    /// because counts and file rows need them and the live reader sends them anyway.
+    /// only file changes show, whole runs that overlap it, so a run started before the period still shows. File lines come with every
+    /// choice, because Home counts them; a reader that shows runs without counts leaves them out.
     /// </summary>
     public static RunLines PeriodRead(string pair, string log, string show, DateTime since, DateTime until, HistoryPath? scope = null) =>
         new(pair, log, ShowFiles: true, Since: since.ToUniversalTime(), Until: until.ToUniversalTime(), RunWindow: show != FileChanges, Scope: scope);

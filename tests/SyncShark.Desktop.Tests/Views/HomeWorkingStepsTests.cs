@@ -1,15 +1,11 @@
-using System.Windows;
 using Massdex.SyncShark.Desktop.Presentation;
 using System.Windows.Controls.Primitives;
 using Massdex.SyncShark.Desktop.Tests.ViewModels;
 using System.Windows.Automation;
-using System.Windows.Controls;
 using System.Windows.Media;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using Massdex.SyncShark.Desktop.Views.Home;
 using SyncShark.Core.Contracts;
-using static Massdex.SyncShark.Desktop.Tests.Views.XamlSmokeTests;
 using K = SyncShark.Core.Contracts.PairActivityKind;
 
 namespace Massdex.SyncShark.Desktop.Tests.Views;
@@ -22,9 +18,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
     // Desktop content width: ShellWidth minus ExpandedRailColumn.
     [Theory, InlineData("Light",1044), InlineData("Dark",1044), InlineData("Light",840), InlineData("Dark",840), InlineData("Light",544), InlineData("Dark",544)]
     [InlineData("Light",1044,1.75)]
-    public void Home_renders_the_observed_detail_of_each_working_step(string theme,int width,double? dpi=null) => wpf.Run(app => {
-        var resources=app.Resources.MergedDictionaries; var previous=resources[0];
-        resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
+    public void Home_renders_the_observed_detail_of_each_working_step(string theme,int width,double? dpi=null) => wpf.Run(theme, app => {
         var pair=TestHost.Pair("a","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="sample"};
         var second=pair with {Definition=pair.Definition with {Id="b",Name="Pair B"},Activity=new(K.ReadFile,ReadPath:"Archive.txt")};
         var third=second with {Definition=second.Definition with {Id="c",Name="Pair C"},Activity=new(K.ReadFile,ReadPath:"Last.txt")};
@@ -33,7 +27,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
         var today=new DateTimeOffset(DateTime.Today.AddHours(1));
         reader.ListLogsHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([new("sample",today.UtcDateTime,true)],null)));
         reader.ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([],0,null)));
-        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{},reader:reader);
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:reader);
         var view=new HomeView {DataContext=home,Width=width,Height=600,FontFamily=new FontFamily("Segoe UI"),FontSize=13,
             UseLayoutRounding=true,Background=(Brush)app.FindResource("Canvas"),Foreground=(Brush)app.FindResource("Ink")};
         if(dpi is double factor) VisualTreeHelper.SetRootDpi(view,new DpiScale(factor,factor));
@@ -68,7 +62,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
             Render("apply",upload,"Uploading 8 files","2 of 12","This PC","Dropbox","Pair A");
             Render("next",upload with {ProcessedChanges=3},"3 of 12");
             Render("save",new(K.Record,WritePath:"Notes/Plan.txt",ItemCount:7),"Saving sync results");
-            Render("wait",new(K.WaitForDropbox,ReadPath:"Contracts/Offer.pdf",RetryAtUtc:DateTimeOffset.UtcNow.AddMinutes(1)),"Waiting for Dropbox to accept requests","Retry in");
+            Render("wait",new(K.WaitForDropbox,ReadPath:"Contracts/Offer.pdf",RetryAtUtc:DateTimeOffset.UtcNow.AddMinutes(1)),"Dropbox is busy. Sync Shark tries again by itself.","Retry in");
             Render("repair",new(K.ReadBoth,ReadPath:"Documents/Archive",ItemCount:64,DropboxPage:4,RepairFolder:"Documents"),"Repairing Documents","64 PC items seen; Dropbox page 4");
             Render("replay",new(K.Apply,PlannedChanges:1000,ProcessedChanges:453),"Processing this batch");
             Render("download",new(K.Download,ReadPath:"Files/Plan.txt",FileSize:512),"Downloading 1 file","Dropbox","This PC");
@@ -106,7 +100,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
             home.ErrorMessage=string.Join(Environment.NewLine,Enumerable.Repeat("Connection interrupted",12));
             Layout(); Assert.True(viewport.ScrollableHeight>0);
             Assert.Contains(home.Output,VisibleText(card)); Assert.Contains(home.ErrorMessage,VisibleText(card));
-        } finally { home.ShowActivity(false); home.StopHistory(); resources[0]=previous; }
+        } finally { home.ShowActivity(false); home.StopHistory(); }
 
         void Layout() {
             view.Measure(new Size(width,view.Height)); view.Arrange(new Rect(0,0,width,view.Height)); view.UpdateLayout();
@@ -146,7 +140,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
                 Assert.Equal(label,link.ToolTip);
                 Assert.Equal(label,AutomationProperties.GetName(link));
                 Assert.True(link.IsEnabled);
-                Assert.Same(app.FindResource("IconButton"),link.Style);
+                Assert.Same(app.FindResource("DangerIconButton"),link.Style);
                 Assert.Equal("attention",Assert.IsType<CommandGlyph>(link.Content).IconName);
             }
             if(!all && activity?.Kind==K.Upload) {

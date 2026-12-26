@@ -1,8 +1,6 @@
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Contracts;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Notices;
+using TextKey = SyncShark.Core.Contracts.TextKey;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
@@ -23,7 +21,7 @@ public class NoticeStateActionTests
         Assert.Equal("Exclude 1 items",request.ConfirmText); Assert.Contains("Changed since the preview",request.Message);
         var confirm = Assert.Single(host.Saves,s => !s.Preview);
         Assert.Equal([("a/1","both",InUse,"stopSync")],confirm.Rows.Select(r => (r.Path,r.State,r.Notice,r.Outcome)));
-        Assert.Null(vm.ErrorMessage); Assert.Equal("Done: 1 items. · 4 open for this pair",vm.ActionText);
+        Assert.Null(vm.ErrorMessage); Assert.Equal("Done: 1 items. · 4 current notices",vm.ActionText);
 
         // A refusal on this PC is shown and never confirmed.
         host.Saves.Clear(); dialogs.Confirmations.Clear();
@@ -51,6 +49,21 @@ public class NoticeStateActionTests
             Assert.Equal("Too many items for one step. Select fewer.",vm.ErrorMessage);
             Assert.DoesNotContain(host.Saves,s => !s.Preview); Assert.Empty(dialogs.Confirmations);
         }
+    }
+
+    /// <summary>When every chosen notice is gone before the question, the pair's line says that they changed; rows that are refused keep their own reason.</summary>
+    [Fact]
+    public async Task A_set_whose_notices_are_all_gone_says_that_they_changed()
+    {
+        var (vm, host, dialogs) = await Open();
+        await Choose(vm,"Invalid name");
+        host.Preview = _ => Reply(new Page<FolderStateOutcome>([],null));
+        await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices);
+        Assert.Equal("Pair A: Changed since the preview. Nothing was done.",vm.ErrorMessage);
+        host.Preview = _ => Reply(new Page<FolderStateOutcome>([Outcome("m","onPc")],null));
+        await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices);
+        Assert.StartsWith("Pair A: 1 items: This item is also on this PC",vm.ErrorMessage);
+        Assert.All(host.Saves,s => Assert.True(s.Preview)); Assert.Empty(dialogs.Confirmations);
     }
 
     /// <summary>A confirmed Save that cannot fit the frame never reached the host.</summary>
@@ -117,6 +130,51 @@ public class NoticeStateActionTests
         Assert.Equal(("reason",InUse,"a/"),(preview.GroupBy,preview.Group,preview.Search)); Assert.Null(vm.ActionText);
     }
 
+    /// <summary>An action that every reason of the set allows is offered: each reason of each pair is previewed, one question covers them, and each pair gets one Save.</summary>
+    [Fact]
+    public async Task A_set_of_several_reasons_and_pairs_is_asked_once_and_saved_once_for_each_pair()
+    {
+        const string locked = "FailLocalUnreadable";
+        var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account"),TestHost.Pair("q","Pair B",@"C:\Other","/Other","account")]);
+        inner.Items("p").Add((new("a",InUse,"In use.",Actions:["exclude","ignore"]),false)); inner.Items("p").Add((new("a/b",locked,"Locked.",Actions:["exclude","ignore"]),false));
+        inner.Items("q").Add((new("c",InUse,"In use.",Actions:["exclude","ignore"]),false)); inner.Items("q").Add((new("d",locked,"Locked.",Actions:["exclude","ignore"]),false));
+        var host = new SavingHost(inner); var dialogs = new RecordingDialogService();
+        var vm = new NoticesViewModel(host,dialogs, new RecordingExternalActions()); vm.Refresh(); await vm.Load;
+        Assert.True(vm.Exclude.CanExecute(vm.Choices)); Assert.False(vm.KeepDropboxOnly.CanExecute(vm.Choices));
+        host.Preview = input => Reply(new Page<FolderStateOutcome>([(input.Id,input.Group) switch {
+            ("p",InUse) => Outcome("a","stopSync"), ("p",_) => Outcome("a/b","stopSync"), ("q",InUse) => Outcome("c","stopSync"), _ => Outcome("d","changed") }],null));
+        var saves = 0;
+        // The settings file is refused once, on the second pair: what is left is previewed and asked again.
+        host.Confirm = input => {
+            if (input.Id == "q" && saves++ == 0) {
+                host.Preview = again => Reply(new Page<FolderStateOutcome>(again.Id == "q" && again.Group == InUse ? [Outcome("c","stopSync")] : [],null));
+                return new(ApiResult.Failed,Refusal:TextKey.SettingsSaveFailed);
+            }
+            return Done(true,input);
+        };
+        await vm.Exclude.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Equal(["Exclude 3 items","Exclude 1 items"],dialogs.Confirmations.Select(c => c.ConfirmText).Where(text => text.StartsWith("Exclude",StringComparison.Ordinal)));
+        Assert.Contains("1 items: Changed since the preview",dialogs.Confirmations[0].Message);
+        Assert.Equal([("p","a",InUse),("p","a/b",locked),("q","c",InUse),("q","c",InUse)],host.Saves.Where(s => !s.Preview).SelectMany(s => s.Rows.Select(r => (s.Id,r.Path,r.Notice!))));
+        Assert.Equal(3,host.Saves.Count(s => !s.Preview)); Assert.Null(vm.ErrorMessage); Assert.StartsWith("Done: 3 items.",vm.ActionText);
+    }
+
+    /// <summary>The preview and the Save name each pair's two folders as they were at the click, so a pair whose folders changed meanwhile refuses them.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task A_state_action_carries_the_folders_of_the_click(bool set)
+    {
+        global::SyncShark.Core.Contracts.RootIds Roots(int volume) => new(volume,"file","id:shown","ns");
+        PairInfo Pair(string id,int volume) { var pair = TestHost.Pair(id,"Pair " + id,@"C:" + id,"/" + id,"account"); return pair with { Definition = pair.Definition with { Roots = Roots(volume) } }; }
+        var state = new FakeHostState(); var inner = new ReleasedCommandHost([Pair("p",1),Pair("q",2)],state); var host = new SavingHost(inner);
+        host.Preview = save => { state.Pairs["p"] = Pair("p",3); state.Pairs["q"] = Pair("q",4); return Reply(new Page<FolderStateOutcome>([Outcome(save.Id,"stopSync")],null)); };
+        ItemInfo Notice(string name) => new(name,InUse,"In use.",Actions:["keepDropboxOnly"]);
+        inner.Items("p").Add((Notice("p"),false)); inner.Items("q").Add((Notice("q"),false));
+        var vm = new NoticesViewModel(host,new RecordingDialogService(),new RecordingExternalActions()); vm.Refresh(); await vm.Load;
+        await vm.KeepDropboxOnly.ExecuteAsync(set ? vm.Choices : new NoticeTarget("p","Pair p",Notice("p"),false));
+        Assert.Equal(set ? [("p",true),("q",true),("p",false),("q",false)] : [("p",true),("p",false)],host.Saves.Select(s => (s.Id,s.Preview)));
+        Assert.All(host.Saves,s => Assert.Equal(Roots(s.Id == "p" ? 1 : 2),s.ExpectedRoots));
+    }
+
     /// <summary>Mixed Save results retain all reported outcomes.</summary>
     [Fact]
     public async Task A_confirmed_save_counts_each_refusal_without_retrying_the_plan()
@@ -136,7 +194,7 @@ public class NoticeStateActionTests
         foreach (var name in new[] { "a/1", "a/2" }) inner.Items("p").Add((new(name,InUse,"In use.",Actions:["retry","exclude","ignore"]),false));
         foreach (var name in new[] { "m", "n" }) inner.Items("p").Add((new(name,"FailNameForbidden","Name.",Actions:["keepDropboxOnly","ignore"]),false));
         var host = new SavingHost(inner); var dialogs = new RecordingDialogService();
-        var vm = new NoticesViewModel(host,dialogs);
+        var vm = new NoticesViewModel(host,dialogs, new RecordingExternalActions());
         vm.SelectedPairId="p"; await vm.Load;
         return (vm, host, dialogs);
     }

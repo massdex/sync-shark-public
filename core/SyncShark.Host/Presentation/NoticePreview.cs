@@ -10,17 +10,12 @@ namespace SyncShark.Host.Presentation;
 /// </summary>
 public static class NoticePreview
 {
-    private const string NoticePreviewLine = nameof(NoticePreviewLine);
-    private const string RenameDoneCount = nameof(RenameDoneCount);
-    private const string NoticeStateDone = nameof(NoticeStateDone);
-    private const string NoticeGroupFailed = nameof(NoticeGroupFailed);
-
     /// <summary>Whether the set does not fit one step: a reply over the pipe frame, or a preview with more to come.</summary>
     public static bool TooLarge<T>(ApiResult reply, Page<T>? preview) => reply.Status == ApiResult.Unrepresentable || preview is { Next: not null };
 
     /// <summary>One line per previewed effect with its count; an admitted row reads <paramref name="resultKey"/>, given the device word.</summary>
     public static string Lines(IEnumerable<FolderStateOutcome> items, string resultKey, string device) =>
-        string.Join(Environment.NewLine, items.GroupBy(o => FolderChangeText.Refusal(o.Outcome, device) ?? ClientText.Format(resultKey, device)).Select(g => ClientText.Format(NoticePreviewLine, g.Count(), g.Key)));
+        string.Join(Environment.NewLine, items.GroupBy(o => FolderChangeText.Refusal(o.Outcome, device) ?? ClientText.Format(resultKey, device)).Select(g => ClientText.Format(ClientKey.NoticePreviewLine, g.Count(), g.Key)));
 
     /// <summary>The previewed rows the host admits: those with no refusal.</summary>
     public static FolderStateOutcome[] Admitted(IEnumerable<FolderStateOutcome> items, string device) =>
@@ -60,7 +55,7 @@ public static class NoticePreview
     public static string Result(NoticeActionResult result, bool rename, string device)
     {
         long done = result.Counts.GetValueOrDefault(NoticeActionResult.Done), total = result.Counts.Sum(c => c.Value);
-        if (result.FirstNotDone is not {} first) return rename ? ClientText.Format(RenameDoneCount, done) : ClientText.Format(NoticeStateDone, done);
-        return ClientText.Format(NoticeGroupFailed, total - done, total, rename ? RenameCheck.OutcomeText(first) : FolderChangeText.Refusal(first, device));
+        if (result.FirstNotDone is not {} first) return ClientText.Format(rename ? ClientKey.RenameDoneCount : ClientKey.NoticeStateDone, done);
+        return ClientText.Format(ClientKey.NoticeGroupFailed, total - done, total, rename ? RenameCheck.OutcomeText(first) : FolderChangeText.Refusal(first, device));
     }
 }

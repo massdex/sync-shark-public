@@ -10,7 +10,8 @@ public sealed partial class PairLoop
     private PendingRename? rename;
     /// <summary>Runs the renames in this pair's next ordered turn, after the feed caught up, through the same checks as a Preview and
     /// <see cref="Actor.RenameAsync"/>; returns each rename's outcome. Null when another request holds the one slot, or when the request
-    /// was cancelled or its session ended before the turn took it: nothing was done.</summary>
+    /// was cancelled or its session ended before the turn took it: nothing was done. Once the turn took it, a failure leaves every
+    /// rename unconfirmed: Dropbox can have done it.</summary>
     public async Task<IReadOnlyList<RenameOutcome>?> RenameAsync(IReadOnlyList<Rename> renames, CancellationToken ct)
     {
         var request = new PendingRename(renames, new(TaskCreationOptions.RunContinuationsAsynchronously));
@@ -19,12 +20,13 @@ public sealed partial class PairLoop
         Signal();
         return await request.Done.Task;
     }
-    // The turn takes the one request, if any, and answers it; a request it does not answer is answered as not done.
+    // The turn takes the one request, if any, and answers it.
     private async Task<bool> RunRename(Actor actor, CancellationToken ct)
     {
         if (Interlocked.Exchange(ref rename, null) is not { } asked) return false;
-        try { asked.Done.TrySetResult(await Rename(actor, asked.Renames, ct)); }
-        finally { asked.Done.TrySetResult(null); }
+        IReadOnlyList<RenameOutcome>? outcomes = null;
+        try { outcomes = await Rename(actor, asked.Renames, ct); }
+        finally { asked.Done.TrySetResult(outcomes ?? Logged(asked.Renames, [.. asked.Renames.Select(_ => RenameOutcome.Unconfirmed)])); }
         return true;
     }
     /// <summary>Asks the loop for a turn, for work it was handed outside its feeds (names notices made due).</summary>
@@ -49,6 +51,10 @@ public sealed partial class PairLoop
         var sent = await actor.RenameAsync([.. send.Select(x => new Step(Op.RenameRemote, checks[x.i].Target!, PathNames.Folder(x.r.Target) + x.r.NewName))], ct);
         var outcomes = checks.Select(c => c.Refusal ?? RenameOutcome.Unconfirmed).ToArray();
         for (int j = 0; j < send.Length; j++) outcomes[send[j].i] = sent[j];
+        return Logged(renames, outcomes);
+    }
+    private RenameOutcome[] Logged(IReadOnlyList<Rename> renames, RenameOutcome[] outcomes)
+    {
         for (int i = 0; i < outcomes.Length; i++) {
             var item = renames[i];
             appLog.Result(nameof(Op.RenameRemote),outcomes[i].ToString(),item.Target,PathNames.IsSingleSegment(item.NewName) ? current.Id + " " + item.NewName : current.Id);

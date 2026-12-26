@@ -87,7 +87,7 @@ public sealed class ActivityReaderTests
         HistoryRow[] display=[];
         CancellationTokenSource? life=null;
         int calls=0,failures=0,paints=0;
-        Task<bool> Start()=>ActivityReader.FollowProgress(ref life,owner.Token,()=>(q,[pair],4,1,2,display,null,false),(_,request,ct)=>{
+        Task<bool> Start()=>ActivityProgress.FollowProgress(ref life,owner.Token,()=>(q,[pair],4,1,2,display,null,false),(_,request,ct)=>{
             Assert.Equal((ActivityRead.Progress,4,1,2),(request.Action,request.Take!.Value,request.First!.Value,request.Count!.Value));
             calls++;
             return pending.Task.WaitAsync(ct);
@@ -108,6 +108,25 @@ public sealed class ActivityReaderTests
         Assert.False(await read);
         Assert.Equal((2,0,0),(calls,paints,failures));
     }
+    /// <summary>A sample that keeps failing is told and logged once, with its cause, until one succeeds.</summary>
+    [Fact]
+    public async Task A_failing_progress_read_is_logged_once() {
+        using var log=new FailureLog();
+        var pair=Pair("p") with {Running=true,CurrentLog="A",Activity=new(PairActivityKind.Upload)};
+        using var owner=new CancellationTokenSource();
+        ActivityRequest q=new(ActivityRead.Open,Query());
+        HistoryRow[] display=[];
+        CancellationTokenSource? life=null;
+        int calls=0,failures=0;
+        var third=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await ActivityProgress.FollowProgress(ref life,owner.Token,()=>(q,[pair],4,1,2,display,null,false),(_,_,_)=>{
+            if(++calls==3) {owner.Cancel();third.SetResult();}
+            throw new System.IO.IOException("pipe refused");
+        },(_,_,_)=>{},()=>failures++);
+        await third.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(1,failures);
+        Assert.Contains("pipe refused",Assert.Single(log.Lines()));
+    }
     private sealed class Wire(int limit=2):IAsyncDisposable {
         private readonly string name=Guid.NewGuid().ToString("N");
         private readonly CancellationTokenSource stop=new(TimeSpan.FromSeconds(30));
@@ -116,7 +135,7 @@ public sealed class ActivityReaderTests
         internal readonly List<RunLines> Reads=[];
         internal Func<RunLines,Task>? Before;internal string? Denied;
         internal async Task<ActivityPage> Reader(ActivityRequest request, int size, CancellationToken ct = default,
-            Func<object?,Task>? progress = null, Func<string,bool>? available = null, string name = "one")
+            Func<object?,Task>? progress = null, Func<string,bool>? available = null, string name = "one", bool paused = false)
         {
             async IAsyncEnumerable<(string,RunInfo)> List(RunList query, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
             {
@@ -124,12 +143,12 @@ public sealed class ActivityReaderTests
                 token.ThrowIfCancellationRequested();
                 if (available?.Invoke(query.Pair) == false) throw new System.IO.IOException();
                 foreach (var id in Logs.Keys.Where(id => (id == "B" ? "q" : "p") == query.Pair))
-                    yield return (id, new(id, Today, id == "A"));
+                    yield return (id, new(id, Today, id == "A" && !paused));
             }
             var pairs = new[] { Pair("p"), Pair("q") }
                 .Where(p => request.Pair == null || p.Definition.Id == request.Pair)
                 .Select(p => p with {
-                Definition = p.Definition with { Name = name }, CurrentLog = p.Definition.Id == "p" ? "A" : "B" }).ToArray();
+                Definition = p.Definition with { Name = name }, CurrentLog = paused ? null : p.Definition.Id == "p" ? "A" : "B" }).ToArray();
             var result = await ActivityReader.ReadPage(request, pairs, List, Read,
                 size, "PC", "bin", progress ?? (_ => Task.CompletedTask), ct);
             Assert.True(result.IsOk() || result.Status == ApiResult.Partial, result.Status);
@@ -165,7 +184,7 @@ public sealed class ActivityReaderTests
                 }
                 await PipeFrame.WriteAsync(server!,ApiWire.ResultFrame(reply),stop.Token);
             }
-            var serving=Serve();var r=await LiveHost.ReadLines(client,"instance",q,ct,_=>throw new InvalidOperationException());try{await serving;}catch(System.IO.IOException) when(ct.IsCancellationRequested){}ct.ThrowIfCancellationRequested();return r;
+            var serving=Serve();var r=await LogReader.ReadPages(client,"instance",q,ct,_=>throw new InvalidOperationException());try{await serving;}catch(System.IO.IOException) when(ct.IsCancellationRequested){}ct.ThrowIfCancellationRequested();return r;
         }
         public async ValueTask DisposeAsync(){if(client!=null)await client.DisposeAsync();if(server!=null)await server.DisposeAsync();stop.Dispose();}
     }
@@ -404,6 +423,26 @@ public sealed class ActivityReaderTests
         Assert.True(page.OlderAvailable);
     }
 
+    /// <summary>A wait that failed marks its log with an empty range: Retry takes the mark away and reads no line of it again.</summary>
+    [Fact]
+    public async Task Retry_clears_a_failed_wait_and_captures_a_log_that_was_never_read()
+    {
+        await using var w = new Wire();
+        w.Logs["A"] = [File(1),File(2)];
+        var page = await w.Reader(new(ActivityRead.Open, Query()), 4);
+        Assert.Equal(["A/2","A/1"], Keys(page));
+        w.Logs["B"] = [File(3)];
+        var marked = page.Next.Positions!.Single();
+        marked = marked with { Fault = ApiResult.Unavailable, FailedRead = new("p", "A", marked.Forward, true, marked.Forward) };
+        var unread = new HistoryPosition("q", "B", null, 0, 0, Current: true, Fault: ApiResult.Unavailable, FailedRead: new("q", "B", Older: new()));
+        w.Reads.Clear();
+        page = await w.Reader(page.Next with { Action = ActivityRead.Retry, Positions = [marked, unread] }, 4);
+        Assert.Equal(["B/1","A/2","A/1"], Keys(page));
+        Assert.All(page.Next.Positions!, p => Assert.Null(p.Fault));
+        Assert.Equal(marked.Forward, page.Next.Positions!.Single(p => p.Log == "A").Forward);
+        Assert.DoesNotContain(w.Reads, q => q.Older == null && q.After == q.End);
+    }
+
     /// <summary>The shared reader preserves physical order and spelling across cultures and a request round trip.</summary>
     [Theory]
     [InlineData("cafe\u0301", "CAFÉ", "cafe\u0301", "ca\u00adfé")]
@@ -571,6 +610,44 @@ public sealed class ActivityReaderTests
         Assert.Equal(["B/1","A/2","A/1"], Keys(page));
     }
 
+    /// <summary>A log that began and ended while older rows were shown joins on the way back and is read like growth. A pair whose running log is known is not listed.</summary>
+    [Fact]
+    public async Task A_log_that_came_and_went_below_the_newest_rows_joins_on_the_way_back()
+    {
+        await using var w = new Wire(1);
+        w.Logs["A"] = [File(1), File(2), File(3)];
+        var listings = new List<string>();
+        bool List(string pair) { listings.Add(pair); return true; }
+        var above = new List<HistoryKey>();
+        var page = await w.Reader(new(ActivityRead.Open, Query(), Pair: "p"), 2, available: List);
+        async Task Move(ActivityRead direction, bool paused) {
+            var sent = ActivityReader.ScrollRequest(page.Next, direction, 1, above);
+            page = await w.Reader(sent, 2, available: List, paused: paused);
+            Assert.True(ActivityReader.AcceptScroll(sent, page.Next, above));
+        }
+        await Move(ActivityRead.Older, false);
+        await Move(ActivityRead.Newer, false);
+        Assert.Equal(["p"], listings);
+        await Move(ActivityRead.Older, true);
+        await Move(ActivityRead.Newer, true);
+        Assert.Equal(["p","p"], listings);
+        Assert.Equal("A", Assert.Single(page.Next.Positions!).Log);
+        await Move(ActivityRead.Older, true);
+        w.Logs["Z"] = [File(4), File(5), File(6), File(7)];
+        await Move(ActivityRead.Newer, true);
+        Assert.Equal(["p","p","p"], listings);
+        Assert.Equal(["A/3","A/2"], Keys(page));
+        Assert.Equal((true, false, 0L), page.Next.Positions!.Where(p => p.Log == "Z").Select(p => (p.Current, p.Closed, p.Forward)).Single());
+        page = await w.Reader(page.Next with { Action = ActivityRead.Newer, Growth = new("p", "Z", 4) }, 2, available: List, paused: true);
+        var keys = Keys(page).ToList();
+        while (page.OlderAvailable) {
+            page = await w.Reader(page.Next, 2, available: List, paused: true);
+            keys.AddRange(Keys(page));
+        }
+        Assert.Equal(["Z/4","Z/3","Z/2","Z/1","A/3","A/2","A/1"], keys);
+        Assert.Equal(["p","p","p"], listings);
+    }
+
     /// <summary>No writer parks the cursor; an unproved retirement or regressed boundary is not a close.</summary>
     [Theory, InlineData(3L, null), InlineData(1L, ApiResult.Malformed), InlineData(null, ApiResult.Missing)]
     public async Task Follow_closes_after_an_unavailable_writer_from_the_consumed_cursor(long? final, string? fault)
@@ -579,7 +656,7 @@ public sealed class ActivityReaderTests
         string? failed = null;
         var position = 2L;
         var closed = false;
-        await ActivityReader.FollowLog("p", "A", 1, (input, _) => {
+        await ActivityReader.FollowLog("p", "A", (input, _) => {
             asked.Add(input);
             return Task.FromResult(asked.Count == 1 ? new Wake(2, null, false) : new Wake(3, final, true) { Closed = final != null, Fault = fault });
         }, () => position, (end, done) => {
@@ -588,7 +665,7 @@ public sealed class ActivityReaderTests
             return Task.FromResult(!done);
         }, error => failed = error, default);
         Assert.Equal(new long?[] { 2, null }, asked.Select(w => w.Position));
-        Assert.Equal(new long[] { 1, 2 }, asked.Select(w => w.Generation));
+        Assert.All(asked, w => Assert.False(w.FollowActivity));
         Assert.Equal(fault == null, closed);
         Assert.Equal(fault, failed);
         Assert.Equal(fault == null ? 3 : 2, position);

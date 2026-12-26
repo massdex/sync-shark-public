@@ -1,7 +1,4 @@
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels.Connections;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
@@ -108,7 +105,7 @@ public sealed class ConnectRestartTests
         Assert.False(accounts.Reading);
     }
 
-    /// <summary>An older sign-in whose connect call fails late does not publish its error over the newer outcome.</summary>
+    /// <summary>An older sign-in whose connect call fails late leaves its cause in the log and does not publish its error over the newer outcome.</summary>
     [Fact]
     public async Task An_older_sign_in_throwing_late_does_not_publish_its_error()
     {
@@ -117,8 +114,8 @@ public sealed class ConnectRestartTests
         var older = accounts.Connect.ExecuteAsync();
         await accounts.Connect.ExecuteAsync();
         Assert.Null(accounts.ErrorMessage);
-        host.First.SetException(new InvalidOperationException("stale connect"));
-        await older;
+        var failure = Assert.Single(await FailureLog.Of(async () => { host.First.SetException(new InvalidOperationException("stale connect")); await older; }));
+        Assert.Equal((HostMethods.AccountConnect, nameof(InvalidOperationException) + ": stale connect"), failure);
         Assert.Null(accounts.ErrorMessage);
         Assert.Single(accounts.Ids);
     }

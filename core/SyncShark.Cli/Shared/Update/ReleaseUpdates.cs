@@ -17,14 +17,29 @@ namespace SyncShark.Cli.Shared;
 /// <summary>Manual stable release discovery and verified detached setup launch.</summary>
 internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = null)
 {
-    private const string Repository = "massdex/sync-shark-releases";
-    private static readonly string Latest = new UriBuilder(Uri.UriSchemeHttps, "api.github.com") { Path = $"repos/{Repository}/releases/latest" }.Uri.AbsoluteUri;
+    private static readonly string Latest = new Uri(ReleaseApi, "releases/latest").AbsoluteUri;
     private const string Sums = "SHA256SUMS";
+    private const string SetupStart = "SyncShark-Setup-v", SetupEnd = ".exe";
+    // The claim is held while a download runs. The marker stands beside each verified folder, and only from such a folder is a setup started.
+    private const string ClaimName = "download.lock", Complete = ".complete";
+    // winerror.h.
+    private const int ErrorAccessDenied = 5, ErrorSharingViolation = 32;
+    // ShlObj_core.h KF_FLAG_NO_PACKAGE_REDIRECTION.
+    private const uint NoPackageRedirection = 0x00010000;
+    // processthreadsapi.h GetCurrentProcess pseudo handle; winnt.h DUPLICATE_SAME_ACCESS and THREAD_SUSPEND_RESUME; winbase.h CREATE_SUSPENDED.
+    private static readonly IntPtr CurrentProcess = new(-1);
+    private const uint DuplicateSameAccess = 0x2, ThreadSuspendResume = 0x2;
+    private const int CreateSuspended = 0x4;
     internal static readonly ReleaseUpdates Default = new(new HttpClient());
+    private string DownloadRoot => downloadRoot ?? Path.Combine(
+        KnownFolder(new Guid("F1B32785-6FBA-4FCF-9D55-7B8E7F157091"),NoPackageRedirection),ResourceNames.ProductFolder,"updates"); // FOLDERID_LocalAppData; bypass package redirection.
     private static string SetupName(Version version, Architecture arch) =>
-        // Source: Get-SyncSharkSetupName, tools/SyncShark.Release.psm1:121.
-        $"SyncShark-Setup-v{version}-{(arch switch { Architecture.X64 => "x64", Architecture.Arm64 => "arm64", _ => throw new PlatformNotSupportedException(Text.Get(TextKey.UpdateUnsupported)) })}.exe";
-    private static string Asset(Version version, string name) => $"https://github.com/{Repository}/releases/download/v{version}/{name}";
+        // Source: Get-SyncSharkSetupName, tools/SyncShark.Release.psm1.
+        $"{SetupStart}{version}-{(arch switch { Architecture.X64 => "x64", Architecture.Arm64 => "arm64", _ => throw new PlatformNotSupportedException(Text.Get(TextKey.UpdateUnsupported)) })}{SetupEnd}";
+    private static bool IsSetupName(string name) => name.StartsWith(SetupStart,StringComparison.Ordinal) && name.EndsWith(SetupEnd,StringComparison.Ordinal) &&
+        name[SetupStart.Length..^SetupEnd.Length].Split('-') is [var release, _] && IsStable(release,out var version) &&
+        (name == SetupName(version,Architecture.X64) || name == SetupName(version,Architecture.Arm64));
+    private static string Asset(Version version, string name) => $"{ReleaseSite}releases/download/v{version}/{name}";
     private CancellationTokenSource RequestDeadline(CancellationToken ct)
     {
         // ResponseHeadersRead stops HttpClient's timer before the streamed body is consumed.
@@ -98,43 +113,39 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
     }
     internal async Task DownloadAndLaunchAsync(ReleaseUpdate offer, CancellationToken ct = default)
     {
+        var name = SetupName(offer.Version,RuntimeInformation.OSArchitecture); if (name != offer.Setup) throw Invalid();
+        var digest = await DownloadChecksumAsync(offer,ct).ConfigureAwait(false);
+        var root = DownloadRoot;
+        var held = SetupFileSystem.OpenAncestry(root,true);
         try {
-            var name = SetupName(offer.Version,RuntimeInformation.OSArchitecture); if (name != offer.Setup) throw Invalid();
-            var digest = await DownloadChecksumAsync(offer,ct).ConfigureAwait(false);
-            var root = downloadRoot;
-            if (root is null) {
-                var local = new Guid("F1B32785-6FBA-4FCF-9D55-7B8E7F157091"); // FOLDERID_LocalAppData; bypass package redirection.
-                root = Path.Combine(KnownFolder(local,0x10000),ResourceNames.ProductFolder,"updates");
-            }
-            var held = SetupFileSystem.OpenAncestry(root,true);
+            using var claim = SetupFileSystem.OpenClaim(Path.Combine(root,ClaimName));
+            CleanCompleted(root);
+            var folder = Path.Combine(root,Guid.NewGuid().ToString("N"));
+            if (!CreateDirectory(folder,0)) throw new System.ComponentModel.Win32Exception();
+            var attempt = SetupFileSystem.OpenDirectory(folder); held.Add(attempt); var path = Path.Combine(folder,name);
+            string? created = null; SetupFileSystem? exe = null;
             try {
-                using var claim = SetupFileSystem.OpenClaim(Path.Combine(root,"download.lock"));
-                CleanCompleted(root);
-                var folder = Path.Combine(root,Guid.NewGuid().ToString("N"));
-                if (!CreateDirectory(folder,0)) throw new System.ComponentModel.Win32Exception();
-                var attempt = SetupFileSystem.OpenDirectory(folder); held.Add(attempt); var path = Path.Combine(folder,name);
-                string? created = null;
-                try {
-                    using var response = await Get(Asset(offer.Version,name),ct).ConfigureAwait(false);
+                using (var response = await Get(Asset(offer.Version,name),ct).ConfigureAwait(false)) {
                     await using var target = new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
                     created = SetupFileSystem.IdentityOf(target.SafeFileHandle, path);
                     using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                     await CopyAssetAsync(input,target,offer.Bytes,ct).ConfigureAwait(false);
-                } catch (Exception failure) {
-                    if (created != null) DeleteAttemptEntry(path, created, SetupFileSystem.OpenMutableFile, failure);
-                    attempt.Dispose();
-                    DeleteAttemptEntry(folder, attempt.Identity, SetupFileSystem.OpenMutableDirectory, failure);
-                    throw;
                 }
-                var exe = SetupFileSystem.OpenFile(path); held.Add(exe);
+                exe = SetupFileSystem.OpenFile(path); held.Add(exe);
                 SealLaunchDirectory(folder,path);
                 if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(exe.Hash()),digest) || !PeerIdentity.SignedProduct(path,name)) throw Invalid();
                 ct.ThrowIfCancellationRequested();
                 // Only completed, verified directories are candidates for later exact, non-recursive cleanup.
-                using (var marker = new StreamWriter(new FileStream(folder+".complete",FileMode.CreateNew,FileAccess.Write,FileShare.None))) marker.Write(string.Join((char)10,name,attempt.Identity,exe.Identity,Convert.ToHexString(digest)));
-                Launch(path,exe,held); LogFiles.Result(CommandKeys.Update, LogFiles.Requested);
-            } finally { foreach (var item in held) item.Dispose(); }
-        } catch (Exception error) { LogFiles.Result(CommandKeys.Update,error.GetType().Name); throw; }
+                using (var marker = new StreamWriter(new FileStream(folder+Complete,FileMode.CreateNew,FileAccess.Write,FileShare.None))) marker.Write(string.Join((char)10,name,attempt.Identity,exe.Identity,Convert.ToHexString(digest)));
+            } catch (Exception failure) {
+                exe?.Dispose();
+                if (created != null) DeleteAttemptEntry(path, created, SetupFileSystem.OpenMutableFile, failure);
+                attempt.Dispose();
+                DeleteAttemptEntry(folder, attempt.Identity, SetupFileSystem.OpenMutableDirectory, failure);
+                throw;
+            }
+            Launch(path,exe,held); LogFiles.Result(CommandKeys.Update, LogFiles.Requested);
+        } finally { foreach (var item in held) item.Dispose(); }
     }
     private static void DeleteAttemptEntry(string path, string identity, Func<string, SetupFileSystem> open, Exception failure)
     {
@@ -157,7 +168,7 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
     }
     internal static async Task CopyAssetAsync(Stream input, Stream output, long bytes, CancellationToken ct)
     {
-        var buffer = ArrayPool<byte>.Shared.Rent(EngineSettings.StreamCopyBufferBytes);
+        var buffer = ArrayPool<byte>.Shared.Rent(SettingsParser.Load().StreamCopyBufferBytes);
         try {
             int read;
             while ((read = await input.ReadAsync(buffer,ct).ConfigureAwait(false)) != 0) {
@@ -166,6 +177,40 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
             }
             if (bytes != 0) throw Invalid();
         } finally { ArrayPool<byte>.Shared.Return(buffer); }
+    }
+    /// <summary>Removes what finished updates and cut-off downloads left on this PC. A running download holds its claim and a running setup its files, so theirs stay.</summary>
+    internal void ClearLeftovers()
+    {
+        try {
+            var root = DownloadRoot;
+            if (!Directory.Exists(root)) return;
+            var held = SetupFileSystem.OpenAncestry(root,false); // Refuses a link at the folder or above it, which would lead to someone else's files.
+            try {
+                CleanCompleted(root);
+                using var claim = SetupFileSystem.OpenClaim(Path.Combine(root,ClaimName));
+                foreach (var folder in Directory.GetDirectories(root)) CleanCutOff(folder);
+            } finally { foreach (var item in held) item.Dispose(); }
+        }
+        catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == ErrorSharingViolation) { /* A download runs: the next start looks again. */ }
+        catch (Exception error) when (error is not OutOfMemoryException) { LogFiles.Report(nameof(ClearLeftovers),error); }
+    }
+    // Called under the claim. A folder that a download made and did not finish has no marker and holds its setup file at most; no setup was started from it.
+    private static void CleanCutOff(string folder)
+    {
+        if (!Guid.TryParseExact(Path.GetFileName(folder),"N",out _) || SetupFileSystem.Exists(folder+Complete)) return;
+        try {
+            using var attempt = SetupFileSystem.OpenDirectory(folder); // Refuses a link, and keeps the folder in its place while it is read.
+            var files = new DirectoryInfo(folder).GetFileSystemInfos();
+            if (files.Length > 1 || files.Any(file => file is not FileInfo || !IsSetupName(file.Name))) return;
+            var failure = new IOException();
+            foreach (var file in files) {
+                string identity; using (var setup = SetupFileSystem.OpenFile(file.FullName)) identity = setup.Identity;
+                DeleteAttemptEntry(file.FullName, identity, SetupFileSystem.OpenMutableFile, failure);
+            }
+            attempt.Dispose();
+            DeleteAttemptEntry(folder, attempt.Identity, SetupFileSystem.OpenMutableDirectory, failure);
+            if (failure.Data[TextKey.UpdateCleanup] is string left) throw new IOException(left);
+        } catch (Exception error) when (error is not OutOfMemoryException) { LogFiles.Report(nameof(ClearLeftovers),error); } // The other folders still go.
     }
     internal static void CleanCompleted(string root)
     {
@@ -183,7 +228,7 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
                 using var exe = SetupFileSystem.OpenMutableFile(file);
                 if (exe.Identity != fields[2] || exe.Hash() != fields[3]) continue;
                 exe.Delete(); dir.Delete(); record.Delete();
-            } catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode is 5 or 32) { /* Still running or no delete grant: leave intact. */ }
+            } catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode is ErrorAccessDenied or ErrorSharingViolation) { /* Still running or no delete grant: leave intact. */ }
         }
     }
     private static void Launch(string path, SetupFileSystem image, List<SetupFileSystem> held)
@@ -191,7 +236,7 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
         // WMI detaches from the packaged Desktop. Suspend until the child itself holds loader inputs.
         dynamic locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator",true)!)!;
         dynamic services = locator.ConnectServer(".","root\\cimv2");
-        dynamic startup = services.Get("Win32_ProcessStartup").SpawnInstance_(); startup.CreateFlags = 4; // CREATE_SUSPENDED
+        dynamic startup = services.Get("Win32_ProcessStartup").SpawnInstance_(); startup.CreateFlags = CreateSuspended;
         dynamic process = services.Get("Win32_Process"); dynamic input = process.Methods_.Item("Create").InParameters.SpawnInstance_();
         input.CommandLine = "\"" + path + "\""; input.CurrentDirectory = Path.GetDirectoryName(path); input.ProcessStartupInformation = startup;
         dynamic result = services.ExecMethod_("Win32_Process","Create",input);
@@ -203,7 +248,7 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
             if (child.SessionId != self.SessionId) throw new IOException(Text.Get(TextKey.UpdateHandoff));
             foreach (var item in held) HoldThrough(item.handle, child.SafeHandle);
             using var main = child.Threads.Cast<ProcessThread>().Single();
-            using var thread = OpenThread(2,false,main.Id); // THREAD_SUSPEND_RESUME, winnt.h.
+            using var thread = OpenThread(ThreadSuspendResume,false,main.Id);
             if (thread.IsInvalid || ResumeThread(thread) != 1) throw new IOException(Text.Get(TextKey.UpdateHandoff));
         }
         catch { child.Kill(); throw; }
@@ -213,7 +258,7 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
     private static void HoldThrough(SafeFileHandle handle, SafeProcessHandle process)
     {
         IntPtr copy;
-        if (!DuplicateHandle(new IntPtr(-1), handle, process, out copy, 0, false, 2)) throw new System.ComponentModel.Win32Exception();
+        if (!DuplicateHandle(CurrentProcess, handle, process, out copy, 0, false, DuplicateSameAccess)) throw new System.ComponentModel.Win32Exception();
     }
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool DuplicateHandle(IntPtr source, SafeFileHandle file, SafeProcessHandle target, out IntPtr copy, uint access, bool inherit, uint options);
