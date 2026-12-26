@@ -18,7 +18,7 @@ internal static class PathScopeChecks
         CanonicallyEquivalentIgnores();
         foreach (var (left, right) in new[] { ("cafe\u0301", "café"), ("\u212a", "K"),
             ("e\u0301\ud800e\u0301\udc00", "é\ud800é\udc00"), ("e\u0301\ufffee\u0301", "é\ufffeé") })
-            Check.Require(PathNames.Composed(left) == right && PathNames.Same(left, right) && PathNames.SameName(left, right) &&
+            Check.Require(PathNames.Composed(left) == right && PathNames.Same(left, right) &&
                 !PathNames.CaseOnly(left, right) && PathNames.Key(left) == PathNames.Key(right) &&
                 PathNames.Comparer.GetHashCode(left) == PathNames.Comparer.GetHashCode(right), "Equivalent paths disagreed");
         Check.Require(PathNames.RelativeUnderDropboxRoot("/cafe\u0301", "/CAFÉ/e\u0301") == "é" &&
@@ -74,7 +74,12 @@ internal static class PathScopeChecks
                     saved.InLocalBin(PathNames.Key(ResourceNames.WindowsBinFolder)) == (type == DriveType.Fixed), "The pairing must protect only its own bin");
             }
             Check.Require(scope.Excludes("OMIT/child",null,false) && scope.Excludes(null,"omit/child",false) && !scope.Excludes("omitted",null,true),"Exclusion must protect both sides and stop at the path-component boundary");
-            Check.Require(scope.Excludes("docs/~$draft.docx",null,false) && scope.Excludes(null,"docs/~$draft.docx",false) && scope.Excludes(null,"custom.tmp",false) && !scope.Excludes("docs/draft.docx",null,false),"Engine default ignores must apply beside pair rules");
+            string? InPair(string path) => scope.InPair("/Parent", new(path, null))?.Path;
+            Check.Require(InPair("/parent/docs/file") == "docs/file" && InPair("/parent/omit") == "omit" && InPair("/parent/omit/child") == null &&
+                InPair("/Parents/file") == null && InPair("/Parent") == null && InPair("/Parent/" + Path.GetFileName(StageNames.For(pair))) == null,
+                "The pair's Dropbox entries must be those below its root, without download stages and what a rule hides");
+            Check.Require(scope.Excludes("custom.tmp",null,false) && scope.Excludes(null,"custom.tmp",false) && !scope.Excludes("docs/~$draft.docx",null,false) && !scope.Excludes(null,"docs/~$draft.docx",false),
+                "Only the rules in the pair's own list may leave a file out, on both sides");
         }
         finally { dir.Delete(); }
         return Task.CompletedTask;

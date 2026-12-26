@@ -1,10 +1,5 @@
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
-using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Presentation;
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using Massdex.SyncShark.Desktop.Views.Home;
 using SyncShark.Core.Contracts;
@@ -24,7 +19,7 @@ public sealed partial class ReviewRegressionTests
     [Fact]
     public void Every_file_group_and_status_has_drawable_geometry()
     {
-        using var catalog = CliCatalogResource.Load(typeof(CliCatalogResource).Assembly, "SyncShark.GlyphPaths.json");
+        using var catalog = EmbeddedJson.Load(typeof(EmbeddedJson).Assembly, "SyncShark.GlyphPaths.json");
         foreach (var group in Enum.GetValues<FileGroup>())
         {
             var path = GlyphPaths.For(group);
@@ -37,6 +32,8 @@ public sealed partial class ReviewRegressionTests
             Assert.Equal(catalog.RootElement.GetProperty(PairStateMapper.Glyph(state)).GetString(), path);
             Assert.False(Geometry.Parse(path).Bounds.IsEmpty, state.ToString());
         }
+        foreach (var sign in typeof(GlyphPaths).GetProperties().Where(p => p.PropertyType == typeof(string)))
+            Assert.False(Geometry.Parse((string)sign.GetValue(null)!).Bounds.IsEmpty, sign.Name);
     }
 
     [Theory, MemberData(nameof(StatusExamples))]
@@ -63,6 +60,16 @@ public sealed partial class ReviewRegressionTests
         }); } finally { if(prior==null) app.Resources.Remove(key); else app.Resources[key]=prior; }
     });
 
+    /// <summary>The tray icon is drawn again at the size of another scaling, and kept for the scaling it was drawn for.</summary>
+    [Fact]
+    public void The_tray_icon_follows_the_scaling() => wpf.Run(_ => {
+        using var factory=new TrayIconFactory();
+        foreach(var (scale,width) in new[]{(1.0,16),(1.5,24),(2.0,32)}) {
+            var icon=factory.Get(TrayState.Working,scale);
+            Assert.Equal((width,width),(icon.Width,icon.Height)); Assert.Same(icon,factory.Get(TrayState.Working,scale));
+        }
+    });
+
     private static HomeViewModel StatusHome(TrayState state)
     {
         var p=TestHost.Pair("pair","Pair A",@"C:\Pair","/Pair","account");
@@ -72,7 +79,7 @@ public sealed partial class ReviewRegressionTests
                 TrayState.Waiting=>new(PairActivityKind.WaitForRetry), _=>new(PairActivityKind.Idle) } };
         var host=new ReleasedCommandHost(state==TrayState.Off?[]:[p]);
         if(state==TrayState.NeedsAttention) host.Items(p.Definition.Id).Add(TestHost.Notice("Example notice",null,null));
-        var vm=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{});
+        var vm=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions());
         vm.ApplyStatus(new(new(state==TrayState.Unreachable?ApiResult.Unavailable:ApiResult.Ok),new("peer",1,["pair.get"],state==TrayState.Refused?ApiResult.Refused:HostInfo.Ready,null,1),[p],state==TrayState.Updating),state==TrayState.Starting);
         vm.ShowActivity(state!=TrayState.Updating); return vm;
     }

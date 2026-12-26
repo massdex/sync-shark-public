@@ -49,16 +49,7 @@
         <Border Grid.Row="0" Background="{DynamicResource PausedBrush}" Padding="{StaticResource ShellBannerPadding}" Visibility="{Binding HasBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
           <TextBlock Text="{Binding BannerText}" Foreground="{DynamicResource OnWarning}" TextWrapping="Wrap" FontWeight="SemiBold"/>
         </Border>
-        <ContentControl Grid.Row="1" Content="{Binding CurrentViewModel}">
-          <ContentControl.Style>
-            <Style TargetType="ContentControl">
-              <Setter Property="IsEnabled" Value="{Binding IsInteractionEnabled}"/>
-              <Style.Triggers>
-                <DataTrigger Binding="{Binding ActivityRetryVisible}" Value="True"><Setter Property="IsEnabled" Value="True"/></DataTrigger>
-              </Style.Triggers>
-            </Style>
-          </ContentControl.Style>
-        </ContentControl>
+        <ContentControl Grid.Row="1" Content="{Binding CurrentViewModel}" IsEnabled="{Binding IsInteractionEnabled}"/>
         <Border Grid.RowSpan="2" Background="{DynamicResource Canvas}" Visibility="{Binding IsConnecting, Converter={StaticResource BooleanToVisibilityConverter}}">
           <ContentControl Template="{StaticResource PageLoading}" AutomationProperties.Name="{text:Text Key=ConnectingTitle}">
             <StackPanel><TextBlock Text="{text:Text Key=ConnectingTitle}" HorizontalAlignment="Center"/><TextBlock Text="{text:Text Key=ConnectingDetail}" Style="{StaticResource Caption}" HorizontalAlignment="Center"/></StackPanel>
@@ -70,9 +61,8 @@
           <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="{StaticResource ConnectionMaxWidth}" Visibility="{Binding Tray.IsUpdating,Converter={StaticResource InverseBoolToVisibility}}">
             <TextBlock Text="{Binding ConnectionTitle}" FontSize="{StaticResource ConnectionTitleFontSize}" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
             <TextBlock Text="{Binding ConnectionDetail}" Style="{StaticResource Caption}" Margin="{StaticResource ConnectionDetailMargin}" TextAlignment="Center" TextWrapping="Wrap"/>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="{StaticResource ConnectionActionsMargin}">
+            <StackPanel HorizontalAlignment="Center" Margin="{StaticResource ConnectionActionsMargin}">
               <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=StartSyncShark}" Command="{Binding StartHostCommand}" Visibility="{Binding ShowStartButton, Converter={StaticResource BooleanToVisibilityConverter}}"><presentation:CommandGlyph IconName="play"/></Button>
-              <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=CheckAgain}" Command="{Binding CheckAgainCommand}" Visibility="{Binding ShowCheckAgainButton, Converter={StaticResource BooleanToVisibilityConverter}}"><presentation:CommandGlyph IconName="sync"/></Button>
             </StackPanel>
           </StackPanel>
           </Grid>

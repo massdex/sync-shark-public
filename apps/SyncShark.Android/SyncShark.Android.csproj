@@ -3,6 +3,7 @@
     <TargetFramework>net10.0-android</TargetFramework>
     <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
     <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
     <ApplicationId>io.massdex.syncshark</ApplicationId>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <!-- Alternate Maven Central host; the SDK default repo1.maven.org failed to serve the phone build. -->
@@ -21,7 +22,7 @@
     <Compile Include="../../tests/SyncShark.Android.Tests/*.cs" LinkBase="Tests" />
     <Compile Include="../../core/SyncShark.Core.Tests/TestDoubles/PortableNames.cs" LinkBase="Tests" />
     <ProjectReference Include="../../core/SyncShark.Cases.Tests/SyncShark.Cases.Tests.csproj" />
-    <Using Include="SyncShark.Core.Contracts;SyncShark.Core.Tests;SyncShark.Core.Tests.Fakes;Android.Content" />
+    <Using Include="SyncShark.Cases.Tests;SyncShark.Cases.Tests.Fakes;Android.Content" />
   </ItemGroup>
   <Target Name="CheckReleaseExcludesInstrumentation" BeforeTargets="CoreCompile" Condition="'$(Configuration)' == 'Release' and '$(SyncSharkInstrumented)' != 'true'">
     <PropertyGroup>
@@ -39,6 +40,9 @@
     <ProjectReference Include="../../core/SyncShark.Core/SyncShark.Core.csproj" />
     <ProjectReference Include="../../core/SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
     <ProjectReference Include="../../core/SyncShark.Host/SyncShark.Host.csproj" />
+    <Using Include="SyncShark.Core.Contracts;SyncShark.Cli.Shared.Api" />
+    <!-- A request to the host. Its reader of partial answers can be null; the SDK writes this alias into a file without nullable annotations, so no question mark says it. -->
+    <Using Include="System.Func&lt;string,object,System.Threading.CancellationToken,System.Func&lt;System.Text.Json.JsonElement,System.Threading.Tasks.Task&gt;,System.Threading.Tasks.Task&lt;SyncShark.Cli.Shared.Api.ApiResult&gt;&gt;" Alias="Call" />
   </ItemGroup>
   <PropertyGroup>
     <AndroidManifestPlaceholders>$(AndroidManifestPlaceholders);dropboxKey=$(DropboxAppKey)</AndroidManifestPlaceholders>

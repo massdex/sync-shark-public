@@ -1,4 +1,3 @@
-#if WINDOWS
 using Microsoft.Win32;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -34,4 +33,3 @@ internal static class WinFspRuntime
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static Version ManagedVersion() => Fsp.FileSystemHost.Version();
 }
-#endif

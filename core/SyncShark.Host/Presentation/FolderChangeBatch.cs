@@ -9,8 +9,8 @@ namespace SyncShark.Host.Presentation;
 /// </summary>
 public static class FolderChangeBatch
 {
-    /// <summary>Whether a row carries first-sync choices: a Not synced folder becoming Synced.</summary>
-    public static bool OffersChoices(string current, string proposed) => current == FolderStateChange.NotSynced && proposed == FolderStateChange.Synced;
+    /// <summary>Whether a row carries first-sync choices: a folder stored as Not synced becoming Synced. One kept on one side has none, also when a copy appeared on its other side.</summary>
+    public static bool OffersChoices(string stored, string proposed) => stored == FolderStateChange.NotSynced && proposed == FolderStateChange.Synced;
 
     /// <summary>The batch for a preview (<paramref name="previewed"/> null) or for the confirmation of that preview. Each row is its path,
     /// proposed state and, when it offers them, the first-sync choices.</summary>
@@ -27,12 +27,12 @@ public static class FolderChangeBatch
     /// <summary>Matches the exact request; a proposed state must be the state answered and reachable in that row.</summary>
     public static IEnumerable<FolderStateOutcome> Match(IReadOnlyList<FolderStateOutcome>? data, IReadOnlyList<FolderStateChange> rows, string device)
     {
-        if (data == null || data.Count != rows.Count) throw new InvalidDataException(ApiResult.Malformed);
+        if (data == null || data.Count != rows.Count) throw FolderChangeText.Unusable(ApiResult.Malformed);
         var byPath = data.ToDictionary(r => r.Path, PathNames.Comparer);
         foreach (var row in rows) {
-            if (!byPath.TryGetValue(row.Path, out var info)) throw new InvalidDataException(ApiResult.Malformed);
+            if (!byPath.TryGetValue(row.Path, out var info)) throw FolderChangeText.Unusable(ApiResult.Malformed);
             if (FolderChangeText.Refusal(info.Outcome, device) is {} refused) throw new InvalidDataException(refused);
-            if (row.State is {} state && (info.State != state || !info.Reachable.Contains(state))) throw new InvalidDataException(ApiResult.Stale);
+            if (row.State is {} state && (info.State != state || !info.Reachable.Contains(state))) throw FolderChangeText.Unusable(ApiResult.Stale);
             yield return info;
         }
     }

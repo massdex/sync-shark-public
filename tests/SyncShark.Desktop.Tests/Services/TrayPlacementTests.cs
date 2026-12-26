@@ -1,5 +1,3 @@
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using System.Windows;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using Forms = System.Windows.Forms;
@@ -7,7 +5,7 @@ using Drawing = System.Drawing;
 
 namespace Massdex.SyncShark.Desktop.Tests.Services;
 
-/// <summary>R13: flyout placement uses the target monitor's own DPI and reports the native move result.</summary>
+/// <summary>Flyout placement uses the target monitor's own DPI and reports the native move result.</summary>
 [Collection(nameof(WpfCollection))]
 public sealed class TrayPlacementTests(WpfTestApp wpf)
 {

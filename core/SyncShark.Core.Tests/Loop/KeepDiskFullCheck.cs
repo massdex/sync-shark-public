@@ -1,9 +1,7 @@
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Convergence;
-using SyncShark.Core.Tests.Fakes;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -17,9 +15,9 @@ internal static class KeepDiskFullCheck
         byte[] bytes = [1, 2]; var remote = cloud.User.Create(pair.RemoteRoot + "/item", bytes);
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default); await db.Pairs.AddAsync(pair, default);
         var log = new RepairChecks.Log(); await using var volume = new VolumeFeed(root, db.Observed, log);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct = stop.Token;
+        using var stop = new CancellationTokenSource(Check.HangLimit); var ct = stop.Token;
         int pauses = 0; PairPhase? previous = null; var phaseGate = new object(); PairLoop loop = null!;
-        loop = new(pair, db, volume, PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System,
+        loop = new(pair, db, volume, PcUser.Device(), _ => new((cloud, cloud)), SettingsParser.Load(), log, TimeProvider.System,
             () => (true, true), (_, _) => Task.CompletedTask, () => {
                 lock (phaseGate)
                 {

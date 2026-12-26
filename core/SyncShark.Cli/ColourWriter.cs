@@ -29,11 +29,17 @@ public sealed class ColourWriter(TextWriter inner) : TextWriter
         return Synchronized(new ColourWriter(writer));
     }
 
+    /// <inheritdoc/>
     public override Encoding Encoding => inner.Encoding;
 
+    /// <summary>Collects a line and writes it, coloured by its label, once it is complete.</summary>
     public override void Write(char value)
     {
-        if (value != '\n') { _line.Append(value); return; }
+        if (value != '\n')
+        {
+            _line.Append(value);
+            return;
+        }
         if (_line.Length != 0 && _line[^1] == '\r') _line.Length--;
         inner.Write(Decorate(_line.ToString()));
         inner.WriteLine();

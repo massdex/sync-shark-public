@@ -10,7 +10,7 @@ internal sealed class TestStorage(Context context, string? key = null) : IDispos
     internal string Root => root.FullName;
     internal string State => state.FullName;
     private LocalWrites? files;
-    internal LocalWrites Files => files ??= new(new BinContext(context, State));
+    internal LocalWrites Files => files ??= new(new BinContext(context, State), SettingsParser.Load());
     internal sealed class BinContext(Context parent, string path) : ContextWrapper(parent)
     {
         public override Java.IO.File NoBackupFilesDir => new(path);

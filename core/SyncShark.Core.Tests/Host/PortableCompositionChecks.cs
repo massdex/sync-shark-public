@@ -1,6 +1,5 @@
 using System.Text.Json;
 using SyncShark.Cli.Shared.Api;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Dropbox;
 using SyncShark.Core.Tests.TestDoubles;
 using SyncShark.Dropbox;
@@ -17,40 +16,62 @@ internal static class PortableCompositionChecks
             AuthorizeAsync(DropboxApi api, CancellationToken ct) => throw new NotSupportedException();
     }
 
-    public static async Task Run()
+    public static Task Run() => Check.All(
+        new(nameof(Compose), Compose),
+        new(nameof(RetainedAccountOnUiThread), RetainedAccountOnUiThread),
+        new(nameof(RetainedAccountBrowseReturnsAtOnce), RetainedAccountBrowseReturnsAtOnce),
+        new("folder changes: longpoll reset", () => FolderChangesResetIsStale(longpoll: true)),
+        new("folder changes: continue reset", () => FolderChangesResetIsStale(longpoll: false)));
+
+    // Dropbox's replies for one connected account: its token, then its name and roots.
+    private static Task<HttpResponseMessage> ConnectedAccount(HttpRequestMessage request) => DropboxProviderChecks.Json(request.RequestUri == Routes.Endpoint("oauth2/token")
+        ? JsonSerializer.Serialize(new { access_token = "fixture-access", refresh_token = "fixture-refresh", scope = string.Join(' ', SignIn.RequiredScopes), account_id = "fixture-account" })
+        : JsonSerializer.Serialize(new { account_id = "fixture-account", name = new { display_name = "Pair A account" }, root_info = new { root_namespace_id = "root", home_namespace_id = "home" } }));
+
+    // A folder and commands without an account; Dropbox answers as given.
+    private static async Task WithCommands(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply, Func<string, Commands, CredentialStore, Task> check)
     {
         var temp = Directory.CreateTempSubdirectory();
         try
         {
             var credentials = new CredentialStoreChecks.Vault().Store();
-            using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((_, _) => throw new InvalidOperationException("Building a provider must not call Dropbox")));
+            using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => reply(request)));
             var root = temp.FullName;
-            var commands = new Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, new NoSignIn());
-            var host = new SyncShark.Host.Host(id => commands.ProviderFor(id, default), new PortableNames(), (_, _) => throw new NotSupportedException());
-            var api = new HostApi(host, commands);
-            // The typed call carries this API's own instance and answers with the wire-shaped reply a pipe client decodes.
-            var hello = await api.Call("host.get", new Empty());
-            Check.Require(hello.IsOk() && hello.Value is JsonElement info && info.Deserialize<HostInfo>(ApiWire.Json)?.Version == ApiWire.Version,
-                "The in-process typed call did not return the pipe client's host.get reply");
-            Check.Require((await api.Call("pair.get", new PairId("missing"))).Status == ApiResult.NotReady,
-                "The in-process typed call was not treated as a call to this host instance");
-            var id = Connections.CreateConnectionId("fixture-account");
-            try { host.Providers.Provider(id,default); throw new InvalidOperationException("An unconnected account got a provider"); }
-            catch (DropboxCredentialUnavailableException) { }
-            commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
-            commands.Verified[id] = ("fixture-account", "root", "home");
-            var (reader, writer, files) = host.Providers.Provider(id,default);
-            Check.Require(reader is DropboxProvider && ReferenceEquals(reader, writer) && ReferenceEquals(reader, files) && ReferenceEquals(host.Providers.Provider(id,default).Reader, reader),
-                "The shared factory did not give one Dropbox provider per connection");
-            host.Attach(null, null, Path.Combine(temp.FullName, "store.db"), Path.Combine(temp.FullName, "logs"), () => { });
-            await host.StopAsync(default);
+            await check(root, new(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, new NoSignIn()), credentials);
         }
         finally { temp.Delete(true); }
-        await RetainedAccountOnUiThread();
-        await RetainedAccountBrowseReturnsAtOnce();
-        await FolderChangesResetIsStale(longpoll: true);
-        await FolderChangesResetIsStale(longpoll: false);
     }
+
+    // One connected account that an app has not used since its restart.
+    private static Task WithRetainedAccount(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply, Func<string, Commands, string, Task> check) =>
+        WithCommands(reply, (root, commands, credentials) =>
+        {
+            var id = Connections.CreateConnectionId("fixture-account");
+            commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
+            return check(root, commands, id);
+        });
+
+    private static Task Compose() => WithCommands(_ => throw new InvalidOperationException("Building a provider must not call Dropbox"), async (root, commands, credentials) =>
+    {
+        var host = new SyncShark.Host.Host(id => commands.ProviderFor(id, default), new PortableNames(), (_, _) => throw new NotSupportedException());
+        var api = new HostApi(host, commands);
+        // The typed call carries this API's own instance and answers with the wire-shaped reply a pipe client decodes.
+        var hello = await api.Call("host.get", new Empty());
+        Check.Require(hello.IsOk() && hello.Value is JsonElement info && info.Deserialize<HostInfo>(ApiWire.Json)?.Version == ApiWire.Version,
+            "The in-process typed call did not return the pipe client's host.get reply");
+        Check.Require((await api.Call("pair.get", new PairId("missing"))).Status == ApiResult.NotReady,
+            "The in-process typed call was not treated as a call to this host instance");
+        var id = Connections.CreateConnectionId("fixture-account");
+        try { await host.Providers.ProviderAsync(id,default); throw new InvalidOperationException("An unconnected account got a provider"); }
+        catch (DropboxCredentialUnavailableException) { }
+        commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
+        commands.Verified[id] = ("fixture-account", "root", "home");
+        var (reader, writer, files) = await host.Providers.ProviderAsync(id,default);
+        Check.Require(reader is DropboxProvider && ReferenceEquals(reader, writer) && ReferenceEquals(reader, files) && ReferenceEquals((await host.Providers.ProviderAsync(id,default)).Reader, reader),
+            "The shared factory did not give one Dropbox provider per connection");
+        host.Attach(null, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => { });
+        await HostWaits.Comes("the host stopped", host.StopAsync(default));
+    });
 
     private static HttpResponseMessage Paused() => new(System.Net.HttpStatusCode.TooManyRequests) {
         Content = new StringContent("{}"), Headers = { RetryAfter = new(TimeSpan.FromHours(1)) }
@@ -83,20 +104,20 @@ internal static class PortableCompositionChecks
             commands.Connections.SetConnected(root,ref root,b,true); credentials.Save(b,"second");
             var building = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var host = new SyncShark.Host.Host(id => { if (id == a) building.SetResult(); return commands.ProviderFor(id,cancel.Token); },new PortableNames(),(_,_)=>throw new NotSupportedException());
-            commands.Verified[b] = ("second","root","home"); host.Providers.Provider(b,cancel.Token);
-            commands.Verified[a] = ("first","root","home"); var reader = commands.ProviderFor(a,cancel.Token).Reader; commands.Verified.TryRemove(a,out _);
+            commands.Verified[b] = ("second","root","home"); await host.Providers.ProviderAsync(b,cancel.Token);
+            commands.Verified[a] = ("first","root","home"); var reader = (await commands.ProviderFor(a,cancel.Token)).Reader; commands.Verified.TryRemove(a,out _);
             await commands.Accounts(cancel.Token,a);
             var heldData = reader.ReadOneAsync("/Folder",cancel.Token);
-            var heldList = commands.Accounts(cancel.Token,a); var heldBrowse = Task.Run(() => host.Providers.Provider(a,cancel.Token));
+            var heldList = commands.Accounts(cancel.Token,a); var heldBrowse = host.Providers.ProviderAsync(a,cancel.Token);
             try {
-                await building.Task;
+                await HostWaits.Comes("the paused account's provider was built",building.Task,heldBrowse);
                 var list = commands.Accounts(cancel.Token,b);
-                var browse = Task.Run(() => host.Providers.Provider(b,cancel.Token).Reader.ReadOneAsync("/Folder",cancel.Token));
-                await Task.WhenAll(list,browse).WaitAsync(TimeSpan.FromSeconds(5));
+                var browse = Task.Run(async () => await (await host.Providers.ProviderAsync(b,cancel.Token)).Reader.ReadOneAsync("/Folder",cancel.Token));
+                await HostWaits.Comes("the other account was listed and browsed during the pause",Task.WhenAll(list,browse));
                 Check.Require(((AccountInfo[])list.Result.Value!).Single().UsedBytes == 1 && browse.Result.Facts?.Id == "id:selected" &&
                     !heldData.IsCompleted && !heldList.IsCompleted && !heldBrowse.IsCompleted && calls == 9, "one account's pause changed another account's work");
             } finally {
-                cancel.Cancel(); try { await Task.WhenAll(heldList,heldBrowse,heldData); throw new InvalidDataException("linked waits ignored cancellation"); } catch (OperationCanceledException) { }
+                cancel.Cancel(); try { await HostWaits.Comes("the paused calls ended",Task.WhenAll(heldList,heldBrowse,heldData)); throw new InvalidDataException("linked waits ignored cancellation"); } catch (OperationCanceledException) { }
             }
         } finally { directory.Delete(true); }
     }
@@ -130,7 +151,7 @@ internal static class PortableCompositionChecks
             credentials.Save(a,"first");
             var known = commands.Accounts(stop.Token,a);
             Check.Require(!known.IsCompleted && own == 0 && probes == 1 && clock.AdvanceToNextTimer(),"legacy proof did not pause its named account");
-            Check.Require(((AccountInfo[])(await known).Value!).Single().Verified == true && own == 1,"named refresh did not resume");
+            Check.Require(((AccountInfo[])(await HostWaits.Comes("the paused account was read after its pause",known)).Value!).Single().Verified == true && own == 1,"named refresh did not resume");
             pauseQuota = true; await commands.Accounts(stop.Token,a);
             var host = new SyncShark.Host.Host(id=>commands.ProviderFor(id,stop.Token),new PortableNames(),(_,_)=>throw new NotSupportedException()) { PublishTopology = _ => { } };
             host.Attach(null,null,Path.Combine(root,"store.db"),Path.Combine(root,"logs"),()=>{}); await host.StartAsync(default);
@@ -138,18 +159,18 @@ internal static class PortableCompositionChecks
                 var disconnect = commands.Disconnect(host,a,stop.Token);
                 Check.Require(!commands.Connections.Read(root).Contains(a) && !disconnect.IsCompleted && probes == 1,
                     "disconnect did not remove the account before its paused legacy probe");
-                if (connect) Check.Require((await commands.Connect(host,stop.Token).WaitAsync(TimeSpan.FromSeconds(5))).IsOk() && probes == 1,
+                if (connect) Check.Require((await HostWaits.Comes("a new sign-in ended during another account's pause",commands.Connect(host,stop.Token))).IsOk() && probes == 1,
                     "a new grant waited for another credential's Retry-After");
-                Check.Require(clock.AdvanceToNextTimer() && await disconnect.WaitAsync(TimeSpan.FromSeconds(5)) == null && probes == 2 && removedBeforeProbe &&
+                Check.Require(clock.AdvanceToNextTimer() && await HostWaits.Comes("the disconnect ended after its pause",disconnect) == null && probes == 2 && removedBeforeProbe &&
                     credentials.ReadOwn(a) == null && credentials.ReadLegacy() == "second", "disconnect lost the quota pause or changed unproven credential custody");
-            } finally { stop.Cancel(); await host.StopAsync(default); }
+            } finally { stop.Cancel(); await HostWaits.Comes("the host stopped",host.StopAsync(default)); }
         } finally { stop.Cancel(); directory.Delete(true); }
     }
 
     internal static async Task PauseDuringVerification()
     {
         var directory = Directory.CreateTempSubdirectory(); using var lifetime = new CancellationTokenSource();
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); var clock = new FakeTimeProvider();
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); var clock = new FakeTimeProvider();
         try {
             var root = directory.FullName; var id = Connections.CreateConnectionId("first"); var credentials = new CredentialStoreChecks.Vault().Store();
             using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((req,_) => req.RequestUri == Routes.Endpoint("oauth2/token")
@@ -157,7 +178,7 @@ internal static class PortableCompositionChecks
                 ? DropboxProviderChecks.Json("""{"account_id":"first","root_info":{"root_namespace_id":"root","home_namespace_id":"home"}}""") : Task.FromResult(Paused())));
             var commands = new Commands(root,DropboxProviderChecks.BoundApi(http,clock),credentials,new NoSignIn());
             commands.Connections.SetConnected(root,ref root,id,true); credentials.Save(id,"first"); await commands.Accounts(default,id);
-            var host = new SyncShark.Host.Host(account => { ready.TrySetResult(); return commands.ProviderFor(account,lifetime.Token); },new PortableNames(),
+            var host = new SyncShark.Host.Host(account => { ready.TrySetResult(true); return commands.ProviderFor(account,lifetime.Token); },new PortableNames(),
                 (volume,observed)=>new SyncShark.Core.LocalFeed.VolumeFeed(volume,observed,new Loop.RepairChecks.Log())) { PublishTopology = _ => { } };
             var path = Path.Combine(root,"fixture.db"); var db = await Db.OpenAsync(path,default);
             host.Attach(db,null,path,Path.Combine(root,"logs"),()=>{}); await host.StartAsync(default);
@@ -173,52 +194,40 @@ internal static class PortableCompositionChecks
                     try {
                         var pin = api.Call("item.pin",new Pin(first.Id,"Folder",true));
                         var repair = api.Call("pair.repair",new RepairPair(second.Id));
-                        await Task.WhenAll(pin,repair).WaitAsync(TimeSpan.FromSeconds(5));
+                        await HostWaits.Comes("the pin and the refused Repair were answered",Task.WhenAll(pin,repair));
                         Check.Require(pin.Result.IsOk() && repair.Result.Status == ApiResult.Refused && !ready.Task.IsCompleted && clock.GetTimestamp()==0,
                             $"pin={pin.Result}, repair={repair.Result}, provider={ready.Task.Status}, clock={clock.GetTimestamp()}");
                     } finally { if (ready.Task.IsCompleted) lifetime.Cancel(); SyncShark.Core.LocalFeed.CloudFiles.Unregister(first.Id); }
                 }
-                await api.Call("pair.setPaused",new SetPaused(false,first.Id)); await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await api.Call("pair.setPaused",new SetPaused(false,first.Id)); await HostWaits.FromPair(host,first.Id,"the resumed pair asked for its provider",ready.Task);
                 var pause = api.Call("pair.setPaused",new SetPaused(true,first.Id));
-                Check.Require((await pause.WaitAsync(TimeSpan.FromSeconds(5))).IsOk() &&
+                Check.Require((await HostWaits.Comes("the pair was paused while its account was verified",pause)).IsOk() &&
                     (await api.Call("pair.repair",new RepairPair(second.Id))).Status == ApiResult.Refused && clock.GetTimestamp() == 0,
                     "draining one pair held another account's repair until the provider floor expired");
-            } finally { lifetime.Cancel(); await host.StopAsync(default); }
+            } finally { lifetime.Cancel(); await HostWaits.Comes("the host stopped",host.StopAsync(default)); }
         } finally { directory.Delete(true); }
     }
 
     // Dropbox's cursor reset, on the longpoll or on the continue after it, answers Stale so the Files page lists the folder again.
-    private static async Task FolderChangesResetIsStale(bool longpoll)
+    private static Task FolderChangesResetIsStale(bool longpoll)
     {
-        var temp = Directory.CreateTempSubdirectory();
-        try
+        static Task<HttpResponseMessage> Reset() => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Conflict)
+            { Content = new StringContent(JsonSerializer.Serialize(new Dictionary<string,object> { ["error_summary"] = "reset/", ["error"] = new Dictionary<string,string> { [".tag"] = "reset" } })) });
+        return WithRetainedAccount(request => Routes.NameOf(request.RequestUri) switch
         {
-            var credentials = new CredentialStoreChecks.Vault().Store();
-            static Task<HttpResponseMessage> Reset() => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Conflict)
-                { Content = new StringContent(JsonSerializer.Serialize(new Dictionary<string,object> { ["error_summary"] = "reset/", ["error"] = new Dictionary<string,string> { [".tag"] = "reset" } })) });
-            using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => {
-                if (request.RequestUri == Routes.Endpoint("oauth2/token"))
-                    return DropboxProviderChecks.Json(JsonSerializer.Serialize(new { access_token = "fixture-access", refresh_token = "fixture-refresh",
-                        scope = string.Join(' ', SignIn.RequiredScopes), account_id = "fixture-account" }));
-                var route = Routes.NameOf(request.RequestUri);
-                if (route == DropboxProtocol.ListFolderLongpoll) return longpoll ? Reset() : DropboxProviderChecks.Json("{\"changes\":true}");
-                if (route == DropboxProtocol.ListFolderContinue) return Reset();
-                return DropboxProviderChecks.Json(JsonSerializer.Serialize(new { account_id = "fixture-account", name = new { display_name = "Pair A account" },
-                    root_info = new { root_namespace_id = "root", home_namespace_id = "home" } }));
-            }));
-            var root = temp.FullName;
-            var commands = new Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, new NoSignIn());
-            var id = Connections.CreateConnectionId("fixture-account");
-            commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
+            DropboxProtocol.ListFolderLongpoll => longpoll ? Reset() : DropboxProviderChecks.Json("{\"changes\":true}"),
+            DropboxProtocol.ListFolderContinue => Reset(),
+            _ => ConnectedAccount(request)
+        }, async (root, commands, id) =>
+        {
             var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException());
             await using var store = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
             host.Attach(store, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => { });
             await host.StartAsync(default);
             var reply = await new HostApi(host, commands).Call("folder.changes", new FolderChanges(id, "fixture-cursor"));
-            await host.StopAsync(default);
+            await HostWaits.Comes("the host stopped", host.StopAsync(default));
             Check.Require(reply.Status == ApiResult.Stale, $"A cursor reset on the {(longpoll ? "longpoll" : "continue")} answered {reply.Status}, not Stale");
-        }
-        finally { temp.Delete(true); }
+        });
     }
 
     // A UI thread blocked in the call never runs what is posted to it.
@@ -227,81 +236,48 @@ internal static class PortableCompositionChecks
         public override void Post(SendOrPostCallback d, object? state) { }
     }
 
-    // After a restart the account is retained but not yet verified; an app may ask for its provider from a UI thread.
-    private static async Task RetainedAccountOnUiThread()
+    // Makes a call on such a thread and gives what the call returned to it.
+    private static Task<T> OnBlockedThread<T>(Func<T> call)
     {
-        var temp = Directory.CreateTempSubdirectory();
-        try
-        {
-            var credentials = new CredentialStoreChecks.Vault().Store();
-            using var http = new HttpClient(new DropboxProviderChecks.ReplyWire(async (request, _) => {
-                await Task.Yield();
-                if (request.RequestUri == Routes.Endpoint("oauth2/token"))
-                    return await DropboxProviderChecks.Json(JsonSerializer.Serialize(new { access_token = "fixture-access", refresh_token = "fixture-refresh",
-                        scope = string.Join(' ', SignIn.RequiredScopes), account_id = "fixture-account" }));
-                return await DropboxProviderChecks.Json(JsonSerializer.Serialize(new { account_id = "fixture-account", name = new { display_name = "Pair A account" },
-                    root_info = new { root_namespace_id = "root", home_namespace_id = "home" } }));
-            }));
-            var root = temp.FullName;
-            var commands = new Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, new NoSignIn());
-            var id = Connections.CreateConnectionId("fixture-account");
-            commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
-            var built = new TaskCompletionSource<IRemoteReader>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var ui = new Thread(() => {
-                SynchronizationContext.SetSynchronizationContext(new BlockedOwnerContext());
-                try { built.SetResult(commands.ProviderFor(id, default).Reader); } catch (Exception e) { built.SetException(e); }
-            }) { IsBackground = true };
-            ui.Start();
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            try { Check.Require(await built.Task.WaitAsync(deadline.Token) is DropboxProvider, "A retained account did not get a Dropbox provider"); }
-            catch (OperationCanceledException) when (deadline.IsCancellationRequested) { throw new InvalidOperationException("Verifying a retained account deadlocked on the caller's context"); }
-        }
-        finally { temp.Delete(true); }
+        var returned = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        new Thread(() => {
+            SynchronizationContext.SetSynchronizationContext(new BlockedOwnerContext());
+            try { returned.SetResult(call()); } catch (Exception e) { returned.SetException(e); }
+        }) { IsBackground = true }.Start();
+        return returned.Task;
     }
+
+    // After a restart the account is retained but not yet verified; an app may ask for its provider from a UI thread.
+    private static Task RetainedAccountOnUiThread() => WithRetainedAccount(async request => { await Task.Yield(); return await ConnectedAccount(request); }, async (_, commands, id) =>
+    {
+        var built = OnBlockedThread(() => commands.ProviderFor(id, default).GetAwaiter().GetResult().Reader);
+        Check.Require(await HostWaits.Comes("a retained account was verified without the caller's context", built) is DropboxProvider, "A retained account did not get a Dropbox provider");
+    });
+
     // After a restart an app's first browse must hand its UI thread a task while the retained account is still being verified.
     private static async Task RetainedAccountBrowseReturnsAtOnce()
     {
-        var temp = Directory.CreateTempSubdirectory();
         var verifying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            var credentials = new CredentialStoreChecks.Vault().Store();
-            using var http = new HttpClient(new DropboxProviderChecks.ReplyWire(async (request, _) => {
-                await verifying.Task;
-                if (request.RequestUri == Routes.Endpoint("oauth2/token"))
-                    return await DropboxProviderChecks.Json(JsonSerializer.Serialize(new { access_token = "fixture-access", refresh_token = "fixture-refresh",
-                        scope = string.Join(' ', SignIn.RequiredScopes), account_id = "fixture-account" }));
-                return await DropboxProviderChecks.Json(JsonSerializer.Serialize(new { account_id = "fixture-account", name = new { display_name = "Pair A account" },
-                    root_info = new { root_namespace_id = "root", home_namespace_id = "home" } }));
-            }));
-            var root = temp.FullName;
-            var commands = new Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, new NoSignIn());
-            var id = Connections.CreateConnectionId("fixture-account");
-            commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
-            var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException());
-            await using var store = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
-            bool intakeStopped = false;
-            host.Attach(store, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => intakeStopped = true);
-            await host.StartAsync(default);
-            var api = new HostApi(host, commands);
-            try { await api.Call("host.stop", new Empty(), new CancellationToken(true)); throw new InvalidOperationException("A cancelled typed call returned a reply"); }
-            catch (OperationCanceledException) { }
-            Check.Require(!intakeStopped, "A cancelled typed call still reached the host");
-            var returned = new TaskCompletionSource<Task<ApiResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var ui = new Thread(() => {
-                SynchronizationContext.SetSynchronizationContext(new BlockedOwnerContext());
-                try { returned.SetResult(api.Call("item.search", new ItemSearch(id, "", "a"))); } catch (Exception e) { returned.SetException(e); }
-            }) { IsBackground = true };
-            ui.Start();
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            Task<ApiResult> call;
-            try { call = await returned.Task.WaitAsync(deadline.Token); }
-            catch (OperationCanceledException) when (deadline.IsCancellationRequested) { throw new InvalidOperationException("An in-process browse held the caller's thread while the account was verified"); }
-            Check.Require(!call.IsCompleted, "The browse finished before its account was verified");
-            verifying.SetResult();
-            await call.WaitAsync(deadline.Token);
-            await host.StopAsync(default);
+            await WithRetainedAccount(async request => { await verifying.Task; return await ConnectedAccount(request); }, async (root, commands, id) =>
+            {
+                var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException());
+                await using var store = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
+                bool intakeStopped = false;
+                host.Attach(store, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => intakeStopped = true);
+                await host.StartAsync(default);
+                var api = new HostApi(host, commands);
+                try { await api.Call("host.stop", new Empty(), new CancellationToken(true)); throw new InvalidOperationException("A cancelled typed call returned a reply"); }
+                catch (OperationCanceledException) { }
+                Check.Require(!intakeStopped, "A cancelled typed call still reached the host");
+                var call = await HostWaits.Comes("an in-process browse returned to its caller", OnBlockedThread(() => api.Call("item.search", new ItemSearch(id, "", "a"))));
+                Check.Require(!call.IsCompleted, "The browse finished before its account was verified");
+                verifying.SetResult();
+                await HostWaits.Comes("the browse finished after its account was verified", call);
+                await HostWaits.Comes("the host stopped", host.StopAsync(default));
+            });
         }
-        finally { verifying.TrySetResult(); temp.Delete(true); }
+        finally { verifying.TrySetResult(); }
     }
 }

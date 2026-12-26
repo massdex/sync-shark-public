@@ -11,17 +11,17 @@ internal sealed class UpdateForeground : Java.Lang.Object, Application.IActivity
 {
     private int started;
     private bool changing;
-    internal static Activity Visible { get; private set; }
-    private static CancellationTokenSource polling;
+    internal static Activity? Visible { get; private set; }
+    private static CancellationTokenSource? polling;
 
-    public void OnActivityStarted(Activity activity)
+    public async void OnActivityStarted(Activity activity)
     {
         if (!Enter()) return;
-        try { _ = UpdateCheck.Current.Run(); }
-        catch (Exception error) when (UpdateCheck.Failure(error))
-        {
-            global::Android.Util.Log.Warn(nameof(UpdateCheck), activity.GetString(Resource.String.update_storage));
-        }
+        // After an upgrade this is the new version's first start.
+        try { await UpdateDownload.ClearLeftovers(UpdateSelection.Current); }
+        catch (Exception error) when (UpdateFailure.Explains(error)) { UpdateFailure.Log(nameof(UpdateDownload.ClearLeftovers), error); }
+        try { await UpdateCheck.Current.Run(); }
+        catch (Exception error) when (UpdateFailure.Explains(error)) { UpdateFailure.Log(nameof(UpdateCheck), error); }
     }
 
     internal bool Enter()
@@ -43,25 +43,41 @@ internal sealed class UpdateForeground : Java.Lang.Object, Application.IActivity
         if (Visible == activity) Refresh(Visible = null);
     }
 
-    internal static async void Refresh(Activity activity)
+    internal static async void Refresh(Activity? activity)
     {
         polling?.Cancel();
         if (activity is null or UpdateInstallActivity) return;
         using var lifetime = polling = new CancellationTokenSource();
-        UpdateCheck updates = null;
-        try
-        {
-            updates = UpdateCheck.Current;
-            // One foreground sample per second while Android reports a pending transfer.
-            while (!lifetime.IsCancellationRequested && UpdateDownload.Sample(activity, updates))
-                await Task.Delay(TimeSpan.FromTicks(TimeSpan.TicksPerSecond), lifetime.Token);
-        }
+        try { await Follow(activity, UpdateSelection.Current, lifetime.Token); }
         catch (System.OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (UpdateCheck.Failure(error)) { updates?.Display(null); }
+        catch (Exception error) when (UpdateFailure.Explains(error)) { UpdateFailure.Log(nameof(Follow), error); }
         finally { if (polling == lifetime) polling = null; }
     }
 
-    public void OnActivityCreated(Activity activity, Bundle state) { }
+    // One foreground sample per second while Android reports a pending transfer.
+    // A read that fails is a sample without data, judged like any other against the job it was taken for.
+    private static async Task Follow(Activity activity, UpdateSelection updates, CancellationToken token)
+    {
+        while (updates.State.Job is { Failed: false } job)
+        {
+            UpdateDownloadState? row = null;
+            try { row = await Task.Run(() => UpdateDownload.Read(job), token); }
+            catch (Exception error) when (error is not System.OperationCanceledException && UpdateFailure.Explains(error)) { UpdateFailure.Log(nameof(Follow), error); }
+            token.ThrowIfCancellationRequested();
+            var sample = row?.Measure(updates.Progress) ?? UpdateDownloadState.Unavailable(job);
+            if (!updates.Display(job, sample)) continue;
+            if (row?.Status == DownloadStatus.Failed)
+            {
+                UpdateDownload.Fail(updates, job, row.Reason);
+                return;
+            }
+            if (updates.Launch(job, sample)) activity.StartActivity(UpdateInstallActivity.For(activity, job.Id));
+            if (!sample.Pending) return;
+            await Task.Delay(TimeSpan.FromTicks(TimeSpan.TicksPerSecond), token);
+        }
+    }
+
+    public void OnActivityCreated(Activity activity, Bundle? state) { }
     public void OnActivityDestroyed(Activity activity) { }
     public void OnActivitySaveInstanceState(Activity activity, Bundle state) { }
 }

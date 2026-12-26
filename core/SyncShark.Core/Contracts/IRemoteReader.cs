@@ -5,7 +5,7 @@ public interface IRemoteReader
 {
     /// <summary>The identifier of the remote provider.</summary>
     string Provider { get; }
-    /// <summary>The sampled remote clock offset and its uncertainty, or null before a sample is available.</summary>
+    /// <summary>How far the provider's clock is ahead of this device's, by what a reply proves, and how much further it may be, or null before a sample.</summary>
     (TimeSpan Offset, TimeSpan Uncertainty)? Clock { get; }
     /// <summary>Resolves the configured root to its folder and namespace identities.</summary>
     Task<(string FolderId, string NamespaceId)> RootIdAsync(string remoteRoot, CancellationToken ct);
@@ -25,6 +25,8 @@ public interface IRemoteReader
     Task<Stream> DownloadAsync(string remotePath, string rev, CancellationToken ct);
     /// <summary>Run file work in the same admission pool as a download, when the provider has one.</summary>
     Task<T> WithTransferAsync<T>(Func<Task<T>> work, CancellationToken ct) => work();
+    /// <summary>The reader for one change feed: its waits delay no other feed of the account.</summary>
+    IRemoteReader ForObserver();
     /// <summary>Creates a digest compatible with this provider’s file hashes.</summary>
     IContentHash NewHash();
 }

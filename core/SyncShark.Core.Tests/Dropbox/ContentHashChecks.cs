@@ -1,14 +1,27 @@
-using System.Security.Cryptography;
 using SyncShark.Dropbox;
 namespace SyncShark.Core.Tests.Dropbox;
+
 internal static class ContentHashChecks
 {
     public static Task Run()
     {
-        var block = new byte[ContentHash.DropboxBlockSize]; byte[] tail = [1];
-        var expected = SHA256.HashData(SHA256.HashData(block).Concat(SHA256.HashData(tail)).ToArray());
-        using var h = new ContentHash(); h.Append(block.AsSpan(0,1)); h.Append(block.AsSpan(1)); h.Append(tail);
-        Check.Require(h.Finish() == Convert.ToHexString(expected).ToLowerInvariant(), "digest depends on append boundaries");
+        // Computed outside this code, with Python hashlib, by Dropbox's published rule: SHA-256 of
+        // the joined SHA-256 values of each 4 MiB block.
+        const int block = 4 * 1024 * 1024;
+        foreach (var (content, expected) in new (byte[], string)[] {
+            (Array.Empty<byte>(),
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+            (new byte[block], "c7e946d101855255d919ef0c70718633adf77d3dfb3adeeecf5d0cb4e951be58"),
+            ([.. new byte[block], 1],
+                "fdee2e9e8f42a65603723c99dcba71faf154b2c0a1379c82e98ece4816be2ee4") })
+        {
+            using var hash = new ContentHash();
+            var first = Math.Min(1, content.Length);
+            hash.Append(content.AsSpan(0, first));
+            hash.Append(content.AsSpan(first));
+            Check.Require(hash.TotalBytes == content.Length && hash.Finish() == expected,
+                $"Wrong digest for {content.Length} bytes");
+        }
         return Task.CompletedTask;
     }
 }

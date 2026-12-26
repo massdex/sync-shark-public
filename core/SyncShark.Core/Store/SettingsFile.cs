@@ -1,20 +1,21 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using SyncShark.Core.Contracts;
 
 namespace SyncShark.Core.Store;
 
 /// <summary>The user's settings file beside the database: the app settings and each pair's definition by pair id. It holds no sync
 /// state and no secrets. Read once when the store opens, replaced whole before committing the matching store stamp.</summary>
 internal sealed record SettingsFile(int Version, bool FixWindowsNames, IReadOnlyDictionary<string, PairSettings> Pairs,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, DrivePreference>? Drives = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThemeMode? Theme = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StatusIconStyle? StatusIcons = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RecycleBinTrimDays = null)
+    IReadOnlyDictionary<string, DrivePreference>? Drives = null,
+    ThemeMode? Theme = null,
+    StatusIconStyle? StatusIcons = null,
+    int? RecycleBinTrimDays = null,
+    bool? MobileData = null,
+    bool? PinFilesHeader = null,
+    bool? MagicCapsule = null)
 {
     // An omitted stamp predates stamped saves; an explicit null is not a valid stamp.
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SaveTimestamp
     {
         get;
@@ -23,16 +24,19 @@ internal sealed record SettingsFile(int Version, bool FixWindowsNames, IReadOnly
             ? value : throw new JsonException(nameof(SaveTimestamp));
     }
 
-    private const int CurrentVersion = 1;
+    private const int OldestVersion = 1, CurrentVersion = 2;
     // Required fields must be present and not null, so an unknown shape never reads as no pairs.
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
-        WriteIndented = true,
+        WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new JsonStringEnumConverter<ThemeMode>(allowIntegerValues: false),
             new JsonStringEnumConverter<StatusIconStyle>(allowIntegerValues: false), new JsonStringEnumConverter() },
         RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false, NumberHandling = JsonNumberHandling.Strict
     };
+    // A newer version may hold settings this one does not know, so its number is read without the rest.
+    private sealed record Versioned(int Version);
+    private static readonly JsonSerializerOptions VersionJson = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
     internal static readonly SettingsFile Empty = new(CurrentVersion, false, new Dictionary<string, PairSettings>());
 
     /// <summary>The settings file of the database at <paramref name="database"/>.</summary>
@@ -46,20 +50,42 @@ internal sealed record SettingsFile(int Version, bool FixWindowsNames, IReadOnly
         {
             // A launch read must not block the host's atomic replacement.
             using var reader = new StreamReader(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete));
-            return Parse(reader.ReadToEnd(), path);
+            return Valid(JsonSerializer.Deserialize<SettingsFile>(reader.ReadToEnd(), Json), path);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
-        { throw new InvalidDataException(Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, path), (TextArg.Reason, e.Message)), e); }
+        { throw Unreadable(path, e); }
     }
-    private static SettingsFile Parse(string text, string path)
+    /// <summary>The same checks on a file the user chose, parsed as it streams.</summary>
+    internal static async Task<SettingsFile> ReadAsync(Stream input, string path, CancellationToken ct) =>
+        Valid(await JsonSerializer.DeserializeAsync<SettingsFile>(input, Json, ct).ConfigureAwait(false), path);
+    /// <summary>Why the file cannot be used: it is from a newer version, or it cannot be read.</summary>
+    internal static InvalidDataException Unreadable(string path, Exception e) => e is JsonException && VersionOf(path) is { } version && version > CurrentVersion
+        ? new(Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, path), (TextArg.Value, version.ToString(System.Globalization.CultureInfo.InvariantCulture))), e)
+        : new(Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, path), (TextArg.Reason, e.Message)), e);
+    private static int? VersionOf(string path)
     {
-        var saved = JsonSerializer.Deserialize<SettingsFile>(text, Json);
-        if (saved is null || saved.Version < 1 || saved.RecycleBinTrimDays is < 1 || saved.Pairs.Values.Any(p => p is null || p.Exclusions.Any(x => x is null) || p.Ignores.Any(x => x is null)))
-            throw new JsonException(path);
-        return saved.Version == CurrentVersion ? saved : throw new InvalidDataException(Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, path),
-            (TextArg.Value, saved.Version.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        try
+        {
+            using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return JsonSerializer.Deserialize<Versioned>(file, VersionJson)?.Version;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
+    private static SettingsFile Valid(SettingsFile? saved, string path)
+    {
+        if (saved is null || saved.Version is < OldestVersion or > CurrentVersion || saved.RecycleBinTrimDays is < 1 || saved.Pairs.Values.Any(p => p is null || p.Exclusions.Any(x => x is null) || p.Ignores.Any(x => x is null)))
+            throw new JsonException(path);
+        // Version 1 applied the default rules without listing them. A listed one, in any capitals, keeps its saved spelling.
+        return saved.Version == CurrentVersion ? saved : saved with { Version = CurrentVersion, Pairs = saved.Pairs.ToDictionary(p => p.Key, p => p.Value with {
+            Ignores = IgnoreRule.Ordered(p.Value.Ignores.Concat(IgnoreRule.Defaults.Where(rule =>
+                !p.Value.Ignores.Any(own => own.Kind == rule.Kind && string.Equals(own.Value, rule.Value, StringComparison.OrdinalIgnoreCase))))) }) };
+    }
+
+    /// <summary>The app settings in this file.</summary>
+    internal AppSettings App() => new(FixWindowsNames, Drives, Theme, StatusIcons, RecycleBinTrimDays, MobileData, PinFilesHeader, MagicCapsule);
+
+    internal Task WriteAsync(Stream output, CancellationToken ct = default) => JsonSerializer.SerializeAsync(output, this, Json, ct);
 
     /// <summary>These settings with the pair's definition added or replaced.</summary>
     internal SettingsFile With(string pairId, PairSettings pair) => this with { Pairs = new Dictionary<string, PairSettings>(Pairs) { [pairId] = pair } };
@@ -90,22 +116,16 @@ internal sealed record SettingsFile(int Version, bool FixWindowsNames, IReadOnly
     {
         var temporary = path + ResourceNames.SettingsTemporarySuffix;
         File.Delete(temporary);
-        await using (var backup = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        // The live file can hold settings whose commit failed, so the backup is written from the committed ones.
+        foreach (var (settings, target) in new[] { (committed, path + ResourceNames.SettingsPreviousSuffix), (this, path) })
         {
-            FileStream? source;
-            try { source = File.OpenRead(path); }
-            catch (FileNotFoundException) when (committed.SaveTimestamp == null) { source = null; }
-            if (source == null) await JsonSerializer.SerializeAsync(backup, Empty, Json).ConfigureAwait(false);
-            else await using (source) await source.CopyToAsync(backup).ConfigureAwait(false);
-            backup.Flush(true);
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await settings.WriteAsync(stream).ConfigureAwait(false);
+                stream.Flush(true);
+            }
+            Replace(temporary, target);
         }
-        Replace(temporary, path + ResourceNames.SettingsPreviousSuffix);
-        await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-        {
-            await JsonSerializer.SerializeAsync(stream, this, Json).ConfigureAwait(false);
-            stream.Flush(true);
-        }
-        Replace(temporary, path);
     }
 
     internal static void Restore(string path) => Replace(path + ResourceNames.SettingsPreviousSuffix, path);

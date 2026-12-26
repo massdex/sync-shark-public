@@ -1,7 +1,3 @@
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels;
-
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
 public sealed class BackNavigationTests

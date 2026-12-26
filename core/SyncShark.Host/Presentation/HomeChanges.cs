@@ -11,6 +11,7 @@ public sealed class HomeChanges(DateTime since, DateTime until)
         (RunHistory.Deletion,ClientKey.HomeDeletions), (RunHistory.Move,ClientKey.HomeMoves)]);
     private readonly long[] counts = new long[Categories.Count];
     public long this[int category] => counts[category];
+    /// <summary>Counts one line when it is a completed change inside the period.</summary>
     public void Add(RunLine line) {
         int kind=RunHistory.Category(line.Event);
         if (kind>=0 && kind<counts.Length && ActivityFilter.InPeriod(line,null,since,until)) counts[kind]++;

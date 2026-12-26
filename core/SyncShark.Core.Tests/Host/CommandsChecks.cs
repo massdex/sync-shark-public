@@ -1,8 +1,7 @@
 using System.Text.Json;
+using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Dropbox;
-using SyncShark.Core.Tests.Fakes;
 using SyncShark.Core.Tests.Harness;
 using SyncShark.Dropbox;
 
@@ -44,7 +43,8 @@ internal static class CommandsChecks
     {
         await FailedLaunchClosesLog();
         await RefusedExchangeAsync();
-        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        HostChecks.Probe? probe = null;
+        await using var f = new HostContractChecks.Fixture(cloud => probe = new(cloud)); await f.Start();
         var pair = await f.AddPaused("A"); var id = pair.Id; var db = f.Host.Store!;
         await f.Call(2, "unknown"); await f.Call(0, "pairs", "exclude", "--pair", id, "--rel", "kept");
         Check.Require((await f.Call(0, "pairs", "exclusions", "--pair", id)).Contains("kept"), "Exclusion missing");
@@ -95,24 +95,26 @@ internal static class CommandsChecks
         await f.Call(0, "ignore", "--pair", id, "--rel", "blocked");
         Check.Require(!(await f.Call(0, "notices", "--pair", id)).Contains("blocked"), "Ignore did not hide notice");
         await db.Pairs.SetPairErrorAsync(id, nameof(TextKey.FailRootChanged), default);
-        await f.Call(0, "retry", "--pair", id, "--rel", "blocked");
+        await probe!.BeforeFirstTurn(f, id, () => f.Call(0, "retry", "--pair", id, "--rel", "blocked"));
         Check.Require(DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Single().Key == row.Key && (await db.Pairs.ListAsync(default)).Single().LastError == nameof(TextKey.FailRootChanged), "Retry did not make row due, or admitted a root");
         await f.Call(2, "retry", "--pair", id, "--rel", "absent");
         await f.Call(2, "ignore", "--pair", id, "--rel", "absent");
-        await db.Pairs.SetRulesAsync(id, r => r with { FirstSyncs = [] }, default); // The failed row would keep the first sync pending.
+        await db.Pairs.SetRulesAsync(id, r => r with { FirstSyncs = [] }, default); // The root choices below need a pair whose first sync is over.
         await f.Call(2, "pairs", "root", "--pair", id, "--choice", "now");
         await f.Call(2, "pairs", "remove", "--pair", id, "--choice", "first-sync");
         await f.Call(0, "pairs", "root", "--pair", id, "--choice", "keep");
         var kept = (await db.Pairs.ListAsync(default)).Single(); Check.Require(kept.FirstSyncDone && kept.Roots == pair.Roots && kept.LastError == null, "Keep changed baseline or retained pair error");
         await f.Call(0, "pairs", "root", "--pair", id, "--choice", "first-sync");
         Check.Require(!(await db.Pairs.ListAsync(default)).Single().FirstSyncDone, "First-sync did not reset the pair");
-        Check.Require((await f.Call(0, "pairs", "remove", "--pair", id, "--choice", "cancel")).TrimEnd() == Text.Get(TextKey.ResultPairNotRemoved, (TextArg.Pair, pair.Name), (TextArg.Reason, "cancel")), "Cancelled removal did not name the pair");
-        Check.Require((await f.Call(0, "pairs", "remove", "--pair", id)).TrimEnd() == Text.Get(TextKey.ResultPairRemoved, (TextArg.Pair, pair.Name)), "Removal did not name the pair");
+        Check.Require((await f.Call(0, "pairs", "remove", "--pair", id, "--choice", "cancel")).TrimEnd() == "Pair A was not removed.", "Cancelled removal did not name the pair");
+        Check.Require((await f.Call(0, "pairs", "remove", "--pair", id)).TrimEnd() == "Pair A was removed. Your files were not deleted.", "Removal did not name the pair");
         await Accounts();
         await Reconnect();
         await Reconnect("last_error");
         await Reconnect("state_json");
         await AddRefusals();
+        await SamePairOnce();
+        await MovedOntoAnotherPair();
     }
 
     private static async Task FailedLaunchClosesLog()
@@ -129,13 +131,20 @@ internal static class CommandsChecks
         try {
             var pair = new PairDef(ResourceNames.NewId(), "Pair A", Directory.CreateDirectory(pc.At("pair")).FullName, "/Pair", "fixture", "account", new([], []), null, null);
             await db.Pairs.AddAsync(pair, default);
-            try { await host.StartAsync(default); throw new InvalidOperationException("Observer failure did not escape startup"); }
-            catch (IOException e) when (e == failure) { }
-            using var reopened = File.Open(Directory.GetFiles(logs).Single(), FileMode.Open, FileAccess.Read, FileShare.None);
-        } finally { await host.StopAsync(default); }
+            await host.StartAsync(default);
+            Check.Require(host.Progress(pair.Id) == null && db.Pairs.Find(pair.Id) is { LastError: nameof(TextKey.PairNotSyncing), Rules.Paused: true },
+                "A pair that could not start was not switched Off with its problem");
+            // The failed launch lets go of its log at once: while the host runs, only readers, which allow writing, may hold one.
+            foreach (var log in Directory.GetFiles(logs).Where(p => !p.EndsWith(ResourceNames.ActivitySuffix, StringComparison.Ordinal)))
+                using (File.Open(log, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { }
+            await HostWaits.Comes("the host stopped", host.StopAsync(default)); // The activity index reads the logs until the host stops.
+            var written = Directory.GetFiles(logs);
+            Check.Require(written.Length != 0, "The failed launch wrote no log");
+            foreach (var log in written) using (File.Open(log, FileMode.Open, FileAccess.Read, FileShare.None)) { }
+        } finally { await HostWaits.Comes("the host stopped", host.StopAsync(default)); }
     }
 
-    private sealed class LaunchFailures(ILocalFiles files, Dictionary<string, Exception> stages) : TestDoubles.PortableNames(files)
+    internal sealed class LaunchFailures(ILocalFiles files, Dictionary<string, Exception> stages) : TestDoubles.PortableNames(files)
     {
         public override LocalFacts? Read(PairDef pair, string path) =>
             stages.TryGetValue(path, out var failure) ? throw failure : base.Read(pair, path);
@@ -151,45 +160,69 @@ internal static class CommandsChecks
         f.Commands = new(f.Folder.FullName, DropboxProviderChecks.BoundApi(http, TimeProvider.System),
             new CredentialStoreChecks.Vault().Store(), new SignInChecks.FakeAuthorizer("fixture"));
         var id = (await f.Call(0, "accounts", "connect")).Trim();
+        var off = await CatchesUp(f, id);
+        var pairs = await RunningPairs(f, id, off);
+        var typed = pairs.First(); var untyped = pairs[1];
+        await FailedLaunches(f, id, stages, pairs, rejectedColumn);
+        if (rejectedColumn != null) {
+            Check.Require(f.Host.Progress(off.Id) == null && f.Host.Store!.Pairs.Find(off.Id)!.Rules.Paused, "Store failure enabled an Off pair");
+            await Problem(f, typed, rejectedColumn == "last_error" ? null : TextKey.FailRootChanged, paused: rejectedColumn != "state_json");
+            await Problem(f, untyped, TextKey.PairNotSyncing);
+            return;
+        }
+        await ProblemsSurvive(f, stages, pairs);
+    }
+
+    /// <summary>A change made while the account was away arrives from the saved cursors, without a Repair; an Off pair stays off.</summary>
+    private static async Task<PairDef> CatchesUp(HostContractChecks.Fixture f, string id)
+    {
         var enabled = await f.AddPaused("Enabled", id); var off = await f.AddPaused("Off", id);
         await f.Call(0, "resume", "--pair", enabled.Id);
-        await Watching(enabled);
+        await Watching(f, enabled);
         await f.Call(0, "accounts", "disconnect", "--account", id);
         Check.Require(f.Host.Progress(enabled.Id) == null, "Disconnect left the pair running");
         f.Cloud.User.Create(enabled.RemoteRoot + "/item", [1]);
         await f.Call(0, "accounts", "connect");
-        await Watching(enabled);
+        await Watching(f, enabled);
         Check.Require(File.ReadAllBytes(Path.Combine(enabled.LocalRoot, "item")) is [1] && f.Host.Progress(enabled.Id)?.LastRepairEnd == null,
             "Reconnect did not sync the offline change from the saved cursors without Repair");
         Check.Require(f.Host.Progress(off.Id) == null && f.Host.Store!.Pairs.Find(off.Id)!.Rules.Paused, "Reconnect enabled an Off pair");
+        return off;
+    }
 
+    private static async Task<PairDef[]> RunningPairs(HostContractChecks.Fixture f, string id, PairDef off)
+    {
         await f.AddPaused("First", id);
         await f.AddPaused("Second", id);
         var pairs = (await f.Host.List(default)).Where(p => p.Id != off.Id).ToArray();
         foreach (var pair in pairs.Where(p => p.Rules.Paused)) {
             await f.Call(0, "resume", "--pair", pair.Id);
-            await Watching(pair);
+            await Watching(f, pair);
         }
+        return pairs;
+    }
+
+    /// <summary>Two pairs that cannot start leave a sanitized diagnostic each and do not hold back the pair after them.</summary>
+    private static async Task FailedLaunches(HostContractChecks.Fixture f, string id, Dictionary<string, Exception> stages, PairDef[] pairs, string? rejectedColumn)
+    {
         await f.Call(0, "accounts", "disconnect", "--account", id);
         var later = pairs.Last();
         f.Cloud.User.Create(later.RemoteRoot + "/later", [2]);
         var typed = pairs.First();
         var untyped = pairs[1];
-        Stage(typed, new RemoteReadStoppedException(TextKey.FailRootChanged, "fixture detail"));
-        Stage(untyped, new InvalidOperationException("fixture detail"));
+        Stage(stages, typed, new RemoteReadStoppedException(TextKey.FailRootChanged, "fixture detail"));
+        Stage(stages, untyped, new InvalidOperationException("fixture detail"));
         var lines = new List<string>();
         SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
         if (rejectedColumn != null) {
-            using var c = f.Host.Store!.Connect(); using var cmd = c.Connection.CreateCommand();
-            cmd.CommandText = $"CREATE TRIGGER refuse BEFORE UPDATE OF {rejectedColumn} ON pair WHEN OLD.id='{typed.Id}' BEGIN SELECT RAISE(ABORT,'store detail'); END";
-            cmd.ExecuteNonQuery();
+            Store.SettingsFileChecks.Raw(f.Host.Store!, $"CREATE TRIGGER refuse BEFORE UPDATE OF {rejectedColumn} ON pair WHEN OLD.id='{typed.Id}' BEGIN SELECT RAISE(ABORT,'store detail'); END");
         }
         var reply = await f.Commands.Connect(f.Host, default);
         var started = f.Host.Progress(later.Id) != null;
         var saved = f.Commands.Connections.Read(f.Folder.FullName).Contains(id);
         Check.Require(saved && reply.IsOk() && reply.Value is AccountId account && account.Id == id && started,
             $"Reconnect rejected={rejectedColumn}, saved={saved}, reply={reply.Status}, later started={started}, first paused={f.Host.Store!.Pairs.Find(typed.Id)!.Rules.Paused}, problem={f.Host.Store.Pairs.Find(typed.Id)!.LastError}");
-        await Watching(later);
+        await Watching(f, later);
         Check.Require(File.ReadAllBytes(Path.Combine(later.LocalRoot, "later")) is [2] && f.Host.Progress(later.Id)?.LastRepairEnd == null,
             "A failed launch prevented normal catch-up or triggered Repair");
         foreach (var failure in stages.Values)
@@ -197,65 +230,60 @@ internal static class CommandsChecks
         if (rejectedColumn != null) {
             Check.Require(lines.Any(line => line.StartsWith(nameof(Microsoft.Data.Sqlite.SqliteException) + "; ")) && lines.All(line => !line.Contains("store detail")),
                 "Missing or unsanitized store diagnostic");
-            Check.Require(f.Host.Progress(off.Id) == null && f.Host.Store!.Pairs.Find(off.Id)!.Rules.Paused, "Store failure enabled an Off pair");
-            await Problem(typed, rejectedColumn == "last_error" ? null : TextKey.FailRootChanged, paused: rejectedColumn != "state_json");
-            await Problem(untyped, TextKey.PairNotSyncing);
-            return;
         }
+    }
+
+    /// <summary>The stored problems outlast another connect and a restart, until the user turns a pair on.</summary>
+    private static async Task ProblemsSurvive(HostContractChecks.Fixture f, Dictionary<string, Exception> stages, PairDef[] pairs)
+    {
+        var typed = pairs.First(); var untyped = pairs[1];
         await f.Call(0, "accounts", "connect");
-        await Problem(typed, TextKey.FailRootChanged);
-        await Problem(untyped, TextKey.PairNotSyncing);
+        await Problem(f, typed, TextKey.FailRootChanged);
+        await Problem(f, untyped, TextKey.PairNotSyncing);
         foreach (var name in stages.Keys) {
             var stage = pairs.Select(p => Path.Combine(p.LocalRoot, name)).Single(File.Exists);
             Check.Require(File.ReadAllBytes(stage) is [1], "Failed launch changed the stage");
             File.Move(stage, Path.Combine(f.Folder.FullName, name));
         }
         await f.Restart();
-        await Problem(typed, TextKey.FailRootChanged);
-        await Problem(untyped, TextKey.PairNotSyncing);
+        await Problem(f, typed, TextKey.FailRootChanged);
+        await Problem(f, untyped, TextKey.PairNotSyncing);
         await f.Call(0, "resume", "--pair", untyped.Id);
-        await Watching(untyped);
+        await Watching(f, untyped);
         Check.Require(f.Host.Store!.Pairs.Find(untyped.Id)!.LastError == null && f.Host.Progress(untyped.Id)?.LastRepairEnd == null,
             "Switching On retained the launch problem or triggered Repair");
         await f.Call(0, "resume", "--pair", typed.Id);
         Check.Require(f.Host.Store.Pairs.Find(typed.Id)!.LastError == nameof(TextKey.FailRootChanged), "On cleared a typed root problem");
-
-        void Stage(PairDef pair, Exception failure)
-        {
-            var path = StageNames.For(pair);
-            File.WriteAllBytes(path, [1]);
-            stages.Add(Path.GetFileName(path), failure);
-        }
-
-        async Task Problem(PairDef pair, TextKey? key, bool paused = true)
-        {
-            var api = new SyncShark.Host.HostApi(f.Host, f.Commands);
-            var info = ApiExchange.Required<PairInfo>(await api.Call("pair.get", new PairId(pair.Id)));
-            var notices = ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", new ItemList(pair.Id, ItemList.Notices)));
-            Check.Require(!info.Running && info.Definition.Rules.Paused == paused && info.Definition.Rules.ResumeAt == null && info.Definition.LastError == key?.ToString(),
-                $"Failed launch did not leave paused={paused}, problem={key}");
-            if (key == null) {
-                Check.Require(info.Notices == 0 && info.ProblemText == null && notices.Items is [], "Rejected problem appeared as saved");
-                return;
-            }
-            var text = Text.Get(key.Value, (TextArg.Pair, pair.Name));
-            Check.Require((await f.Call(0, "status", "--pair", pair.Id)).Contains(text), "Status did not show the stored problem");
-            if (paused) Check.Require((await f.Call(2, "repair", "--pair", pair.Id)).TrimEnd() == text, "Refused Repair did not show the stored problem");
-            Check.Require(info.Notices == 1 && info.ProblemText == text && notices.Items is [{ Path: null, Actions: [] } notice] && notice.Text == text,
-                $"Failed launch did not leave one {key} notice");
-        }
-
-        async Task Watching(PairDef pair)
-        {
-            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            while (true) {
-                var generation = f.Host.Generation;
-                var status = f.Host.Progress(pair.Id) ?? throw new InvalidDataException("Enabled pair has no runner");
-                if (status is { Phase: PairPhase.Idle, ObservationAttached: true }) return;
-                await f.Host.Watch(new(generation), stop.Token);
-            }
-        }
     }
+
+    /// <summary>Leaves an unfinished stage that fails the next launch of the pair when it is read.</summary>
+    internal static void Stage(Dictionary<string, Exception> stages, PairDef pair, Exception failure)
+    {
+        var path = StageNames.For(pair);
+        File.WriteAllBytes(path, [1]);
+        stages.Add(Path.GetFileName(path), failure);
+    }
+
+    private static async Task Problem(HostContractChecks.Fixture f, PairDef pair, TextKey? key, bool paused = true)
+    {
+        var api = new SyncShark.Host.HostApi(f.Host, f.Commands);
+        var info = ApiExchange.Required<PairInfo>(await api.Call("pair.get", new PairId(pair.Id)));
+        var notices = ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", new ItemList(pair.Id, ItemList.Notices)));
+        Check.Require(!info.Running && info.Definition.Rules.Paused == paused && info.Definition.Rules.ResumeAt == null && info.Definition.LastError == key?.ToString(),
+            $"Failed launch did not leave paused={paused}, problem={key}");
+        if (key == null) {
+            Check.Require(info.Notices == 0 && info.ProblemText == null && notices.Items is [], "Rejected problem appeared as saved");
+            return;
+        }
+        var text = Text.Get(key.Value, (TextArg.Pair, pair.Name));
+        Check.Require((await f.Call(0, "status", "--pair", pair.Id)).Contains(text), "Status did not show the stored problem");
+        if (paused) Check.Require((await f.Call(2, "repair", "--pair", pair.Id)).TrimEnd() == text, "Refused Repair did not show the stored problem");
+        Check.Require(info.Notices == 1 && info.ProblemText == text && notices.Items is [{ Path: null, Actions: [] } notice] && notice.Text == text,
+            $"Failed launch did not leave one {key} notice");
+    }
+
+    private static Task Watching(HostContractChecks.Fixture f, PairDef pair) => HostWaits.Until(f.Host, $"{pair.Name} was idle and watching its folders",
+        () => HostWaits.Running(f.Host, pair.Id) is { Phase: PairPhase.Idle, ObservationAttached: true });
 
     internal static async Task Accounts()
     {
@@ -279,10 +307,10 @@ internal static class CommandsChecks
         var root = f.Folder.FullName;
         f.Commands = new SyncShark.Host.Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, new SignInCallback(browser.Open));
         var connections = f.Commands.Connections; connections.SetConnected(root, ref root, other, true); credentials.Save(other, "other-fixture");
-        await f.Call(2, "accounts", "connect"); await browser.Receipt!;
+        await f.Call(2, "accounts", "connect"); await HostWaits.Comes("the browser got its sign-in page", browser.Receipt!);
         Check.Require(credentials.ReadOwn(id) == null && connections.Read(root).SequenceEqual([other]), "Rejected grant published membership or credentials");
         grant = true;
-        Check.Require((await f.Call(0, "accounts", "connect")).Trim() == id, "Connect did not return just its verified connection id"); await browser.Receipt!;
+        Check.Require((await f.Call(0, "accounts", "connect")).Trim() == id, "Connect did not return just its verified connection id"); await HostWaits.Comes("the browser got its sign-in page", browser.Receipt!);
         Check.Require(credentials.ReadOwn(id) != null && connections.Read(root).Contains(id) && f.Commands.Verified[id] == (account, "root", "home"), "Verified account was not bound");
         Check.Require(new Connections().ReadAccounts(root)[id] == "Pair A account", "Connect discarded the verified display name");
         int before = accountReads;
@@ -302,20 +330,112 @@ internal static class CommandsChecks
         // A file cannot be used as the parent folder of the connection list.
         var blocked = Path.Combine(root,"blocked"); await File.WriteAllTextAsync(blocked,"");
         var result = await new SyncShark.Host.Commands(blocked,DropboxProviderChecks.BoundApi(http,TimeProvider.System),credentials,new SignInCallback(browser.Open)).Connect(f.Host,default);
-        await browser.Receipt!;
+        await HostWaits.Comes("the browser got its sign-in page", browser.Receipt!);
         Check.Require(result.Status == "partial" && result.Value is SyncShark.Cli.Shared.Api.AccountId saved && saved.Id == id && credentials.ReadOwn(id) != null &&
             result.Refusal == TextKey.SignInReturnRetry && result.Reason?.StartsWith(nameof(TextKey.SignInReturnRetry) + "; ", StringComparison.Ordinal) == true,
             "Saved grant and failed membership publication were not distinguished");
         Check.Require(!File.Exists(f.PathToStore), "Account commands created a pair database");
     }
 
+    // The API of a started host whose fake account can hold a call.
+    private static async Task<(HostContractChecks.Fixture Fixture, FakeDropbox Cloud, HostChecks.Probe Probe, SyncShark.Host.HostApi Api)> Started()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System); var probe = new HostChecks.Probe(cloud);
+        var f = new HostContractChecks.Fixture(_ => probe, cloud);
+        try { await f.Start(); }
+        catch { await f.DisposeAsync(); throw; }
+        return (f, cloud, probe, new(f.Host, f.Commands));
+    }
+
+    /// <summary>The same account and folders are added once, however they are written and when two requests meet; pairs that share only a part are added.</summary>
+    private static async Task SamePairOnce()
+    {
+        var (f, cloud, probe, api) = await Started(); await using var host = f;
+        var faults = new List<string>();
+        var pc = f.Folder.CreateSubdirectory("Parent").FullName; var inner = Directory.CreateDirectory(Path.Combine(pc, "Child")).FullName;
+        foreach (var folder in new[] { "/Parent", "/Parent/Child" }) cloud.User.CreateFolder(folder);
+        var request = new AddPair("Pair A", pc, "/Parent", "account");
+        async Task Adds(string what, AddPair add, bool added)
+        {
+            var before = (await f.Host.List(default)).Count;
+            var asked = probe.Hold(nameof(IRemoteReader.RootIdAsync)); asked.Release.SetResult();
+            var reply = await api.Call("pair.add", add); var more = (await f.Host.List(default)).Count - before;
+            if (added ? !reply.IsOk() || more != 1 : reply is not { Status: ApiResult.Conflict } || reply.ShownReason() != "Already paired" || more != 0 || asked.Entered.Task.IsCompleted)
+                faults.Add($"{what}: {reply.Status} {reply.ShownReason()}, {more} more, Dropbox asked: {asked.Entered.Task.IsCompleted}");
+        }
+
+        var root = probe.Hold(nameof(IRemoteReader.RootIdAsync));
+        var first = api.Call("pair.add", request); ApiResult second;
+        try {
+            await HostWaits.Comes("the first request read the Dropbox folder", root.Entered.Task, first);
+            second = await HostWaits.Comes("the second request was answered", api.Call("pair.add", request));
+        } finally { root.Release.TrySetResult(); }
+        var held = await HostWaits.Comes("the first request was answered", first);
+        if (!second.IsOk() || held.Status != ApiResult.Conflict || held.ShownReason() != "Already paired" || (await f.Host.List(default)).Count != 1)
+            faults.Add($"two requests at the same time: {held.Status} and {second.Status}, {(await f.Host.List(default)).Count} pairs");
+
+        // Paused, so that only the requests below ask Dropbox about the folder.
+        foreach (var pair in await f.Host.List(default))
+            Check.Require((await api.Call("pair.setPaused", new SetPaused(true, pair.Id, null))).IsOk(), "Setup: the pair was not paused");
+        await Adds("the same", request with { Name = "Pair B" }, false);
+        await Adds("PC folder in another case", request with { Local = pc.ToUpperInvariant() }, false);
+        await Adds("PC folder with a separator at the end", request with { Local = pc + Path.DirectorySeparatorChar }, false);
+        await Adds("Dropbox folder in another case and with a separator", request with { Remote = "/PARENT/" }, false);
+        await Adds("another account", request with { Account = "other" }, true);
+        await Adds("another PC folder", request with { Local = f.Folder.CreateSubdirectory("Other").FullName }, true);
+        await Adds("another Dropbox folder", request with { Remote = "/Parent/Child" }, true);
+        await Adds("both folders inside", request with { Local = inner, Remote = "/Parent/Child" }, true);
+        Check.Require(faults.Count == 0, string.Join(Environment.NewLine, faults));
+    }
+
+    /// <summary>A pair does not get the account and folders of another one, also when that one comes while the request runs; a pair that shares only a part does.</summary>
+    private static async Task MovedOntoAnotherPair()
+    {
+        var (f, cloud, probe, api) = await Started(); await using var host = f;
+        var faults = new List<string>();
+        var one = await f.AddPaused("One"); var two = await f.AddPaused("Two"); var three = await f.AddPaused("Three");
+        AcceptRoots To(PairDef pair, PairDef target) => new(pair.Id, OptionKeys.FirstSyncValue, Account: target.ConnectionId, Remote: target.RemoteRoot, Local: target.LocalRoot);
+        void Refused(string what, ApiResult reply, PairDef before)
+        {
+            var now = f.Host.Store!.Pairs.Find(before.Id)!;
+            if (reply is not { Status: ApiResult.Conflict } || reply.ShownReason() != "Already paired" || !PairDef.SameValues(now, before))
+                faults.Add($"{what}: {reply.Status} {reply.ShownReason()}, now {now.ConnectionId} {now.LocalRoot} {now.RemoteRoot}");
+        }
+        async Task Stays(string what, PairDef pair, PairDef target)
+        {
+            var asked = probe.Hold(nameof(IRemoteReader.RootIdAsync)); asked.Release.SetResult();
+            Refused(what, await api.Call("pair.acceptRoots", To(pair, target)), pair);
+            if (asked.Entered.Task.IsCompleted) faults.Add(what + ": Dropbox was asked");
+        }
+        async Task<PairDef> Moves(string what, PairDef pair, PairDef target)
+        {
+            var reply = await api.Call("pair.acceptRoots", To(pair, target)); var now = f.Host.Store!.Pairs.Find(pair.Id)!;
+            if (!reply.IsOk() || !now.SameEndpoints(target)) faults.Add($"{what}: {reply.Status} {reply.ShownReason()}");
+            return now;
+        }
+
+        await Stays("both folders of another pair", two, one);
+        await Stays("the same in another case", two, one with { LocalRoot = one.LocalRoot.ToUpperInvariant(), RemoteRoot = one.RemoteRoot.ToUpperInvariant() });
+        three = await Moves("the folders of another pair in another account", three, one with { ConnectionId = "other" });
+        await Stays("only the account differed", three, one);
+        two = await Moves("only the Dropbox folder of another pair", two, two with { RemoteRoot = one.RemoteRoot });
+
+        var free = two with { LocalRoot = f.Folder.CreateSubdirectory("Free").FullName };
+        var root = probe.Hold(nameof(IRemoteReader.RootIdAsync));
+        var late = api.Call("pair.acceptRoots", To(two, free));
+        try {
+            await HostWaits.Comes("the first request read the Dropbox folder", root.Entered.Task, late);
+            three = await Moves("the second request, sent meanwhile", three, free);
+        } finally { root.Release.TrySetResult(); }
+        Refused("another pair got the folders meanwhile", await HostWaits.Comes("the first request was answered", late), two);
+        Check.Require(faults.Count == 0, string.Join(Environment.NewLine, faults));
+    }
+
     /// <summary>A malformed ignore row, and an account detached between the root read and the gate, are refused with catalog text, add nothing, and a retry adds the pair.</summary>
     internal static async Task AddRefusals()
     {
-        Func<Task>? onRoot = null;
-        await using var f = new HostContractChecks.Fixture(c => new RootHook(c, () => { var hook = onRoot; onRoot = null; return hook?.Invoke() ?? Task.CompletedTask; }));
-        await f.Start();
-        var api = new SyncShark.Host.HostApi(f.Host, f.Commands); var pc = f.Folder.CreateSubdirectory("Added").FullName; f.Cloud.User.CreateFolder("/Added");
+        var (f, cloud, probe, api) = await Started(); await using var host = f;
+        var pc = f.Folder.CreateSubdirectory("Added").FullName; f.Cloud.User.CreateFolder("/Added");
         var request = new AddPair("Added", pc, "/Added", "account");
         var preview = request with { Preview = true };
         Check.Require((await api.Call("pair.add", preview with { Local = Path.Combine(pc, "Missing") })).Status == ApiResult.Refused &&
@@ -327,25 +447,15 @@ internal static class CommandsChecks
         }
         var malformed = await api.Call("pair.add", request with { Ignores = [new(IgnoreRule.KindName.FileName, null!)] });
         Check.Require(malformed is { Status: ApiResult.Invalid, Refusal: TextKey.InvalidIgnoreValue } && malformed.ShownReason() == Text.Get(TextKey.InvalidIgnoreValue), "A malformed ignore row was not refused with catalog text");
-        onRoot = () => f.Host.DetachAccount([], "account");
-        var interrupted = await api.Call("pair.add", request);
+        var root = probe.Hold(nameof(IRemoteReader.RootIdAsync));
+        var adding = api.Call("pair.add", request);
+        try {
+            await HostWaits.Comes("the new pair's Dropbox folder was read", root.Entered.Task, adding);
+            await f.Host.DetachAccount([], "account");
+        } finally { root.Release.TrySetResult(); }
+        var interrupted = await HostWaits.Comes("the interrupted add answered its client", adding);
         Check.Require(interrupted is { Status: ApiResult.Refused, Refusal: TextKey.PairAddInterrupted } && interrupted.ShownReason() == Text.Get(TextKey.PairAddInterrupted) && (await f.Host.List(default)).Count == 0,
             "An account change during add was not refused with catalog text, or added the pair");
         Check.Require((await api.Call("pair.add", request)).Status == ApiResult.Ok && (await f.Host.List(default)).Count == 1, "A retry after the refused add did not add the pair");
-    }
-
-    private sealed class RootHook(FakeDropbox cloud, Func<Task> onRoot) : IRemoteReader
-    {
-        public string Provider => cloud.Provider;
-        public (TimeSpan Offset, TimeSpan Uncertainty)? Clock => cloud.Clock;
-        public async Task<(string FolderId, string NamespaceId)> RootIdAsync(string root, CancellationToken ct) { var id = await cloud.RootIdAsync(root, ct); await onRoot(); return id; }
-        public Task<RemoteSeen> ReadOneAsync(string path, CancellationToken ct) => cloud.ReadOneAsync(path, ct);
-        public IAsyncEnumerable<RemotePage> ListAsync(string path, bool deleted, CancellationToken ct) => cloud.ListAsync(path, deleted, ct);
-        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) => cloud.ChildrenAsync(path, ct, retry);
-        public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) => cloud.ContinueAsync(cursor, ct, retry);
-        public Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct) => cloud.WaitForChangeAsync(cursor, ct);
-        public Task<DeletionRecord?> LastDeletionAsync(string path, CancellationToken ct) => cloud.LastDeletionAsync(path, ct);
-        public Task<Stream> DownloadAsync(string path, string rev, CancellationToken ct) => cloud.DownloadAsync(path, rev, ct);
-        public IContentHash NewHash() => cloud.NewHash();
     }
 }

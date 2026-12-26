@@ -4,6 +4,7 @@ using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 
 namespace Massdex.SyncShark.Desktop.Views.FolderPairs;
 
+/// <summary>The open pair's tabs: folders, storage, exclusions and settings.</summary>
 public partial class PairEditor : UserControl
 {
     public PairEditor() => InitializeComponent();
@@ -16,8 +17,8 @@ public partial class PairEditor : UserControl
         ((UIElement)sender).RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(e.MouseDevice,e.Timestamp,e.Delta) { RoutedEvent=MouseWheelEvent });
     }
     private async void BrowseDropbox(object sender,RoutedEventArgs e) {
-        if(DataContext is not PairsViewModel page || page.Browser is not {} browser) return;
+        if(DataContext is not PairsViewModel page || page.Folders.Browser is not {} browser) return;
         await page.LoadExclusions();
-        if(page.Browser==browser) new DropboxFolderBrowserWindow(page) {Owner=Window.GetWindow(this)}.ShowDialog();
+        if(page.Folders.Browser==browser) new DropboxFolderBrowserWindow(page) {Owner=Window.GetWindow(this)}.ShowDialog();
     }
 }

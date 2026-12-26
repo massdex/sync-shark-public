@@ -1,8 +1,6 @@
-using Massdex.SyncShark.Desktop.Services;
-
 namespace Massdex.SyncShark.Desktop.Tests.Services;
 
-/// <summary>R11: the copyable Dropbox link is built offline and matches the ported v0.3.88 shape.</summary>
+/// <summary>The copyable Dropbox link is built offline.</summary>
 public sealed class DropboxFolderLinkTests
 {
     [Fact]
@@ -16,6 +14,14 @@ public sealed class DropboxFolderLinkTests
     public void The_root_is_the_account_home()
     {
         Assert.Equal(DropboxFolderLink.Home, DropboxFolderLink.Build("/"));
+    }
+
+    /// <summary>The three fixed pages open at their exact Dropbox addresses.</summary>
+    [Fact]
+    public void The_fixed_pages_keep_their_addresses()
+    {
+        Assert.Equal(("https://www.dropbox.com/home", "https://www.dropbox.com/deleted_files", "https://www.dropbox.com/account"),
+            (DropboxFolderLink.Home, DropboxFolderLink.Deleted, DropboxFolderLink.Account));
     }
 
     [Fact]

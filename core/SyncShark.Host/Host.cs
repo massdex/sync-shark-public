@@ -6,9 +6,11 @@ using SyncShark.Core.LocalFeed;
 #endif
 using SyncShark.Core.Loop;
 using SyncShark.Core.Store;
+using SyncShark.Host.Presentation;
 namespace SyncShark.Host;
 
 /// <summary>Owns attached pair lifetimes, shared feeds and transitions.</summary>
+// One type: the pairs, their running loops and the store are opened, changed and stopped under one owner and in one order.
 public sealed partial class Host
 {
     /// <summary>Opens the process log shared by the application, its services and provider callbacks.</summary>
@@ -16,22 +18,28 @@ public sealed partial class Host
     private readonly ILocalFiles local;
     private readonly Func<string, IObservedStore, ILocalObserver> observe;
     internal readonly HostProviders Providers;
-    internal readonly HostNames Names;
     internal readonly HostDrives Drives;
     internal readonly RunReader RunReader;
     internal ActivityIndex? Index { get; private set; }
     /// <summary>Uses the platform's local files and one change observer per volume root.</summary>
-    public Host(Func<string, (IRemoteReader, IRemoteWriter, IAccountFiles?)> providerFor, ILocalFiles local,
+    public Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>> providerFor, ILocalFiles local,
         Func<string, IObservedStore, ILocalObserver> observe, EngineSettings? settings = null)
     {
-        this.local = local; this.observe = observe; Settings = settings ?? SettingsParser.Load();
-        Providers = new(providerFor); Names = new(this); Drives = new(this); RunReader = new(this, files);
+        this.local = local;
+        this.observe = observe;
+        Settings = settings ?? SettingsParser.Load();
+        Providers = new(providerFor);
+        Drives = new(this);
+        RunReader = new(this, files);
+        Changes = new(this);
+        resumes = new(this);
+        Bindings = new(this, Entry, () => !started);
     }
 #if WINDOWS
     /// <summary>The Windows host: held-handle local files and one change-journal reader per volume.</summary>
-    public Host(Func<string, (IRemoteReader, IRemoteWriter, IAccountFiles?)> providerFor)
+    public Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>> providerFor)
         : this(providerFor, SettingsParser.Load()) { }
-    private Host(Func<string, (IRemoteReader, IRemoteWriter, IAccountFiles?)> providerFor, EngineSettings settings)
+    private Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>> providerFor, EngineSettings settings)
         : this(providerFor, new LocalWrites(LogFiles.App), (root, store) => new VolumeFeed(root, store, new DiagnosticLog(),settings),settings) { }
 #endif
     private sealed record Member(RunLog Log, CancellationTokenSource Stop, PairLoop Loop, Task Running);
@@ -39,16 +47,21 @@ public sealed partial class Host
     {
         // Providers are shared by account; the run log belongs to the calling pair.
         internal static readonly AsyncLocal<ILog?> PairLog = new();
-        public void Line(string text) { if ((PairLog.Value ?? host?.CurrentLog(id!) ?? (ILog?)LogFiles.App) is {} log) log.Line(text); else Console.Error.WriteLine(text); }
+        public void Line(string text) {
+            if ((PairLog.Value ?? host?.CurrentLog(id!) ?? (ILog?)LogFiles.App) is {} log) log.Line(text);
+            else Console.Error.WriteLine(text);
+        }
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Member> members = new();
-    private readonly Dictionary<string, ILocalObserver> feeds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ILocalObserver> feeds = new(PathNames.Comparer);
     private readonly LogFiles files = new();
-    private readonly Dictionary<string, SyncRoot> roots = [];
+    internal readonly PairRoots Bindings;
     private volatile IReadOnlyList<PairDef> topology = [];
+    /// <summary>The answer for a pair whose folder, account and Dropbox folder a pair here already joins; null for any other.</summary>
+    internal ApiResult? Paired(PairDef pair) => topology.Any(pair.SameEndpoints) ? new(ApiResult.Conflict,Reason:ClientText.AlreadyPaired) : null;
     internal IEnumerable<string> BinRoots => topology.Select(p => p.LocalRoot);
     internal string StartupState => stopped ? HostInfo.Stopping : Refusal != null ? ApiResult.Refused : started ? HostInfo.Ready : HostInfo.Starting;
-    private readonly Dictionary<string, CancellationTokenSource> pauseWaits = [];
+    private readonly TimedResumes resumes;
     private volatile bool started, stopped;
     internal readonly SemaphoreSlim Gate = new(1);
     internal EngineSettings Settings { get; }
@@ -74,7 +87,10 @@ public sealed partial class Host
         var path = ResourceNames.DatabasePath(dataFolder);
         (Db? existing, string? refusal) = (null, null);
         try { existing = await Db.OpenExistingAsync(path, local, ct, new DiagnosticLog()); }
-        catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; LogFiles.Result(nameof(AttachAsync), RunLog.FailureTag(e)); }
+        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) {
+            refusal = e.Message;
+            LogFiles.Result(nameof(AttachAsync), RunLog.FailureTag(e));
+        }
         Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake);
     }
 
@@ -82,29 +98,37 @@ public sealed partial class Host
     public async Task StartAsync(CancellationToken ct)
     {
         await Gate.WaitAsync(ct);
-        try { await StartLocked(ct); } finally { Gate.Release(); }
-#if WINDOWS
+        try { await StartLocked(ct); }
+        finally { Gate.Release(); }
         Index?.Start(Logs,topology);
+#if WINDOWS
         if (started) await Drives.RestoreDrives(ct);
 #endif
+        DownloadNote.Clear(ResourceNames.DownloadNotes(database), LogFiles.App);
     }
     private async Task StartLocked(CancellationToken ct)
     {
         if (started || stopped) return;
-        if (Refusal != null) { LogFiles.Result(nameof(StartAsync),ApiResult.Refused); return; }
+        if (Refusal != null) {
+            LogFiles.Result(nameof(StartAsync),ApiResult.Refused);
+            return;
+        }
         var pairs = await List(ct);
         files.Prune(Logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow(),
             e => new DiagnosticLog().Line(RunLog.FailureTag(e)), LogFiles.App);
         SetTopology(pairs);
-        foreach (var pair in pairs) { await Launch(pair, ct); ScheduleResume(pair); }
-#if WINDOWS
+        foreach (var pair in pairs) {
+            await LaunchOrSwitchOff(pair, () => Launch(pair, ct));
+            resumes.Schedule(pair);
+        }
         Index=new(files,Settings);
-#endif
-        started = true; Changed(); LogFiles.Result(nameof(StartAsync), HostInfo.Ready);
+        started = true;
+        Changes.Changed();
+        LogFiles.Result(nameof(StartAsync), HostInfo.Ready);
         try
         {
             var entries = await local.TrimBinAsync(BinRoots, Settings.Clock, AppSettings!.TrimDays(Settings), ct);
-            if (Store != null) await Store.PruneRecoveryAsync(entries, ct);
+            if (Store != null) await Store.PruneRecoveryAsync(entries.Contains, ct);
         }
         catch (Exception error) when (error is ItemFailedException or InsufficientSpaceException || LocalErrors.IsFileFailure(error)) { LogFiles.Result(nameof(ILocalFiles.TrimBinAsync), error.Message); }
     }
@@ -123,18 +147,8 @@ public sealed partial class Host
 
     internal Func<string,Dictionary<string,string>,bool> EligibleRoot { private get; init; } = SyncRoot.Eligible;
 
-    private PairLoop Entry(PairDef pair) => HostPairFactory.Entry(this, pair, feeds, observe, GetOrCreateBinding,
-        () => EligibleRoot(pair.Id, SyncRoot.Paths(topology)), () => Publish(true,false));
-    private SyncRoot GetOrCreateBinding(PairDef pair)
-    {
-        if (!roots.TryGetValue(pair.Id, out var binding)) roots.Add(pair.Id, binding = new(pair, new DiagnosticLog(this,pair.Id)));
-        return binding;
-    }
-    internal SyncRoot BindingFor(PairDef pair)
-    {
-        if (!roots.ContainsKey(pair.Id)) Entry(pair);
-        return roots[pair.Id];
-    }
+    private PairLoop Entry(PairDef pair) => HostPairFactory.Entry(this, pair, feeds, observe, Bindings.GetOrCreate,
+        () => EligibleRoot(pair.Id, SyncRoot.Paths(topology)), () => Changes.Publish(true,false));
     internal static async Task<(RootIds Roots, DriveType? Type)> ReadRootsAsync(ILocalFiles files, string path, string remoteRoot, IRemoteReader reader, CancellationToken ct)
     {
         var (volume, file, type) = files.RootIdentity(path);
@@ -144,26 +158,25 @@ public sealed partial class Host
     // The store is made at the first save that needs one: a pair add or an app setting.
     internal async Task<Db> OpenStore(CancellationToken ct)
     {
-        if (Store == null) { Directory.CreateDirectory(Path.GetDirectoryName(database)!); Store = await Db.OpenAsync(database, local, ct, new DiagnosticLog()); }
+        if (Store == null) {
+            Directory.CreateDirectory(Path.GetDirectoryName(database)!);
+            Store = await Db.OpenAsync(database, local, ct, new DiagnosticLog());
+        }
         return Store;
     }
-    internal async Task Add(PairDef pair, CancellationToken ct)
+    internal async Task Add(PairDef pair, CancellationToken ct, bool download = false)
     {
         var store = await OpenStore(ct);
-        if (pair.Roots == null) {
-            var (roots, type) = await ReadRoots(pair,ct);
-            pair = pair with { Roots = roots, LocalDriveType = type };
-        }
-        await Change(await List(ct), pair, false, false, ids => store.Pairs.AddAsync(pair, ct, ids), ct);
+        await Change(await List(ct), pair, false, false, ids => store.Pairs.AddAsync(pair, ct, ids), ct, requireChoice: !download);
         ActionStage(pair.Id, TextKey.StagePairAdded);
-        ScheduleResume(pair);
+        resumes.Schedule(pair);
     }
     internal async Task DetachAccount(IReadOnlyList<PairDef> pairs, string connectionId)
     {
         await Task.WhenAll(pairs.Where(p => p.ConnectionId == connectionId).Select(p => Cancel(p.Id)));
         foreach (var p in pairs.Where(p => p.ConnectionId == connectionId)) {
             heldRunners?.Remove(p.Id);
-            if (roots.Remove(p.Id, out var root)) root.Disconnect();
+            Bindings.Remove(p.Id);
         }
         Providers.Detach(connectionId);
     }
@@ -173,26 +186,24 @@ public sealed partial class Host
         if (choice is not (null or OptionKeys.DownloadValue or OptionKeys.NowValue)) throw new ArgumentException(nameof(choice));
         var before = await List(ct);
         var pair = before.Single(p => p.Id == id);
-        if (choice == null && BoundIfAvailable(pair)) return new(SyncShark.Cli.Shared.Api.Removal.NeedsChoice,[OptionKeys.DownloadValue,OptionKeys.NowValue,OptionKeys.CancelValue]);
+        if (choice == null && PairRoots.BoundIfAvailable(pair)) return new(SyncShark.Cli.Shared.Api.Removal.NeedsChoice,[OptionKeys.DownloadValue,OptionKeys.NowValue,OptionKeys.CancelValue]);
         await Change(before, pair, true, true, ids => Store!.Pairs.RemoveAsync(id, ct, ids), ct, now: choice == OptionKeys.NowValue, requireChoice: choice == null);
         await Sweep(pair, CancellationToken.None);
-        CancelResume(id);
+        resumes.Cancel(id);
         RunReader.Evict(id);
-        return new(choice is null ? "removed" : "forgotten");
+        return new(SyncShark.Cli.Shared.Api.Removal.Removed);
     }
-    internal static bool BoundIfAvailable(PairDef pair)
+    internal Task<PairDef> Pair(string id, CancellationToken ct)
     {
-        try { return SyncRoot.Binding(pair) == true; }
-        catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException) { return false; } // missing root folder or drive
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(Store?.Pairs.Find(id) ?? throw new KeyNotFoundException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id))));
     }
-    internal void Pin(PairDef pair, string rel, bool pinned)
+    /// <summary>Runs one change under the gate, or answers that the host is not ready.</summary>
+    internal async Task<ApiResult> Mutate(Func<Task<ApiResult>> apply, CancellationToken ct)
     {
-        rel = PathNames.NormalizeRelative(rel);
-        if (pair.Rules.ExcludedPaths().Covers(PathNames.Key(rel))) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyPathExcluded, (TextArg.Path, rel)));
-        if (SyncRoot.Binding(pair) != true) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyNotEligible));
-#if WINDOWS
-        BindingFor(pair).Entry.Pin(rel, pinned);
-#endif
+        await Gate.WaitAsync(ct);
+        try { return StartupState == HostInfo.Ready ? await apply() : new(ApiResult.NotReady, Reason: Refusal); }
+        finally { Gate.Release(); }
     }
     internal ILocalFiles LocalFiles => local;
     // The device's stored form of a local path, or null when its name rule refuses it.
@@ -201,71 +212,128 @@ public sealed partial class Host
         try { return local.LocalPath(path); }
         catch (ArgumentException) { return null; }
     }
-    internal IRemoteReader RootReader(PairDef pair,CancellationToken ct) => Providers.Provider(pair.ConnectionId,ct).Reader;
-    internal Task<(RootIds Roots, DriveType? Type)> ReadRoots(PairDef pair,CancellationToken ct) => ReadRootsAsync(local,pair.LocalRoot,pair.RemoteRoot,RootReader(pair,ct),ct);
-    internal async Task Root(PairDef pair, FirstSyncRange? first, (RootIds Roots, DriveType? Type) sample, CancellationToken ct)
+    internal async Task<IRemoteReader> RootReader(PairDef pair,CancellationToken ct) => (await Providers.ProviderAsync(pair.ConnectionId,ct)).Reader;
+    internal async Task<(RootIds Roots, DriveType? Type)> ReadRoots(PairDef pair,CancellationToken ct) =>
+        await ReadRootsAsync(local,pair.LocalRoot,pair.RemoteRoot,await RootReader(pair,ct),ct);
+    internal async Task Root(PairDef pair, FirstSyncRange? first, (RootIds Roots, DriveType? Type) sample, CancellationToken ct, bool download = false)
     {
         var (ids, type) = sample;
         var updated = pair with { Roots = ids, LastError = null, LocalDriveType = pair.Roots == ids ? pair.LocalDriveType : type };
-        await Change(await List(ct), updated, false, first != null || pair.Roots != ids, invalidate => Store!.Pairs.AcceptRootsAsync(updated, ids, first, ct, invalidate), ct);
+        await Change(await List(ct), updated, false, first != null || pair.Roots != ids, invalidate => Store!.Pairs.AcceptRootsAsync(updated, ids, first, ct, invalidate), ct, requireChoice: !download);
+    }
+
+    // The pairs after a change, those it stops, and which of these it takes the online-only files from.
+    private (List<PairDef> After, PairDef[] Stopped, Func<IEnumerable<PairDef>> Bound) Affected(IReadOnlyList<PairDef> before, PairDef target, bool remove, bool reset)
+    {
+        var after = before.Where(p => p.Id != target.Id).ToList();
+        if (!remove) after.Add(target);
+        var prior = SyncRoot.Paths(before);
+        var next = SyncRoot.Paths(after);
+        var stopped = before.Where(p => p.Id == target.Id || EligibleRoot(p.Id, prior) != EligibleRoot(p.Id, next)).ToArray();
+        return (after, stopped, () => stopped.Where(p => (p.Id == target.Id && reset || !EligibleRoot(p.Id, next)) &&
+            (remove ? PairRoots.BoundIfAvailable(p) : SyncRoot.Binding(p) == true)));
+    }
+#if WINDOWS
+    /// <summary>The loop that reads and fetches the pair's files, also while the pair is paused.</summary>
+    internal async Task<PairLoop> LoopFor(PairDef pair, CancellationToken ct)
+    {
+        await Gate.WaitAsync(ct);
+        try { return Loop(pair.Id) ?? Bindings.For(pair).Entry; }
+        finally { Gate.Release(); }
+    }
+#endif
+    /// <summary>Downloads the online-only files a change is about to need, while the pairs go on and without the gate, so that Pause, Cancel and
+    /// the other pairs' commands go on too. The change itself finds them on this device; it proves that and refuses what is missing.
+    /// Until the user has <paramref name="agreed"/> it downloads nothing: the answer is the question to ask, or null when there is no such file or a pair could not be counted.</summary>
+    internal async Task<ApiResult?> Download(PairDef target, bool remove, bool reset, bool agreed, CancellationToken ct)
+    {
+#if WINDOWS
+        (PairDef Pair, PairLoop Entry)[] bound = [];
+        await Mutate(async () => {
+            var roots = Affected(await List(ct), target, remove, reset).Bound().Select(p => (Pair: p, Root: Bindings.For(p))).ToArray();
+            if (agreed) foreach (var (_, root) in roots) root.Connect();
+            bound = [.. roots.Select(item => (item.Pair, item.Root.Entry))];
+            return new(ApiResult.Ok);
+        }, ct);
+        var asked = new List<(string Pair, long Files, long Bytes)>();
+        foreach (var (pair, entry) in bound)
+            try {
+                var (files, bytes) = await entry.MaterializeAsync(ct, download: agreed);
+                if (files != 0) asked.Add((pair.Name, files, bytes));
+            }
+            // The change walks this pair again and refuses if it cannot be completed; a question without this pair could leave out a part of the download.
+            catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { new DiagnosticLog().Line(RunLog.FailureTag(e)); if (!agreed) return null; }
+        return asked.Count == 0 ? null : new(ApiResult.Choice, Reason: ClientText.DownloadQuestion(asked));
+#else
+        await Task.CompletedTask; // Online-only files exist only on Windows.
+        return null;
+#endif
     }
 
     // Drain the old sessions first; keep every registration until every required physical walk has succeeded.
     private async Task Change(IReadOnlyList<PairDef> before, PairDef target, bool remove, bool reset,
         Func<IEnumerable<string>, Task> commit, CancellationToken ct, bool now = false, bool requireChoice = false)
     {
-        var after = before.Where(p => p.Id != target.Id).ToList();
-        if (!remove) after.Add(target);
-        var prior = SyncRoot.Paths(before); var next = SyncRoot.Paths(after);
-        var affected = before.Where(p => p.Id == target.Id || EligibleRoot(p.Id, prior) != EligibleRoot(p.Id, next)).ToArray();
+        var (after, affected, bound) = Affected(before, target, remove, reset);
         var restart = affected.Where(p => LiveMember(p.Id) != null).Select(p => p.Id).ToHashSet();
         bool committed = false;
         try {
             await Task.WhenAll(affected.Select(p => Cancel(p.Id)));
-            var owned = affected.Where(p => (p.Id == target.Id && reset || !EligibleRoot(p.Id, next)) &&
-                (remove ? BoundIfAvailable(p) : SyncRoot.Binding(p) == true))
-                .Select(p => (p.Id, Root: BindingFor(p))).ToArray();
-            if (requireChoice && owned.Any(p => p.Id == target.Id)) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyRemoveChoices));
-            foreach (var (id, root) in owned) {
+            var owned = bound().Select(p => (p.Id, p.LocalRoot, Root: Bindings.For(p))).ToArray();
+            if (remove && requireChoice && owned.Any(p => p.Id == target.Id)) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyRemoveChoices));
+            foreach (var (id, folder, root) in owned) {
                 if (now && id == target.Id) continue;
                 root.Connect();
 #if WINDOWS
-                try { await root.Entry.MaterializeAsync(ct); }
+                long left;
+                try { (left, _) = await root.Entry.MaterializeAsync(ct, download: !requireChoice); }
                 catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) {
-                    throw new InvalidDataException(e.Message, e);
+                    throw new ItemFailedException(folder, TextKey.DownloadIncomplete, e);
                 }
+                // An online-only file that the user was not asked about, such as one freed since: trying again asks.
+                if (left != 0) throw new InvalidDataException(Text.Get(TextKey.PairChangedDuringRequest));
 #endif
             }
             if (!remove && (await ReadRoots(target,ct)).Roots != target.Roots) throw new InvalidDataException(nameof(target.Roots));
             await commit(owned.Select(item => item.Id));
             committed = true;
             SetTopology(after);
-            foreach (var (_, root) in owned) root.Unregister();
-            if (remove || reset) { if (roots.Remove(target.Id, out var root)) root.Disconnect(); }
+            foreach (var (_, _, root) in owned) root.Unregister();
+            if (remove || reset) Bindings.Remove(target.Id);
             // An unpaused pair always has a loop: Launch skips a paused one, and a moved pair may have had none (its account was disconnected).
             if (!remove) restart.Add(target.Id);
         } finally {
             foreach (var p in (committed ? (IEnumerable<PairDef>)after : before).Where(p => restart.Contains(p.Id)))
-                await Launch(p, CancellationToken.None);
+                await LaunchOrSwitchOff(p, () => Launch(p, CancellationToken.None));
         }
     }
-    internal void RefreshIcon(PairDef pair)
+    /// <summary>Makes an item due after something else was done for it, and wakes a running pair. It scans nothing; a press on Retry goes to <see cref="PressRetry"/>.</summary>
+    internal async Task Retry(string id, string rel, CancellationToken ct)
     {
-        try {
-            if (roots.TryGetValue(pair.Id, out var root)) root.RefreshIcon(pair);
-            else SyncRoot.RefreshRegistration(pair, !started && pair.Rules.Paused ? () => BindingFor(pair).Connect() : null);
-        } catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) {
-            new DiagnosticLog().Line(RunLog.FailureTag(e)); // Shell presentation is best-effort; the saved pair is authoritative.
-        }
+        if ((await Store!.Pairs.RetryAsync(id, rel, ct)).Found) Loop(id)?.Signal();
     }
-    internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
+    /// <summary>The user pressed Retry: makes the rows due that <paramref name="write"/> names, then has the pair's loop scan those that are unread. Where a
+    /// Repair would be refused so is this, and nothing is written.</summary>
+    internal async Task<ApiResult?> PressRetry(PairDef pair, Func<Task<IReadOnlyList<(bool Found, ItemRow? Unread)>>> write, CancellationToken ct)
     {
-        var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);
-        if (result.Found) SignalRetry(id);
-        return result.Found;
+        PairLoop? running = null;
+        if (await RunFor(pair, (_, loop) => running = loop, ct) is {} refused) return refused;
+        var rows = await write();
+        if (rows.Any(row => row.Found)) running!.Retry(rows.Select(row => row.Unread).OfType<ItemRow>());
+        return null;
     }
-    // Only wake the existing loop after the due rows commit. Retry never starts a Repair.
-    internal void SignalRetry(string id) => Loop(id)?.Signal();
+    /// <summary>Gives the pair's loop for what the user asked for by hand, starting a pair that has stopped with a problem. The answer is why it was refused: the pair
+    /// is off, waits for the network or has a restored drive.</summary>
+    internal async Task<ApiResult?> RunFor(PairDef pair, Action<RunLog,PairLoop> onRunner, CancellationToken ct)
+    {
+        if (pair.LastError == nameof(TextKey.FailDriveRestored)) return new(ApiResult.Refused,Reason:Text.Get(TextKey.FailDriveRestored));
+        var ran = false;
+        if (!pair.Rules.Paused) await Launch(pair,ct,requested:true,onRunner:(log,loop) => {
+            ran = true;
+            onRunner(log,loop);
+        });
+        return ran ? null : new(ApiResult.Refused,Reason:(pair.Rules.Paused ? null : HoldReason) ?? Render.Reason(pair));
+    }
     internal string ShutdownReason = RunHistory.ServiceStopped;
     public async Task StopAsync(CancellationToken ct)
     {
@@ -276,13 +344,21 @@ public sealed partial class Host
         await Gate.WaitAsync(ct);
         try {
             if (stopped) return;
-            stopped = true; Changed();
+            stopped = true;
+            Changes.Changed();
             indexing=Index?.Stop();
-            foreach (var id in pauseWaits.Keys.ToArray()) CancelResume(id);
+            resumes.CancelAll();
             try { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, ShutdownReason))); }
-            finally { try { foreach (var root in roots.Values) root.Disconnect();
-                    await Task.WhenAll(feeds.Values.Select(f => f.DisposeAsync().AsTask())); }
-                finally { if (Store != null) await Store.DisposeAsync(); Store = null; } }
+            finally {
+                try {
+                    Bindings.DisconnectAll();
+                    await Task.WhenAll(feeds.Values.Select(f => f.DisposeAsync().AsTask()));
+                }
+                finally {
+                    if (Store != null) await Store.DisposeAsync();
+                    Store = null;
+                }
+            }
             LogFiles.Result(nameof(StopAsync), ShutdownReason);
         } finally {
             Gate.Release();

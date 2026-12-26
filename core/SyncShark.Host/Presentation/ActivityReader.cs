@@ -12,6 +12,7 @@ using SyncShark.Core.Contracts;
 namespace SyncShark.Host.Presentation;
 
 /// <summary>Merge only the next eligible head of each physical log. Within one log the byte cursor, never its clock, advances.</summary>
+// One type: the window, its live progress and its scrolling share one selection rule, one row size and one reply budget.
 public sealed class ActivityReader
 {
     private sealed class Source(string pair, string log, bool current, HistoryPosition? resume) {
@@ -51,14 +52,14 @@ public sealed class ActivityReader
     public static bool SameSelection(ActivityRequest? old,ActivityRequest next) => old!=null && old.Account==next.Account && old.Pair==next.Pair && old.DetailLog==next.DetailLog &&
         old.Query.Operations.SetEquals(next.Query.Operations) && old.Query.Types.SetEquals(next.Query.Types) &&
         old.Query with { Operations=next.Query.Operations, Types=next.Query.Types } == next.Query;
-    private static bool Current(ActivityQuery q) => q.Show!=ActivityFilter.Runs && q.Span==null && q.Since<=DateTime.Today && q.Until>DateTime.Today;
+    internal static bool Current(ActivityQuery q) => q.Show!=ActivityFilter.Runs && q.Span==null && q.Since<=DateTime.Today && q.Until>DateTime.Today;
     /// <summary>Seek in start order without opening any historical source.</summary>
     public static ApiResult ReadProgress(ActivityRequest q,IEnumerable<(PairDef Pair,string Log,PairActivitySlot.WorkingFile[] Files)> live,
         int capacity,string device,string bin,CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
         if(q.Action!=ActivityRead.Progress || q.Query==null || !Current(q.Query) || q.Account!=null && string.IsNullOrWhiteSpace(q.Account) || q.Pair!=null && string.IsNullOrWhiteSpace(q.Pair) || q.Before<=0 ||
             q.Take is not >0 || q.Take>capacity || q.First is not >=0 || q.Count is not >=0 || q.Count>q.Take-q.First ||
-            q.Move==0 || q.Move>q.Take || q.Move< -q.Take || q.Move!=null && q.Before==null || !ValidQuery(q) || !Fit(q)) return new(ApiResult.Faults.Invalid);
+            q.Move==0 || q.Move>q.Take || q.Move< -q.Take || q.Move!=null && q.Before==null || !ActivityAdmission.ValidQuery(q) || !Fit(q)) return new(ApiResult.Faults.Invalid);
         var search=Matches(q.Query.Search,device,bin);
         var matches=(from source in live from file in source.Files
             let line=RunLine.Working(source.Pair.Id,source.Log,file)
@@ -94,85 +95,6 @@ public sealed class ActivityReader
     public static HistoryRow[] Display(IEnumerable<HistoryRow> work,IEnumerable<HistoryRow> history,int take,bool more) =>
         [.. work.TakeWhile(r=>r.Line.IsWorking).Concat(more?[]:history).Take(take)];
 
-    /// <summary>One cancellable exchange at a time for the visible selection, including native edge movement.</summary>
-    public static Task<bool> FollowProgress(ref CancellationTokenSource? lifetime,CancellationToken owner,
-        Func<(ActivityRequest? Selection,IReadOnlyCollection<PairInfo> Pairs,int Take,int First,int Count,HistoryRow[] Display,long? Before,bool More)> input,
-        Func<string,ActivityRequest,CancellationToken,Task<ApiResult>> send,Action<HistoryRow[],long?,bool> paint,Action failed,ActivityRequest? move=null) {
-        if(move==null && lifetime is {IsCancellationRequested:false} && input() is var current && current.Take>0 && Eligible(current.Selection,current.Pairs)) return Task.FromResult(false);
-        lifetime?.Cancel();
-        lifetime?.Dispose();
-        var source=lifetime=CancellationTokenSource.CreateLinkedTokenSource(owner);
-        var first=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _=Follow(source,first,input,send,paint,failed,move);
-        return first.Task;
-    }
-    private static bool Eligible(ActivityRequest? q,IReadOnlyCollection<PairInfo> pairs) => q!=null && Current(q.Query) &&
-        pairs.Any(p=>Selected(q,p.Definition) && p.Running && p.CurrentLog!=null && p.Activity is {Kind:not (PairActivityKind.Idle or PairActivityKind.WaitForObservations)});
-    private static async Task Follow(CancellationTokenSource source,TaskCompletionSource<bool> first,
-        Func<(ActivityRequest? Selection,IReadOnlyCollection<PairInfo> Pairs,int Take,int First,int Count,HistoryRow[] Display,long? Before,bool More)> input,
-        Func<string,ActivityRequest,CancellationToken,Task<ApiResult>> send,Action<HistoryRow[],long?,bool> paint,Action failed,ActivityRequest? move) {
-        var ct=source.Token;
-        bool unreadable=false;
-        try {
-            while(!ct.IsCancellationRequested) {
-                var (selection,pairs,take,at,count,display,before,more)=input();
-                if(selection==null || take<=0 || !Eligible(selection,pairs)) {
-                    if(before!=null || display.FirstOrDefault()?.Line.IsWorking==true) paint([],null,false);
-                    break;
-                }
-                IEnumerable<(string,string?)> Logs(IEnumerable<PairInfo> items)=>items.Where(p=>Selected(selection,p.Definition)).Select(p=>(p.Definition.Id,p.CurrentLog));
-                var logs=Logs(pairs).ToHashSet();
-                var q=new ActivityRequest(ActivityRead.Progress,selection.Query,selection.Account,selection.Pair,Before:move?.Before??before,
-                    Take:take,First:at,Count:count,Move:move?.Move);
-                var (page,stale)=await FetchProgress(q,send,ct);
-                ct.ThrowIfCancellationRequested();
-                var now=input();
-                bool accepted=false;
-                if(!stale && now.Selection==selection && now.Display==display && (now.First,now.Count,now.Take,now.Before)==(at,count,take,before) &&
-                    logs.SetEquals(Logs(now.Pairs)) && Eligible(selection,now.Pairs)) {
-                    accepted=AcceptProgress(page,q,take,logs,more,before,display,paint,failed,ref unreadable);
-                }
-                first.TrySetResult(accepted);
-                move=null;
-                await Task.Delay(ActivityFilter.ProgressPeriod,ct);
-            }
-        } catch(OperationCanceledException) when(ct.IsCancellationRequested) { }
-        finally {
-            first.TrySetResult(false);
-            if(!ct.IsCancellationRequested) source.Cancel();
-        }
-    }
-
-    private static async Task<(ActivityPage? Page,bool Stale)> FetchProgress(ActivityRequest q,
-        Func<string,ActivityRequest,CancellationToken,Task<ApiResult>> send,CancellationToken ct) {
-        ActivityPage? page=null;
-        bool stale=false;
-        try {
-            if(!Fit(q)) throw new InvalidDataException();
-            var result=await send(Method,q,ct);
-            stale=result.Status==ApiResult.Faults.Stale;
-            if(result.IsOk()) page=ApiExchange.Optional<ActivityPage>(result);
-        } catch(OperationCanceledException) when(!ct.IsCancellationRequested) { stale=true; }
-        catch(Exception e) when(e is IOException or InvalidDataException or JsonException or TimeoutException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.WarningException) { page=null; }
-        return (page,stale);
-    }
-    private static bool AcceptProgress(ActivityPage? page,ActivityRequest q,int take,HashSet<(string,string?)> logs,
-        bool more,long? before,HistoryRow[] display,Action<HistoryRow[],long?,bool> paint,Action failed,ref bool unreadable) {
-        bool accepted=false;
-        if(page?.Rows==null || page.Next?.Action!=ActivityRead.Progress || page.Next.Move!=null || page.Next.Before<=0 || page.Next.Query?.Operations==null || page.Next.Query.Types==null || !SameSelection(page.Next,q) ||
-            page.Rows.Length>take || page.Rows.Any(r=>r?.Line?.IsWorking!=true || r.Run!=null || r.Line.Pair==null || r.Line.Log==null || r.Line.Sequence<=0 || r.Line.At!=null) ||
-            page.Rows.Zip(page.Rows.Skip(1)).Any(x=>x.First.Line.Sequence<=x.Second.Line.Sequence)) {
-            if(!unreadable) failed();
-            unreadable=true;
-        }
-        else if(page.Rows.All(r=>logs.Contains((r.Line.Pair!,r.Line.Log)))) {
-            accepted=true;
-            if(unreadable || more!=page.OlderAvailable || before!=page.Next.Before || !display.TakeWhile(r=>r.Line.IsWorking).SequenceEqual(page.Rows)) paint(page.Rows,page.Next.Before,page.OlderAvailable);
-            unreadable=false;
-        }
-        return accepted;
-    }
-
     /// <summary>Whether native demand can move past the current display edge.</summary>
     public static bool CanScroll(ActivityPage page,HistoryRow[] display,bool more,long? before,int above,bool down) => down
         ? more || page.OlderAvailable || display.Count(r=>!r.Line.IsWorking)<page.Rows.Length : above!=0 || before!=null;
@@ -196,9 +118,16 @@ public sealed class ActivityReader
         return sent;
     }
 
+    /// <summary>The selection opened again when a read answers that its bookmark is gone; null for any other answer.</summary>
+    public static ActivityRequest? Reopened(ActivityRequest sent, ApiResult? result) =>
+        result?.Status == ApiResult.Faults.Missing && sent.Action != ActivityRead.Open ? Opening(sent) : null;
+    private static ActivityRequest Opening(ActivityRequest sent) => new(ActivityRead.Open, sent.Query, sent.Account, sent.Pair, sent.DetailLog);
+
     /// <summary>False leaves the previous window and stack in place when a seed could not be read.</summary>
     public static bool AcceptScroll(ActivityRequest sent, ActivityRequest accepted, List<HistoryKey> above) {
-        var failed = accepted.Positions!.Where(p => p.FailedRead is { Older: null, End: not null })
+        // A log that grew does not wait for the rows of a log that is marked already.
+        var failed = accepted.Positions!.Where(p => p.FailedRead is { Older: null, End: not null } &&
+                (sent.Growth == null || !sent.Positions!.Any(q => q.FailedRead == p.FailedRead)))
             .Select(p => new HistoryKey(p.Pair,p.Log,p.FailedRead!.After,p.FailedRead.End!.Value)).ToHashSet();
         if (sent.Prefix?.Any(failed.Contains) == true || sent.Anchor?.Any(failed.Contains) == true) return false;
         if (sent.Prefix is not {} prefix) return true;
@@ -217,7 +146,52 @@ public sealed class ActivityReader
         return true;
     }
 
+    /// <summary>What Retry reads: the failed read that still waits, else the marked logs of the window; null when nothing failed.</summary>
+    public static ActivityRequest? RetryRequest(ActivityPage? page, ActivityRequest? failed) =>
+        failed ?? (page?.Next.Positions!.Any(p => p.Fault != null) == true ? page.Next with { Action = ActivityRead.Retry } : null);
+
+    /// <summary>Takes the page a read brought, or keeps what Retry repeats: a failed growth marks the log that could not be read, a failed Retry
+    /// leaves its logs marked, and an opening that failed, or a read that could not list every log, waits until the selection is opened again.</summary>
+    public static bool AcceptRead(ActivityRequest sent, ActivityPage? received, string? reason, List<HistoryKey> above, ref ActivityPage? page, ref ActivityRequest? failed) {
+        bool opening = failed?.Action == ActivityRead.Open && sent.Action != ActivityRead.Open;
+        if (received != null && AcceptScroll(sent,received.Next,above)) {
+            page = received;
+            if (!opening) failed = reason == null ? null : sent.Action == ActivityRead.Open ? sent : Opening(sent);
+            return true;
+        }
+        if (sent.Growth is {} growth) {
+            // The refused page names the log whose shown rows could not be read again; the log that grew then asks once more.
+            var kept = page!;
+            var unread = received?.Next.Positions!.Where(p => p.Fault != null && Position(kept,p.Pair,p.Log) is { Fault: null }).ToArray() ?? [];
+            foreach (var p in unread) page = Placed(page!,Position(kept,p.Pair,p.Log)! with { Fault = p.Fault, FailedRead = p.FailedRead });
+            if (unread.Length == 0) MarkFailed(ref page!,ref failed,growth.Pair,growth.Log,growth.End);
+        }
+        else if (!opening && sent.Action != ActivityRead.Retry) failed = sent;
+        return false;
+    }
+
+    /// <summary>Keeps a failure with its log: Retry reads from the last accepted record to <paramref name="end"/>, the boundary that could not be read.
+    /// A wait that failed knows no boundary, so its range is empty; a log never read is captured from its end.</summary>
+    public static void MarkFailed(ref ActivityPage page, ref ActivityRequest? failed, string pair, string log, long? end = null) {
+        var place = Position(page,pair,log) ?? new(pair,log,null,0,0,Current:true);
+        page = Placed(page,place with { Fault = ApiResult.Faults.Unavailable, FailedRead = place.End == null ? new(pair,log,Older:new())
+            : new(pair,log,place.Forward,true,end ?? place.Forward) });
+        // A failed move still holds the positions from before this mark.
+        if (failed?.Action != ActivityRead.Open) failed = null;
+    }
+
+    /// <summary>A log is finished only when the window holds everything up to its proven last record.</summary>
+    public static void MarkClosed(ref ActivityPage page, string pair, string log, long end) {
+        if (Position(page,pair,log) is { Fault: null } last && last.Forward == end) page = Placed(page,last with { Closed = true });
+    }
+
+    /// <summary>One log's place in the accepted window; null while no page holds the log.</summary>
+    public static HistoryPosition? Position(ActivityPage page, string pair, string log) => page.Next.Positions!.FirstOrDefault(p => p.Pair == pair && p.Log == log);
+    private static ActivityPage Placed(ActivityPage page, HistoryPosition position) => page with { Next = page.Next with { Positions =
+        [.. page.Next.Positions!.Where(p => (p.Pair,p.Log) != (position.Pair,position.Log)), position] } };
+
     /// <summary>Read one selected window, reporting only improvements to the preceding local day.</summary>
+    // One function: the request is admitted, its logs are gathered and its page is read against the same list of pairs.
     public static async Task<ApiResult> ReadPage(ActivityRequest request, IReadOnlyList<PairInfo> pairs,
         Func<RunList,CancellationToken,IAsyncEnumerable<(string Key,RunInfo Row)>> list,
         Func<RunLines,CancellationToken,Func<DateTime,Task>?,Task<ApiResult>> read,
@@ -235,8 +209,12 @@ public sealed class ActivityReader
         }
         foreach (var p in pairs) reader.names.Add(p.Definition.Id,p.Definition.Name);
         if (request.Pair != null && reader.names.Count == 0) return new(ApiResult.Faults.Absent);
-        if (!reader.Select(request,pairs)) return new(ApiResult.Faults.Invalid);
+        if (!ActivityAdmission.Admits(request,capacity,reader.names,pairs)) return new(ApiResult.Faults.Invalid);
+        foreach (var pos in request.Positions ?? []) reader.sources.Add((pos.Pair,pos.Log),new(pos.Pair,pos.Log,pos.Current,pos));
+        if (request.Growth is {} growth) reader.sources.TryAdd((growth.Pair,growth.Log),new(growth.Pair,growth.Log,true,null));
         string? reason = null;
+        var lists = new Dictionary<string,List<(string Key,RunInfo Row)>>();
+        async Task<List<(string Key,RunInfo Row)>> Logs(string pair) => lists.TryGetValue(pair,out var known) ? known : lists[pair] = await list(new(pair),ct).ToListAsync(ct);
         if (request.Action == ActivityRead.Open) {
             foreach (var id in reader.names.Keys) {
                 if (request.DetailLog is {} log) {
@@ -248,66 +226,22 @@ public sealed class ActivityReader
                         if (!reader.sources.TryAdd((id,item.Log),new(id,item.Log,item.Current,null))) return new(ApiResult.Faults.Invalid);
                 } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { reason = ApiResult.Faults.Unreadable; }
             }
+        } else if (request is { Action: ActivityRead.Newer, Growth: null, DetailLog: null }) {
+            // No client followed the logs while older rows were shown. Only a pair whose running log is not in the bookmark can have finished one unseen.
+            foreach (var p in pairs.Where(x => x.CurrentLog == null || !reader.sources.ContainsKey((x.Definition.Id,x.CurrentLog))))
+                try {
+                    // Such a log joins with nothing read and its end not proven, so the client that follows the newest rows reads it like any log that grew.
+                    foreach (var (_,item) in await Logs(p.Definition.Id))
+                        if (!item.Current) reader.sources.TryAdd((p.Definition.Id,item.Log),new(p.Definition.Id,item.Log,true,new(p.Definition.Id,item.Log,0,0,0)));
+                } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { reason = ApiResult.Faults.Unreadable; }
         }
         var result = await reader.Page(request,reason,Earlier,ct);
         if (request.Action == ActivityRead.Open || result.Status == ApiResult.Faults.Invalid) return result;
         foreach (var s in reader.sources.Values.Where(s => s.Error == ApiResult.Faults.Missing &&
             !pairs.Any(p => p.Definition.Id == s.Pair && p.CurrentLog == s.Log)))
-            try { if (!await list(new(s.Pair),ct).AnyAsync(x => x.Row.Log == s.Log,ct)) return new(ApiResult.Faults.Missing); }
+            try { if ((await Logs(s.Pair)).All(x => x.Row.Log != s.Log)) return new(ApiResult.Faults.Missing); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { break; } // No proof of pruning.
         return result;
-    }
-
-    // Admission checks each bookmark against the sources and bounds established by this same request.
-    private static bool Kind(string kind) => kind is RunHistory.AutoSync or RunHistory.Repair;
-    private static bool ValidQuery(ActivityRequest request) {
-        var query=request.Query;
-        if (query.Until <= query.Since || query.Search == null || query.Operations == null || query.Types == null ||
-            query.Show is not (ActivityFilter.FileChanges or ActivityFilter.Runs or ActivityFilter.AllActivity) ||
-            query.Operations.Any(op => !ActivityMatch.Operations.Any(choice => choice.Key == op)) || query.Types.Any(t => !Enum.IsDefined(t)) ||
-            query.Category is < RunHistory.Upload or > RunHistory.Move || (query.Span == null) != (request.DetailLog == null) ||
-            query.Span is {} run && (request.Pair == null || string.IsNullOrEmpty(request.DetailLog) || !Kind(run.Kind) ||
-                run.Trigger == null || string.IsNullOrEmpty(run.Outcome) || run.Start == default) ||
-            request.PreviousDay is {} day && (day != day.Date || day >= query.Since) ||
-            (query.SpanEnd != null && (query.Span == null || query.SpanEnd <= 0))) return false;
-        return request.Action!=ActivityRead.Progress || request.Positions==null && request.Anchor==null && request.Prefix==null && request.Growth==null && request.PreviousDay==null;
-    }
-    private bool Select(ActivityRequest request,IReadOnlyList<PairInfo> pairs) {
-        static bool Markers(Dictionary<string,DateTimeOffset>? ends) => ends == null || ends.All(x => Kind(x.Key) && x.Value != default);
-        if(!ValidQuery(request)) return false;
-        if (request.Action == ActivityRead.Open)
-            return request.Positions == null && request.Anchor == null && request.Prefix == null && request.Growth == null && request.PreviousDay == null;
-        if (request.Positions == null || request.Anchor == null || request.Anchor.Length > capacity || request.Prefix?.Length > capacity ||
-            request.Prefix is { Length: 0 } || !Enum.IsDefined(request.Action) ||
-            request.Action == ActivityRead.Older && request.Anchor.Length + (request.Prefix?.Length ?? 0) > capacity ||
-            request.Action == ActivityRead.Retry && request.Prefix != null ||
-            request.Growth != null && (request.Action != ActivityRead.Newer || request.Prefix != null)) return false;
-        if (request.DetailLog != null && request.Positions.Length != 1 ||
-            request.Action == ActivityRead.Older && !request.Positions.Any(p => p?.Head != null) ||
-            request.Action == ActivityRead.Retry && !request.Positions.Any(p => p?.Fault != null)) return false;
-        static bool ValidFailure(HistoryPosition pos) => pos.FailedRead is not {} f ? pos.Fault == null :
-            !string.IsNullOrEmpty(pos.Fault) && f.Pair == pos.Pair && f.Log == pos.Log && f.After >= 0 && !(f.End < f.After) &&
-            (f.Older == null ? f.End != null && f.After <= pos.Forward : f.After == 0 && f.Older.Before is not < 0 && !(f.Older.Before > pos.Forward));
-        foreach (var pos in request.Positions) {
-            if (pos == null || string.IsNullOrEmpty(pos.Pair) || string.IsNullOrEmpty(pos.Log) || !names.ContainsKey(pos.Pair) ||
-                request.DetailLog != null && request.DetailLog != pos.Log || pos.End < 0 || pos.Forward < 0 || pos.End > pos.Forward ||
-                pos.Before < 0 || pos.Before > pos.Forward || (pos.Head == null) != (pos.HeadAt == null) ||
-                pos.Head is {} head && (head.Pair != pos.Pair || head.Log != pos.Log || head.RecordEnd != pos.Before || head.RecordStart < 0 || head.RecordStart >= pos.Before) ||
-                !Markers(pos.Ended) || !Markers(pos.LiveEnded) || pos.Head == null && pos.Before != 0 && pos.Fault == null ||
-                !ValidFailure(pos) || pos.End == null && (pos.Fault == null || pos.Forward != 0) ||
-                query.SpanEnd is {} limit && pos.End != null && (pos.End != limit || pos.Forward != limit) ||
-                !sources.TryAdd((pos.Pair,pos.Log),new(pos.Pair,pos.Log,pos.Current,pos))) return false;
-        }
-        var lower = sources.ToDictionary(x => x.Key,x => x.Value.Before ?? 0);
-        foreach (var key in (request.Prefix ?? []).Concat(request.Anchor).Reverse()) {
-            if (!lower.TryGetValue((key.Pair,key.Log),out var before) || key.RecordStart < before || key.RecordEnd <= key.RecordStart ||
-                key.RecordEnd > sources[(key.Pair,key.Log)].Forward) return false;
-            lower[(key.Pair,key.Log)] = key.RecordEnd;
-        }
-        if (request.Growth is not {} g) return true;
-        if (sources.TryGetValue((g.Pair,g.Log),out var source)) return !source.Closed && g.End > source.Forward;
-        return query.Span == null && g.End == null && !string.IsNullOrEmpty(g.Log) && pairs.Any(p => p.Definition.Id == g.Pair && p.CurrentLog == g.Log)
-            && sources.TryAdd((g.Pair,g.Log),new(g.Pair,g.Log,true,null));
     }
 
     private HistoryRow? Project(Source s, LogLineInfo item, bool? backwards) {
@@ -335,13 +269,13 @@ public sealed class ActivityReader
                 return null;
             }
             if (!item.Open && s.Current) return null;
-            if (!item.Open) run = run with { Outcome = RunHistory.Unexpected };
+            run = ActivityMatch.Settled(run,item.Open);
         } else if (run != null && backwards != null) {
             if (backwards.Value) s.Ends[run.Kind] = run.Start;
             else {
                 s.LiveEnds.TryAdd(run.Kind,run.Start);
                 rows.RemoveAll(r => r.Line.Pair == s.Pair && r.Line.Log == s.Log && r.Run is { Outcome: RunHistory.Running } prior &&
-                    prior.Kind == run.Kind && prior.Start == run.Start);
+                    ActivityMatch.Ends(run,prior));
             }
         }
         if(!ActivityMatch.Shown(query.Show,evt.Kind,run!=null,RunEventText.IsExplorerStatusFailure(evt)))return null;
@@ -368,13 +302,13 @@ public sealed class ActivityReader
             ? Has(line.Text) || Has(RunLineText.Subtitle(line,null,device,bin)) || !line.IsPerFile && Has(RunLineText.Title(line,null))
             : Has(run.Kind) || Has(run.Outcome) || Has(RunLineText.Title(line,run)+" "+RunLineText.Subtitle(line,run,device,bin)+" "+RunLineText.Detail(line,run)));
     }
-    /// <summary>Wait from the consumed position; read through each available boundary before watching again.</summary>
-    public static async Task FollowLog(string pair,string log,long generation,Func<Watch,CancellationToken,Task<Wake>> watch,
+    /// <summary>Wait for one log alone, from the consumed position; read through each available boundary before watching again.</summary>
+    public static async Task FollowLog(string pair,string log,Func<Watch,CancellationToken,Task<Wake>> watch,
         Func<long> position,Func<long,bool,Task<bool>> readThrough,Action<string> fail,CancellationToken ct){
         bool available=true;
         while(!ct.IsCancellationRequested){
-            var wake=await watch(new(generation,pair,log,available?position():null),ct);ct.ThrowIfCancellationRequested();
-            generation=wake.Generation;available=wake.Available;
+            var wake=await watch(new(0,pair,log,available?position():null) {FollowActivity=false},ct);ct.ThrowIfCancellationRequested();
+            available=wake.Available;
             if(!available)continue; // a pause, save or restart can leave this log without a writer; keep watching with no position and resume from the read cursor when the writer returns
             if(wake.Position is not {} end){fail(wake.Fault??ApiResult.Faults.Unavailable);return;}
             if(end<position()){fail(ApiResult.Faults.Malformed);return;} // a final boundary behind the consumed cursor is not progress
@@ -413,7 +347,7 @@ public sealed class ActivityReader
                 return;
             }
             if (s.Error != null || s.Before == 0) return;
-            var input = new RunLines(s.Pair,s.Log,ShowFiles:true,End:s.End == null ? query.SpanEnd : s.Forward,
+            var input = new RunLines(s.Pair,s.Log,ShowFiles:query.Span != null || query.Show != ActivityFilter.Runs,End:s.End == null ? query.SpanEnd : s.Forward,
                 Since:query.Span == null ? query.Since.ToUniversalTime() : null,
                 Until:query.Span == null ? query.Until.ToUniversalTime() : null,Scope:query.Path,Older:new(s.Before));
             var result = await read(input,ct,previous);
@@ -438,7 +372,7 @@ public sealed class ActivityReader
 
         async Task<bool> Unmatched(long after, RunHistory retired) {
             while (after < s.Forward) {
-                var input = new RunLines(s.Pair,s.Log,after,true,s.Forward);
+                var input = new RunLines(s.Pair,s.Log,after,End:s.Forward);
                 var result = await read(input,ct,previous);
                 ct.ThrowIfCancellationRequested();
                 if (!result.IsOk() || ApiExchange.Optional<LinePage>(result) is not {} page || page.Position <= after) {
@@ -448,7 +382,7 @@ public sealed class ActivityReader
                 }
                 foreach (var entry in page.Items)
                     if (RunHistory.Read(entry.Event) is {} marker && marker.Kind == retired.Kind)
-                        return marker.Start != retired.Start || marker.Outcome == RunHistory.Running;
+                        return !ActivityMatch.Ends(marker,retired);
                 after = page.Position;
             }
             return true;
@@ -481,7 +415,7 @@ public sealed class ActivityReader
                     await previous(item.At.LocalDateTime.Date);
                 if (RunHistory.Read(item.Event) is { Outcome: not RunHistory.Running } terminal) {
                     settlement = true;
-                    if (starts.TryGetValue(terminal.Kind,out var node) && node.Value.Run!.Start == terminal.Start) {
+                    if (starts.TryGetValue(terminal.Kind,out var node) && ActivityMatch.Ends(terminal,node.Value.Run!)) {
                         newest.Remove(node);
                         starts.Remove(terminal.Kind);
                     }
@@ -558,12 +492,12 @@ public sealed class ActivityReader
         }
     }
 
-    private static readonly string Method;
+    internal static readonly string Method;
     static ActivityReader() {
-        using var catalog = CliCatalogResource.Load(typeof(ResourceNames).Assembly,ResourceNames.Cli);
+        using var catalog = EmbeddedJson.Load(typeof(ResourceNames).Assembly,ResourceNames.Cli);
         Method = CliCatalogResource.Methods(catalog.RootElement)[nameof(ActivityRequest)];
     }
-    private static bool Fit(ActivityRequest request) {
+    internal static bool Fit(ActivityRequest request) {
         // One upward locator has a longer envelope than Growth, Retry or an Older partition.
         if (request.Action == ActivityRead.Older && request.Positions is { Length: > 0 } positions) {
             var source = positions.MaxBy(p => p.Forward)!;
@@ -593,7 +527,9 @@ public sealed class ActivityReader
                 s.HeadKey = null;
                 s.HeadAt = null;
             } else if (failed.End > s.Forward) await ReadThrough(s,failed.End.Value,previous,ct);
-            else if ((s.HeadKey != null || s.Before == 0 || failed.After < s.Before) && failed.End is {} through && s.HeadKey?.RecordEnd != through &&
+            // An empty range is a wait that failed: it lost no line, and following goes on from the same cursor.
+            else if (failed.End > failed.After && (s.HeadKey != null || s.Before == 0 || failed.After < s.Before) && failed.End is {} through && s.HeadKey?.RecordEnd != through &&
+                !rows.Exists(r => (r.Line.Pair,r.Line.Log,r.Line.RecordEnd) == (s.Pair,s.Log,through)) && // The row may have been read again since.
                 await RestoreWindow(s,new(s.Pair,s.Log,failed.After,through),previous,ct) is {} recovered) rows.Add(recovered);
         }
     }

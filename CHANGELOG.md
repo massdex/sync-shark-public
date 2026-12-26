@@ -3,20 +3,352 @@
 All notable changes to Sync Shark, one section per released version.
 
 Entries are ordered by the date of the tagged commit, newest first, and each
-section groups its changes as Added, Changed, Fixed, Removed and Internal. A
-version marked "No source commit is recorded" was published from a build stamp
-that has no matching commit in this repository, so there is nothing to describe.
-Version numbers do not always descend: a few versions were tagged after later
-numbers had already shipped, and their position here follows when their code
-actually landed.
+section groups its changes as Added, Changed, Fixed, Removed and Internal;
+sections 0.4.7 to 0.4.57 list their changes without groups, and the section
+after 0.4.112 groups them by the part of the app. A version marked
+"No source commit is recorded" was published from a build stamp that has no
+matching commit in this repository, so there is nothing to describe. Version
+numbers do not always descend: a few versions were tagged after later numbers
+had already shipped, and their position here follows when their code actually
+landed.
 
-## 0.4.111
+## 0.4.113
+
+### Syncing
+
+- When both versions of a file changed and their times do not tell which is newer, Dropbox's version is kept and this device's version goes to Sync Shark's bin first. In a first sync, files of the same size without usable times are compared by content before that.
+- When both sides changed and one has a file where the other has a folder of the same name, Dropbox's item is kept and this device's item goes to the bin first. A first sync does the same, unless your choice for it decides. When only one side changed, that change counts, as always.
+- When a synced folder becomes a file in Dropbox, the folder on this device goes to the bin with its new and edited files, and a notice says so if there were any. Before, such a file kept the folder in place with a notice.
+- When a synced folder becomes a file on this device while something in it is new or edited in Dropbox, the file goes to the bin with a notice and the folder comes back with all that Dropbox has in it. Before, both stayed as they were with a notice. While that folder syncs again with "this device wins" or "copy only", it can still be so.
+- If the bin cannot take an item that lost such a conflict, the item stays and a notice says so. Of a folder, some files can already be in the bin.
+- "Newest wins" now allows for a wrong clock on this device. Edits made within a few seconds of each other, or around a change of the clock, can still go the wrong way.
+- On Windows, a file or folder that you move to a place where it cannot be read is no longer deleted in Dropbox. It is moved there once it can be read.
+- If you move something into a folder that cannot be opened, it can be deleted in Dropbox. It stays on this device and is uploaded again once that folder can be opened.
+- A link, or an online-only file of another cloud, that you rename or move stays in Dropbox under its old name until you change it.
+- A folder that could not be opened for a while is no longer taken for another one, and its files are not deleted in Dropbox.
+- When a folder that could not be opened was replaced by another one, the files in the new one sync once it can be opened.
+- What you delete in a folder while it cannot be opened is deleted in Dropbox too, once the folder can be opened again. On Windows, something in it has to change first; on Android, the folder itself, for example its permissions.
+- When you rename a folder and also move something else into it, the folder is still moved in one step on the other side, if nothing in it changed there.
+- When you rename a folder and something else takes its old name at once, its files are moved in Dropbox and keep their older versions. In rare cases they are still deleted there and uploaded again.
+- A file that you move is no longer deleted in Dropbox, alone or with its old folder, before it is there under its new name.
+- On Windows, a synced file or folder that you move into a folder made at the same moment is moved in Dropbox too, and keeps its history there.
+- The files of a folder that you move no longer go to the bin for a time. A file that is deleted, moved or renamed in Dropbox at that very moment can stay on this device until the next full Repair.
+- While one file is uploaded by itself, other folder pairs of the same Dropbox account can go on changing things in Dropbox.
+- When a large upload is interrupted or a file keeps growing, the finished files sent together with it no longer wait for it.
+- When the connection breaks for a short time during the upload of a file above 150 MiB, the upload goes on from the part that Dropbox has. A break in the first part, and in some cases in the last one, still starts it again.
+- A large file that another program changes while it is being uploaded is sent again as a whole.
+- On Windows, other programs can save, rename and delete a file that is waiting to be uploaded. While it is being sent, Windows can still refuse that.
+- A synced folder that you delete on this device during a first sync is deleted in Dropbox in one step, if nothing in it changed there.
+- A folder deleted in Dropbox no longer comes back empty when a file in it only had a new date on this device. In the first sync of a whole pair with "Respect deletes", it no longer stays behind empty.
+- A folder that you delete on one side is deleted on the other side too when an ignored item in it could not be read before you ignored it. Before, the folder came back empty.
+- When you remove an ignore rule while a folder pair is stopped by an error or its account is disconnected, the files that the rule hid sync once the pair runs again.
+- Just before Sync Shark deletes a folder in Dropbox, it checks again that the same folder is still in the same place.
+- When a file arrives in a folder at the moment the folder is removed from this device, the file stays or goes to the bin with the folder.
+- A folder deleted in Dropbox goes to the bin without its files being read first when their size and time are unchanged. Other files are checked, and an edited file is kept and uploaded.
+- Cancelling a removal also stops a deletion that is still waiting to be sent to Dropbox.
+- A deletion in Dropbox that is interrupted, because the connection drops, an answer is lost or Dropbox is busy, is finished later by itself.
+- One item that cannot be synced, for example because of its name, no longer stops its folder pair or the other pairs on its drive. It gets a notice and everything else syncs.
+- On Windows, one online-only file that cannot be opened, or whose name Windows refuses, no longer keeps its folder pair from starting.
+- A synced item that you rename to a name the other side cannot use is no longer deleted there.
+- A file that is renamed in Dropbox to a name your device cannot use stays on the device for as long as Dropbox has it, and goes to the bin when it is deleted there.
+- A rename or move that is refused or has to wait is no longer tried again without a pause.
+- A file that could not be read is looked at again at each try and syncs once it can be read. A new version of a file starts without the failed tries of the old one.
+- On Windows, an online-only file that could not be read is put back, and no longer deleted in Dropbox, when Windows has removed it or lost the folder pair's registration.
+- On Windows, an online-only file that has to be uploaded, for example because Dropbox no longer has it, is downloaded first and then uploaded.
+- On Windows, a file you keep on this PC is replaced by a new version only once that version has arrived completely, and not while another program is reading it. Activity shows one download for it.
+- On Windows, Dropbox changes keep arriving while Windows cannot say where its list of file changes ends. Deletions in Dropbox and changes that delete, move or replace a whole folder wait until then.
+- On Windows, when reading the recent file changes fails, Sync Shark tries the same read again before it scans the folder on the PC.
+- On Windows, when Windows has lost the record of changes for a folder pair, Sync Shark scans the folder on the PC and no longer lists the whole Dropbox folder too. Pairs with online-only files are still compared in full.
+- On Windows, the folder pair stops with a notice when its drive was put back to an earlier state and Windows' list of file changes shows it.
+- When Dropbox asks Sync Shark to slow down, the folder pair no longer starts over. It waits as long as Dropbox says and goes on.
+- When your Dropbox account moves to another space, for example because you join a team, its folder pairs stop and a notice tells you to reconnect the account.
+- After you reconnect that account, a folder pair whose Dropbox folder is still the same compares everything once and goes on by itself. If it is another folder, you are asked.
+- When one folder pair cannot start, it is switched off and shows why, and the other pairs start.
+- When the end of a timed pause cannot be saved, for example because the disk is full, Sync Shark tries again by itself, and the folder pair goes on syncing once it is saved.
+- On Windows, when a drive is full, the bin deletes its oldest files to make room for a download, but only when that makes enough room. A download that does not fit gets a notice.
+- When Sync Shark stops in the middle of a conflict between a file and a folder of the same name, the one that won is no longer deleted at the next start.
+- When a folder pair is paused or Sync Shark stops while large files are still downloading, the files that are already finished keep their conflict notices and are not compared again.
+- When a folder pair is paused or Sync Shark stops while the files of a deleted folder go to the bin one by one, a file that is already there is taken back from the bin, not downloaded, when it comes back to Dropbox.
+- On Windows, Sync Shark less often keeps you from renaming, moving or deleting a folder inside a folder pair while it lists that folder.
+- On Windows, files that already match on both sides get their Explorer tick several at a time, no longer one after the other.
+
+### Folders and ticks
+
+- The seven kinds of helper files that Sync Shark always left out without showing it (.DS_Store, .dropbox, .dropbox.attr, desktop.ini, thumbs.db and names that start with ~$ or .~) now stand as ignore rules in every folder pair, new and existing, and you can remove them. Nothing new syncs unless you do. An older version of Sync Shark cannot read the settings or a backup that this one saved.
+- A file or folder you left out stays left out when you rename or move it, also while Sync Shark is busy or closed and when something else takes its old name.
+- When you rename a folder and make a new one with its old name, a file or folder in it that you left out is no longer deleted or changed on the other side.
+- When you rename a folder that holds something you left out, the folder is renamed on the other side in one step, with the left-out item in it. Before, the old folder could stay there or come back.
+- A file that you renamed to the name of a left-out item and back, and then ticked again, is uploaded again. It no longer goes to the bin.
+- What takes the old name of a left-out item now syncs at once, with everything in it. If the other side still has the left-out item under that name, the name stays left out.
+- Saving folder ticks does what the ticks on the screen say, whichever you clicked first.
+- The question before a Save gives a number of files only for what it removes or copies itself, counted on the side that it takes them from. A single file counts as one.
+- When you tick only part of a folder that did not sync, the rest of it stays as it was, and nothing of it is copied and removed again. What you add to the folder later syncs, also when you ticked an item on one side only. The question before the Save shows each item with the state it has now and its new one.
+- Ticking a folder ticks everything in it, and unticking it unticks everything.
+- The top folder of a pair shows a dash as soon as something in it is unticked. A click on the dash ticks everything on that side.
+- Ticking a left-out file or folder that only one side has syncs it.
+- A new folder pair no longer leaves out an item only because just one side has it. Your ignore rules, and on Windows what Dropbox's own app ignores, are still left out.
+- On Windows, a new folder pair leaves out what Dropbox's own app was told to ignore. You can tick it later.
+- When you untick a folder on one side while something in it still has to sync, it syncs first and the other copy goes after that. Until then you can tick it again.
+- Before you save a folder as "Not synced", the question says how many changes in it have not synced yet. They are not synced then, and the files stay where they are.
+- On Windows, unticking a folder on the PC no longer makes you wait for its online-only files. They are marked "Always keep on this PC" and downloaded in the background. A file that cannot be downloaded stays in Dropbox.
+- When you keep an item on one side only, the other copy is taken away only while both sides have the same version. A copy that differs stays and is reported. The copy on the side you keep always stays.
+- While a folder is still being taken off one side, its ticks cannot be changed, and a sentence says so.
+- A removal that has started goes on until it is done, also when you tick the folder above it or set that folder to "Not synced".
+- A folder that you tick again right after its copy was taken off one side is copied back without a question. Before, a question could come up, and one of its answers deleted the copy you had kept.
+- A folder kept on one side only no longer asks which side wins when you tick it again, also when something appeared on its other side: files that only one side has are copied to the other, and of a file that differs the newest version wins.
+- A file that a program has open no longer holds up the rest when its folder is taken off the PC. It stays and is reported.
+- From the moment you save a folder as "Not synced", nothing new in it is sent, downloaded or deleted. A removal in it that has already started is still finished.
+- A file that still waits for its upload or download when you leave its folder out is no longer uploaded or downloaded. A file that is being sent or received at that moment can still be finished. A waiting file that Sync Shark takes back from its bin, or that you chose to keep on this device, can still come.
+- While a folder is in its first sync, or syncs again, what you edit, rename or delete there goes to the other side like any other change if the item has already synced.
+- During a first sync with "Respect deletes", a new file under the name of one you just moved or deleted stays and goes to Dropbox.
+- With "Respect deletes", a file that only this device has is uploaded as new, with a notice, when Dropbox refuses for good to give the history of its name.
+- When a folder syncs again with "Keep everything", a file that you deleted on one side meanwhile is copied back.
+- When a folder syncs again with "Match exactly", the copies on the side you chose stay and are copied back. What only the other side has is removed: from this device to the bin, or from Dropbox.
+- When a folder syncs again with "Match exactly" and, after its scan, a file in it becomes a folder or a folder becomes a file on the side that does not win, that change now goes to the other side. Until now the new item was deleted.
+- When several folders sync again in one Save, each keeps the choice made for it.
+- A folder that you tick again and that cannot be opened on this device is skipped with a notice and no longer stops its pair. When Dropbox cannot list it, the pair can still wait.
+- When you turn a folder back on with "Respect deletes", Sync Shark may be unable to read or watch that folder or a folder inside it, or to read an individual file. For affected files that were in sync before you turned the folder off, your choice of winning side does not apply. When syncing resumes, the version edited since the last sync wins. If both changed, the newer version wins, or Dropbox wins if the times are equal or unreliable. A replaced copy goes to the recovery bin on this device or stays in Dropbox history for as long as Dropbox keeps it.
+- The first-sync choices say in plain words which files are copied, which are removed and how "Newest wins" decides.
+- On Windows, creating or moving a pair asks about the first sync and your folder ticks in one box, which says what your choices will do.
+- The question before a folder is removed names the folder and says where to look for removed copies.
+- A Save whose ticks change nothing no longer asks you to confirm folder changes.
+- When the folders of a pair were changed elsewhere before you save its ticks, the app says so.
+- While a Save or a removal lists or downloads a folder, you can go on working with other folder pairs.
+- A folder pair with the same account and the same two folders as another one is refused as "Already paired". Pairs that overlap can still be added.
+- On Windows, Sync Shark asks before it downloads online-only files because you add a pair around them, move their pair or start a new first sync. The question says how many files there are and their size. On the command line, --download agrees.
+- A new pair is suggested as "New pair 2", "New pair 3" and so on when "New pair" is taken.
+- A Dropbox folder whose name Windows refuses, such as "Notes: 2024", can be chosen for a folder pair.
+- A Dropbox folder whose name is only a blank character can be opened in the folder tree and left out.
+- Changing whether new files are online-only no longer scans the whole pair.
+- The two actions for a changed pair folder are now called "Accept Folders and Keep History…" and "Accept Folders and Start a New First Sync…".
+- On Windows, choosing a folder for a pair takes that folder, also when only one item in it is ticked.
+- On Windows, the pair editor says why a Save failed or why a folder cannot be chosen now, and keeps your changes.
+- On Windows, a folder that cannot be read in Dropbox no longer marks the folder on the PC as failed.
+- On Windows, the search for a Dropbox folder starts when you press Enter.
+- On Windows, the pair editor says "Choose PC Folder" and "File or Folder Rule", and "Common Rules" is an icon.
+- On Windows, accepting or resetting a pair's folders does nothing when they were changed elsewhere while the question was open.
+- On Windows, a folder that needs more room than the question before a Save has can be scrolled to its last line.
+
+### Notices
+
+- On Windows and Android, a notice that Dropbox's version was used after a conflict can put this device's version back with "Use This PC's Version" or "Use This Phone's Version". The Dropbox version goes to the bin, unless it was online-only. This works while this device's version is still in the bin and the file has not changed since. Older notices do not offer it.
+- On Android, many notices show a short reason in the list. Tap one to read the whole text; the menu of its row has all its actions.
+- "Retry" on a folder or item that could not be read now looks into that one folder or item again, on both sides.
+- "Retry" tries at once, also when the whole pair or its drive is waiting for the next try, and it starts a pair that has stopped with a problem.
+- "Retry" is grey while its folder pair is paused, waits for the network or has stopped because its drive was restored.
+- On Windows, a notice about a changed pair folder offers the two actions that resolve it.
+- On Windows, the path of a notice about a name that Windows cannot use opens the item's folder on dropbox.com.
+- On Windows and Android, "Exclude", "Keep in Dropbox Only" and "Keep Not Synced" work on notices of several reasons and several folder pairs at once, when all of them allow it.
+- When a folder pair gets other folders after your click, an action on one of its notices that changes what syncs, such as "Exclude", is refused.
+- On Windows, an action on one notice no longer hides the error of another.
+- On Windows, a file you chose to always ignore can no longer be deleted for good from an old notice.
+- A notice about which version won a conflict no longer disappears at once by itself.
+- A conflict notice no longer says that an online-only file is in the bin.
+- When an item is renamed to a name the other side cannot use and something else takes its old name, the new name gets its own notice.
+- What you left out no longer shows a notice that it could not be read or was skipped.
+- A notice that a file could not be read goes away when you delete the file.
+- When an ignore rule covers an item that could not be read, its notice goes away with the next complete scan of the pair. It stays while the other side has an item of the same name that the rule does not cover. Items below a folder that could not be read keep their notice. Adding a rule to a pair that is syncing starts that scan.
+- The notice that a Dropbox account is not connected goes away when you connect it again.
+- The notice that a pair's Dropbox folder was replaced stays when Sync Shark starts while the folder on the PC cannot be read.
+- When a file from Dropbox replaces a folder and something in the folder cannot go yet, the notice names that item.
+- When Sync Shark cannot tell whether a rename from a notice was done, it says that it is unconfirmed.
+- The notice about a download with the wrong version says that sync tries again by itself.
+- A notice about a name no longer says that you renamed the item in Dropbox when you did it on the device.
+- When Dropbox refuses something, the notice says why. When Dropbox is full, it says that sync tries again once there is space.
+- A file that cannot free its space now shows the reason.
+- When the notices of one folder pair cannot be read, those of the other pairs are still shown.
+- The notice that stopped a pair now counts on the Notices page and can be chosen in its filter.
+- On Windows, Notices says when stopped drives or preserved saves cannot be read.
+- Notices say where ignored notices are, and when a filter hides everything.
+- The question before a file is deleted permanently names its full path.
+- On Android, an item whose name the phone cannot use, for example because it is too long, can be renamed in Dropbox from its notice.
+- On Android, the notice about a link in a synced folder calls it a link, no longer an item that could not be read.
+- On Windows and Android, when all notices you chose are gone before the question, the app says so.
+
+### Home, Pairs and Activity
+
+- "Sync Now" is now "Repair", and "Sync All Now" is "Repair All".
+- Many buttons and menu entries are now written in title case, and more of them have the same text on Windows and Android.
+- A pair that is red only for its open notices says "Notices", no longer "Needs attention".
+- Home names the file that a pair waits for, or the folder that could not be read and on which side.
+- When a file comes back from the bin, Home shows it as a move on this device, no longer at times as a rename.
+- When Dropbox asks Sync Shark to slow down, Home says "Dropbox is busy. Sync Shark tries again by itself."
+- In Activity, a running AutoSync says since when it watches, and a completed run shows only its totals.
+- When you scroll back from older finished rows to the newest rows in Activity, a sync that started and was paused meanwhile is now shown; past files in progress alone, it can still be missing. If Sync Shark cannot list the logs at that moment, Activity says so and "Retry" opens the list again.
+- A finished sync or Repair in Activity names only what happened, failures first, or says "No changes".
+- When a folder pair is stopped during an upload, the uploads that Dropbox has already confirmed are shown in Activity and count as synced.
+- "Cancel" is no longer offered for a Repair that Sync Shark would have to start again at once.
+- A Repair that you started can now also be cancelled while the first sync of a folder pair is still going on. The first sync then goes on as if you had not started the Repair. While Sync Shark makes the first scan that a new pair needs, there is still no Cancel.
+- A Repair that you cancelled is shown as "Cancelled" in the tray menu, no longer as "Failed".
+- Names with a colon are shown in full in Activity.
+- The note about history that could not be read no longer names "Retry" where there is none.
+- An account without a readable name shows its ID, so two such accounts can be told apart.
+- On Windows, Home starts on "All Pairs" when you have more than one pair.
+- On Windows, Home counts past a damaged log, shows its good lines and reads it again by itself.
+- On Windows, Activity shows new rows of every chosen pair and of a running sync by itself. When one log cannot be read, the others go on, and "Retry" reads that log again.
+- On Windows, the details of a run no longer open beside an empty list while Sync Shark is not running.
+- On Windows, the details of a failed move in Activity say "Move".
+- On Windows, when the search index of a log cannot be written, Activity searches that log directly until Sync Shark restarts.
+- On Windows, "Repair" is grey while its folder pair is paused.
+- On Windows, Home shows a question mark when the number of open notices is not known.
+- On Windows, Home shows a question mark instead of 0 for the changes when it could not read any of their history and has no earlier numbers to show.
+- On Windows, the open tray window follows new notices, the new day and the pair you filter by.
+- On Windows, the tray menu no longer shows "Not available yet" under every pair.
+- On Windows, the tray icon stays sharp when the screen scaling changes.
+- On Windows, opening Sync Shark from the tray shows the page you last had open, no longer always Pairs.
+- On Windows, the "Check again" button is gone, because the window reads again by itself.
+- On Windows, the app says when the start failed and offers to start again. When you open it a second time on a busy PC, it waits for the answer of the open app and no longer calls a slow answer a failure.
+- On Windows, a technical failure is said in plain words, and its details are in the log.
+- On Windows, clickable paths have the colour of the other text, and marked rows in high contrast use the text colour that Windows has for them. A name you are typing stays open while you use its menu or another program, and the details stay open while you scroll the list.
+- On Home, the number of moved or removed items has a thousands separator. The question before a change of folder ticks says "1 file", no longer "1 files".
+
+### Files
+
+- Files shows which items failed, and the others go on. On Windows, moving or copying items into one of themselves is still refused as a whole, and Files does not say why.
+- When Sync Shark was not running, the items of an action count as failed and can be tried again, as do the items that a cancelled "Retry" had not reached. Other items that were not sent, because you cancelled or an answer was lost, count as cancelled; an item whose own answer was lost counts as unknown.
+- On Windows, "Retry" asks again before it repeats a delete or restore.
+- On Windows, the list stays in place after an action, and an item that is gone leaves the search results.
+- On Windows, a file that Windows cannot open no longer closes Sync Shark.
+- On Windows, the details of a file can be scrolled.
+- On Windows, pictures and icons that could not be loaded are no longer asked for at each scroll.
+- On Windows, the totals of an action begin with the word on its button.
+- "Preview" is no longer offered on a folder whose name ends like a file type.
+- Files says "All Accounts", as Home says "All Pairs".
+- When Sync Shark is stopped during a download from the Files page, its next start deletes the unfinished file.
+- On Windows and Android, "Copy Link" counts a link as completed only once it is on the clipboard. When the clipboard refuses, the items count as failed, and "Retry" copies all their links together.
+
+### Settings, accounts and updates
+
+- Settings has a Backup section. "Save Backup" keeps a copy of your pairs and settings; "Restore" shows what a copy holds, then brings back exactly that: its settings, the missing pairs and, on Windows, the missing Dropbox drives. Existing pairs are not changed, and files found on only one side are kept.
+- Only one backup or restore runs at a time.
+- A copy from Windows can be restored on the phone and the other way round. A pair whose folder is missing asks for one.
+- On Windows, the first setup asks for administrator approval when something still needs it. Without it, everything except the Explorer menu is installed, and you can approve later in Settings.
+- On Windows, the list of themes shows "AMOLED" and "High contrast" instead of internal names.
+- On Windows, "Disconnect" asks before it disconnects a Dropbox account.
+- For a Dropbox team account, the used space belongs to the total that is shown beside it.
+- Emptying the bin permanently deletes what is in it when Sync Shark lists it, right after you confirm. A version that arrives later stays; one that arrives before the bin is listed is deleted too.
+- Emptying the bin no longer touches the "Recycle Bin" folder on removable drives.
+- The size of the bin is shown in a unit that fits it, such as KB, MB or GB.
+- A settings file from a newer version of Sync Shark is called newer, no longer unreadable.
+- On Windows, a settings file that holds the phone's choice for mobile data is accepted, and the choice stays in the file.
+- When the settings cannot be saved, the earlier ones stay. When Sync Shark is stopped while it saves them, its next start brings back the settings that match your folder pairs, or says that it cannot.
+- When the database was lost and you add a folder pair again, its old definition is removed from the settings and from later backups.
+- When the disk is full, Sync Shark says so when it opens, saves or copies its database.
+- A database made by a version older than 0.4.64 is refused as unsupported.
+- On Windows, the files of a finished, failed or interrupted update are deleted when the app starts. Files that are still in use stay until a later start.
+- On Windows, setup reads the database last when it checks the backup. This can make the first start after an update faster.
+- On Windows, setup shows its errors and warnings in a message and stops when it cannot read the installed version. After a failed attempt it removes what it unpacked, or names the folder that it has to leave behind.
+- On Windows, the app writes the details of a failure to a new log at each start, and they are part of "Export Diagnostics".
+- On Windows, the question to try again after settings could not be saved is titled "Sync Shark".
+
+### Dropbox drive on Windows
+
+- In Settings, the letter and the name of a Dropbox drive can be changed only while the drive is off.
+- A folder on the drive opens without starting its list again each time something changes in another folder.
+- A program can still save or delete a file that is renamed while the program has it open.
+- A program can no longer delete a folder on the drive that still holds something.
+- A file that was kept on the PC but not uploaded is listed in Notices also when its place in Dropbox could not be recorded. If the note that Sync Shark keeps beside such a file cannot be read, the file is not listed.
+- When the drive cannot start, the app shows the reason. Quitting Sync Shark ends a download of the drive support; once Windows is installing it, quitting waits until that has finished.
+- Switching off the drive also removes its name from File Explorer.
+
+### Command line and log
+
+- `settings save` and `settings restore` save and restore a copy of your pairs and settings. `settings restore` starts at once, without showing what the copy holds. For a pair whose folder is missing, run it again with `--pair` and `--local`.
+- `diagnostics export` saves the logs to a text file in Downloads and prints its path.
+- `setup approve` asks again for the administrator approval of setup.
+- `notices use-this-version` puts this PC's version back after a conflict, as long as that version is still in the bin and the file has not changed since.
+- `logs` shows when a run started and ended, how long it took and what it did.
+- `dropbox api` reports a refusal by Dropbox as refused, with exit code 2 instead of 1.
+- `settings theme` and `settings status-icons` take only the spellings that the help lists, such as `high-contrast`.
+- Failures are explained in a sentence, also when the online-only files of a pair cannot be downloaded before it is removed.
+- An ignore rule with a misspelled type is refused.
+- After a pair is removed, the command line says that your files were not deleted.
+- A name with a line break or another control character stays on one line.
+- The line below a notice names `retry` only where the notice offers it.
+- Ctrl+C ends `activity` and `drives list` while they wait.
+- The log says more about unconfirmed changes in Dropbox, waits and refused commands. It also notes where you go in Files, without the names of folders and accounts; other lines of the log can hold the paths of your files.
+- On Windows, the log also notes when you press a button that only reads, such as "Refresh Account" or "Retry", without the name of an account or folder.
+
+### Android
+
+- The new Files page shows what is in your Dropbox, with small pictures, and follows changes there.
+- In Files you can upload files or a folder, download to a folder that you choose, search, rename, move, copy, delete and share links.
+- Back in Files returns to the place where you were before, and the menu of the page goes forward again.
+- Files shows the versions that Dropbox keeps of a file. You can download each of them or make it the current one.
+- "Load preview" shows the first page of a document or plays a video.
+- A pin on the Files page lets its top part slide away while you scroll down.
+- The notification says what sync is doing, and a tap opens Sync Shark. When you have pairs, it offers "Pause All" or "Resume All", also for pairs that you paused one by one, and says when that failed or could not be confirmed. "Quit" stops syncing until you open the app again.
+- The notification changes at most once every five seconds.
+- The notification shows the Sync Shark fin with the sign of what sync is doing, and the fin in the icon style you chose when you open it.
+- On Honor phones, sync can show as "Working" in the pill at the top of the screen and on the lock screen. This starts on; "Show sync in Magic Capsule" in Settings turns it off, and a backup keeps your choice.
+- Home has a new status card that says what each pair is doing, pauses or resumes the chosen pair and opens the notices. Folders are now on Pairs, and the last sync is in Health Check.
+- Home and Activity show the files that are syncing now, and how much of a file is done when its size is known. On Home, "Retry in N s" counts down.
+- During a first sync, Home counts "files and folders checked".
+- Home shows "?" when the number of open notices is not known.
+- When a log cannot be read or is damaged, Home still counts the rest, says that the numbers are partial and reads that log again by itself.
+- Home no longer has "Sync Now". "Repair" and "Cancel Repair" are in the menu of each pair on Pairs.
+- Pairs shows the status and both folders of each pair, in the order of the names of the pairs.
+- Pairs has "Repair All", and the menu of a pair copies its folder and its Dropbox link, opens it on dropbox.com and starts a new pair from it.
+- Settings can pause all pairs for 30 minutes, until tomorrow or until you resume.
+- A timed pause ends at the time that its choice named.
+- The pair editor has one main button at the bottom, a card for each side and a list of ignore rules with common rules to add.
+- The question before a pair is created or moved names what will be removed.
+- Choosing a folder looks the same for the phone and for Dropbox. A folder that cannot be read says why and offers "Retry", and a search starts when you press search.
+- The pair editor and the folder choosers no longer build every row of a folder with thousands of items before they show it.
+- Starting a new first sync of a pair from a notice, and ticking a folder again that was left out on both sides, ask who wins and what happens to files on one side. "Sync Again" on a notice no longer asks.
+- When you move a folder and another one takes its old name, its files are now moved in Dropbox too where that is possible, instead of being sent again. Files moved that way keep their links and history.
+- Unsaved ticks and choices are kept after a cancelled Save or when the page is rebuilt, and "Discard Changes" sets all of them back.
+- When a pair was changed elsewhere while its page was open, the page shows the pair as it is now and says why.
+- The tick on the top folder of a pair works again as soon as you take back an unsaved name.
+- The list on the Exclusions tab shows what the Save will do to a folder when you changed a folder above it.
+- Choosing "Apply" for a folder on the Exclusions tab without changing its state no longer drops the ticks you made inside it.
+- A folder that joins the sync again starts with the usual first-sync choices, also when the page stayed open after an earlier save.
+- Changes made while a pair is being saved are held off, and a second press on Save no longer creates the pair twice.
+- Activity has a heading for each day, one row for equal waits, the reason on a failed row and a way back to the latest day.
+- The search in Activity takes some spellings as different. For example, "ss" no longer finds "ß".
+- "Check again" in Activity is now "Retry", and the app-private bin is called "bin".
+- A log that cannot be read no longer keeps new rows of the other pairs out of Activity, and removing a pair no longer leaves Activity on its runs.
+- The last page of Activity no longer goes blank when the status of a folder pair changes.
+- "Always Ignore This File" and "Always Ignore This Folder" hide all notices of an item, which still syncs. "Undo" right after it brings them back.
+- A notice about the folder pair itself no longer hides the actions for the others, and an open notice list keeps following changes.
+- When Sync Shark stops answering during an action on many notices, the sheet says how many were done.
+- A file that the bin cannot take can be deleted permanently from its notice, after a question.
+- Failures are explained in the same plain words as on Windows and name Android instead of Windows. Sync Shark no longer closes when a settings page of the phone cannot be opened.
+- Settings stands in cards, says what the phone blocks and lets you choose how many days the bin keeps files.
+- When the notes of a version cannot be loaded, Settings offers "Try Again".
+- Settings shows when the app last looked for an update, also when it got no answer, and says that the app is up to date only after a check that found it so.
+- Settings measures the bin only when you tap "See Size" or empty the bin.
+- Each Dropbox account in Settings shows its status, number of pairs, storage and plan. Its menu refreshes it, copies its connection ID and opens it on Dropbox.
+- The question before you disconnect a Dropbox account is shorter and names the account.
+- Settings lists the Dropbox accounts of your folder pairs first, also those that are no longer connected.
+- Settings and Files show an account that is not connected but still has folder pairs, also when the list of pairs arrives late. In Settings, its menu refreshes it and copies its connection ID.
+- The choice for mobile data is kept with your other settings. Your present choice is taken over.
+- The theme and icon style that you saved are shown from the first screen on.
+- Health Check names the pairs and counts problems and checks.
+- Update files that are no longer needed are deleted, and an update that was refused can be tried again or removed.
+- A folder that you make right after you deleted a file, or a file after a folder, is no longer taken for the deleted one.
+- A file that is arriving from Dropbox is no longer taken for deleted, and one that another app changes before it is in place is no longer taken for Dropbox's version.
+- A version that is still in the bin is used instead of a new download, and is not deleted while it is being brought back.
+- When a folder syncs again during other changes, Sync Shark reads only that folder, no longer the whole pair.
+- When the phone cannot watch any more folders, the log says so. When a pair cannot sync for that reason, Activity says so too.
+- A folder that you delete or move no longer stays in Dropbox because Sync Shark cannot look at another folder. A folder that you move to a place that Sync Shark cannot open is deleted in Dropbox, stays on your phone, and is uploaded again once it can be opened.
+- The log says what was synced, what failed and why, and why the phone refused to open or watch a folder.
+- The log also notes when you press a button that only reads, such as "Refresh" or "Retry", without the names of folders and accounts.
+- If sync cannot start, the app now always says so and offers "Refresh" instead of loading without end.
+
+## [0.4.112] - 2026-12-23
+
+### Fixed
+
+- A first sync or Sync again now finishes even when some items have names this device cannot use. Later edits no longer show a false conflict notice.
+
+## [0.4.111] - 2026-12-22
 
 ### Fixed
 
 - A file or folder in Dropbox with a tab, a line break or another invisible character in its name no longer stops the whole pair from syncing. If your device cannot use the name, you get a notice for that item and everything else keeps syncing.
 
-## 0.4.110
+## [0.4.110] - 2026-12-22
 
 ### Added
 
@@ -27,13 +359,13 @@ actually landed.
 
 - Sync Shark now saves the theme, status icon style and recycle bin retention period in `settings.json`. Your current theme and icon choices carry over when you upgrade.
 
-## 0.4.109
+## [0.4.109] - 2026-12-20
 
 ### Changed
 
 - Activity searches on Windows over the last 7 or 30 days are much faster when few or no entries match. Sync Shark no longer reopens each log for every block of the index with no matches.
 
-## 0.4.108
+## [0.4.108] - 2026-12-20
 
 ### Fixed
 
@@ -41,21 +373,21 @@ actually landed.
 - Support exports once again include sync run logs for those older pairs. The logs had been missing from exports since 0.4.90.
 - Desktop no longer logs refused previews or reads as actions. It now uses a shared check that Android can use for logging too.
 
-## 0.4.107
+## [0.4.107] - 2026-12-20
 
 ### Changed
 
 - Activity searches on Windows are much faster. Sync Shark indexes Activity history in the background and removes each index with its log. If the index is unavailable or fails, search reads the log directly.
 - Activity search now uses a faster, case-insensitive comparison. Some language-specific matches work differently: for example, German “ß” and “ss” are treated as different text.
 
-## 0.4.106
+## [0.4.106] - 2026-12-19
 
 ### Fixed
 
 - Activity rows in the tray, the Home Activity card and the Activity page now show file names across the space above the size and time. Long names are shortened only when they reach the row icons.
 - The Home status card title and icon now stay in place while the lines below change.
 
-## 0.4.105
+## [0.4.105] - 2026-12-19
 
 ### Changed
 
@@ -72,7 +404,7 @@ actually landed.
 
 - The Home status card no longer has a details (>) button or a list of completed items. You can still find completed items in Activity.
 
-## 0.4.104
+## [0.4.104] - 2026-12-19
 
 ### Changed
 
@@ -96,7 +428,7 @@ actually landed.
 - Desktop layout sizes now come from one shared file.
 - The Android swipe test waits for navigation back to Home to finish before swiping to Pairs.
 
-## 0.4.103
+## [0.4.103] - 2026-12-19
 
 ### Added
 
@@ -113,7 +445,7 @@ actually landed.
 
 - If an ignore rule hides a folder you selected for Sync again, the rest of the pair keeps syncing. When you remove the rule, Sync Shark uses the first-sync choices you made for that folder.
 
-## 0.4.102
+## [0.4.102] - 2026-12-18
 
 ### Added
 
@@ -135,19 +467,19 @@ actually landed.
 
 - Startup no longer imports legacy pair definitions or the old desktop name-fixing preference.
 
-## 0.4.101
+## [0.4.101] - 2026-12-18
 
 ### Fixed
 
 - Dropbox API requests from the command line can now read their request or upload file when Sync Shark keeps that file in a synced folder on this PC.
 
-## 0.4.100
+## [0.4.100] - 2026-12-18
 
 ### Fixed
 
 - Dropbox API requests from the command line can now read their request or upload file from inside a Dropbox-synced folder.
 
-## 0.4.99
+## [0.4.99] - 2026-12-18
 
 ### Added
 
@@ -163,7 +495,7 @@ actually landed.
 - Moved folder pair status updates into shared code.
 - The Android visual tour now reports the original failure even if cleanup also fails.
 
-## 0.4.98
+## [0.4.98] - 2026-12-18
 
 ### Changed
 
@@ -175,7 +507,7 @@ actually landed.
 - When a file fails to sync, the log now records what Sync Shark was doing and the actual error. A failed download is no longer reported as an unreadable file on this PC.
 - On Windows, the Home status card keeps one size and shows the current file's name, with its full path on hover, so the page no longer jumps while Sync Shark works.
 
-## 0.4.97
+## [0.4.97] - 2026-12-17
 
 ### Changed
 
@@ -187,19 +519,19 @@ actually landed.
 - The status card’s processed count now rises as each change completes.
 - On Windows, Home's Recent Activity and Changes totals keep updating during a long sync instead of freezing.
 
-## 0.4.96
+## [0.4.96] - 2026-12-17
 
 ### Fixed
 
 - On Windows, when Sync Shark had to re-check local files after the Dropbox change feed stopped with an error, it now continues Dropbox from where it left off instead of reading the entire Dropbox folder again.
 
-## 0.4.95
+## [0.4.95] - 2026-12-17
 
 ### Fixed
 
 - When Sync Shark reconnects to the original folder, it clears warnings that no longer apply about folder access, another app managing the folder, drive images stored inside it, or a folder on a network drive or a disk with an unsupported format.
 
-## 0.4.94
+## [0.4.94] - 2026-12-17
 
 ### Added
 
@@ -215,18 +547,18 @@ actually landed.
 - Two checks in the private-data filter's self-test now target the filter's current code, so they fail again when the filter is broken.
 - The release privacy scan now also checks the whole-file hash Windows writes into the installer package, so a hash that happens to look like an account ID no longer blocks a release.
 
-## 0.4.93
+## [0.4.93] - 2026-12-16
 
 Built but not published; its changes ship in 0.4.94.
 
-## 0.4.92
+## [0.4.92] - 2026-12-16
 
 ### Fixed
 
 - During a pair's first sync with Respect deletes, a restart, resume or reconnect that rescans only this device no longer forgets which files were deleted in Dropbox, so the usual Respect deletes checks still decide what happens to this device's copies instead of treating them as new uploads.
 - During a pair's first sync with Respect deletes, a file or folder deleted in Dropbox while the first sync is still applying earlier changes is now recorded as deleted, so the usual Respect deletes checks decide what happens to this device's copy instead of treating it as a new upload.
 
-## 0.4.91
+## [0.4.91] - 2026-12-16
 
 ### Changed
 
@@ -241,7 +573,7 @@ Built but not published; its changes ship in 0.4.94.
 - Android reuses the folder selection it already made when moving a file to the bin, and a new emulator check covers the log line written when a file is placed in the bin.
 - Removed a duplicate remote path check and corrected two code comments.
 
-## 0.4.90
+## [0.4.90] - 2026-12-16
 
 ### Fixed
 
@@ -258,7 +590,7 @@ Built but not published; its changes ship in 0.4.94.
 
 - Local builds and CI now use the same .NET SDK and Android workload set so runner updates no longer invalidate the Android dependency locks.
 
-## 0.4.89
+## [0.4.89] - 2026-12-15
 
 ### Changed
 
@@ -278,7 +610,7 @@ Built but not published; its changes ship in 0.4.94.
 - Desktop's Activity log reading moved into its own component, with no visible change.
 - Windows and Android now share how they read the results of bulk notice actions. Fixed a Windows Activity test fixture so its live-update entries do not overlap the sample history.
 
-## 0.4.88
+## [0.4.88] - 2026-12-14
 
 ### Added
 
@@ -293,13 +625,13 @@ Built but not published; its changes ship in 0.4.94.
 
 - Activity search now continues past each 4 KB block of log data.
 
-## 0.4.87
+## [0.4.87] - 2026-12-14
 
 ### Fixed
 
 - Activity opens faster when you have a lot of history. The background app now filters entries by date and sends Desktop only matching entries and run markers, instead of making Desktop read every log.
 
-## 0.4.86
+## [0.4.86] - 2026-12-14
 
 ### Fixed
 
@@ -311,14 +643,14 @@ Built but not published; its changes ship in 0.4.94.
 
 - Sync Shark closes the run log if a pair fails to start. Bulk notice actions now use the same command name for routing and message size checks.
 
-## 0.4.85
+## [0.4.85] - 2026-12-14
 
 ### Fixed
 
 - Notices, command-line results and confirmation dialogs now show the pair name instead of an internal ID.
 - When you reconnect an account, the other enabled pairs still start even if Sync Shark cannot save one pair's startup error or switch it off.
 
-## 0.4.84
+## [0.4.84] - 2026-12-14
 
 ### Changed
 
@@ -334,27 +666,27 @@ Built but not published; its changes ship in 0.4.94.
 
 - The Failed Saves bar is gone from Notices. You can still open each preserved file's folder or copy its path.
 
-## 0.4.83
+## [0.4.83] - 2026-12-14
 
 ### Fixed
 
 - Deleting a folder on the Sync Shark drive in File Explorer now works as on any other drive: the folder and its contents go to Dropbox's deleted files.
 - Confirming Keep for a pair whose folders changed now restarts the pair normally instead of starting a Repair.
 
-## 0.4.82
+## [0.4.82] - 2026-12-14
 
 ### Changed
 
 - Reconnecting an account now reports that it connected even when one of its pairs fails to start. That pair is switched Off with its problem shown, and the account's other enabled pairs still start.
 - The `update --confirm` setup launch confirmation now says "Setup started."
 
-## 0.4.81
+## [0.4.81] - 2026-12-14
 
 ### Changed
 
 - After a successful install that makes a new database backup, older update backups are now removed; any that cannot be removed are left in place with a warning. A failed install never removes any.
 
-## 0.4.80
+## [0.4.80] - 2026-12-13
 
 ### Added
 
@@ -381,7 +713,7 @@ Built but not published; its changes ship in 0.4.94.
 - Added test entry points for the updater, tray clicks, drive installer and folder case exporter.
 - Publication now checks the release record for a GREEN review of the exact version and source commit before contacting GitHub.
 
-## 0.4.79
+## [0.4.79] - 2026-12-13
 
 ### Added
 
@@ -404,7 +736,7 @@ Built but not published; its changes ship in 0.4.94.
 
 - Most of this release is internal consolidation: the host, CLI, Desktop, DriveMount and release tools now share one owner for each helper, adapter and fixture instead of copies.
 
-## 0.4.78
+## [0.4.78] - 2026-12-13
 
 ### Changed
 
@@ -422,7 +754,7 @@ Built but not published; its changes ship in 0.4.94.
 
 - Smaller code in the pair store and live output, and shared test setup instead of duplicated test waits.
 
-## 0.4.77
+## [0.4.77] - 2026-12-13
 
 ### Added
 
@@ -477,7 +809,7 @@ Built but not published; its changes ship in 0.4.94.
 - Signed Android builds require reviewed emulator screenshots.
 - Android test runs wait for visible app state instead of fixed delays, and reuse shared test setup, so the checks are less likely to fail spuriously.
 
-## 0.4.76
+## [0.4.76] - 2026-12-12
 
 ### Added
 
@@ -505,7 +837,7 @@ Built but not published; its changes ship in 0.4.94.
 
 - Release and CI checks were tightened.
 
-## 0.4.75
+## [0.4.75] - 2026-12-12
 
 ### Changed
 
@@ -527,7 +859,7 @@ Built but not published; its changes ship in 0.4.94.
 - The release privacy check verifies MSIX block hashes against the packaged files before treating a match as harmless.
 - Release publishing scans nested archives without keeping extra copies of them in memory.
 
-## 0.4.74
+## [0.4.74] - 2026-12-11
 
 ### Changed
 
@@ -537,7 +869,7 @@ Built but not published; its changes ship in 0.4.94.
 
 - Home and the system tray now show sync activity changes without reloading every pair's full status when only the current activity changes.
 
-## 0.4.73
+## [0.4.73] - 2026-12-11
 
 ### Changed
 
@@ -559,7 +891,7 @@ Built but not published; its changes ship in 0.4.94.
 - Settings > Account drives: the install button and the copyright credit line are gone; Enable, Disable and Refresh remain.
 - The `drives install` command has been removed. Use `drives enable` to set up drive support and enable the drive in one step.
 
-## 0.4.72
+## [0.4.72] - 2026-12-11
 
 ### Added
 
@@ -580,13 +912,13 @@ Built but not published; its changes ship in 0.4.94.
 
 - The external-link and Dropbox glyph geometry, including the Dropbox viewport, has one home in the shared glyph catalog, read by Desktop and Android.
 
-## 0.4.71
+## [0.4.71] - 2026-12-11
 
 ### Fixed
 
 - Publishing a release no longer fails on the public release commit's empty tree.
 
-## 0.4.70
+## [0.4.70] - 2026-12-11
 
 ### Changed
 
@@ -608,7 +940,7 @@ Built but not published; its changes ship in 0.4.94.
 - Updating closes the running Explorer menu extension first, so a held menu file no longer fails the install.
 - The current Dropbox account is read through one shared call.
 
-## 0.4.69
+## [0.4.69] - 2026-12-10
 
 ### Changed
 
@@ -632,7 +964,7 @@ Built but not published; its changes ship in 0.4.94.
 
 - Activity shows files brought back by “Always keep on this device” as “Kept on this PC”, with a matching operation filter.
 
-## 0.4.68
+## [0.4.68] - 2026-12-10
 
 ### Added
 
@@ -644,14 +976,14 @@ Built but not published; its changes ship in 0.4.94.
 
 - Split two large Host files to stay under the size limit; no behaviour change.
 
-## 0.4.67
+## [0.4.67] - 2026-12-10
 
 ### Fixed
 
 - Run history no longer marks a successful local-only Repair as failed. A Repair that did not need a Dropbox listing now counts as complete when its local side finished; a required side that did not finish still shows as failed.
 - A pair held by the Android Wi-Fi-only rule now shows Waiting with its reason instead of Watching. Paused and error states still take priority.
 
-## 0.4.66
+## [0.4.66] - 2026-12-10
 
 ### Added
 
@@ -671,7 +1003,7 @@ Built but not published; its changes ship in 0.4.94.
 
 - `tests/live/android/` drives live Android acceptance from a computer: phone changes through adb, Dropbox changes through the desktop client folder, across foreground, background, swiped-away, screen-off, reboot and force-stop states, reusing the live case IDs.
 
-## 0.4.65
+## [0.4.65] - 2026-12-10
 
 ### Added
 
@@ -686,7 +1018,7 @@ Built but not published; its changes ship in 0.4.94.
 
 - Android watches the destination folder before moving a synced directory into it, avoiding an unnecessary local rescan when the destination was just created.
 
-## 0.4.64
+## [0.4.64] - 2026-12-10
 
 ### Added
 
@@ -702,7 +1034,7 @@ Built but not published; its changes ship in 0.4.94.
 - Taking over the Desktop's saved fix-names choice as On makes the waiting names notices due, as turning the setting on does.
 - A `--character` that is not a part Windows refuses is refused instead of selecting every names notice.
 
-## 0.4.63
+## [0.4.63] - 2026-12-09
 
 ### Added
 
@@ -833,7 +1165,7 @@ Built but not published; its changes ship in 0.4.94.
 - The convergence driver, the fake Dropbox and the fake clock moved into that shared test assembly. A platform runs the cases by supplying a small device fixture (its local files, change observer, user changes, snapshots and bin); rows that need Windows are tagged so other platforms skip them by name. The Windows checks run through the same driver unchanged.
 - The engine logs a Relist stage line when a synced folder move or a lost effect restarts the session to refresh what lies beneath. The shared convergence driver uses it so, on a platform whose every session start walks the PC, the one walk after that refresh is not counted as a Repair unless it also lists Dropbox; any other walk still fails the row. The driver also reads a logged notice's reason without its escaped path, and accepts the kept-folder notice on a folder whose last step deleted it but the end tree keeps, not on a recreated one. When an end tree is wrong, the driver prints the expected and actual content IDs and, for that path on the device and in each pair's Dropbox and store, the digests, revision, cursor, dirty state and last recorded outcome.
 
-## 0.4.62
+## [0.4.62] - 2026-12-09
 
 ### Changed
 - Host unavailable shows a grey status mark.
@@ -841,7 +1173,7 @@ Built but not published; its changes ship in 0.4.94.
 ### Internal
 - Desktop's Home status, pair editor, folder browser, Notices and Activity presentation logic is shared with the Android app. The shared test project is a library and the case exporter has its own project. Readable host refusals and the stage-sweep fix from 0.4.61 are included (0.4.61 was not deployed).
 
-## 0.4.61
+## [0.4.61] - 2026-12-09
 
 ### Changed
 - Notices is one flat list with no grouping. The filter box matches Activity: reasons with short labels and counts, and a list of the invalid characters when there is more than one. Bulk actions sit in the title row and follow the filter; Search narrows them too. Rename and Swap open in a small box at once, and Swap on mixed characters uses one replacement for all.
@@ -854,7 +1186,7 @@ Built but not published; its changes ship in 0.4.94.
 ### Internal
 - Windows and Android run one shared convergence test driver.
 
-## 0.4.60
+## [0.4.60] - 2026-12-09
 
 ### Fixed
 - Choosing Newest wins with Match exactly shows the reason straight away while the first-sync choices are made, instead of a wrong description of what will happen.
@@ -862,7 +1194,7 @@ Built but not published; its changes ship in 0.4.94.
 ### Internal
 - The engine owns the download-stage sweep (the device only answers whether a stage may be moved), the appeared-copy check and the shared database open, so other platforms reuse them. The quality check now compares against 0.4.59 and covers the Desktop again.
 
-## 0.4.59
+## [0.4.59] - 2026-12-09
 
 ### Fixed
 - Saving a folder as Not synced keeps its clean records on a busy PC: the check waits only for the change journal position at the moment of Save, and gives up at once if the journal cannot be read.
@@ -877,18 +1209,18 @@ Built but not published; its changes ship in 0.4.94.
 ### Internal
 - Desktop clean-up (shared names from the engine, fewer duplicates, smaller classes), missing tests, Desktop tests open no windows on screen, and a JSON exporter of the shared test cases and engine vectors.
 
-## 0.4.58
+## [0.4.58] - 2026-12-09
 
 ### Fixed
 - Desktop no longer stops responding on Home with many open notices: the Home notices card shows only the rows that fit and scrolls, and Recent activity is no longer rebuilt for log lines that change none of its rows.
 
-## 0.4.57
+## [0.4.57] - 2026-12-09
 
 - Notices show one row per notice by default; grouping (by reason or by character) is chosen in the Notices filter. The tray and Home show real notices again, with Retry and Ignore in the tray and every action on the Notices page. The list loads a page at a time.
 - Names Windows cannot use: Rename and Swap character (default `_`) with a preview first, clash handling, and Group by Character.
 - Optional automatic fixing of such names, set in Settings and overridable per pair (As in Settings / On / Off).
 
-## 0.4.56
+## [0.4.56] - 2026-12-08
 
 - Downloads into folders that already exist run several at a time instead of one at a time, so large sets of changes arrive much sooner. A full disk stops new downloads; Keep stays one at a time.
 - Add pair and Edit pair are one editor: Add opens a new pair card, the name is edited in the card header, and first-sync choices are in the pair's Settings tab. Each pair has one Pause/Resume switch.
@@ -897,14 +1229,14 @@ Built but not published; its changes ship in 0.4.94.
 - A Dropbox rename to a name Windows cannot use stays a paired rename with a notice on the new name.
 - A second Explorer menu click while Desktop is busy is no longer lost.
 
-## 0.4.55
+## [0.4.55] - 2026-12-08
 
 - The Save box starts from what the two folder trees show, including for subfolders inside a folder that is not synced, and says exactly what will happen: which copy is removed and how many files, or which side is copied. Choosing Synced shows the two first-sync choices.
 - The Save box has more room and compact choice lists.
 - Adding a pair and editing a pair use the same form, with the PC folder picker and the Dropbox folder browser. The account is chosen when the pair is added.
 - The Notices page stays responsive with thousands of notices: notices with the same reason in the same folder are grouped into one row with Retry all and Ignore all, and Home and the tray show counts only.
 
-## 0.4.54
+## [0.4.54] - 2026-12-08
 
 - Each folder can be Synced, Only in Dropbox, Only on this PC, or Not synced, chosen in the Exclusions tab and applied with one Save. Removing one side's copy is recoverable: PC files go to the Recycle Bin and Dropbox files stay in Dropbox deleted files.
 - Syncing a folder again works like a first sync of that folder, using the chosen who-wins rule and Keep everything, Respect deletes or Match exactly.
@@ -912,7 +1244,7 @@ Built but not published; its changes ship in 0.4.94.
 - Existing exclusions become Not synced when the store is upgraded.
 - The shared sync code also builds for other platforms, and Dropbox sign-in is handled by each platform. Windows sign-in is unchanged.
 
-## 0.4.53
+## [0.4.53] - 2026-12-08
 
 - Each pair has a Settings tab with its Explorer icon choice; the choice is no longer in the app Settings page.
 - The Exclusions tab shows each exclusion once and loads without freezing the page.
@@ -920,7 +1252,7 @@ Built but not published; its changes ship in 0.4.94.
 - Text boxes use the Sync Shark Cut, Copy, Paste and Select all menu.
 - Unfinished download files left by a crash are moved to the Recycle Bin when a pair starts or is removed.
 
-## 0.4.52
+## [0.4.52] - 2026-12-08
 
 - Home says exactly what Sync Shark is doing at every step, with counts, the current item, progress and retry times, instead of a bare "Applying changes".
 - Working is shown in one soft yellow everywhere: Home, the tray and the taskbar icon.
@@ -930,21 +1262,21 @@ Built but not published; its changes ship in 0.4.94.
 - Start with Windows works again for Desktop, and Settings errors appear beside the setting that failed.
 - The update screen uses the Sync Shark loading animation.
 
-## 0.4.51
+## [0.4.51] - 2026-12-08
 
 - Sync Shark now runs on .NET 10 (.NET 8 support ended in November 2026). The sync service, command-line tool and Desktop each carry their own .NET, so nothing needs installing on the PC.
 
-## 0.4.50
+## [0.4.50] - 2026-12-07
 
 - Every control now uses the Sync Shark theme in light and dark, and the build rejects any page or pop-up that falls back to the default Windows look.
 - The tray right-click menu uses the themed Sync Shark menu; unavailable items are dimmed and show why on hover, and names with underscores display correctly.
 - The Notices "Show ignored notices" checkbox follows the theme.
 
-## 0.4.49
+## [0.4.49] - 2026-12-07
 
 - "Can't reach Sync Shark" now shows red with the attention mark, like other states that need you; off, paused, starting and updating stay grey.
 
-## 0.4.48
+## [0.4.48] - 2026-12-07
 
 - Files page follows the light and dark theme, has an Explorer-style path bar with folded parents, sorting inside the filter, and themed menus with icons.
 - Activity: new Operation and File type filters; rows say what happened and where it was synced ("Uploaded to Dropbox", "Deletion synced to PC (in Recycle Bin)", "Rename synced to Dropbox"); the folder path left the row and the pair name stays; downloads, deletes, renames, moves and new folders appear the moment each finishes (batching unchanged).
@@ -954,7 +1286,7 @@ Built but not published; its changes ship in 0.4.94.
 - Explorer right-click menu shows the Sync Shark icon; Show history on a folder no longer hangs and shows the chosen item in the filter.
 - Pairs page: the mouse wheel scrolls over the folder trees and an open pair stays open while its status updates.
 
-## 0.4.47
+## [0.4.47] - 2026-12-07
 
 - New Files page: browse any connected Dropbox account inside Desktop with folder path, back and forward, list and grid views, sorting, selection, search, thumbnails, live folder updates and Open online.
 - The Explorer right-click menu now loads: it ships as a regular Windows package with its handler and a small launcher inside the protected app folder.
@@ -962,7 +1294,7 @@ Built but not published; its changes ship in 0.4.94.
 - Activity no longer freezes: the list updates in place and only draws the rows on screen. Rows say what happened and in which direction, show the containing folder (full path on hover) and a Size column.
 - The expanded pair scrolls, page header buttons are back at the top right, the tray title matches the main window, and Desktop shows when an update is installing instead of offering to start Sync Shark.
 
-## 0.4.46
+## [0.4.46] - 2026-12-07
 
 - An expanded pair on the Pairs page stays open while you work in it.
 - Sync Shark status icons (following the Settings icon style) on Activity runs and the Home status card; the tray header shows the Sync Shark icon again and its title no longer wraps.
@@ -970,25 +1302,25 @@ Built but not published; its changes ship in 0.4.94.
 - Headers: no separate status icon (page status is the title's tooltip); search sits in the filter pop-over, which gains Clear.
 - Home status card shows notices only when there are some; the Detailed rows toggle is gone (hover the time for the exact time).
 
-## 0.4.45
+## [0.4.45] - 2026-12-07
 
 - Pairs cards show the account with the other pair details instead of on its own line.
 - Pausing from Pairs and from Home uses the same pause durations.
 - Removed unused text and styles; CI now fails if a Desktop text entry has no use.
 - Internal: Dropbox account fields read from their one definition; folder listing is required of every reader.
 
-## 0.4.44
+## [0.4.44] - 2026-12-07
 
 - Activity no longer shows stray column headings; detailed rows add the exact time instead of repeating the row.
 - Connections cards keep their actions in the title row; the connection ID is copied from the card menu.
 - Screen readers announce list rows by name and description.
 - Home reads "1 open notice" and keeps the period picker beside Changes.
 
-## 0.4.43
+## [0.4.43] - 2026-12-07
 
 - Every button is a borderless icon with a tooltip, built from one shared style; destructive actions use a red variant. Only counts and paths remain clickable text.
 
-## 0.4.42
+## [0.4.42] - 2026-12-07
 
 - Explorer menu package is signed with the package signing identity and carries the Desktop app's identity, so Windows can register it.
 - One shared page header: icon-only buttons with tooltips, inline search, a filter funnel with an active dot, a density toggle, page status in a header icon, the account picker last, and grouped icon menus.
@@ -997,17 +1329,17 @@ Built but not published; its changes ship in 0.4.94.
 - Rename rows show the new name, skipped items say why, the Notices side panel shows the full notice, and large Dropbox folders open in the Pairs tree in pages instead of failing.
 - Sign-in page tidied; values that had several copies now have one home.
 
-## 0.4.41
+## [0.4.41] - 2026-12-07
 
 - Explorer right-click menu: a Sync Shark submenu on files and folders inside a pair with Show history (Activity scoped to that item; a pair's top folder opens Pairs) and Open online (the folder on Dropbox; a file opens its folder with the file previewed).
 - Commands come from one list, so adding one is a single entry plus its handler.
 
-## 0.4.40
+## [0.4.40] - 2026-12-07
 
 - Home and Activity read only the history logs that overlap the chosen period, so Today no longer scans every retained log; Older and the 7- and 30-day periods still reach older history.
 - Activity follows the current log and shows new changes as they happen.
 
-## 0.4.39
+## [0.4.39] - 2026-12-07
 
 - Notices keeps the selected pair shown in its Pair box.
 - Activity clears "Reading history..." once the rows are shown, and a search with no matches says "No entries match."
@@ -1015,23 +1347,23 @@ Built but not published; its changes ship in 0.4.94.
 - Rows at a pair's top level no longer repeat their name underneath; folder rows say "this computer".
 - A notice read failure is explained in plain English instead of a raw status code.
 
-## 0.4.38
+## [0.4.38] - 2026-12-06
 
 - The host checks each Desktop or CLI connection's signature alongside other connections instead of one at a time, so Home's history no longer times out while the installed Desktop starts its other reads.
 
-## 0.4.37
+## [0.4.37] - 2026-12-06
 
 - Home keeps its selected pair when the pair list refreshes, so Recent Activity and Changes fill in with real history; the pair picker shows the pair's name.
 - Notices keeps its list when a refresh briefly cannot reach the host and offers to try again, instead of showing an empty list marked unavailable.
 - Activity and notice rows show the file or folder name as the title with its folder underneath, keep time and status in view, and show folders with a folder icon and plain wording.
 
-## 0.4.36
+## [0.4.36] - 2026-12-06
 
 - Home and Activity show history as it is read instead of waiting for every retained log; Home's Recent Activity and Changes fill in at once and update as files sync.
 - Desktop reads a run log over one connection in larger pages, so Activity no longer sits on "Reading history..." with large logs.
 - A notice list that loads after an earlier connection timeout no longer keeps showing "unavailable".
 
-## 0.4.35
+## [0.4.35] - 2026-12-06
 
 - Desktop redesign: Home, Activity, Pairs, Notices, Connections, Settings and the tray share one history, one row layout, one filter and one side panel, in the look of the approved earlier Desktop (file-type icons, compact rows, thin borders) in Dark, Light and AMOLED.
 - Home has a Changes card with uploads, downloads, deletions and moves for today, 7 days or 30 days, and names the last full Repair with its outcome.
@@ -1039,74 +1371,74 @@ Built but not published; its changes ship in 0.4.94.
 - Notices show the file's own icon with a red badge; the tray shows notices behind its bell with no banner.
 - Pairs show both folder trees side by side with partial selection; a local folder that is offline is no longer shown as empty.
 
-## 0.4.34
+## [0.4.34] - 2026-12-05
 
 - Desktop is back to the approved design in look and behaviour: each pair shows its own Paused state and a readable problem, Home and the tray say Paused and follow AutoSync as well as Repair, the last Repair stays visible when idle, Runs lists every saved log, Recent Activity keeps its entries after a sync, and the Home pair picker keeps your choice.
 - Accounts show their Dropbox display name (saved when you connect, fetched once for existing connections; the connection ID is shown until a name is known). No email is collected.
 - Internal: account.list returns typed account records (id and optional display name).
 
-## 0.4.33
+## [0.4.33] - 2026-12-05
 
 - Repair now ticks fully downloaded files that another sync app left behind, once their contents match Dropbox. Sync Shark takes them over with its own identity; nothing is downloaded or removed. Such a file follows the keep-on-this-PC or free-up-space setting it already had.
 - Internal: the cold-metadata placeholder check counts fetches only for the file under test; the PinState comment now says recursive requests apply to the subtree.
 
-## 0.4.32
+## [0.4.32] - 2026-12-04
 
 - Repair and newly observed local items tell Explorer which files and folders are excluded. Removing an exclusion clears that pin. Folder Keep and Free up space can change the pin on an excluded ordinary file without removing its contents; the next Repair restores its excluded status.
 
-## 0.4.31
+## [0.4.31] - 2026-12-04
 
 - Desktop: right-clicking a pair's menu now acts on the pair you clicked, not the one that was selected before.
 
-## 0.4.30
+## [0.4.30] - 2026-12-04
 
 - A pair’s menu can prefill the Add pair dialog with its name, locations, account and first-sync policy. It does not copy rules or create a pair until confirmed.
 - Desktop has Back navigation, compact Activity rows, and Settings shortcuts to pause or resume all current pairs, read the Desktop build version, and open Windows Installed apps.
 - The automatic build checks now run the Desktop tests.
 
-## 0.4.29
+## [0.4.29] - 2026-12-04
 
 - The sync root folder is marked in sync after a full agreeing Repair even while other items are still waiting, so the folders directly under it show the in-sync tick on a busy account.
 
-## 0.4.28
+## [0.4.28] - 2026-12-04
 
 - After a full Repair finds both sides in agreement, the sync root folder is marked in sync, so folders directly under it can show the in-sync tick. The Repair log count is now named dirtied.
 - Desktop: add common ignore rules from presets; choose whether new Dropbox files download or stay online-only; keep a chosen file or folder on the PC or make it online-only; open Dropbox account management from Connections; show status icons as colour, symbols or both.
 
-## 0.4.27
+## [0.4.27] - 2026-12-04
 
 - Sync Shark now installs into one fixed program folder that each upgrade replaces in place; the first upgrade moves existing installs and startup entries. A failed upgrade's retry restarts the host.
 - A malformed file name can no longer bypass an ignored parent folder.
 
-## 0.4.26
+## [0.4.26] - 2026-12-04
 
 - Desktop Rename updates the pair name straight away (it used to keep showing the old name).
 - Pause all and Resume all save every pair in one step before stopping or starting; a failed save changes nothing.
 - Desktop keeps connected accounts no pair uses yet, names the first-sync rule in confirmations, shows Sync Now as counts, and says when no pairs are turned on.
 
-## 0.4.25
+## [0.4.25] - 2026-12-04
 
 - Running out of disk space while opening an online-only file or moving one to the Recycle Bin now pauses the pair once instead of failing that file.
 - Clearer notices: a wrong file version from Dropbox and a file still being written while it uploads now say what happened.
 
-## 0.4.24
+## [0.4.24] - 2026-12-04
 
 - Running out of disk space while keeping files on this device now pauses the pair once and resumes when space returns, instead of reporting an error for every file.
 
-## 0.4.23
+## [0.4.23] - 2026-12-04
 
 - Excel and other programs: a save that keeps the file size now uploads while the file stays open.
 
-## 0.4.22
+## [0.4.22] - 2026-12-04
 
 - Explorer now shows the in-sync tick for resident folders that agree on both sides. Repair updates folders synced by earlier versions.
 
-## 0.4.21
+## [0.4.21] - 2026-12-04
 
 - Upload the saved contents of a file that is still open when Windows can verify a consistent read. If a write interrupts the read, retry without publishing it.
 - Show the AutoSync start time in Activity using the timestamp already recorded by the host.
 
-## 0.4.20
+## [0.4.20] - 2026-12-04
 
 - Rename a pair from its Desktop editor or with `pairs rename --pair <id> --name <name>`. The Explorer label changes without starting a sync.
 - Pause one or all pairs across restarts. Resume all also resumes individually paused pairs.
@@ -1114,63 +1446,75 @@ Built but not published; its changes ship in 0.4.94.
 - Preserve excluded contents during folder deletion and retry disk-full operations without losing completed work.
 - Read past torn log writes without combining separate Repairs in history.
 
-## 0.4.18
+## [0.4.19] - 2026-12-04
+
+### Added
+
+- Explorer shows each pair in its side panel with the pair's name and the provider's icon. You can choose the icon for each pair.
+
+### Fixed
+
+- Activity shows each page of a run log as it arrives, and a failed read keeps the rows already shown.
+- Repair pauses when its working storage is full and continues when space returns. An interrupted Repair is shown as interrupted.
+- A folder rename that has to wait stays together with its contents until it can be applied.
+
+## [0.4.18] - 2026-12-03
 
 - Show the Explorer in-sync tick after verified transfers and when existing resident files first agree. A badge failure no longer blocks syncing.
 
-## 0.4.17
+## [0.4.17] - 2026-12-03
 
 - Desktop and the CLI share the typed host API for pair management, activity and run history.
 
-## 0.4.16
+## [0.4.16] - 2026-12-03
 
 - Retry stalled HTTP reads on reused connections rather than letting a transfer hang.
 
-## 0.4.15
+## [0.4.15] - 2026-12-03
 
 - Keep pending folder moves with their children when selecting the next batch of changes.
 
-## 0.4.14
+## [0.4.14] - 2026-12-03
 
 - Pause only the affected pair when its disk fills and retry automatically when space returns.
 
-## 0.4.13
+## [0.4.13] - 2026-12-03
 
 - Restart the host after an upgrade if it was running, and remove obsolete installed versions.
 
-## 0.4.12
+## [0.4.12] - 2026-12-02
 
 - Sync fully resident files managed by another cloud provider without recalling its online-only files.
 
-## 0.4.11
+## [0.4.11] - 2026-12-02
 
 - Wait for a moved folder’s destination to be observed before propagating child deletions.
 
-## 0.4.10
+## [0.4.10] - 2026-12-02
 
 - Keep or free local space for synced files and folders using Windows online-only placeholders.
 
-## 0.4.9
+## [0.4.9] - 2026-12-02
 
 - Delete an empty folder after its excluded children are gone.
 
-## 0.4.8
+## [0.4.8] - 2026-12-01
 
 - A folder can be renamed or removed while a file inside it downloads. A stale download does not restore the old folder or write into a replacement.
 
-## 0.4.7
+## [0.4.7] - 2026-12-01
 
 - Pair renames and moves across sync turns. A clean folder moves or is removed as a single operation.
 - Refresh Dropbox observations after folder moves, wait for journal progress after replacements, and clear stale descendants when a file replaces a folder.
 
-## [0.4.6] - Unreleased
+## [0.4.6] - 2026-12-01
 
 ### Fixed
 - Long Windows paths use the Recycle Bin during replacement or deletion. Confirmed permanent deletion also works for read-only files.
 - Dropbox export-only items (`is_downloadable=false`) are not downloaded or retried and do not raise notices. Repair refreshes older unreadable entries.
 - Notice commands accept root-level Dropbox names such as `a:b`.
 
-## [0.4.5] - Unreleased
+## [0.4.5] - 2026-12-01
 
 ### Added
 - Use `retry` to retry an item, `ignore` to hide its notice, and `notices ignored` or `notices restore` to list or restore hidden notices. Hiding a notice does not stop sync or retries; excluding its path does, until you include it again.
@@ -1187,7 +1531,7 @@ Built but not published; its changes ship in 0.4.94.
 - Processing a deleted file or folder no longer scans unrelated items in the pair while other sync writes wait.
 - If a folder moves between listing and opening it, sync rechecks the old name instead of reporting that it cannot be read.
 
-## [0.4.4] - Unreleased
+## [0.4.4] - 2026-12-01
 
 ### Removed
 
@@ -1198,7 +1542,7 @@ Built but not published; its changes ship in 0.4.94.
 - Idle sync no longer wakes itself by repeatedly opening and closing the store during file-ID lookups.
 - Moving a folder again while sync starts reading it no longer leaves a false “unreadable” notice at the old name.
 
-## [0.4.3] - Unreleased
+## [0.4.3] - 2026-12-01
 
 ### Fixed
 
@@ -1212,17 +1556,17 @@ Built but not published; its changes ship in 0.4.94.
 - Picking the next batch of changes no longer sorts every waiting item; existing stores get the new index once at start.
 - A missing folder ends only its own listing; Repair stops the pair with a notice when the folder at the Dropbox root is not the saved one.
 
-## [0.4.2] - Unreleased
+## [0.4.2] - 2026-11-30
 
 ### Fixed
 - Setup no longer fails with "Cannot find an overload for ExtractToDirectory" when it is started from PowerShell 7: it starts Windows PowerShell without the inherited module path.
 
-## [0.4.1] - Unreleased
+## [0.4.1] - 2026-11-30
 
 ### Internal
 - The core libraries declare the win-x64 runtime, so the locked release publish of the host and CLI restores. 0.4.0 was tagged but never built or released.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-11-30
 
 ### Changed
 - The rebuilt sync core separates first sync, Repair and ongoing change processing. It imports existing version 18 pair settings by opening the old store read-only into a separate database.

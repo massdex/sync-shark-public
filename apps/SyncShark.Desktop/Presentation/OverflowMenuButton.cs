@@ -1,4 +1,5 @@
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 
 namespace Massdex.SyncShark.Desktop.Presentation;
 
@@ -11,6 +12,7 @@ public sealed class OverflowMenuButton : Button
         base.OnClick();
         if (ContextMenu is not {} menu) return;
         menu.PlacementTarget = this;
+        menu.Placement = PlacementMode.Bottom;
         menu.IsOpen = true;
     }
 }

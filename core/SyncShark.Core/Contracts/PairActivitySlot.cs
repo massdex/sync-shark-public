@@ -6,7 +6,6 @@ public sealed partial class PairActivitySlot(Action? statusChanged = null)
     /// <summary>The slot associated with the current asynchronous flow, if any.</summary>
     public static AsyncLocal<PairActivitySlot?> Current { get; } = new();
 
-    internal volatile Func<Task<bool>>? CancelRepair;
     private readonly HashSet<WorkingFile> files = [];
     /// <summary>Capture executing files without waking the pair status watcher.</summary>
     public WorkingFile[] Files { get { lock(this) return [.. files]; } }
@@ -17,7 +16,7 @@ public sealed partial class PairActivitySlot(Action? statusChanged = null)
         private static long ordinal;
         private long done;
         private PairActivitySlot? slot;
-        /// <summary>Process-wide start order.</summary>
+        /// <summary>Process-wide start order; zero before the start.</summary>
         public long Sequence { get; private set; }
         /// <summary>Operation being attempted.</summary>
         public Op Operation { get; private set; }
@@ -26,7 +25,7 @@ public sealed partial class PairActivitySlot(Action? statusChanged = null)
         /// <summary>Relative source of a move.</summary>
         public string? Previous { get; private set; }
         /// <summary>Validated body size, when measured.</summary>
-        public long? Total { get; private set; }
+        public long? Total { get; internal set; }
         /// <summary>Latest absolute post-write position.</summary>
         public long Done => Interlocked.Read(ref done);
         /// <summary>Register only after admission to the operation.</summary>
@@ -132,7 +131,7 @@ public sealed partial class PairActivitySlot(Action? statusChanged = null)
     {
         private readonly PairActivitySlot slot;
         private readonly LinkedListNode<OperationScope> node;
-        internal PairActivityInfo Fact { get; private set; }
+        internal PairActivityInfo Fact { get; }
         internal long? Bytes { get; private set; }
 
         internal OperationScope(PairActivitySlot slot, PairActivityInfo fact)
@@ -142,20 +141,12 @@ public sealed partial class PairActivitySlot(Action? statusChanged = null)
             node = (fact.Kind == PairActivityKind.Record ? slot.recording : slot.active).AddLast(this);
         }
 
-        /// <summary>Reports progress when a total is known and optionally marks upload finalization.</summary>
-        public void Update(long bytes, bool finish)
-        {
-            lock (slot) {
-                Bytes = Fact.BytesTotal == null ? null : bytes;
-                if(finish && Fact.Kind!=PairActivityKind.FinishUpload) {
-                    var before=slot.Select(out _); Fact=Fact with {Kind=PairActivityKind.FinishUpload}; slot.Publish(before);
-                }
-            }
-        }
+        /// <summary>Reports progress when a total is known.</summary>
+        public void Update(long bytes) { lock (slot) Bytes = Fact.BytesTotal == null ? null : bytes; }
 
         /// <summary>Removes this operation, exposing any remaining work.</summary>
         public void Dispose() { lock(slot) if(node.List is {} list) { var before=slot.Select(out _); list.Remove(node); slot.Publish(before); } }
     }
-    /// <summary>Number of active rate-limit waits tracked by the provider.</summary>
-    public long WaitToken { get; set; }
+    /// <summary>The Dropbox waits under way for this pair.</summary>
+    public DropboxWaits DropboxWaits { get; } = new();
 }

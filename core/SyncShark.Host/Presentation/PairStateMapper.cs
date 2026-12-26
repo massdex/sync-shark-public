@@ -4,7 +4,7 @@ using PairPhase = SyncShark.Core.Contracts.PairPhase;
 
 namespace SyncShark.Host.Presentation;
 
-/// <summary>Classifies pairs into the one status every client shows, with its word and glyph keys (design R5).</summary>
+/// <summary>Classifies pairs into the one status every client shows, with its word and glyph keys.</summary>
 public static class PairStateMapper
 {
     /// <summary>Derives the status of the supplied pairs once the host is known to be usable.</summary>
@@ -28,6 +28,9 @@ public static class PairStateMapper
 
     /// <summary>Only an idle Repair action can start a scan; a live user scan offers Cancel instead.</summary>
     public static bool CanStartRepair(PairInfo pair) => !pair.CanCancelRepair && pair.Phase != PairPhase.Repairing.ToString() && pair.Activity?.RepairFolder == null;
+
+    /// <summary>Retry waits while its pair is paused, held for the network or stopped by a restored drive; a pair stopped by another fault is started by it.</summary>
+    public static bool CanRetry(PairInfo pair) => pair.RetryRefusal() == null;
 
     /// <summary>Whether a pair allows green: paused, or its runner is up with its watcher attached; a stopped runner or detached watcher is not watching.</summary>
     public static bool Watched(PairInfo pair) => pair.Definition.Rules.Paused || pair.Running && pair.ObservationAttached == true;
@@ -68,11 +71,19 @@ public static class PairStateMapper
         };
     }
 
-    /// <summary>The state word for one pair, including its hold or disk-full reason.</summary>
+    /// <summary>The one status word of a pair on Home and in every list of pairs: its state, and at rest whether it is up to date.</summary>
+    public static string Word(PairInfo pair) => Map([pair]) switch
+    {
+        TrayState.Watching => ClientText.Get(pair.Notices == 0 && pair.Definition.FirstSyncDone ? ClientKey.HomeIdle : ClientKey.HomeWatching),
+        var state => StateText(state, pair),
+    };
+
+    /// <summary>The state word for one pair, including its hold or disk-full reason. A pair without a fault is red for its open notices and says so.</summary>
     public static string StateText(TrayState state, PairInfo? pair) =>
         state switch {
             TrayState.Waiting when pair is { Running: false, HoldReason: {} reason } => reason,
             TrayState.NeedsAttention when pair?.Phase == nameof(PairPhase.DiskFull) => ClientText.Get(ClientKey.WaitingForDiskSpace),
+            TrayState.NeedsAttention when pair is { ProblemText: null, Definition.LastError: null, Notices: > 0 } => ClientText.Get(ClientKey.Notices),
             _ => StateText(state)
         };
 

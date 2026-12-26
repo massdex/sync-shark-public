@@ -12,14 +12,14 @@ internal static class NoticeActions
     // derived issues have no stored error to Ignore. Mute applies to the item, not the issue.
     private static readonly FrozenDictionary<string, string[]> Table = new Dictionary<string, string[]>
     {
-        [nameof(TextKey.FailNameForbidden)] = [NoticeOffer.Rename, Swap, KeepDropboxOnly, Ignore], [nameof(TextKey.FailSkipped)] = ExcludeOnly,
+        [nameof(TextKey.FailNameForbidden)] = OperatingSystem.IsAndroid() ? [NoticeOffer.Rename, KeepDropboxOnly, Ignore] : [NoticeOffer.Rename, Swap, KeepDropboxOnly, Ignore], [nameof(TextKey.FailSkipped)] = ExcludeOnly,
         [nameof(TextKey.FailLocalUnreadable)] = RetryExclude, [nameof(TextKey.FailRemoteUnreadable)] = RetryExclude,
         [nameof(TextKey.FailLocalInUse)] = RetryExclude, [nameof(TextKey.FailLocalInUseOrAccessDenied)] = RetryExclude, [nameof(TextKey.FailLocalNoSpace)] = RetryExclude,
         [nameof(TextKey.RecycleFailed)] = RetryExclude, [nameof(TextKey.RecycleUnavailable)] = RetryExclude, [nameof(TextKey.FailKindDiffers)] = RetryExclude,
-        [nameof(TextKey.InfoFolderKept)] = IgnoreOnly, [nameof(TextKey.FailBothCopiesKept)] = ExcludeOnly,
+        [nameof(TextKey.InfoFolderKept)] = IgnoreOnly, [nameof(TextKey.InfoHistoryUnread)] = IgnoreOnly, [nameof(TextKey.FailBothCopiesKept)] = ExcludeOnly,
         [nameof(TextKey.InfoNewestPcWon)] = IgnoreOnly, [nameof(TextKey.InfoNewestRemoteWon)] = IgnoreOnly, [nameof(TextKey.InfoTiePcWon)] = IgnoreOnly,
         [nameof(TextKey.InfoCapitalsDiffer)] = IgnoreOnly,
-        [nameof(TextKey.InfoMovedTwice)] = IgnoreOnly, [nameof(TextKey.InfoMoveDeleted)] = IgnoreOnly, [nameof(TextKey.InfoMoveEdited)] = IgnoreOnly,
+        [nameof(TextKey.InfoTieRemoteWon)] = IgnoreOnly, [nameof(TextKey.InfoMovedTwice)] = IgnoreOnly, [nameof(TextKey.InfoMoveDeleted)] = IgnoreOnly, [nameof(TextKey.InfoMoveEdited)] = IgnoreOnly,
         [nameof(TextKey.FailRemovalLeftItems)] = IgnoreOnly,
         [nameof(TextKey.DownloadIncomplete)] = RetryExclude, [nameof(TextKey.DownloadHashMismatch)] = RetryExclude, [nameof(TextKey.DownloadRevisionMismatch)] = RetryExclude,
         [nameof(TextKey.DropboxRefused)] = RetryExclude, [nameof(TextKey.ClashNameTaken)] = RetryExclude,
@@ -28,10 +28,12 @@ internal static class NoticeActions
         [nameof(TextKey.InfoAppearedOnPc)] = [SyncAgain, KeepNotSynced], [nameof(TextKey.InfoAppearedInDropbox)] = [SyncAgain, KeepNotSynced]
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    /// <summary>A hidden notice offers Restore only; a bound refused version, which only an item row carries, adds Permanently delete.</summary>
-    internal static string[] For(string reason, bool hidden, string? version) {
+    /// <summary>A hidden notice offers Restore only; a bound refused version, which only an item row carries, adds Permanently delete, and a
+    /// kept version, which only an item row names, adds its use.</summary>
+    internal static string[] For(string reason, bool hidden, string? version, bool kept = false) {
         if (Eligible(Restore, hidden, version)) return [Restore];
         var actions = Table.GetValueOrDefault(reason, Default);
+        if (kept) actions = [NoticeOffer.UseThisVersion, .. actions];
         return Eligible(NoticeOffer.DeleteRefusedVersion, hidden, version) ? [.. actions, NoticeOffer.DeleteRefusedVersion] : [.. actions];
     }
 

@@ -1,5 +1,4 @@
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Fake;
 
 namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 

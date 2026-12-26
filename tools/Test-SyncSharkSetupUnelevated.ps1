@@ -1,3 +1,4 @@
+# Requires a disposable GitHub Actions Windows runner with administrator rights, Windows PowerShell 5.1 and Zig at ZIG_EXE.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -cne 'true') { throw 'This disposable local-account fixture runs only on public CI.' }
 $root = Join-Path $env:RUNNER_TEMP ('setup-unelevated-' + [guid]::NewGuid().ToString('N'))

@@ -22,7 +22,7 @@ public sealed record PairActivityInfo(
     /// <summary>The producer's known cause, not a deduction from the path or the plan.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Reason { get; init; }
-    /// <summary>The affected item's type, when known for a move or deletion.</summary>
+    /// <summary>The affected item's type, when known for a move, a deletion or the retry of one file.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? IsFolder { get; init; }
 }

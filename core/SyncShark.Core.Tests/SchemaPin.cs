@@ -1,6 +1,7 @@
 namespace SyncShark.Core.Tests;
 
-public static class SchemaPin
+/// <summary>The schema.sql of the current store version; a change of its tables needs a new version and an upgrade step.</summary>
+internal static class SchemaPin
 {
-    public const string Sha256 = "169ff9bcbda3aedb3a05b7c4cf4bb6faa17fdcb4fc6d8a2b16843cf13e527110";
+    public const string Sha256 = "87a69bfe9d0957c69e3b6493146199639778caafb0753bafca6ffeb410fa10b7";
 }

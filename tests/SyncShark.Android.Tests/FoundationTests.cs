@@ -48,13 +48,13 @@ internal static class FoundationTests
             AfterLayout(column,placed);
         });
         try {
-            await placed.Task.WaitAsync(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+            await placed.Task.WaitAsync(Check.HangLimit);
             runner.RunOnMainSync(() => {
                 scroll.ScrollTo(0,rowHeight * 3 + rowHeight / 2);
                 rows.Update(ids.Where(i=>i!=3).ToArray());
                 AfterLayout(column,restored);
             });
-            await restored.Task.WaitAsync(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+            await restored.Task.WaitAsync(Check.HangLimit);
             runner.RunOnMainSync(() => Check.Require(column.GetChildAt(3)!.Top - scroll.ScrollY == rowHeight / 2,nameof(RemovedAnchor)));
         } finally { runner.RunOnMainSync(() => host.RemoveView(scroll)); }
     }

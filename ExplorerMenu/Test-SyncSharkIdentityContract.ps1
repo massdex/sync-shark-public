@@ -24,4 +24,10 @@ foreach ($value in 'Fixture/App','Fixture\/App') {
     if ((Manifest (Read-SyncSharkIdentityContract $fixture)) -cne $expected.Replace('Id="SyncShark" Executable','Id="Fixture/App" Executable')) { throw 'Escaped contract value changed the manifest.' }
 }
 $logo = Join-Path (Split-Path $PSScriptRoot) 'apps/SyncShark.Desktop/Assets/SyncShark-64.png'
-Invoke-SyncSharkIdentityPackage { [SyncSharkIdentityPackage]::Create($Output,$logo,$dll,"$Version.0",$BuildRoot,$Publisher,$appName,$template,$contract,$packageText,'x64') }
+foreach ($wrong in @{ Version = '1.0'; Key = 'explorer.package.version' }, @{ Version = '1.0.0.0'; Output = $Output + '.zip'; Key = 'explorer.package.allocation' }) {
+    $target = if ($wrong.Output) { $wrong.Output } else { $Output }
+    try { [SyncSharkIdentityPackage]::Create($target,$logo,$Dll,$wrong.Version,$BuildRoot,$Publisher,$AppName,$template,$contract,$packageText,'x64') }
+    catch { if ($_.Exception.GetBaseException().Message -cne $packageText.Invoke($wrong.Key,@())) { throw }; continue }
+    throw "Accepted input for $($wrong.Key)."
+}
+[SyncSharkIdentityPackage]::Create($Output,$logo,$Dll,"$Version.0",$BuildRoot,$Publisher,$AppName,$template,$contract,$packageText,'x64')

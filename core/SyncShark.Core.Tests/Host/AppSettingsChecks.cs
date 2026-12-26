@@ -13,6 +13,9 @@ internal static class AppSettingsChecks
     {
         await Survives();
         await AppearanceAndRetention();
+        await MobileData();
+        await PhoneChoice("pinFilesHeader", on => new(PinFilesHeader: on));
+        await PhoneChoice("magicCapsule", on => new(MagicCapsule: on));
         await TrimUsesSavedDays();
         await DrivePreferencesSurvive();
         await UnreadableFileRefuses();
@@ -34,7 +37,7 @@ internal static class AppSettingsChecks
             && saved.TrimDays(defaults) == 1, "A CLI setting was lost or ignored after restart");
         using var file = JsonDocument.Parse(await File.ReadAllTextAsync(SettingsFile(f)));
         var root = file.RootElement;
-        Check.Require(root.GetProperty("version").GetInt32() == 1 && root.GetProperty("theme").GetString() == "HighContrast"
+        Check.Require(root.GetProperty("version").GetInt32() == 2 && root.GetProperty("theme").GetString() == "HighContrast"
             && root.GetProperty("statusIcons").GetString() == "Symbol" && root.GetProperty("recycleBinTrimDays").GetInt32() == 1,
             "Settings did not use the shared file names and types");
         foreach (var days in new[] { "0", "-1", "1.2", "text" }) await f.Call(CliSyntax.UsageExitCode, "settings", "bin-days", "--days", days);
@@ -45,6 +48,55 @@ internal static class AppSettingsChecks
             "A fractional retention period was accepted");
         Check.Require((await api.Call("host.setSettings", new HostSettings(Theme: ThemeMode.Dark, RecycleBinTrimDays: 0))).Status == ApiResult.Invalid
             && await Saved(f) == saved, "Invalid days changed settings");
+    }
+
+    private static async Task MobileData()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var api = new HostApi(f.Host, f.Commands);
+        var route = "host.setSettings";
+        Check.Require((await api.Call(route, new HostSettings(Theme: ThemeMode.Dark))).IsOk(), "Could not save a setting without mobile data");
+        await f.Restart();
+        api = new HostApi(f.Host, f.Commands);
+        var reply = await api.Call("host.get", new { });
+        Check.Require((await Saved(f)).MobileData is null && reply is { Status: ApiResult.Ok, Value: JsonElement body } &&
+            !body.GetProperty("settings").TryGetProperty("mobileData", out _),
+            "An older settings file did not reopen with mobileData omitted from the reply");
+        foreach (var allowed in new[] { true, false })
+        {
+            Check.Require((await api.Call(route, new HostSettings(MobileData: allowed))).IsOk() && (await Saved(f)).MobileData == allowed,
+                "The settings request did not save and report mobileData");
+            Check.Require((await api.Call(route, new { })).IsOk() && (await Saved(f)).MobileData == allowed,
+                "Omitting mobileData changed the saved choice");
+            var theme = allowed ? ThemeMode.Light : ThemeMode.Dark;
+            Check.Require((await api.Call(route, new HostSettings(Theme: theme))).IsOk(), "Could not change the theme");
+            await f.Restart();
+            api = new HostApi(f.Host, f.Commands);
+            Check.Require(await Saved(f) is { } saved && saved.Theme == theme && saved.MobileData == allowed,
+                "An unrelated change lost the persisted mobileData value");
+        }
+        Check.Require((await api.Call(route, new { mobileData = true, unknown = true })).Status == ApiResult.Invalid &&
+            (await Saved(f)).MobileData == false, "An unknown field was accepted or changed the saved choice");
+    }
+
+    private static async Task PhoneChoice(string name, Func<bool, HostSettings> change)
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        async Task<bool> Reply(bool? on)
+        {
+            var reply = await new HostApi(f.Host, f.Commands).Call("host.get", new { });
+            return reply is { Status: ApiResult.Ok, Value: JsonElement body } && (body.GetProperty("settings").TryGetProperty(name, out var shown)
+                ? shown.GetBoolean() == on : on == null);
+        }
+        Check.Require(await Reply(null), $"An unset {name} was reported");
+        foreach (var on in new[] { false, true })
+        {
+            Check.Require((await new HostApi(f.Host, f.Commands).Call("host.setSettings", change(on))).IsOk() && await Reply(on),
+                $"The settings request did not save and report {name}");
+            Check.Require((await new HostApi(f.Host, f.Commands).Call("host.setSettings", new HostSettings(Theme: on ? ThemeMode.Light : ThemeMode.Dark))).IsOk(), "Could not change the theme");
+            await f.Restart();
+            Check.Require(await Reply(on), $"An unrelated change or a restart lost {name}");
+        }
     }
 
     private static async Task TrimUsesSavedDays()
@@ -127,7 +179,7 @@ internal static class AppSettingsChecks
     // Without a database the current settings file still applies; unreadable and unsupported files refuse the start.
     private static async Task SettingsWithoutDatabase()
     {
-        foreach (var (text, refused) in new (string? text, bool refused)[] { (null, true), ("{\"version\":2,\"fixWindowsNames\":true}", true), ("{\"fixWindowsNames\":true}", true), ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{}}", false), ("{\"version\":2,\"fixWindowsNames\":false,\"pairs\":{}}", true) })
+        foreach (var (text, refused) in new (string? text, bool refused)[] { (null, true), ("{\"version\":2,\"fixWindowsNames\":true}", true), ("{\"fixWindowsNames\":true}", true), ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{}}", false), ("{\"version\":2,\"fixWindowsNames\":true,\"pairs\":{}}", false), ("{\"version\":3,\"fixWindowsNames\":false,\"pairs\":{}}", true) })
         {
             var data = Directory.CreateTempSubdirectory();
             try
@@ -151,6 +203,6 @@ internal static class AppSettingsChecks
     private static string SettingsFile(HostContractChecks.Fixture f) => Path.Combine(f.Folder.FullName, ResourceNames.SettingsFile);
 
     private static async Task<AppSettings> Saved(HostContractChecks.Fixture f) =>
-        (await new HostApi(f.Host, f.Commands).Call(ApiWire.Frame(PipeFrame.Call, new ApiCall(ApiWire.Version, "host.get", JsonSerializer.SerializeToElement(new { }, ApiWire.Json), null)), default)).Value
+        (await new HostApi(f.Host, f.Commands).Call(ApiWire.CallFrame("host.get", new Empty(), null), default)).Value
             is HostInfo { Settings: { } settings } ? settings : throw new InvalidDataException("host.get reported no app settings");
 }

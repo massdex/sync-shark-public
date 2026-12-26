@@ -13,7 +13,36 @@ public sealed class SharedEditorTests
         FolderStateChange[] request = [new("A", state)];
         Assert.Equal(row, FolderChangeBatch.Match([row], request, "phone").Single());
         foreach (var stale in new[] { row with { State = FolderStateChange.Synced }, row with { Reachable = [] } })
-            Assert.Equal(ApiResult.Stale, Assert.Throws<System.IO.InvalidDataException>(() => FolderChangeBatch.Match([stale], request, "phone").Single()).Message);
+            Refused(ApiResult.Stale, () => FolderChangeBatch.Match([stale], request, "phone").Single());
+        Refused(ApiResult.Malformed, () => FolderChangeBatch.Match([], request, "phone").Single());
+        Refused(ApiResult.Malformed, () => FolderChangeBatch.Match([row with { Path = "B" }], request, "phone").Single());
+        Refused(ApiResult.Malformed, () => FolderChangeText.StateName("other", "phone"));
+
+        // The screen gets a sentence; the word of the protocol is the cause that goes to the log.
+        static void Refused(string cause, Func<object?> act)
+        {
+            var error = Assert.Throws<System.IO.InvalidDataException>(act);
+            Assert.Equal((global::SyncShark.Core.Contracts.Text.Get(TextKey.RequestFailed), cause), (error.Message, error.InnerException?.Message));
+        }
+    }
+
+    /// <summary>Only a removal and a copy give a number. One file is "1 file" in every form of the count, and any other number has the plural.</summary>
+    [Fact]
+    public void Counts_say_one_file_or_several()
+    {
+        static string Said(long? files, string counts, string outcome) => FolderChangeText.Counts(new("A", FolderStateChange.Synced, FolderStateChange.Synced, false, FolderStateChange.Synced, outcome, files, files == null ? null : 43, counts, [], []));
+        foreach (var outcome in new[] { FolderStateOutcome.None, FolderStateOutcome.StopSync, FolderStateOutcome.SyncAgain })
+            Assert.Equal(["", ""], new long?[] { 2, null }.Select(files => Said(files, FolderStateOutcome.LastKnown, outcome)));
+        foreach (var outcome in new[] { FolderStateOutcome.CopyToPc, FolderStateOutcome.CopyToDropbox })
+        {
+            Assert.Equal(["Last known: 0 files (43 B)", "Last known: 1 file (43 B)", "Last known: 2 files (43 B)"], new long?[] { 0, 1, 2 }.Select(files => Said(files, FolderStateOutcome.LastKnown, outcome)));
+            Assert.Equal("File count and size unknown", Said(null, FolderStateOutcome.NotKnown, outcome));
+        }
+        Assert.StartsWith("1 file (43 B). ", Said(1, FolderStateOutcome.Current, FolderStateOutcome.RemovePc), StringComparison.Ordinal);
+        Assert.StartsWith("2 files (43 B). ", Said(2, FolderStateOutcome.Current, FolderStateOutcome.RemovePc), StringComparison.Ordinal);
+        Assert.Equal("Last known: 1 file (43 B). Only what is the same on both sides is removed. Ignored files inside can be removed too.", Said(1, FolderStateOutcome.LastKnown, FolderStateOutcome.RemoveDropbox));
+        Assert.Equal("Last known: 2 files, 43 B, without ignored files. Ignored files inside can be removed too.", Said(2, FolderStateOutcome.LastKnown, FolderStateOutcome.RemoveDropbox));
+        Assert.Equal("Any copy of the folder, with its ignored files", Said(null, FolderStateOutcome.NotKnown, FolderStateOutcome.RemoveDropbox));
     }
 
     [Fact]
@@ -32,6 +61,32 @@ public sealed class SharedEditorTests
         Assert.Equal(FolderStateChange.DropboxOnly, draft.Staged["Parent/A"]);
     }
 
+    /// <summary>With what was listed, a line in a folder unticked on one side says what the Save does with the item.</summary>
+    [Fact]
+    public async Task Displayed_state_with_the_listings_is_the_state_the_save_gives()
+    {
+        var pair = TestHost.Pair("p", "Pair A", @"C:\P", "/P", "account").Definition;
+        var index = FolderDraft.Index([new Exclusion("Stored", Kept.Remote)]);
+        var draft = new FolderDraft(); draft.Load(index.States, index.Below);
+        draft.Stage("F", FolderStateChange.DropboxOnly); draft.Stage("F/B", FolderStateChange.Synced); draft.Stage("G", FolderStateChange.DropboxOnly);
+        var listings = new FolderListings(); const string pc = "local";
+        string Shown(string path, bool appeared = false) => draft.Displayed(path, appeared, pair, listings);
+        Assert.Equal(FolderStateChange.DropboxOnly, Shown("F/pc")); // Nothing is known of either side yet.
+        Task<FolderChild[]> List(string side, string address) => listings.Get(side, address, () => Task.FromResult<FolderChild[]>(
+            side == pc ? [new("B", true), new("pc", true), new("both", false)] : [new("B", true), new("both", false)]));
+        foreach (var folder in new[] { "F", "G", "Stored" }) foreach (var side in new[] { pc, SetExclusion.Remote })
+            await List(side, FolderSelection.Child(side, side == pc ? pair.LocalRoot : pair.RemoteRoot, folder));
+        Assert.Equal(FolderStateChange.Synced, Shown("F/pc")); Assert.Equal(FolderStateChange.Synced, Shown("F/pc/deep"));
+        Assert.Equal(FolderStateChange.DropboxOnly, Shown("F/both")); Assert.Equal(FolderStateChange.Synced, Shown("F/B/pc"));
+        // A folder with one tick goes as a whole, and a stored rule stays what it is.
+        Assert.Equal(FolderStateChange.DropboxOnly, Shown("G/pc")); Assert.Equal(FolderStateChange.DropboxOnly, Shown("Stored/pc")); Assert.Equal(FolderStateChange.NotSynced, Shown("Stored", appeared: true));
+        // The Save sends what is returned here, and the page shows what is staged.
+        var saved = await draft.Rows(pair, List);
+        Assert.All(new[] { saved, draft.Staged.AsEnumerable() }, rows =>
+            Assert.Equal([("F/both", FolderStateChange.DropboxOnly), ("G", FolderStateChange.DropboxOnly)], rows.Select(row => (row.Key, row.Value)).Order()));
+        Assert.Equal(FolderStateChange.Synced, draft.Displayed("F/pc", false));
+    }
+
     [Fact]
     public void Broken_uses_staged_and_inherited_state_only_with_positive_listing_evidence()
     {
@@ -43,14 +98,38 @@ public sealed class SharedEditorTests
         Assert.False(draft.Broken("Parent/Child", true));
     }
 
+    /// <summary>The other copy of an unticked folder is expected until its removal has finished, whether it waits or runs; one that stays afterwards is not.</summary>
+    [Theory, InlineData(null), InlineData("5")]
+    public void Broken_does_not_count_a_copy_that_is_still_to_be_removed(string? started)
+    {
+        var index = FolderDraft.Index([new Exclusion("Parent/A", Kept.Local)]); var draft = new FolderDraft();
+        draft.Load(index.States, index.Below, [new PendingRemoval("Parent/A", global::SyncShark.Core.Contracts.Side.Remote, started)]);
+        Assert.False(draft.Broken("parent/a", true));
+        draft.Stage("Parent/A", FolderStateChange.NotSynced);
+        Assert.True(draft.Broken("Parent/A", true));
+        draft.Clear(); draft.Load(index.States, index.Below);
+        Assert.True(draft.Broken("Parent/A", true));
+    }
+
     [Fact]
     public void Folder_and_first_sync_words_take_the_clients_own_nouns()
     {
         Assert.Equal("Only on this phone", FolderChangeText.StateName(FolderStateChange.PcOnly, "phone"));
-        Assert.Equal("Keep in Dropbox and move the phone copy to the bin, including ignored files inside.", FolderChangeText.Explanation(FolderStateOutcome.RemovePc, "phone", "bin"));
+        Assert.Equal("Sync Shark moves the copy of Photos on this phone to its bin. The folder stays in Dropbox.", FolderChangeText.Explanation(FolderStateOutcome.RemovePc, "Trips/Photos", "phone"));
+        Assert.Equal("Sync Shark removes the copy of Photos from Dropbox. The folder stays on this phone. For removed copies, check Deleted files on dropbox.com.",
+            FolderChangeText.Explanation(FolderStateOutcome.RemoveDropbox, "Trips/Photos", "phone"));
         Assert.Equal("This phone wins", FirstSyncChoice.DiffersText(FirstRunPolicy.LocalWins, "phone"));
-        Assert.Equal("For items with no sync record, move phone-only items to the bin and copy Dropbox-only items to this phone.",
-            FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Match, "phone", "bin"));
+        Assert.Equal("Files only in Dropbox copy to this phone. Files only on this phone go to Sync Shark’s bin.",
+            FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Match, "phone"));
+        Assert.Equal("The newer version wins. If the times don't tell us which is newer, Dropbox wins. Files copy across unless Sync Shark can verify that the same copy was deleted from Dropbox after it last changed on this phone. In that case the phone copy goes to Sync Shark’s bin.",
+            FirstSyncChoice.Effect(FirstRunPolicy.NewestWins, FolderStateChange.Respect, "phone"));
+        // What was synced before counts too: a folder that syncs again gets the same sentence as a new pair.
+        Assert.All(new[] { false, true }, rejoin => Assert.Equal("Files on only one side copy to the other side, even if they were deleted there.",
+            FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Keep, "phone", rejoin)));
+        // A client that explains each choice by itself gets the same sentences in two parts.
+        Assert.Equal(FirstSyncChoice.Effect(FirstRunPolicy.NewestWins, FolderStateChange.Respect, "phone"),
+            FirstSyncChoice.WinnerEffect(FirstRunPolicy.NewestWins, "phone") + " " + FirstSyncChoice.Effect(FirstRunPolicy.NewestWins, FolderStateChange.Respect, "phone", newest: false));
+        Assert.Equal("This phone’s version wins.", FirstSyncChoice.WinnerEffect(FirstRunPolicy.LocalWins, "phone")); Assert.Null(FirstSyncChoice.WinnerEffect(FirstRunPolicy.DropboxWins, "phone"));
         Assert.Throws<System.IO.InvalidDataException>(() => FolderChangeText.StateName("unknown", "phone"));
     }
 
@@ -83,6 +162,9 @@ public sealed class SharedEditorTests
         Assert.True(await PairDraft.Save(false, true, Step("create", true), Step("move", true), Step("folders", true)));
         Assert.Equal(["move"], ran);
         ran.Clear();
+        Assert.False(await PairDraft.Save(false, false, Step("create", true), Step("move", true), Step("folders", false), Step("name", true)));
+        Assert.Equal(["folders"], ran);
+        ran.Clear();
         Assert.True(await PairDraft.Save(true, false, Step("create", true), Step("move", true), Step("folders", false), Step("name", true)));
         Assert.Equal(["create"], ran);
     }
@@ -111,7 +193,7 @@ public sealed class SharedEditorTests
         draft.Stage("Parent", FolderStateChange.DropboxOnly);
         Assert.Equal(FolderStateChange.DropboxOnly, draft.Outcome("Parent"));
         Assert.Equal(draft.Staged["Parent"], draft.Outcome("Parent/Child"));
-        Assert.Equal(FolderStateChange.NotSynced, draft.Outcome("Parent/Stored"));
+        Assert.Equal(FolderStateChange.DropboxOnly, draft.Outcome("Parent/Stored")); // The Save replaces the rule inside.
         foreach (var path in new[] { "Parent", "Parent/Child", "Parent/Stored" }) draft.Stage(path, draft.Outcome(path));
         Assert.Equal(FolderStateChange.DropboxOnly, Assert.Single(draft.Staged).Value);
     }
@@ -120,7 +202,7 @@ public sealed class SharedEditorTests
     public void Draft_indexes_stored_rules_and_stages_one_side_states()
     {
         var index = FolderDraft.Index([new Exclusion("Photos", Kept.Local), new Exclusion("Photos", Kept.Remote)]);
-        Assert.Equal(["Photos"], index.Paths); Assert.Equal(1, index.Below[""]);
+        Assert.Equal(["Photos"], index.Paths); Assert.Equal(1, index.Below[""].Sum());
         var stored = new FolderDraft(); stored.Load(index.States, index.Below);
         Assert.Equal(FolderStateChange.PcOnly, stored.CurrentState("Photos/Sub")); Assert.Equal(FolderStateChange.Synced, stored.CurrentState("Music"));
         var draft = new FolderDraft();

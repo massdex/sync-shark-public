@@ -1,9 +1,5 @@
-using System.Windows;
-using System.Windows.Controls;
 using Massdex.SyncShark.Desktop.Presentation;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.Tests.ViewModels;
-using Massdex.SyncShark.Desktop.ViewModels.Connections;
 using Massdex.SyncShark.Desktop.ViewModels.Files;
 using Massdex.SyncShark.Desktop.Views.Connections;
 using Massdex.SyncShark.Desktop.Views.Files;
@@ -30,12 +26,23 @@ public sealed partial class ReviewRegressionTests
         }); } finally { vm.SetVisible(false); }
     });
 
+    /// <summary>The bar beside the Files title holds signs only, each named by its tooltip.</summary>
+    [Fact] public void The_files_bar_has_only_named_signs() => wpf.Run(_ => {
+        var source = new FilesReadTests.Source(); var actions = new RecordingExternalActions();
+        var vm = new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{}); vm.Scope("account");
+        WithView(new FilesView {DataContext=vm}, view => {
+            var bar = Buttons(view).Where(b=>b.Command==vm.UploadPicker || b.Command==vm.UploadFolder || b.Command==vm.Back || b.Command==vm.Forward || b.Command==vm.ToggleView).ToArray();
+            Assert.Equal(5,bar.Length);
+            Assert.All(bar,b=>{ Assert.IsType<CommandGlyph>(b.Content); Assert.False(string.IsNullOrEmpty(b.ToolTip as string)); });
+        });
+    });
+
     [Fact] public void Opening_provider_menu_does_not_connect_until_Dropbox_is_chosen() => wpf.Run(_ => {
         var host=Host(); var vm=new ConnectionsViewModel(host,new RecordingExternalActions());
         WithView(new ConnectionsView {DataContext=vm},view=>{
-            var add=Buttons(view).OfType<OverflowMenuButton>().Single(b=>Equals(b.ToolTip,"Add account"));
+            var add=Buttons(view).OfType<OverflowMenuButton>().Single(b=>Equals(b.ToolTip,"Add Account"));
             var before=host.Sends;
-            typeof(OverflowMenuButton).GetMethod("OnClick",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(add,null);
+            Presentation.OverflowMenuButtonTests.Invoke(add);
             try { var menu=add.ContextMenu; menu.UpdateLayout(); Assert.True(menu.IsOpen); Assert.Equal(before,host.Sends);
                 var provider=Assert.IsType<WorkspaceMenuItem>(Assert.Single(menu.Items)); Assert.Equal("Dropbox",provider.Header);
                 Assert.Equal("dropbox",Assert.IsType<CommandGlyph>(provider.Icon).IconName); Assert.Same(vm.Connect,provider.Command);
@@ -46,7 +53,7 @@ public sealed partial class ReviewRegressionTests
 
     [Fact] public void Account_quota_keeps_zero_and_missing_values_distinct() {
         var facts=new AccountInfo("account","Account A",0,100,Provider:"dropbox");
-        var row=new ConnectionsViewModel.AccountRow(facts.Id,facts,0);
+        var row=new AccountRow(facts.Id,facts,0);
         Assert.Equal("0 B / 100 B",row.Space); Assert.Equal("Unavailable / 100 B",(row with {Facts=facts with {UsedBytes=null}}).Space);
         Assert.Equal("Unavailable",(row with {Facts=null}).Space);
     }

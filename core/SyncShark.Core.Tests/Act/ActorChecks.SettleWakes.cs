@@ -1,6 +1,5 @@
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.LocalFeed;
 
 namespace SyncShark.Core.Tests.Act;

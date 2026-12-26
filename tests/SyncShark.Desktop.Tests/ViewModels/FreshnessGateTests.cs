@@ -1,7 +1,3 @@
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels;
-
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
 /// <summary>
@@ -100,11 +96,11 @@ public sealed class FreshnessGateTests
     {
         var gate = new FreshnessGate(new SynchronousDispatcher());
         var generation = gate.Advance();
-        var applied = 0;
+        var applied = new List<string>();
 
-        Assert.True(gate.Apply(generation, 9, _ => applied++));
-        Assert.False(gate.Apply(generation - 1, 9, _ => applied++));
-        Assert.Equal(1, applied);
+        gate.Apply(generation, "current", applied.Add);
+        gate.Apply(generation - 1, "older", applied.Add);
+        Assert.Equal(["current"], applied);
     }
 
     [Fact]
@@ -112,13 +108,13 @@ public sealed class FreshnessGateTests
     {
         var dispatcher=new QueueingDispatcher();
         var commands = new Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost([]);
-        using var vm = new Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel(TestHost.CreateHost(), dispatcher, commands);
+        using var vm = new Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel(dispatcher, commands, new RecordingExternalActions());
         var load = vm.ApplyPairsAsync(commands.Pairs, true);
         Assert.Equal(1,dispatcher.Count);
         Assert.False(load.IsCompleted);
-        Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("ActivityReading"),vm.RunsEmptyState);
+        Assert.Equal(ClientText.Get(ClientKey.ActivityReading),vm.RunsEmptyState);
         dispatcher.RunNext(); await load;
-        Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("ActivityNoMatch"),vm.RunsEmptyState);
+        Assert.Equal(ClientText.Get(ClientKey.ActivityNoMatch),vm.RunsEmptyState);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

@@ -14,6 +14,7 @@ internal readonly record struct ActivityDescriptor(int Start,int End,long Ticks,
     private const byte Marker=0x80, StatusFailure=0x40;
     private static readonly UTF8Encoding Utf8=new(false,true);
     internal bool IsMarker => (Flags & Marker)!=0;
+    internal RunEventKind Kind => (RunEventKind)(Flags & ~(Marker|StatusFailure));
     internal static ActivityDescriptor Encode(LogLineInfo row,long origin,MemoryStream payload,int bound) {
         var item=row.Event;
         var marker=RunHistory.Read(item);
@@ -24,7 +25,10 @@ internal readonly record struct ActivityDescriptor(int Start,int End,long Ticks,
         int pathStart=0;
         var text=hidden ? item.Path : line.SearchText(out pathStart);
         int path=checked((int)payload.Length+Utf8.GetByteCount(text.AsSpan(0,pathStart)));
-        int Append(string value) { payload.Write(Utf8.GetBytes(value)); return checked((int)payload.Length); }
+        int Append(string value) {
+            payload.Write(Utf8.GetBytes(value));
+            return checked((int)payload.Length);
+        }
         var operation=ActivityMatch.Operation(item);
         var op=Array.FindIndex(ActivityMatch.Operations,x=>x.Key==operation);
         return new(checked((int)(row.RecordStart!.Value-origin)),checked((int)(row.RecordEnd.Value-origin)),row.At.UtcTicks,
@@ -35,11 +39,10 @@ internal readonly record struct ActivityDescriptor(int Start,int End,long Ticks,
     }
     internal bool Scoped(HistoryPath? scope,ReadOnlyMemory<byte> payload) => scope==null || scope.Matches(Utf8.GetString(payload.Span[PathStart..PathEnd]));
     internal bool Candidate(ActivityQuery query,bool pairMatches,Func<string,bool> label,Func<string,bool> field,ReadOnlyMemory<byte> payload,int start) {
-        var kind=(RunEventKind)(Flags & ~(Marker|StatusFailure));
-        if (!ActivityMatch.Shown(query.Show,kind,false,(Flags & StatusFailure)!=0) || query.Category is {} category && category!=Category ||
+        if (!ActivityMatch.Shown(query.Show,Kind,false,(Flags & StatusFailure)!=0) || query.Category is {} category && category!=Category ||
             query.Operations.Count!=0 && (Operation<0 || !query.Operations.Contains(ActivityMatch.Operations[Operation].Key)) ||
             query.Types.Count!=0 && (Group<0 || !query.Types.Contains((FileGroup)Group))) return false;
         bool Has(int from,int to) => from<to && field(Utf8.GetString(payload.Span[from..to]));
-        return pairMatches || label(kind.ToString()) || Has(start,TextEnd) || Has(TextEnd,SubtitleEnd) || Has(SubtitleEnd,TitleEnd);
+        return pairMatches || label(Kind.ToString()) || Has(start,TextEnd) || Has(TextEnd,SubtitleEnd) || Has(SubtitleEnd,TitleEnd);
     }
 }

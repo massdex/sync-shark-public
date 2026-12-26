@@ -15,11 +15,16 @@ public static class PairDraft
     /// <summary>
     /// A new pair's draft, optionally copied from <paramref name="template"/>: the template's account when still connected, otherwise the
     /// first connected account; a template's Dropbox folder belongs to its account, so under another account it is chosen again.
+    /// Its ignore rules are the default ones, not the template's.
+    /// Without a template it is called New pair, or with the next free number when one of the pairs' <paramref name="names"/> is that.
     /// </summary>
-    public static PairInfo New(PairDef? template, IReadOnlyDictionary<string, string> accounts)
+    public static PairInfo New(PairDef? template, IReadOnlyDictionary<string, string> accounts, IEnumerable<string> names)
     {
+        var taken = names.ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+        var name = template?.Name ?? ClientText.Get(ClientKey.NewPair);
+        for (var number = 2; template == null && taken.Contains(name); number++) name = ClientText.Format(ClientKey.NewPairNumbered, number);
         var account = template != null && accounts.ContainsKey(template.ConnectionId) ? template.ConnectionId : accounts.Keys.FirstOrDefault() ?? "";
-        return new(new("", template?.Name ?? ClientText.Get(ClientKey.NewPair), template?.LocalRoot ?? "", template?.ConnectionId == account ? template.RemoteRoot : "", "", account, new([], []), null, null), false, null, null, null);
+        return new(new("", name, template?.LocalRoot ?? "", template?.ConnectionId == account ? template.RemoteRoot : "", "", account, new([], IgnoreRule.Defaults), null, null), false, null, null, null);
     }
 
     /// <summary>Whether the draft holds edits other than a root move: staged folders, ignore rules, a typed rule or a new name.</summary>

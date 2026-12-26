@@ -2,11 +2,10 @@ using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using SyncShark.Cli.Shared;
 using SyncShark.Core.Act;
 using SyncShark.Core.Decide;
 using SyncShark.Core.LocalFeed;
-using SyncShark.Core.Store;
-using SyncShark.Core.Tests.Fakes;
 using SyncShark.Core.Tests.Loop;
 
 namespace SyncShark.Core.Tests.LocalFeed;
@@ -34,63 +33,107 @@ internal static class ForeignPlaceholderChecks
         }
         finally { restore.SetAccessControl(original); }
     }
-    private static async Task ResidentChecks(string root,PairDef pair,Db db,Actor actor,FakeDropbox account,PathScope scope,RepairChecks.Log log)
+    /// <summary>One registered pair with its store, its account and the actor that marks its files.</summary>
+    private sealed record Fixture(PairDef Pair, Db Db, Actor Actor, FakeDropbox Account, PathScope Scope, RepairChecks.Log Log)
     {
-        byte[] body=[1,2,3];
-        const string matched="settled", added="added", alias="alias", single="single";
-        string Full(string leaf)=>Path.Combine(root,leaf);
-        using var read=db.Connect(); ItemRow Row(string p)=>read.Find(pair.Id,PathNames.Key(p))!;
-        await using var volume=new VolumeFeed(Path.GetPathRoot(root)!,db.Observed,log);
-        Task<SyncShark.Core.Loop.RepairResult> List()=>SyncShark.Core.Loop.Repair.RunAsync(pair,scope,volume,db.Observed,account,false,null,log,default,true);
-        const string folder="agreed-folder";
-        Directory.CreateDirectory(Full(folder)); account.User.CreateFolder(pair.RemoteRoot+"/"+folder);
-        var remote=account.User.Create(pair.RemoteRoot+"/"+matched,body);
-        File.WriteAllBytes(Full(matched),[3,2,1]); File.SetLastWriteTimeUtc(Full(matched),DateTimeOffset.FromUnixTimeSeconds(remote.Modified).UtcDateTime);
-        await List(); await actor.RunAsync([new(Op.Record,Row(matched))],true,default,true);
-        await actor.RunAsync([new(Op.Record,Row(folder))],true,default); // Baseline from before folders received ticks.
-        Check.Require(Row(folder).Base?.IsFolder==true && DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch.Rows.Count==0,"Folder was not settled before the upgrade Repair");
-        await List(); var upgrade=DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch.Rows.Single();
-        Check.Require(upgrade.Path==folder,"Repair did not nominate the existing folder");
-        await actor.RunAsync([new(Op.Record,upgrade)],true,default,true);
-        using(var h=LocalNative.Open(Full(folder),LocalNative.ReadAttributes,FileShare.ReadWrite))
+        internal string Root => Pair.LocalRoot;
+        internal string Full(string leaf) => Path.Combine(Root, leaf);
+        internal ItemRow Row(string name) => Db.Pairs.Find(Pair.Id, PathNames.Key(name))!;
+        internal IReadOnlyList<ItemRow> Due() => DueBatch.Read(Db, Pair.Id, long.MaxValue, int.MaxValue, default).Batch.Rows;
+        internal Task Act(Op op, ItemRow row, bool nominate = true) => Actor.RunAsync([new(op, row)], true, default, nominate);
+        internal async Task<SyncShark.Core.Loop.RepairResult> List()
         {
-            CloudFiles.CfGetPlaceholderInfo(h,out var tick);
-            Check.Require(tick && Row(folder).Base?.IsFolder==true,"Agreed folder did not receive an Explorer tick");
+            await using var volume = new VolumeFeed(Path.GetPathRoot(Root)!, Db.Observed, Log);
+            return await SyncShark.Core.Loop.Repair.RunAsync(Pair, volume, Db.Observed, Account, false, null, Log, default, true);
         }
-        using(var h=LocalNative.Open(Full(matched),LocalNative.MarkAccess,FileShare.Read))
+        internal bool Ticked(string leaf, out string? rev)
+        {
+            using var h = LocalNative.Open(Full(leaf), LocalNative.ReadAttributes, FileShare.ReadWrite);
+            rev = CloudFiles.CfGetPlaceholderInfo(h, out var synced).Version?.Rev;
+            return synced;
+        }
+    }
+
+    private static readonly byte[] Body = [1, 2, 3];
+    private static async Task ResidentChecks(Fixture f)
+    {
+        const string folder="agreed-folder", matched="settled";
+        Directory.CreateDirectory(f.Full(folder)); f.Account.User.CreateFolder(f.Pair.RemoteRoot+"/"+folder);
+        var remote=f.Account.User.Create(f.Pair.RemoteRoot+"/"+matched,Body);
+        File.WriteAllBytes(f.Full(matched),[3,2,1]); File.SetLastWriteTimeUtc(f.Full(matched),DateTimeOffset.FromUnixTimeSeconds(remote.Modified).UtcDateTime);
+        await f.List(); await f.Act(Op.Record,f.Row(matched));
+        await FolderTick(f,folder);
+        using(var h=LocalNative.Open(f.Full(matched),LocalNative.MarkAccess,FileShare.Read))
         {
             Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var synced).Version?.Rev==remote.Rev && synced,"First metadata agreement did not mark the file");
             CloudFiles.CfSetInSyncState(h,false);
         }
-        await DeniedBadge(Full(matched),async ()=>
+        await DeniedBadge(f.Full(matched),async ()=>
         {
-            await List(); var work=DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch;
-            await actor.RunAsync([new(Op.Record,work.Rows.Single())],true,default,true);
-            Check.Require(DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch.Rows.Count==0,"Denied badge scheduled a retry");
-        },()=>Row(matched));
-        File.WriteAllBytes(Full(added),body); IdentityPathsChecks.Link(Full(alias),Full(added));
-        File.WriteAllBytes(Full(single),body); File.SetAttributes(Full(single),FileAttributes.ReadOnly);
+            await f.List(); await f.Act(Op.Record,f.Due().Single());
+            Check.Require(f.Due().Count==0,"Denied badge scheduled a retry");
+        },()=>f.Row(matched));
+        await ArrivalMarks(f);
+        Check.Require(f.Ticked(matched,out var rev) && rev==remote.Rev,"Settled metadata did not mark the resident file");
+        using(var edit=File.Open(f.Full(matched),FileMode.Open,FileAccess.Write,FileShare.Read)) edit.Write(Body);
+        Check.Require(!f.Ticked(matched,out _),"Local edit retained the tick");
+    }
+    // A folder and its files settle in one batch: each gets its record and its tick. A file that changed after it was read is refused its tick only.
+    private static async Task MatchesTicked(Fixture f)
+    {
+        const string folder="together";
+        var files=Enumerable.Range(0,20).Select(i=>folder+"/file"+i).ToArray(); var changed=files[..2];
+        Directory.CreateDirectory(f.Full(folder)); f.Account.User.CreateFolder(f.Pair.RemoteRoot+"/"+folder);
+        foreach(var p in files)
+        {
+            var remote=f.Account.User.Create(f.Pair.RemoteRoot+"/"+p,Body);
+            File.WriteAllBytes(f.Full(p),Body); File.SetLastWriteTimeUtc(f.Full(p),DateTimeOffset.FromUnixTimeSeconds(remote.Modified).UtcDateTime);
+        }
+        await f.List();
+        var steps=files.Prepend(folder).Select(p=>new Step(Op.Record,f.Row(p))).ToArray();
+        foreach(var p in changed) File.AppendAllText(f.Full(p),"later");
+        var lines=new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var actor=new Actor(f.Pair,()=>f.Scope,f.Db.Observed,f.Db.Base,Convergence.PcUser.Device(),f.Account,f.Account,SettingsParser.Load(),f.Log,TimeProvider.System,()=>{},
+            new RepairChecks.Log(lines.Enqueue));
+        await actor.RunAsync(steps,true,default,true);
+        Check.Require(files.Prepend(folder).All(p=>f.Row(p) is {Base:not null,LastError:null,Tries:0}),"A matching item was not recorded");
+        Check.Require(f.Ticked(folder,out _) && files.Except(changed).All(p=>f.Ticked(p,out var rev) && rev==f.Row(p).Base!.RemoteRev),"A matching item got no tick beside a refused one");
+        Check.Require(changed.All(p=>!LocalStat.Read(f.Full(p))!.Cloud.HasFlag(FileAttributes.ReparsePoint)),"A file that changed after it was read was ticked");
+        Check.Require(lines.Select(RunEvent.Parse).ToArray() is [{What:"Badge",Outcome:"Failed",Detail:var detail}] &&
+            detail.StartsWith(f.Pair.Id+" "+changed.Length+" ",StringComparison.Ordinal) && detail.Contains(nameof(ChangedUnderneathException)+": ",StringComparison.Ordinal),
+            "Two refused ticks of one kind are not one line with their number and cause: "+string.Join("|",lines));
+    }
+    private static async Task FolderTick(Fixture f,string folder)
+    {
+        await f.Act(Op.Record,f.Row(folder),nominate:false); // Baseline from before folders received ticks.
+        Check.Require(f.Row(folder).Base?.IsFolder==true && f.Due().Count==0,"Folder was not settled before the upgrade Repair");
+        await f.List(); var upgrade=f.Due().Single();
+        Check.Require(upgrade.Path==folder,"Repair did not nominate the existing folder");
+        await f.Act(Op.Record,upgrade);
+        Check.Require(f.Ticked(folder,out _) && f.Row(folder).Base?.IsFolder==true,"Agreed folder did not receive an Explorer tick");
+    }
+    private static async Task ArrivalMarks(Fixture f)
+    {
+        const string added="added", alias="alias", single="single";
+        File.WriteAllBytes(f.Full(added),Body); IdentityPathsChecks.Link(f.Full(alias),f.Full(added));
+        File.WriteAllBytes(f.Full(single),Body); File.SetAttributes(f.Full(single),FileAttributes.ReadOnly);
         try
         {
-            await List(); var due=DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch;
-            Check.Require(due.Rows.Count==4,"Repair lost a nomination or an ordinary local arrival");
-            await actor.RunAsync(due.Rows.Select(r=>new Step(r.Base==null?Op.Upload:Op.Record,r)).ToArray(),true,default,true);
+            await f.List(); var due=f.Due();
+            Check.Require(due.Count==4,"Repair lost a nomination or an ordinary local arrival");
+            await f.Actor.RunAsync(due.Select(r=>new Step(r.Base==null?Op.Upload:Op.Record,r)).ToArray(),true,default,true);
             foreach(var p in new[]{added,alias})
             {
-                using var bytes=account.OpenRevision(Row(p).Base!.RemoteRev!); using var copy=new MemoryStream(); bytes.CopyTo(copy);
-                Check.Require(copy.ToArray().SequenceEqual(body) && !LocalStat.Read(Full(p))!.Cloud.HasFlag(FileAttributes.ReparsePoint),"Shared file marked or transfer lost");
+                using var bytes=f.Account.OpenRevision(f.Row(p).Base!.RemoteRev!); using var copy=new MemoryStream(); bytes.CopyTo(copy);
+                Check.Require(copy.ToArray().SequenceEqual(Body) && !LocalStat.Read(f.Full(p))!.Cloud.HasFlag(FileAttributes.ReparsePoint),"Shared file marked or transfer lost");
             }
-            using(var h=LocalNative.Open(Full(single),LocalNative.ReadAttributes,FileShare.ReadWrite))
-                Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var tick).Version?.Rev==Row(single).Base?.RemoteRev && tick,"Read-only upload was not marked");
-            using(var h=LocalNative.Open(Full(matched),LocalNative.ReadAttributes,FileShare.ReadWrite))
-                Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var synced).Version?.Rev==remote.Rev && synced,"Settled metadata did not mark the resident file");
-            Check.Require((await List()).Dirtied==0,"Unchanged Repair scheduled badge work");
+            Check.Require(f.Ticked(single,out var rev) && rev==f.Row(single).Base?.RemoteRev,"Read-only upload was not marked");
+            Check.Require((await f.List()).Dirtied==0,"Unchanged Repair scheduled badge work");
         }
-        finally { File.SetAttributes(Full(single),File.GetAttributes(Full(single)) & ~FileAttributes.ReadOnly); }
-        using(var edit=File.Open(Full(matched),FileMode.Open,FileAccess.Write,FileShare.Read)) edit.Write(body);
-        using var held=LocalNative.Open(Full(matched),LocalNative.ReadAttributes,FileShare.ReadWrite);
-        CloudFiles.CfGetPlaceholderInfo(held,out var stillSynced); Check.Require(!stillSynced,"Local edit retained the tick");
+        finally { File.SetAttributes(f.Full(single),File.GetAttributes(f.Full(single)) & ~FileAttributes.ReadOnly); }
     }
+
+    /// <summary>Runs the checks.</summary>
     public static async Task Run()
     {
         using var pc = new Convergence.PcUser();
@@ -100,35 +143,10 @@ internal static class ForeignPlaceholderChecks
         var pair = (await RepairChecks.Bound(root, account)) with { Id = Guid.NewGuid().ToString("N") };
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
         await db.Pairs.AddAsync(pair, default);
-        using var read = db.Connect();
-        ItemRow Row(string name) => read.Find(pair.Id, PathNames.Key(name))!;
         var scope = new PathScope(pair, DriveType.Fixed);
         var log = new RepairChecks.Log();
         var actor = new Actor(pair, () => scope, db.Observed, db.Base,Convergence.PcUser.Device(), account, account, SettingsParser.Load(), log, TimeProvider.System, () => {});
-        async Task AgreementCheck(string name,string path,byte[] bytes)
-        {
-            using (var h=LocalNative.Open(path,LocalNative.MarkAccess,FileShare.ReadWrite)) CloudFiles.CfSetInSyncState(h,false);
-            var facts=LocalStat.Read(path,out var nominated,true);
-            Check.Require(nominated,"Unticked resident foreign file was not nominated");
-            await db.Observed.ApplyLocalAsync(pair.Id,[new(name,facts)],null,default);
-            var other=(byte[])bytes.Clone(); other[0]^=1;
-            var remotePath=pair.RemoteRoot+"/"+name;
-            var different=account.User.Create(remotePath,other);
-            await db.Observed.ApplyRemoteAsync(pair.Id,[new(name,different)],null,default);
-            var input=new DecideInput(Row(name),null,DateTimeOffset.UtcNow,null,false,null,account.Clock,SettingsParser.Load().CaseRenameSuffix);
-            var prepared=(await actor.PrepareAsync([Decider.For(input)],default)).Single();
-            input=input with {LocalHash=prepared.LocalHash};
-            Check.Require(Decider.For(input).Op is Op.Upload or Op.Download,"Differing bytes were accepted as agreed");
-            var equal=account.User.Edit(remotePath,bytes);
-            await db.Observed.ApplyRemoteAsync(pair.Id,[new(name,equal)],null,default);
-            var agree=Decider.For(input with {Row=Row(name)});
-            Check.Require(agree.Op==Op.Record,"Matching bytes did not settle");
-            await actor.RunAsync([agree],true,default,true);
-            using var marked=LocalNative.Open(path,LocalNative.ReadAttributes,FileShare.ReadWrite);
-            Check.Require(CloudFiles.CfGetPlaceholderInfo(marked,out var synced)==((equal.Rev,equal.Hash,equal.Size),bytes.LongLength) && synced,"Agreement did not mark the resident revision");
-            LocalStat.Read(path,out nominated,true);
-            Check.Require(!nominated,"Repeat observation nominated the agreed file");
-        }
+        var f = new Fixture(pair, db, actor, account, scope, log);
         int fetches = 0;
         CloudFiles.Register(pair);
         try
@@ -138,69 +156,101 @@ internal static class ForeignPlaceholderChecks
             }, _ => {}, log);
             try
             {
-                using (var h=LocalNative.Open(root,LocalNative.MarkAccess|LocalNative.ReadAttributes,FileShare.ReadWrite))
-                {
-                    CloudFiles.CfSetInSyncState(h,false);
-                    using var stop=new CancellationTokenSource();
-                    var runLog=new RepairChecks.Log(line=>{ if(line.StartsWith("Wait"+LogLine.FieldSeparator,StringComparison.Ordinal)) stop.Cancel(); });
-                    await using var volume=new VolumeFeed(Path.GetPathRoot(root)!,db.Observed,runLog);
-                    SyncShark.Core.Loop.PairLoop? loop=null;
-                    loop=new(pair,db,volume,Convergence.PcUser.Device(),_=>(account,account),SettingsParser.Load(),runLog,TimeProvider.System,
-                        ()=>(true,CloudFiles.Binding(root,pair.Id)),(_,_)=>Task.CompletedTask,()=>{ if(loop!.Status.LastRepairEnd!=null) stop.Cancel(); });
-                    try { await loop.RunAsync(stop.Token); } catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
-                    CloudFiles.CfGetPlaceholderInfo(h,out var synced);
-                    Check.Require(loop.Status.LastRepairEnd!=null && synced,"Agreeing full Repair did not mark the connected root in sync");
-                }
-                await ResidentChecks(root,pair,db,actor,account,scope,log);
-                var bytes = new byte[Environment.SystemPageSize]; bytes[^1] = 1;
-                foreach (var name in new[] { "neutral", "kept", "released", "cold", "agreement" })
-                {
-                    var path = Path.Combine(root, name);
-                    File.WriteAllBytes(path, bytes);
-                    using (var h = LocalNative.Open(path, LocalNative.ReadData | LocalNative.WriteData, FileShare.ReadWrite))
-                    {
-                        byte[] blob = "other-provider"u8.ToArray();
-                        const int markInSync = 1, dehydrate = 2; // cfapi.h CF_CONVERT_FLAGS
-                        Marshal.ThrowExceptionForHR(CfConvertToPlaceholder(h, blob, blob.Length, markInSync | (name == "cold" ? dehydrate : 0), 0, 0));
-                        if (name is "kept" or "released") CloudFiles.CfSetPinState(h, name == "kept" ? PinState.Pinned : PinState.Unpinned);
-                        var info = CloudFiles.CfGetPlaceholderInfo(h);
-                        Check.Require(info.Version == null && info.OnDiskBytes == (name == "cold" ? 0 : bytes.Length), name + ": wrong fixture residency");
-                    }
-                    var stat = LocalStat.Read(path)!;
-                    bool seen = false, skipped = false;
-                    await foreach (var batch in LocalWalk.WalkAsync(root, pair.Roots!, scope, null, default))
-                    {
-                        seen |= batch.Seen.Contains(new LocalSeen(name, stat)); skipped |= batch.Seen.Any(row => row.Path == name && row.Facts?.SkipReason == TextKey.SkipOnlineOnly);
-                    }
-                    if (name == "cold") { Check.Require(skipped && !seen && stat.Size < 0, "Cold foreign file admitted"); continue; }
-                    Check.Require(seen && !skipped && stat.Size == bytes.Length && stat.Cloud == default, name + ": resident file skipped or managed");
-                    if (name == "agreement")
-                    {
-                        await AgreementCheck(name,path,bytes);
-                        continue;
-                    }
-                    byte[] edit = (byte[])bytes.Clone(); edit[0] = 2;
-                    using (var writer = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read)) writer.Write(edit);
-                    await db.Observed.ApplyLocalAsync(pair.Id, [new(name, LocalStat.Read(path))], null, default);
-                    await actor.RunAsync([new(Op.Upload, Row(name))], true, default, true);
-                    var row = Row(name);
-                    Check.Require(row.Base?.RemoteRev != null && row.LastError == null, name + ": edit not uploaded");
-                    using var uploaded = account.OpenRevision(row.Base!.RemoteRev!);
-                    using var copy = new MemoryStream(); uploaded.CopyTo(copy);
-                    Check.Require(copy.ToArray().SequenceEqual(edit), name + ": upload changed bytes");
-                    using (var h = LocalNative.Open(path, LocalNative.ReadAttributes, FileShare.ReadWrite))
-                        Check.Require(CloudFiles.CfGetPlaceholderInfo(h) == (null, edit.LongLength), name + ": foreign file released or adopted");
-                    var remote = account.User.Edit(pair.RemoteRoot + "/" + name, bytes);
-                    await db.Observed.ApplyRemoteAsync(pair.Id, [new(name, remote)], null, default);
-                    await actor.RunAsync([new(Op.Download, Row(name))], true, default, true);
-                    Check.Require(Row(name).Base?.RemoteRev == remote.Rev && Row(name).LastError == null && File.ReadAllBytes(path).SequenceEqual(bytes), name + ": remote edit not downloaded");
-                    using var installed=LocalNative.Open(path,LocalNative.ReadAttributes,FileShare.ReadWrite);
-                    Check.Require(CloudFiles.CfGetPlaceholderInfo(installed,out var synced).Version?.Rev==remote.Rev && synced,"Verified download did not mark the installed revision");
-                }
+                await ConnectedRootMark(f);
+                await ResidentChecks(f);
+                await MatchesTicked(f);
+                foreach (var name in new[] { "neutral", "kept", "released", "cold", "agreement" }) await ForeignFile(f, name);
                 Check.Require(Volatile.Read(ref fetches) == 0, "Foreign content was recalled");
             }
             finally { CloudFiles.CfDisconnectSyncRoot(connection); }
         }
         finally { CloudFiles.Unregister(pair.Id); }
+    }
+
+    private static async Task ConnectedRootMark(Fixture f)
+    {
+        using var h=LocalNative.Open(f.Root,LocalNative.MarkAccess|LocalNative.ReadAttributes,FileShare.ReadWrite);
+        CloudFiles.CfSetInSyncState(h,false);
+        using var stop=new CancellationTokenSource();
+        var runLog=new RepairChecks.Log(line=>{ if(line.StartsWith("Wait"+LogLine.FieldSeparator,StringComparison.Ordinal)) stop.Cancel(); });
+        await using var volume=new VolumeFeed(Path.GetPathRoot(f.Root)!,f.Db.Observed,runLog);
+        SyncShark.Core.Loop.PairLoop? loop=null;
+        loop=new(f.Pair,f.Db,volume,Convergence.PcUser.Device(),_=>new((f.Account,f.Account)),SettingsParser.Load(),runLog,TimeProvider.System,
+            ()=>(true,CloudFiles.Binding(f.Root,f.Pair.Id)),(_,_)=>Task.CompletedTask,()=>{ if(loop!.Status.LastRepairEnd!=null) stop.Cancel(); });
+        try { await loop.RunAsync(stop.Token); } catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
+        CloudFiles.CfGetPlaceholderInfo(h,out var synced);
+        Check.Require(loop.Status.LastRepairEnd!=null && synced,"Agreeing full Repair did not mark the connected root in sync");
+    }
+
+    private static async Task ForeignFile(Fixture f, string name)
+    {
+        var bytes = new byte[Environment.SystemPageSize]; bytes[^1] = 1;
+        var path = f.Full(name);
+        File.WriteAllBytes(path, bytes);
+        using (var h = LocalNative.Open(path, LocalNative.ReadData | LocalNative.WriteData, FileShare.ReadWrite))
+        {
+            byte[] blob = "other-provider"u8.ToArray();
+            const int markInSync = 1, dehydrate = 2; // cfapi.h CF_CONVERT_FLAGS
+            Marshal.ThrowExceptionForHR(CfConvertToPlaceholder(h, blob, blob.Length, markInSync | (name == "cold" ? dehydrate : 0), 0, 0));
+            if (name is "kept" or "released") CloudFiles.CfSetPinState(h, name == "kept" ? PinState.Pinned : PinState.Unpinned);
+            var info = CloudFiles.CfGetPlaceholderInfo(h);
+            Check.Require(info.Version == null && info.OnDiskBytes == (name == "cold" ? 0 : bytes.Length), name + ": wrong fixture residency");
+        }
+        var stat = LocalStat.Read(path)!;
+        bool seen = false, skipped = false;
+        await foreach (var batch in LocalWalk.WalkAsync(f.Root, f.Pair.Roots!, f.Scope, null, default))
+        {
+            seen |= batch.Seen.Contains(new LocalSeen(name, stat)); skipped |= batch.Seen.Any(row => row.Path == name && row.Facts?.SkipReason == TextKey.SkipOnlineOnly);
+        }
+        if (name == "cold") { Check.Require(skipped && !seen && stat.Size < 0, "Cold foreign file admitted"); return; }
+        Check.Require(seen && !skipped && stat.Size == bytes.Length && stat.Cloud == default, name + ": resident file skipped or managed");
+        await (name == "agreement" ? AgreementCheck(f, name, bytes) : EditBothWays(f, name, bytes));
+    }
+
+    private static async Task EditBothWays(Fixture f, string name, byte[] bytes)
+    {
+        var path = f.Full(name);
+        byte[] edit = (byte[])bytes.Clone(); edit[0] = 2;
+        using (var writer = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read)) writer.Write(edit);
+        await f.Db.Observed.ApplyLocalAsync(f.Pair.Id, [new(name, LocalStat.Read(path))], null, default);
+        await f.Act(Op.Upload, f.Row(name));
+        var row = f.Row(name);
+        Check.Require(row.Base?.RemoteRev != null && row.LastError == null, name + ": edit not uploaded");
+        using var uploaded = f.Account.OpenRevision(row.Base!.RemoteRev!);
+        using var copy = new MemoryStream(); uploaded.CopyTo(copy);
+        Check.Require(copy.ToArray().SequenceEqual(edit), name + ": upload changed bytes");
+        using (var h = LocalNative.Open(path, LocalNative.ReadAttributes, FileShare.ReadWrite))
+            Check.Require(CloudFiles.CfGetPlaceholderInfo(h) == (null, edit.LongLength), name + ": foreign file released or adopted");
+        var remote = f.Account.User.Edit(f.Pair.RemoteRoot + "/" + name, bytes);
+        await f.Db.Observed.ApplyRemoteAsync(f.Pair.Id, [new(name, remote)], null, default);
+        await f.Act(Op.Download, f.Row(name));
+        Check.Require(f.Row(name).Base?.RemoteRev == remote.Rev && f.Row(name).LastError == null && File.ReadAllBytes(path).SequenceEqual(bytes), name + ": remote edit not downloaded");
+        Check.Require(f.Ticked(name, out var rev) && rev == remote.Rev, "Verified download did not mark the installed revision");
+    }
+
+    private static async Task AgreementCheck(Fixture f, string name, byte[] bytes)
+    {
+        var path=f.Full(name);
+        using (var h=LocalNative.Open(path,LocalNative.MarkAccess,FileShare.ReadWrite)) CloudFiles.CfSetInSyncState(h,false);
+        var facts=LocalStat.Read(path,out var nominated,true);
+        Check.Require(nominated,"Unticked resident foreign file was not nominated");
+        await f.Db.Observed.ApplyLocalAsync(f.Pair.Id,[new(name,facts)],null,default);
+        var other=(byte[])bytes.Clone(); other[0]^=1;
+        var remotePath=f.Pair.RemoteRoot+"/"+name;
+        var different=f.Account.User.Create(remotePath,other);
+        await f.Db.Observed.ApplyRemoteAsync(f.Pair.Id,[new(name,different)],null,default);
+        var input=new DecideInput(f.Row(name),null,DateTimeOffset.UtcNow,null,false,null,f.Account.Clock,SettingsParser.Load().CaseRenameSuffix);
+        var prepared=(await f.Actor.PrepareAsync([Decider.For(input)],default)).Single();
+        input=input with {LocalHash=prepared.LocalHash};
+        Check.Require(Decider.For(input).Op is Op.Upload or Op.Download,"Differing bytes were accepted as agreed");
+        var equal=f.Account.User.Edit(remotePath,bytes);
+        await f.Db.Observed.ApplyRemoteAsync(f.Pair.Id,[new(name,equal)],null,default);
+        var agree=Decider.For(input with {Row=f.Row(name)});
+        Check.Require(agree.Op==Op.Record,"Matching bytes did not settle");
+        await f.Actor.RunAsync([agree],true,default,true);
+        using var marked=LocalNative.Open(path,LocalNative.ReadAttributes,FileShare.ReadWrite);
+        Check.Require(CloudFiles.CfGetPlaceholderInfo(marked,out var synced)==((equal.Rev,equal.Hash,equal.Size),bytes.LongLength) && synced,"Agreement did not mark the resident revision");
+        LocalStat.Read(path,out nominated,true);
+        Check.Require(!nominated,"Repeat observation nominated the agreed file");
     }
 }

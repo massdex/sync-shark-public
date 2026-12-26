@@ -1,11 +1,8 @@
-using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using SyncShark.Cli.Shared;
 using SyncShark.Core.Contracts;
 using K = SyncShark.Core.Contracts.PairActivityKind;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Services;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
@@ -16,18 +13,19 @@ public sealed class HomeCardsTests
     public void Tray_matches_the_Home_fin(K kind,bool failed,TrayState expected) {
         var pair=TestSupport.TestHost.Pair("a","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="run",Activity=new(kind),Notices=1,ProblemText=failed?"Failed":null};
         var host=new TestSupport.StatusPairsHost(new([pair])); host.Set(pair);
-        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{});
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions());
         var status=new StatusRead(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[pair]);
         home.ApplyStatus(status,false); home.ShowActivity(true);
         Assert.Equal(expected,home.State);
-        Assert.Equal(home.State,TrayStateMapper.Map(status,false));
+        using var tray=new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(null,new TestSupport.SynchronousDispatcher(),null,()=>{},_=>Task.CompletedTask,()=>{}, new RecordingDialogService(), new RecordingExternalActions());
+        tray.ApplyStatus(status,false,true); Assert.Equal(home.State,tray.State);
         home.ShowActivity(false);
     }
 
     [Fact]
     public void Card_reports_observed_endpoints_and_only_measured_upload_bytes() {
         var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account") with { Notices=1 };
-        var now=DateTimeOffset.UnixEpoch; var pc=ClientText.Get("ThisPc"); var device=ClientText.Get("PcNoun");
+        var now=DateTimeOffset.UnixEpoch; var device=ClientText.Get("LocalDeviceNoun"); var pc=ClientText.Format("ThisDevice",device);
         var operation=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Folder/File.txt","folder/File.txt",12,3,9L<<20,20L<<20);
         var card=HomeActivityCard.From(operation,p,now,pc,device);
         Assert.Equal("Uploading File.txt",card.Headline); Assert.Equal(TrayState.Working,PairStateMapper.Map([p with {Activity=operation}]));
@@ -48,7 +46,7 @@ public sealed class HomeCardsTests
         var retry=Card(new(K.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:"Connection interrupted"));
         Assert.Equal("Reason: Connection interrupted",retry.Reason); Assert.Equal("Retry in 4 s",retry.ProgressText);
         Assert.Null(Card(new(K.WaitForObservations,ReadSide:Side.Remote)).Note);
-        Assert.Equal("Needs attention",Card(new(K.Idle)).Headline,StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("Notices",Card(new(K.Idle)).Headline);
     }
 
     /// <summary>Plan work never replaces the observed verb or pretends to measure file bytes.</summary>
@@ -87,11 +85,21 @@ public sealed class HomeCardsTests
         Assert.Null(card.Contents); Assert.Equal("Reason: Changed on This PC",card.Reason);
     }
 
+    /// <summary>Only a wait whose next try is still to come counts down.</summary>
+    [Fact]
+    public void Only_a_wait_with_a_time_still_to_come_counts_down() {
+        var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account"); var now=DateTimeOffset.UnixEpoch;
+        bool Counts(K kind,DateTimeOffset? due)=>HomeActivityCard.CountsDown(p with {Activity=new(kind,RetryAtUtc:due)},now);
+        Assert.True(Counts(K.WaitForRetry,now.AddTicks(1))); Assert.True(Counts(K.WaitForDropbox,now.AddTicks(1)));
+        Assert.False(Counts(K.WaitForRetry,now)); Assert.False(Counts(K.WaitForRetry,null)); Assert.False(Counts(K.Upload,now.AddTicks(1)));
+        Assert.False(HomeActivityCard.CountsDown(p with {Activity=null},now));
+    }
+
     /// <summary>An idle pair without an attached watcher must show Off rather than imply it is watching.</summary>
     [Fact]
     public void Idle_card_is_green_only_while_the_watcher_is_attached() {
         var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account"); var idle=new PairActivityInfo(PairActivityKind.Idle);
-        var now=DateTimeOffset.UnixEpoch; var pc=ClientText.Get("ThisPc"); var device=ClientText.Get("PcNoun");
+        var now=DateTimeOffset.UnixEpoch; var device=ClientText.Get("LocalDeviceNoun"); var pc=ClientText.Format("ThisDevice",device);
         Assert.Equal(TrayState.Watching,PairStateMapper.Map([p with {Activity=idle}]));
         Assert.Equal(ClientText.Get("HomeWatching"),HomeActivityCard.From(idle,p,now,pc,device).Headline);
         var detached=p with {ObservationAttached=false,Activity=idle};
@@ -106,8 +114,8 @@ public sealed class HomeCardsTests
         var folders=new PairActivityInfo(PairActivityKind.CreateFolder,WriteSide:Side.Local,ItemCount:2);
         var both=new PairActivityInfo(PairActivityKind.ReadBoth);
         HomeActivityCard Phone(PairActivityInfo a)=>HomeActivityCard.From(a,p,now,"Phone","phone");
-        Assert.Equal("Operation: Create folder (This PC)",HomeActivityCard.From(folders,p,now,ClientText.Get("ThisPc"),"PC").Operation);
-        Assert.Equal("Operation: Read (This PC and Dropbox)",HomeActivityCard.From(both,p,now,ClientText.Get("ThisPc"),"PC").Operation);
+        Assert.Equal("Operation: Create folder (This PC)",HomeActivityCard.From(folders,p,now,ClientText.Format("ThisDevice","PC"),"PC").Operation);
+        Assert.Equal("Operation: Read (This PC and Dropbox)",HomeActivityCard.From(both,p,now,ClientText.Format("ThisDevice","PC"),"PC").Operation);
         Assert.Equal("Contents: 2 folders in this request",Phone(folders).Contents);
         Assert.Equal("Operation: Create folder (Phone)",Phone(folders).Operation);
         Assert.Equal("Operation: Read (Phone and Dropbox)",Phone(both).Operation);
@@ -134,6 +142,49 @@ public sealed class HomeCardsTests
         Assert.False(PairStateMapper.ShowsActivity(p with {Phase="DiskFull"}));
     }
 
+    /// <summary>Stale activity alone must not produce a live Home summary.</summary>
+    [Fact]
+    public void Summary_requires_a_running_visible_operation_with_a_log() {
+        var pair=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account") with {
+            CurrentLog="log",Notices=1,Activity=new(K.Upload,ReadPath:"item.txt",ItemCount:2) };
+        var now=DateTimeOffset.UnixEpoch;
+        var card=HomeActivityCard.Summary(pair,now,"Phone","phone");
+        Assert.Equal("Uploading 2 files",card?.Headline);
+        foreach(var hidden in new[] { pair with {Running=false}, pair with {CurrentLog=null},
+            pair with {Activity=null}, pair with {ProblemText="Unavailable"} })
+            Assert.Null(HomeActivityCard.Summary(hidden,now,"Phone","phone"));
+    }
+
+    /// <summary>Only known positive totals have a notice label.</summary>
+    [Theory, InlineData(null,null), InlineData(0L,null), InlineData(1L,"1 notice"), InlineData(2L,"2 notices")]
+    public void Open_notices_names_only_positive_counts(long? count,string? expected) =>
+        Assert.Equal(expected,ClientText.OpenNotices(count));
+
+    /// <summary>One unknown pair makes Home's total unknown, as the tray's; only a known zero or no pair hides the icon.</summary>
+    [Theory, InlineData(2L,3L,"5 notices"), InlineData(2L,null,"?"), InlineData(null,null,"?"), InlineData(0L,0L,null)]
+    public void Home_shows_an_unknown_notice_total_while_one_pair_is_unknown(long? first,long? second,string? expected) {
+        var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {Notices=first};
+        var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"},Notices=second};
+        var host=new TestSupport.StatusPairsHost(new([a,b])); host.Set(a,b);
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions()) {SelectedPairId=string.Empty};
+        Assert.Equal(expected,home.NoticeCountText);
+        host.Set(); home.Refresh(); Assert.Null(home.NoticeCountText);
+    }
+
+    /// <summary>Home starts on All pairs only when there is a choice, also when the pairs arrive after it is built.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public void Home_starts_on_All_pairs_when_there_is_more_than_one(bool listed) {
+        var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account"); var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"}};
+        HomeViewModel Open(params PairInfo[] pairs) {
+            var host=new TestSupport.StatusPairsHost(new(pairs)); if(listed) host.Set(pairs);
+            var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions());
+            host.Set(pairs); home.Refresh(); return home;
+        }
+        var both=Open(a,b); Assert.Equal(string.Empty,both.SelectedPairId); Assert.False(both.SinglePair);
+        Assert.Equal("a",Open(a).SelectedPairId);
+        both.SelectedPairId="b"; both.Refresh(); Assert.Equal("b",both.SelectedPairId);
+    }
+
     [Fact]
     public void Each_state_maps_to_its_shared_tone() {
         Assert.Equal([StatusTone.Good,StatusTone.Working,StatusTone.Waiting,StatusTone.Attention,StatusTone.Attention,StatusTone.Attention,StatusTone.Neutral,StatusTone.Neutral],
@@ -145,7 +196,7 @@ public sealed class HomeCardsTests
     public async Task Status_refresh_updates_and_clears_the_visible_card() {
         var state=new FakeHostState(); var host=ReleasedCommandHost.Sample(state);
         state.Runs.Clear();
-        var home=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{});
+        var home=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions()) {SelectedPairId=host.Pairs.First().Definition.Id};
         var id=home.Selected!.Definition.Id;
         var pair=TestSupport.TestHost.Pair(id,"Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="log"};
         void Refresh(PairActivityInfo? activity) {
@@ -183,10 +234,10 @@ public sealed class HomeCardsTests
         var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"},CurrentLog="second",Activity=new(PairActivityKind.ReadFile,ReadPath:"Two.txt")};
         var commands=new ReleasedCommandHost([a,b]); commands.Items("a").Add(TestSupport.TestHost.Notice("visible","one",null)); commands.Items("b").Add(TestSupport.TestHost.Notice("visible","two",null));
         var host=new TestSupport.StatusPairsHost(commands); host.Set(a,b); string? target=null;
-        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},id=>target=id,(pair,_,_,_)=>target=pair);
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},id=>target=id, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), (pair,_,_,_)=>target=pair);
         string? heard=null; home.Announce+=message=>heard=message;
         home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[a,b]),false); home.ShowActivity(true);
-        Assert.Equal("a",home.SelectedPairId); home.SelectedPairId=string.Empty; await home.Notices.Load;
+        Assert.Equal(string.Empty,home.SelectedPairId); await home.Notices.Load;
         Assert.Equal(new[]{"Pair A","Pair B"},home.Operations.Select(o=>o.Key));
         Assert.True(home.NoticesPage.CanExecute(null));
         home.NoticesPage.Execute(null);
@@ -210,7 +261,7 @@ public sealed class HomeCardsTests
         var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account"); var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"}};
         var host=new TestSupport.StatusPairsHost(new([a,b])); host.Set(a);
         var requests=new System.Collections.Concurrent.ConcurrentQueue<string>(); host.Sent=o=>{if(o is ItemList q) requests.Enqueue(q.Pair);};
-        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{});
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions());
         home.ShowActivity(true); await home.Notices.Load; requests.Clear(); host.Set(a,b); home.Refresh(); home.SelectedPairId="b"; await home.Notices.Load;
         Assert.NotEmpty(requests); Assert.All(requests,id=>Assert.Equal("b",id)); Assert.Equal("b",home.Notices.Pair?.Definition.Id);
     }
@@ -223,7 +274,7 @@ public sealed class HomeCardsTests
         var item=new LogLineInfo(DateTimeOffset.Now,new(RunEventKind.Effect,"Upload","sample","","ok"));
         var reader=new TestSupport.TestHostProxy(host){ListLogsHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([new("log",DateTime.UtcNow,true)],null))),ReadPageHook=(target,_)=>target.After==0
             ? Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(Enumerable.Repeat(item,2000).ToArray(),2000,2000))) : release.Task};
-        var home=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{},reader:reader){PreviewCapacity=1};
+        var home=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:reader){PreviewCapacity=1,SelectedPairId=host.Pairs.First().Definition.Id};
         home.ShowActivity(true); home.SelectedPairId=null; home.SelectedPairId="absent";
         home.Refresh(); home.Refresh(); Assert.Equal(1,reader.HistoryReads);
         var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -242,7 +293,7 @@ public sealed class HomeCardsTests
         var reader=new TestSupport.TestHostProxy(host) {
             ListLogsHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([new("log",now.UtcDateTime,true)],null))),
             ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([new(now.AddSeconds(Array.IndexOf(ids,q.Pair)),new(RunEventKind.Effect,"Upload","sample","","ok"))],1,null))) };
-        string? opened=null; var home=new HomeViewModel(host,id=>{opened=id;return Task.CompletedTask;},_=>{},_=>{},reader:reader){PreviewCapacity=1};
+        string? opened=null; var home=new HomeViewModel(host,id=>{opened=id;return Task.CompletedTask;},_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:reader){PreviewCapacity=1,SelectedPairId=ids[0]};
         home.ShowActivity(true); var before=reader.HistoryReads; home.SelectedPairId=string.Empty;
         Assert.Equal(ids.Length,reader.HistoryReads-before); Assert.Equal(ids.Length,home.Counts[0].Count);
         var row=Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>(Assert.Single(home.Recent));
@@ -260,9 +311,9 @@ public sealed class HomeCardsTests
         host.WatchLog=(q,ct)=>{var reply=new TaskCompletionSource<ApiResult>(); waits[q.Pair!]=(reply,ct); if(q.Position==end) consumed.TrySetResult(); return q.Position==2 && end==3 ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(1,end,true))) : reply.Task;};
         var reader=new TestSupport.TestHostProxy(fake){ListLogsHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([new(q.Pair,now.UtcDateTime,true)],null))),
             ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,q.After==0 ? new LinePage([],1,null) : new LinePage([new(now,new(RunEventKind.Effect,"Upload",q.Pair,"","ok"))],q.End!.Value,null)))};
-        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{},reader:reader){PreviewCapacity=pairs*2};
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:reader){PreviewCapacity=pairs*2};
         home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[Massdex.SyncShark.Desktop.Host.HostMethods.HostWatch],HostInfo.Ready,null,1),rows),false);
-        if(all) home.SelectedPairId=string.Empty;
+        home.SelectedPairId=all ? string.Empty : rows[0].Definition.Id;
         Assert.Empty(waits); Assert.Equal(0,reader.HistoryReads); home.ShowActivity(true);
         var shown=all ? rows : rows[..1]; Assert.Equal(shown.Length,waits.Count);
         foreach(var p in shown) {
@@ -286,7 +337,7 @@ public sealed class HomeCardsTests
         var read=new TestSupport.TestHostProxy(fake){ListLogsHook=(q,_)=>{lists++;return Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([new(q.Pair,now.UtcDateTime,true)],null)));},
             ReadPageHook=(q,_)=>{if(q.After!=0)finals++;return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([effect],q.After+1,null)));}};
         host.WatchLog=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(q.Generation,2,true){Closed=true}));
-        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{},reader:read){PreviewCapacity=1};
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:read){PreviewCapacity=1};
         var info=new HostInfo("peer",ApiWire.Version,[Massdex.SyncShark.Desktop.Host.HostMethods.HostWatch],HostInfo.Ready,null,1);
         home.ApplyStatus(new(new(ApiResult.Ok),info,rows),false);home.SelectedPairId=string.Empty;home.ShowActivity(true);
         Assert.Equal(4,home.Counts[0].Count);Assert.Single(home.Recent);Assert.Null(home.PartialStatus);Assert.Equal(2,finals);Assert.Equal(2,lists);
@@ -299,7 +350,7 @@ public sealed class HomeCardsTests
     public async Task Hiding_Home_cancels_the_pending_preview_reads() {
         var rows=TestSupport.TestHost.CreateHost().Pairs.Take(2).ToArray(); var host=new TestSupport.StatusPairsHost(new(rows)); host.Set(rows);
         var reply=new TaskCompletionSource(); var reads=new List<CancellationToken>(); host.BeforeItems=(_,ct)=>{reads.Add(ct);return reply.Task;};
-        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}){SelectedPairId=string.Empty};
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions()){SelectedPairId=string.Empty};
         home.ShowActivity(true); home.ShowActivity(false); Assert.Equal(rows.Length,reads.Count); Assert.All(reads,ct=>Assert.True(ct.IsCancellationRequested));
         reply.SetResult(); await home.Notices.Load; Assert.Equal(rows.Length,reads.Count);
     }
@@ -310,7 +361,7 @@ public sealed class HomeCardsTests
         var rows=TestSupport.TestHost.CreateHost().Pairs.Take(2).ToArray(); var inner=new ReleasedCommandHost(rows); var host=new TestSupport.StatusPairsHost(inner); host.Set(rows);
         foreach(var p in rows) inner.Items(p.Definition.Id).Add((new("n/"+p.Definition.Id,"FailLocalInUse","In use.",Actions:["retry","ignore"]),false));
         var lists=0; host.Sent=input=>{ if(input is ItemList) lists++; };
-        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}){SelectedPairId=string.Empty};
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions()){SelectedPairId=string.Empty};
         home.ShowActivity(true); await home.Notices.Load;
         var shown=home.Notices.ActivityRows.Select(r=>r.Target.Item.Path).ToArray(); var row=home.Notices.ActivityRows.First(r=>r.Target.Item.Path!=null);
         home.ShowActivity(false); var before=lists;
@@ -321,9 +372,9 @@ public sealed class HomeCardsTests
         Assert.Equal(shown,home.Notices.ActivityRows.Select(r=>r.Target.Item.Path));
     }
 
-    /// <summary>An activity-capable peer needs no pair pages, even with partial history; older peers keep their fallback.</summary>
-    [Theory, InlineData(4,true,false), InlineData(8,true,false), InlineData(4,false,false), InlineData(8,false,false), InlineData(4,false,true), InlineData(8,false,true)]
-    public async Task Activity_burst_preserves_history_selection_and_full_facts(int count,bool inline,bool legacy) {
+    /// <summary>A wake with the live pairs needs no pair pages, even with partial history; one without them reads the light pages.</summary>
+    [Theory, InlineData(4,true), InlineData(8,true), InlineData(4,false), InlineData(8,false)]
+    public async Task Activity_burst_preserves_history_selection_and_full_facts(int count,bool inline) {
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="log",Notices=2,HistoryReadable=true};
         var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"}};
@@ -337,12 +388,12 @@ public sealed class HomeCardsTests
         reader.ListLogsHook=(_,_)=>{histories++;return Task.FromResult(partial ? new ApiResult(ApiResult.Unreadable) : new(ApiResult.Ok,new Page<RunInfo>([],null)));};
         using var shell=new ShellViewModel(reader,new TestSupport.SynchronousDispatcher(),new TestSupport.RecordingDialogService(),new TestSupport.RecordingExternalActions(),live);
         await shell.RefreshAsync(); shell.WindowShown(true); var home=Assert.IsType<HomeViewModel>(shell.CurrentViewModel);
-        Assert.NotNull(home.PartialStatus); var before=histories; var picker=home.PairOptions;
+        home.SelectedPairId="a"; Assert.NotNull(home.PartialStatus); var before=histories; var picker=home.PairOptions;
         long cursor=1;
         wire.WatchLog=(q,_)=>{
             if(inline && cursor is 2 or 3) Assert.Equal(cursor==2 ? "Waiting for disk space" : "Reading 1 file",home.PairState);
-            Assert.Equal(inline ? true : (bool?)null,q.FollowActivity); Assert.Equal(cursor,q.Generation);cursor++;return Task.FromResult(new ApiResult(ApiResult.Ok,
-            new Wake(cursor,null,false) {LastStatusChange=legacy ? null : cursor>count+1 ? cursor-1 : 1,
+            Assert.True(q.FollowActivity); Assert.Equal(cursor,q.Generation);cursor++;return Task.FromResult(new ApiResult(ApiResult.Ok,
+            new Wake(cursor,null,false) {LastStatusChange=cursor>count+1 ? cursor-1 : 1,
                 LivePairs=inline ? new(){["b"]=new("Acting",true,new(PairActivityKind.ReadFile,ReadPath:"b"+cursor)),
                     ["a"]=new(cursor==2 ? "DiskFull" : "Acting",true,new(PairActivityKind.ReadFile,ReadPath:"a"+cursor))} : null}));};
         wire.PairPage=(q,_)=>{
@@ -354,8 +405,8 @@ public sealed class HomeCardsTests
         int logWatches=0;
         if(inline) {
             var mainWatch=wire.WatchLog;
-            var tail=new LogReader(); tail.Select("log",0,0);
-            live.FollowHome([(new RunLines("a","log"),tail)]);
+            var tail=new LogReader {Deliver=_=>{}}; tail.Select(new("a","log"),0,0);
+            live.Logs.FollowHome([tail]);
             wire.WatchLog=async (q,ct)=>{
                 if(q.Log==null) return await mainWatch(q,ct);
                 Assert.False(q.FollowActivity); logWatches++; await Task.Delay(Timeout.Infinite,ct); throw new InvalidOperationException();
@@ -363,11 +414,10 @@ public sealed class HomeCardsTests
         }
         Action? changed;
         do {
-            changed=await live.WatchDisplays(wire,reader,cursor,null,limit.Token,inline).WaitAsync(limit.Token);
+            changed=await live.Logs.WatchDisplays(wire,reader,cursor,limit.Token).WaitAsync(limit.Token);
             if(cursor<=count+1) changed!();
         } while(cursor<=count+1);
         Assert.Equal(inline ? 1 : 0,logWatches); limit.Cancel();
-        if(legacy) { Assert.Equal(count+1,full); Assert.Equal(0,cheap); return; }
         Assert.Equal(1,full); Assert.Equal(inline ? 0 : count*2,cheap); Assert.Equal(before,histories); Assert.Same(picker,home.PairOptions);
         Assert.Equal("a"+(count+1),home.Selected!.Activity!.ReadPath); Assert.True(home.Selected!.HistoryReadable); Assert.Equal(1L,home.Selected.Notices);
         home.SelectedPairId="b"; Assert.Equal("b"+(count+1),home.Selected!.Activity!.ReadPath);
@@ -385,7 +435,7 @@ public sealed class HomeCardsTests
         var reader=new TestSupport.TestHostProxy(TestSupport.TestHost.CreateHost()) {
             ListLogsHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>((q.Pair=="a" ? a : b).CurrentLog is {} log ? [new(log,now.UtcDateTime,true)] : [],null))),
             ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([new(now,new(RunEventKind.Effect,"Upload",q.Pair,"","ok"))],1,null))) };
-        var home=new HomeViewModel(wire,_=>Task.CompletedTask,_=>{},_=>{},reader:reader){PreviewCapacity=2};
+        var home=new HomeViewModel(wire,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:reader){PreviewCapacity=2};
         void FullStatus() { wire.Set(live.ReadPairs([a,b]).ToArray()); home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[a,b]),false); }
         FullStatus(); home.SelectedPairId=string.Empty; home.ShowActivity(true); Assert.Equal(1,home.Counts[0].Count);
         live.ActivityChanged+=(rows,error,_)=>{ Assert.Null(error); wire.Set(rows.ToArray()); home.RefreshActivity(); };
@@ -395,7 +445,7 @@ public sealed class HomeCardsTests
             return Task.FromResult(new ApiResult(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new Page<PairInfo>([a,b],null),ApiWire.Json)));
         };
         wire.WatchLog=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(q.Generation+1,null,false){LastStatusChange=q.Generation==1 ? 1 : 3}));
-        var changed=await live.WatchDisplays(wire,reader,1,null,limit.Token).WaitAsync(limit.Token);
+        var changed=await live.Logs.WatchDisplays(wire,reader,1,limit.Token).WaitAsync(limit.Token);
         Assert.NotNull(changed); changed(); Assert.Equal(2,home.Counts[0].Count);
         Assert.Contains(home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>(),r=>r.Line.Pair=="b" && r.Line.Log=="second");
         home.StopHistory();
@@ -407,34 +457,33 @@ public sealed class HomeCardsTests
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var fake=TestSupport.TestHost.CreateHost(); var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="log"};
         var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"}}; var wire=new TestSupport.StatusPairsHost(new([a,b]));
-        using var live=new LiveHost(); live.ReadPairs([a,b]); var home=new HomeViewModel(live,_=>Task.CompletedTask,_=>{},_=>{},reader:new TestSupport.TestHostProxy(fake){ListLogsHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([],null)))});
+        using var live=new LiveHost(); live.ReadPairs([a,b]); var home=new HomeViewModel(live,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:new TestSupport.TestHostProxy(fake){ListLogsHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([],null)))});
         home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[a,b]),false); home.ShowActivity(true);
         var replies=new List<string?>();live.ActivityChanged+=(_,error,_)=>{replies.Add(error);if(error==null)home.RefreshActivity();};
         var reader=new TestSupport.TestHostProxy(fake){ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([],q.End!.Value,null)))};
-        var page=new TaskCompletionSource<ApiResult>(); var target=new RunLines("a","log");live.Activity.Select(target.Log,0,0);live.Activity.Deliver=_=>{};
-        wire.WatchLog=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(q.Generation+1,q.Position+1,true) {LastStatusChange=q.Generation<3 ? 1 : 4}));
+        var page=new TaskCompletionSource<ApiResult>(); var target=new RunLines("a","log");live.Logs.Activity.Select(target,0,0);live.Logs.Activity.Deliver=_=>{};
+        wire.WatchLog=(q,ct)=>q.Log==null ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(q.Generation+1,null,false) {LastStatusChange=q.Generation<3 ? 1 : 4}))
+            : q.Position<3 ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(1,q.Position+1,true))) : new TaskCompletionSource<ApiResult>().Task.WaitAsync(ct);
         int calls=0; wire.PairPage=(_,_)=>++calls==1 ? Task.FromResult(new ApiResult(ApiResult.Failed,Reason:"unreadable")) : page.Task;
-        var watching=live.WatchDisplays(wire,reader,1,target,limit.Token); Assert.False(watching.IsCompleted); Assert.Equal(ClientText.Get(ClientKey.HomeLiveUnavailable),Assert.Single(replies));
+        var watching=live.Logs.WatchDisplays(wire,reader,1,limit.Token); Assert.False(watching.IsCompleted); Assert.Equal(ClientText.Get(ClientKey.HomeLiveUnavailable),Assert.Single(replies));
         home.SelectedPairId="b"; var latest=b with {Activity=new(PairActivityKind.ReadFile,ReadPath:"Newest.txt")};
         page.SetResult(new(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new Page<PairInfo>([latest,a],null),ApiWire.Json)));
         Assert.NotNull(await watching.WaitAsync(limit.Token)); Assert.Equal("Newest.txt",home.Selected!.Activity!.ReadPath); Assert.Null(replies.Last());
-        Assert.Equal(3,reader.HistoryReads); Assert.Equal(3,live.Activity.Position); home.StopHistory();
+        Assert.Equal(3,reader.HistoryReads); Assert.Equal(3,live.Logs.Activity.Position); home.StopHistory();
     }
 
-    /// <summary>A cancelled peer's late page cannot replace a reconnect's rows; old peers still request full status.</summary>
+    /// <summary>A cancelled peer's late page cannot replace a reconnect's rows.</summary>
     [Fact]
-    public async Task Pending_activity_is_discarded_on_reconnect_and_old_reply_invalidates_status() {
+    public async Task Pending_activity_is_discarded_on_reconnect() {
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10)); using var old=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         var fake=TestSupport.TestHost.CreateHost(); var row=fake.Pairs.First(); var wire=new TestSupport.StatusPairsHost(new([row]));
         using var live=new LiveHost(); live.ReadPairs([row]); int delivered=0;live.ActivityChanged+=(_,_,_)=>delivered++;
         wire.WatchLog=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(2,null,false) {LastStatusChange=1}));
         var reply=new TaskCompletionSource<ApiResult>();wire.PairPage=(_,_)=>reply.Task;
-        var watching=live.WatchState(wire,fake,1,old); Assert.False(watching.IsCompleted);
+        var watching=live.Logs.WatchState(wire,fake,1,old); Assert.False(watching.IsCompleted);
         var current=live.ReadPairs([row with {Notices=12}]); Assert.True(old.IsCancellationRequested);
         reply.SetResult(new(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new Page<PairInfo>([row],null),ApiWire.Json)));
         await watching.WaitAsync(limit.Token); Assert.Same(current,live.Pairs); Assert.Equal(0,delivered);
-        wire.WatchLog=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new {generation=2,position=(long?)null,available=false})));
-        Assert.NotNull(await live.WatchDisplays(wire,fake,1,null,limit.Token).WaitAsync(limit.Token));Assert.Equal(0,delivered);
     }
 
     /// <summary>Readers at the same log position share one tail request.</summary>
@@ -443,10 +492,10 @@ public sealed class HomeCardsTests
         var fake=TestSupport.TestHost.CreateHost(); var host=new TestSupport.StatusPairsHost(new([])); using var stop=new CancellationTokenSource();
         var now=DateTimeOffset.Now; var reader=new TestSupport.TestHostProxy(fake){ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([new(now,new(RunEventKind.Effect,"Upload","entry","","ok"))],2,null)))};
         var target=new RunLines("pair","log"); using var live=new LiveHost(); var home=new LogReader();
-        foreach(var d in new[]{home,live.Activity}) {d.Select(target.Log,1,0);d.Deliver=e=>Assert.Single(e.Lines);}
+        foreach(var d in new[]{home,live.Logs.Activity}) {d.Select(target,1,0);d.Deliver=e=>Assert.Single(e.Lines);}
         host.WatchLog=(q,_)=>{if(q.Position==2)stop.Cancel();return Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(1,2,true)));};
-        live.FollowHome([(target,home)]); live.Follow(live.Activity,live.Activity.Deliver); await live.WatchDisplays(host,reader,1,target,stop.Token);
-        Assert.Equal(1,reader.HistoryReads); Assert.Equal(1,home.Ordinal); Assert.Equal(1,live.Activity.Ordinal);
+        live.Logs.FollowHome([home]); live.Logs.Follow(live.Logs.Activity,live.Logs.Activity.Deliver); await live.Logs.WatchDisplays(host,reader,1,stop.Token);
+        Assert.Equal(1,reader.HistoryReads); Assert.Equal(1,home.Ordinal); Assert.Equal(1,live.Logs.Activity.Ordinal);
     }
 
     [Fact]
@@ -454,7 +503,7 @@ public sealed class HomeCardsTests
     {
         const string path="Parent/Child";
         var row=new Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel(
-            new(1,"pair","log",null,new(RunEventKind.Effect,"CreateRemoteFolder",path,"","Remote")),new("pair","Pair A",false));
+            new(1,"pair","log",null,new(RunEventKind.Effect,"CreateRemoteFolder",path,"","Remote")),new("pair","Pair A"));
         Assert.Equal("Child",row.Title); Assert.Equal("folder",row.IconName); Assert.Null(row.FileName);
         Assert.Equal("New folder synced to Dropbox",row.Subtitle);
     }
@@ -463,7 +512,7 @@ public sealed class HomeCardsTests
     public void Root_folder_subtitle_names_the_action_only()
     {
         var row=new Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel(
-            new(1,"pair","log",null,new(RunEventKind.Effect,"CreateLocalFolder","Child","","Local")),new("pair","Pair A",false));
+            new(1,"pair","log",null,new(RunEventKind.Effect,"CreateLocalFolder","Child","","Local")),new("pair","Pair A"));
         Assert.Equal("Child",row.Title);
         Assert.Equal("New folder synced to PC",row.Subtitle);
     }
@@ -474,11 +523,11 @@ public sealed class HomeCardsTests
         var external=new TestSupport.RecordingExternalActions();
         foreach(var id in new[]{"A","B"}) {
             var p=TestSupport.TestHost.Pair(id,id,@"C:\"+id,"/"+id,"account").Definition;
-            var file=new Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel(new(1,id,"log",null,new(RunEventKind.Effect,"Upload","dir/file","","")),new(id,id,false)).WithPathActions(p,external);
+            var file=new Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel(new(1,id,"log",null,new(RunEventKind.Effect,"Upload","dir/file","","")),new(id,id)).WithPathActions(p,external);
             await file.PrimaryCommand!.ExecuteAsync(); await file.CopyPathCommand!.ExecuteAsync();
-            var deleted=new Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel(new(2,id,"log",null,RunEvent.Parse("Effect\tDeleteLocal\tdir/Archive.zip\t\tLocal\tFolder")),new(id,id,false)).WithPathActions(p,external);
+            var deleted=new Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel(new(2,id,"log",null,RunEvent.Parse("Effect\tDeleteLocal\tdir/Archive.zip\t\tLocal\tFolder")),new(id,id)).WithPathActions(p,external);
             await deleted.PrimaryCommand!.ExecuteAsync();
-            var marker=new Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel(new(2,id,"log",null,new(RunEventKind.Stage,"StageRepair","","","")),new(id,id,false)).WithPathActions(p,external);
+            var marker=new Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel(new(2,id,"log",null,new(RunEventKind.Stage,"StageRepair","","","")),new(id,id)).WithPathActions(p,external);
             Assert.Null(marker.CopyPathCommand); Assert.Null(marker.OpenPathCommand);
         }
         Assert.Equal(new[]{@"C:\A\dir",@"C:\A\dir",@"C:\B\dir",@"C:\B\dir"},external.OpenedLocalFolders); Assert.Equal(new[]{"dir/file","dir/file"},external.CopiedTexts);
@@ -508,7 +557,7 @@ public sealed class HomeCardsTests
         var reader=new TestSupport.TestHostProxy(host) {
             ListLogsHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([new("log",DateTime.UtcNow,true)],null))),
             ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(q.Pair==id ? lines : [],lines.Length,null))) };
-        string? opened=null; var home=new HomeViewModel(host,p=>{opened=p;return Task.CompletedTask;},_=>{},_=>{},reader:reader){PreviewCapacity=capacity};
+        string? opened=null; var home=new HomeViewModel(host,p=>{opened=p;return Task.CompletedTask;},_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:reader){PreviewCapacity=capacity};
         home.ShowActivity(true); home.SelectedPairId=string.Empty;
         try {
             Assert.Equal(4,home.Counts[0].Count);

@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
-using SyncShark.Core.Contracts;
 
-namespace SyncShark.Core.Tests.Exporter;
+namespace SyncShark.Cases.Export;
 
 /// <summary>One serialization of the case contract shapes, shared by the case export and every vector, so a consumer can replay inputs.</summary>
 internal static class ContractJson
@@ -51,8 +50,6 @@ internal static class ContractJson
         ["remote_modified"] = Json.Ticks(@base.RemoteModified),
     };
 
-    public static JsonObject Facts(BaseFacts facts) => Base(facts);
-
     public static JsonObject Deletion(DeletionRecord deletion) => new()
     {
         ["is_deleted"] = JsonValue.Create(deletion.IsDeleted),
@@ -92,6 +89,14 @@ internal static class ContractJson
         ["first_synced"] = JsonValue.Create(rules.FirstSynced),
         // null means inherit the app setting; false means explicitly off.
         ["fix_windows_names"] = rules.FixWindowsNames is { } fix ? JsonValue.Create(fix) : null,
+    };
+
+    /// <summary>A pair's definition with its rules.</summary>
+    public static JsonObject Pair(PairDef pair) => new()
+    {
+        ["id"] = Json.Text(pair.Id), ["name"] = Json.Text(pair.Name), ["local_root"] = Json.Text(pair.LocalRoot),
+        ["remote_root"] = Json.Text(pair.RemoteRoot), ["provider"] = Json.Text(pair.Provider), ["connection_id"] = Json.Text(pair.ConnectionId),
+        ["rules"] = Rules(pair.Rules),
     };
 
     public static JsonObject? RulesOrNull(PairRules? rules) => rules is null ? null : Rules(rules);

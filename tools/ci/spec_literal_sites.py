@@ -18,9 +18,8 @@ def load(connection, artifact):
                                (row['tree'], row['path'], row['hash'], json.dumps(row['sites'])))
 
 
-def consume(connection, tree, path, source, spans, sink_ok=lambda sink: False):
-    """A site is permitted when the owner permits it directly, or when its reported sink [path, offset, symbol,
-    parameter] is a reviewed SQL sink (sink_ok)."""
+def consume(connection, tree, path, source, spans):
+    """One pass checks a file's sites against the literals it finds, in both directions."""
     row = connection.execute('SELECT hash, sites FROM literal_files WHERE tree=? AND path=?',
                              (tree, path)).fetchone()
     if row is None:
@@ -30,13 +29,10 @@ def consume(connection, tree, path, source, spans, sink_ok=lambda sink: False):
     sites = {}
     for site in json.loads(row[1]):
         key = (site['line'], site['text'], site['ordinal'])
-        sink = site.get('sink')
         if (type(key[0]) is not int or type(key[2]) is not int or
-                not isinstance(key[1], str) or type(site['permitted']) is not bool or key in sites or
-                sink is not None and not (isinstance(sink, list) and len(sink) == 4 and type(sink[1]) is int and
-                                          all(isinstance(sink[i], str) for i in (0, 2, 3)))):
+                not isinstance(key[1], str) or type(site['permitted']) is not bool or key in sites):
             raise ValueError('literal artifact: invalid or duplicate site row')
-        sites[key] = site['permitted'] or sink is not None and sink_ok(tuple(sink))
+        sites[key] = site['permitted']
     line, previous = 1, 0
     ordinals = collections.Counter()
     permitted = set()

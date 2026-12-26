@@ -1,97 +1,171 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
+using Android.Content;
 using Android.Views;
 using Android.Widget;
+using Google.Android.Material.Button;
+using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared;
-using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
-using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
 namespace SyncShark.Android.Screens;
 
-/// <summary>Builds the native Activity list, its status and footer, and the selected row's detail sheet.</summary>
+/// <summary>Builds the native Activity list, what stands above it or in its place, and the selected row's detail sheet.</summary>
 internal abstract class ActivityView
 {
-    protected ActivityRows adapter;
-    protected ListView list;
-    protected Button more, previous;
-    private TextView status;
-    private LinearLayout statusPanel;
+    protected ActivityRows adapter = null!;
+    protected ListView list = null!;
+    private Main ui = null!;
+    private HistoryPage history = null!;
+    private LinearLayout head = null!;
+    private TextView day = null!;
+    private View latest = null!;
+    private View? nothing;
+    private FrameLayout note = null!, content = null!;
+    private (bool Reading,bool Unreadable,bool Retry)? noted;
+    private (string Text,string? Action)? emptied;
 
-    protected void Build(Main ui, HistoryPage queryState, CancellationToken token, EventHandler retry)
+    protected void Build(Main owner, HistoryPage queryState)
     {
-        ui.StartPage(ui.GetString(Resource.String.activity),false);
-        statusPanel=new LinearLayout(ui){Orientation=Orientation.Vertical};
-        statusPanel.SetGravity(GravityFlags.Center);
-        ui.Page.AddView(statusPanel);
-        status=ui.Label(ClientText.Get(ClientKey.ActivityReading),statusPanel);
-        list=new ListView(ui); ui.Page.AddView(list,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent,0,1));
-        more = new Google.Android.Material.Button.MaterialButton(ui) { Text = ClientText.Get(ClientKey.CheckAgain), Visibility = ViewStates.Gone };
-        previous = new Google.Android.Material.Button.MaterialButton(ui) { Visibility = ViewStates.Gone };
-        var footer = new LinearLayout(ui);
-        footer.AddView(more);
-        footer.AddView(previous);
-        list.AddFooterView(footer,null,false);
-        previous.Click += (_,_) => {
-            if (token.IsCancellationRequested || previous.Tag is not Java.Lang.Long day) return;
-            queryState.LastDay = new DateTime(day.LongValue());
-            queryState.Changed();
-        };
-        more.Click += retry;
-        adapter = new ActivityRows(ui, queryState, row => Detail(ui, queryState, row));
-        list.Adapter = adapter;
+        (ui,history)=(owner,queryState);
+        ui.StartPage(ClientText.Get(ClientKey.ActivityTab),false);
+        head=new LinearLayout(ui);
+        head.SetGravity(GravityFlags.CenterVertical);
+        head.AddView(day=ActivityRows.Heading(ui),new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WrapContent,1));
+        latest=DetailSheet.Styled(ui,ClientText.Get(ClientKey.ActivityLatest),Resource.Attribute.materialButtonStyle);
+        latest.Click+=(_,_)=>GoTo(null);
+        head.AddView(latest,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent,ViewGroup.LayoutParams.WrapContent) {MarginEnd=Px(ui,Resource.Dimension.shell_gutter)});
+        ui.Page.AddView(head);
+        note=new FrameLayout(ui);
+        note.SetPadding(Px(ui,Resource.Dimension.shell_gutter),0,Px(ui,Resource.Dimension.shell_gutter),0);
+        ui.Page.AddView(note);
+        content=new FrameLayout(ui);
+        ui.Page.AddView(content,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent,0,1));
+        content.AddView(list=new ListView(ui));
+        list.Adapter=adapter=new ActivityRows(ui,history,Detail);
+        list.Scroll+=(_,_)=>ShowDay();
+        ShowStatus(null,false,null);
+    }
+    private static int Px(Context ui,int dimension)=>ui.Resources!.GetDimensionPixelSize(dimension);
+    private void GoTo(DateTime? last)
+    {
+        history.LastDay=last;
+        history.Changed();
     }
 
-    protected void ShowStatus(ActivityPage page, ActivityRequest retryRequest,
-        Dictionary<(string Pair, string Log), CancellationTokenSource> watches, Dictionary<string, string> names)
+    // The day of the first row in view stands above the list, and that of each further day in the list.
+    private void ShowDay()
     {
-        if (page != null) {
-            previous.Text = page.Next.PreviousDay?.ToShortDateString();
-            if (page.Next.PreviousDay is {} day) previous.Tag = Java.Lang.Long.ValueOf(day.Ticks);
-            previous.Visibility = page.Next.PreviousDay != null ? ViewStates.Visible : ViewStates.Gone;
+        int first=list.FirstVisiblePosition;
+        var name=adapter.Count==0 ? null : ActivityRows.DayName(ActivityRows.Date(adapter[first<adapter.Count ? first : adapter.Count-1]));
+        if(day.Text!=(name ?? string.Empty)) day.Text=name;
+    }
+
+    protected void ShowStatus(ActivityPage? page,bool unreadable,Action? retry)
+    {
+        var showing=history.Showing();
+        if(ui.Subtitle!=showing) ui.Subtitle=showing;
+        bool older=history.LastDay!=null && !history.HasDetail;
+        latest.Visibility=older ? ViewStates.Visible : ViewStates.Gone;
+        ShowDay();
+        head.Visibility=older || !string.IsNullOrEmpty(day.Text) ? ViewStates.Visible : ViewStates.Gone;
+        var notes=(page==null,unreadable,retry!=null);
+        if(noted!=notes) {
+            noted=notes;
+            note.RemoveAllViews();
+            if(unreadable && retry!=null) note.AddView(InlineFolderLoad.Failed(ui,ClientText.Get(ClientKey.ActivityUnreadable),retry));
+            else if(unreadable || page==null) note.AddView(new TextView(ui) {Text=ClientText.Get(unreadable ? ClientKey.ActivityUnreadable : ClientKey.ActivityReading)});
         }
-        bool empty = retryRequest == null && page is { Rows.Length: 0, OlderAvailable: false };
-        status.Text = retryRequest != null ? ClientText.Get(ClientKey.ActivityUnreadable)
-            : page == null ? ClientText.Get(ClientKey.ActivityReading)
-            : empty ? ClientText.Get(ClientKey.ActivityNoMatch)
-            : watches.Count == 0 ? ClientText.Get(ClientKey.ActivitySnapshot)
-            : ClientText.Format("ActivityFollowing", string.Join(", ", watches.Keys.Select(k => k.Pair).Distinct().Select(id => names[id])));
-        status.Visibility=status.Text.Length==0?ViewStates.Gone:ViewStates.Visible;
-        if ((status.Gravity == GravityFlags.Center) != empty) EmptyState(empty);
-        more.Visibility = retryRequest == null ? ViewStates.Gone : ViewStates.Visible;
+        ShowNothing(!unreadable && page is {Rows.Length:0,OlderAvailable:false} ? page : null);
     }
 
-    private void EmptyState(bool empty)
+    // Without a filter the list is empty because nothing happened; with one, because of the filter.
+    private void ShowNothing(ActivityPage? page)
     {
-        status.Gravity=empty?GravityFlags.Center:GravityFlags.Start;
-        status.SetCompoundDrawablesWithIntrinsicBounds(0,empty?Resource.Drawable.shark_fin:0,0,0);
-        // Leave the previous-day footer reachable, even when this day has no rows.
-        statusPanel.LayoutParameters=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent,
-            empty?0:ViewGroup.LayoutParams.WrapContent,empty?1:0);
-        list.LayoutParameters=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent,
-            empty?ViewGroup.LayoutParams.WrapContent:0,empty?0:1);
+        var earlier=page?.Next.PreviousDay;
+        bool filtered=history.HasDetail || history.Filtered || history.LastDay!=null;
+        (string Text,string? Action)? wanted=page==null ? null : filtered
+            ? (ClientText.Get(ClientKey.ActivityNoMatch),history.HasDetail ? null : ClientText.Get(ClientKey.ClearFilters))
+            : (ClientText.Get(ClientKey.EmptyFileChangesToday),earlier is {} last ? ClientText.Format(ClientKey.GoToDay,ActivityRows.DayText(last)) : null);
+        if(emptied==wanted) return;
+        emptied=wanted;
+        if(nothing!=null) content.RemoveView(nothing);
+        nothing=wanted is {} empty ? EmptyState.Show(content,empty.Text,null,empty.Action,filtered ? history.Clear : ()=>GoTo(earlier)) : null;
+        list.Visibility=nothing==null ? ViewStates.Visible : ViewStates.Gone;
     }
 
-    private static void Detail(Main ui, HistoryPage queryState, HistoryRow row)
+    // One function: the same few answers about the row, whether it is a run, failed, was deleted and still has its pair, decide which facts and buttons the one sheet shows and in which order.
+    private void Detail(HistoryRow row)
     {
-        var line=row.Line; var run=row.Run;
-        var dialog=DetailSheet.Create(ui,RunLineText.Title(line,run),out var body,out var actions);
-        int gap=ui.Resources.GetDimensionPixelSize(Resource.Dimension.shell_gutter);
-        Field(ClientKey.ActivityOutcome,RunLineText.Subtitle(line,run,DeviceWords.Device,DeviceWords.Bin));
-        Field(ClientKey.Pair,row.PairName);
-        if(run!=null) Field(ClientKey.RunStarted,RunLineText.LocalTime(run.Start));
-        Field(ClientKey.ActivityTime,RunLineText.LocalTime(line.At)); Field(ClientKey.ActivitySize,RunLineText.Size(line));
-        Field(ClientKey.RelativePath,line.Event.Path); Field(ClientKey.ActivityDetails,RunLineText.Detail(line,run));
-        void Field(ClientKey key,string value) {
-            if(string.IsNullOrEmpty(value))return;
-            var label=ui.Label(ClientText.Get(key),body); label.SetPadding(0,gap,0,0);
-            label.SetTextAppearance(Resource.Style.ActivityMetadata);
-            var primary=ui.Label(value,body); primary.SetTextAppearance(Resource.Style.TextAppearance_Material3_BodyMedium); primary.SetTextIsSelectable(true);
+        var (line,run,name)=row; var item=line.Event;
+        var sheet=DetailSheet.Create(ui,ActivityRows.Title(row),out var body,out var actions,
+            run==null && !ActivityRows.Waits(row) ? ActivityIcon.Item(ui,line,false) : null);
+        var pair=history.Pairs.FirstOrDefault(p=>p.Definition.Id==line.Pair)?.Definition;
+        var reason=RunEventText.Reason(item);
+        Field(body,ClientText.Get(ClientKey.ActivityOutcome),run==null ? RunEventText.ActionText(item,DeviceWords.Device,DeviceWords.Bin) : RunLineText.Outcome(run));
+        if(adapter.Began(row) is {} began) Paragraph(body,began);
+        if(reason is {} failure) {
+            Paragraph(body,RunEventText.Sentence(failure,item.Path));
+            Paragraph(body,ClientText.Get(ClientKey.FailedThen),true);
         }
-        if (run != null) { var events = new Google.Android.Material.Button.MaterialButton(ui) {Text=ui.GetString(Resource.String.run_events)};
-            actions.AddView(events); events.Click+=(_,_)=>{dialog.Dismiss();queryState.DrillDown(line,run);}; }
-        dialog.Show();
+        bool deleted=RunEventText.IsCompletedEffect(item) && ActivityMatch.Tried(item)==nameof(ClientKey.FilterDelete);
+        // Where the copy that went can still be found.
+        if(deleted) Paragraph(body,item.Outcome==nameof(Side.Local) ? ClientText.Format(ClientKey.BinRecovery,DeviceWords.Device) : ClientText.Get(ClientKey.CheckDeletedFiles),true);
+        Field(body,ClientText.Get(ClientKey.Pair),name);
+        if(run!=null) {
+            bool ended=run.Outcome is not (RunHistory.Running or RunHistory.Unexpected);
+            if(ended) Field(body,ClientText.Get(ClientKey.RunTotals),RunLineText.Counts(run));
+            Field(body,ClientText.Get(ClientKey.RunStarted),RunLineText.LocalTime(run.Start));
+            if(ended) Field(body,ClientText.Get(ClientKey.RunEnded),RunLineText.LocalTime(line.At));
+            Field(body,ClientText.Get(ClientKey.RunTrigger),RunLineText.Trigger(run));
+            DetailSheet.Beside(actions,Opens());
+        } else {
+            Field(body,ClientText.Get(ClientKey.ActivityTime),RunLineText.LocalTime(line.At));
+            Field(body,ClientText.Get(ClientKey.FilesSize),RunLineText.Size(line));
+            if(ActivityMatch.Tried(item).Length!=0) {
+                if(pair==null) Field(body,ClientText.Get(ClientKey.RelativePathTitle),item.Path);
+                else if(deleted) Field(body,ClientText.Get(ClientKey.PreviousLocations),DevicePlace(ui,pair,item.Path)+"\n"+DropboxPlace(pair,item.Path));
+                else Places(ui,body,pair,item.Path);
+            } else Field(body,ClientText.Get(ClientKey.RelativePathTitle),item.Path);
+            if(reason==null) Field(body,ClientText.Get(RunEventText.HasMovePaths(item) ? ClientKey.PreviousPath : ClientKey.ActivityDetails),item.Detail);
+        }
+        sheet.Show();
+
+        MaterialButton Opens() {
+            var events=DetailSheet.Styled(ui,ClientText.Get(ClientKey.RunEvents),Resource.Attribute.materialButtonStyle);
+            events.Click+=(_,_)=>{ sheet.Dismiss(); history.DrillDown(line,run); };
+            return events;
+        }
     }
+
+    /// <summary>One named fact of a sheet; nothing for a fact that is not known.</summary>
+    internal static void Field(LinearLayout body,string label,string? value)
+    {
+        if(string.IsNullOrEmpty(value)) return;
+        Paragraph(body,label,true);
+        var fact=new TextView(body.Context) {Text=value};
+        fact.SetTextAppearance(Resource.Style.RowLabel);
+        fact.SetTextIsSelectable(true);
+        body.AddView(fact);
+    }
+    internal static void Paragraph(LinearLayout body,string text,bool muted=false)
+    {
+        var line=new TextView(body.Context) {Text=text};
+        line.SetTextAppearance(muted ? Resource.Style.RowText : Resource.Style.RowLabel);
+        line.SetPadding(0,Px(body.Context!,Resource.Dimension.shell_card_pad),0,0);
+        body.AddView(line);
+    }
+    /// <summary>Where an item of a pair stands on both sides.</summary>
+    internal static void Places(Context ui,LinearLayout body,PairDef pair,string path)
+    {
+        Field(body,ClientText.Format(ClientKey.OnThisDevice,ui.GetString(Resource.String.phone)),DevicePlace(ui,pair,path));
+        Field(body,ClientText.Get(ClientKey.InDropbox),DropboxPlace(pair,path));
+    }
+    internal static string DevicePlace(Context ui,PairDef pair,string path)
+    {
+        string full=PathNames.Child(pair.LocalRoot,path), shared=FolderAccess.SharedRoot+PathNames.PathSeparator;
+        return full.StartsWith(shared,StringComparison.Ordinal) ? Steps(ui.GetString(Resource.String.picker_storage)+PathNames.PathSeparator+full[shared.Length..]) : full;
+    }
+    private static string DropboxPlace(PairDef pair,string path)=>Steps(PathNames.Child(pair.RemoteRoot,path));
+    private static string Steps(string path)=>string.Join(" / ",path.Split(PathNames.PathSeparator,StringSplitOptions.RemoveEmptyEntries));
 }

@@ -10,21 +10,17 @@ VERDICTS = ('SPLIT-PENDING', 'REASON-RECORDED', 'FALSE-POSITIVE')
 REGISTER = Path('tools/ci/structure-debt.md')
 # The measured product source roots. This module owns them because the exporter runs it standalone.
 SOURCE_ROOTS = ('core', 'apps/SyncShark.Android', 'apps/SyncShark.Desktop', 'Installer', 'ExplorerMenu')
-# 'src' is the pre-core layout, kept for older releases and the ratchet's own fixtures.
-ACCEPTED_ROOTS = ('src', *SOURCE_ROOTS)
-SECTION = re.compile(r'^ {0,3}##[ \t]+((?:' + '|'.join(map(re.escape, ACCEPTED_ROOTS)) + r')/[^\r\n]+)\s*$', re.M)
+SECTION = re.compile(r'^ {0,3}##[ \t]+((?:' + '|'.join(map(re.escape, SOURCE_ROOTS)) + r')/[^\r\n]+)\s*$', re.M)
 LEDGER = Path('tools/ci/spec-verdicts.json')
 # Exact-site literal receipts: key, site hash, occurrence and whole-member hash; every other row keeps key/hash.
 RECEIPT_CATEGORIES = ('user-strings', 'magic-tunables')
-SINK = 'sql-sink'  # a reviewed helper parameter that is only SQL text, bound to its whole member's hash
 # One owner of the fields each public row may carry, by kind; the exporter projects through it.
 COMMON_FIELDS = ('key', 'hash', 'size', 'members', 'verdict')
 SIZE_FIELDS = COMMON_FIELDS + ('register',)
 PUBLIC_FIELDS = {
     'long-member': SIZE_FIELDS, 'class-size': SIZE_FIELDS, 'file-size': SIZE_FIELDS,
     'magic-tunables': COMMON_FIELDS + ('occurrence', 'use', 'reason'),
-    'user-strings': COMMON_FIELDS + ('occurrence', 'use', 'reason', 'sinks'),
-    SINK: COMMON_FIELDS + ('parameter', 'symbol', 'reason', 'sinks'),
+    'user-strings': COMMON_FIELDS + ('occurrence', 'use', 'reason'),
 }
 REGISTER_FIELDS = ('path', 'hash')
 DIGEST = re.compile(r'(?:[a-f0-9]{12}~){5}[a-f0-9]{4}')
@@ -87,6 +83,7 @@ def read_ledger(root, private=False):
     return validate_ledger(json.loads(path.read_text(encoding='utf-8-sig')), private)
 
 
+# One function over 40 lines on purpose: one pass of the rules a row must meet, in the order that names the first breach.
 def validate_ledger(data, private=False):
     if data['version'] not in ((1,) if private else (1, 2)):
         raise ValueError('unsupported structural verdict ledger version')
@@ -114,15 +111,6 @@ def validate_ledger(data, private=False):
                     or not isinstance(row.get('reason'), str) or not row['reason'].strip()):
                 raise ValueError('invalid literal receipt')
             identity += (row['occurrence'], row['use'])
-        elif key[1] == SINK:
-            if (row['verdict'] != 'FALSE-POSITIVE' or not isinstance(row.get('parameter'), str)
-                    or not re.fullmatch(r'@?\w+\.@?\w+', row['parameter'])
-                    or not isinstance(row.get('reason'), str) or not row['reason'].strip()
-                    or not isinstance(row.get('symbol'), str) or not row['symbol'].startswith('M:')):
-                raise ValueError('invalid SQL sink receipt')
-            identity += (row['parameter'],)
-        if key[1] in ('user-strings', SINK) and not DIGEST.fullmatch(str(row.get('sinks', ''))):
-            raise ValueError('a user-strings receipt or SQL sink must bind the sink set')
         if identity in seen:
             raise ValueError('duplicate structural verdict identity/hash')
         seen.add(identity)
@@ -180,7 +168,7 @@ def register_sections(text):
 
 def register_source(root, relative):
     path = root / relative
-    if (not any(path.resolve().is_relative_to((root / name).resolve()) for name in ACCEPTED_ROOTS)
+    if (not any(path.resolve().is_relative_to((root / name).resolve()) for name in SOURCE_ROOTS)
             or path.is_symlink()):
         raise ValueError('invalid structure register path: ' + relative)
     return path.read_text(encoding='utf-8-sig')

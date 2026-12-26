@@ -5,7 +5,10 @@ namespace Massdex.SyncShark.Desktop.Host;
 /// <summary>Resolves typed Desktop requests to wire method names in the host catalog.</summary>
 internal static class HostMethods
 {
-    private static readonly Dictionary<string,string> Catalog=Load();
+    private static readonly (Dictionary<string,string> Methods,HashSet<string> Changing) Loaded=Load();
+    private static Dictionary<string,string> Catalog => Loaded.Methods;
+    /// <summary>The method names the catalog marks as state changes.</summary>
+    internal static IReadOnlySet<string> Changing => Loaded.Changing;
     internal static string For<T>() => Named(typeof(T).Name);
     internal static string Named(string key) => Catalog[key];
     // Operations whose request type is not their catalog key are named by the key itself.
@@ -22,6 +25,7 @@ internal static class HostMethods
     internal static string ItemSetIgnored {get;}=Catalog[nameof(ItemSetIgnored)];
     internal static string ItemRetry {get;}=Catalog[nameof(ItemRetry)];
     internal static string ItemDeleteRefusedVersion {get;}=Catalog[nameof(ItemDeleteRefusedVersion)];
+    internal static string ItemUseThisVersion {get;}=Catalog[nameof(ItemUseThisVersion)];
     internal static string PairAdd {get;}=Catalog[nameof(PairAdd)];
     internal static string PairRemove {get;}=Catalog[nameof(PairRemove)];
     internal static string PairCancelRepair {get;}=Catalog[nameof(PairCancelRepair)];
@@ -30,8 +34,8 @@ internal static class HostMethods
     internal static string PairSetPaused {get;}=Catalog[nameof(PairSetPaused)];
     internal static string PairSetExclusion {get;}=Catalog[nameof(PairSetExclusion)];
     internal static IReadOnlyList<string> Required {get;}=[For<FolderChildren>(),For<ItemSearch>(),For<ItemThumbnails>(),For<FolderChanges>(),For<AccountList>()];
-    private static Dictionary<string,string> Load() {
-        using var doc=CliCatalogResource.Load(typeof(ResourceNames).Assembly,ResourceNames.Cli);
-        return CliCatalogResource.Methods(doc.RootElement);
+    private static (Dictionary<string,string>,HashSet<string>) Load() {
+        using var doc=EmbeddedJson.Load(typeof(ResourceNames).Assembly,ResourceNames.Cli);
+        return (CliCatalogResource.Methods(doc.RootElement),CliCatalogResource.ChangingMethods(doc.RootElement));
     }
 }

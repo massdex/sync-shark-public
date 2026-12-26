@@ -4,14 +4,6 @@ if (-not ('Massdex.SyncShark.SetupMessages' -as [type])) { Add-Type -Path (Join-
 
 $packageText = [Func[string,[object[]],string]]{ param($key,$values) [Massdex.SyncShark.SetupMessages]::Text($key,$values) }
 
-function Invoke-SyncSharkIdentityPackage([scriptblock]$Call) {
-    try { & $Call } catch {
-        $key = $_.Exception.GetBaseException().Message
-        if ($key -cmatch '^explorer\.[a-z.]+$') { throw ([Massdex.SyncShark.SetupMessages]::Text($key,[object[]]@())) }
-        throw
-    }
-}
-
 # The packaging host supplies System.Text.Json; the registration adapter still compiles under Windows PowerShell.
 function Read-SyncSharkIdentityContract([string]$Path) {
     $options = [System.Text.Json.JsonSerializerOptions]@{AllowDuplicateProperties=$false}

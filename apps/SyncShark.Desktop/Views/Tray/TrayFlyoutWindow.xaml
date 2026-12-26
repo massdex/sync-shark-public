@@ -16,7 +16,7 @@
           <DockPanel Visibility="{Binding ShowingNotices,Converter={StaticResource BooleanToVisibilityConverter}}"><DockPanel DataContext="{Binding Notices}">
             <TextBlock DockPanel.Dock="Top" AutomationProperties.LiveSetting="Polite" Text="{Binding ErrorMessage}" Visibility="{Binding HasError,Converter={StaticResource BooleanToVisibilityConverter}}" TextWrapping="Wrap"/>
             <ContentControl DockPanel.Dock="Top" Content="{Binding ReadError}" Tag="{Binding RefreshRead}" Style="{StaticResource ReadFailureHost}"/>
-            <ListBox AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Style="{StaticResource RootActivityRows}" VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.PanningMode="VerticalOnly" HorizontalContentAlignment="Stretch" ItemsSource="{Binding ActivityRows}" ItemTemplate="{StaticResource ActivityRow}"/>
+            <ListBox Style="{StaticResource TrayNoticeRows}" VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.PanningMode="VerticalOnly" HorizontalContentAlignment="Stretch" ItemsSource="{Binding ActivityRows}" ItemTemplate="{StaticResource ActivityRow}"/>
           </DockPanel></DockPanel>
         </Grid></Grid>
     </DockPanel>

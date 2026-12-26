@@ -10,6 +10,7 @@
     <Resource Language="en-us"/>
   </Resources>
   <Dependencies>
+    <!-- MinVersion is the Windows version the Desktop project targets. MaxVersionTested is the SDK version of Windows 11 24H2. -->
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/>
   </Dependencies>
   <Applications>

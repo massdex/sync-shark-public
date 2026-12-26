@@ -1,6 +1,5 @@
 using Massdex.SyncShark.Desktop.ViewModels.Files;
-using Massdex.SyncShark.Desktop.ViewModels.Connections;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using SyncShark.Cli.Shared;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
@@ -27,6 +26,68 @@ public sealed class FilesTests
         await vm.NewFolder.ExecuteAsync();
         Assert.Equal("Sync Shark could not do that. Check whether it took effect before trying again.",vm.ErrorMessage);
         Assert.Equal("Child",vm.ChildName);
+    }
+
+    /// <summary>Each press that goes to another place, and Show Deleted, leaves one line in the log that names the press and no folder. What the page
+    /// does by itself leaves none, and neither does a press that stays where it is.</summary>
+    [Fact]
+    public async Task A_move_and_Show_Deleted_leave_one_line_each_without_a_path()
+    {
+        var source=new FilesReadTests.Source();var actions=new RecordingExternalActions();
+        var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
+        using var log=new FailureLog();
+        vm.Visit(new("account","Private/Inner"));
+        await vm.Go.ExecuteAsync(vm.Current);
+        await vm.Go.ExecuteAsync(new Location("account","Private"));
+        vm.Open(new(new("Inner",true),"Private"));
+        vm.Up();
+        await vm.Back.ExecuteAsync();
+        await vm.Forward.ExecuteAsync();
+        vm.Search="Private";await vm.SubmitSearch.ExecuteAsync();
+        vm.Selection([new(new("found.txt",false),"Private/Elsewhere")]);
+        await vm.DetailFields.Single(f=>f.Label==ClientText.Get(ClientKey.FilesLocation)).Command!.ExecuteAsync();
+        Assert.Equal("Private/Elsewhere",vm.Current.Path);
+        vm.ShowDeleted=true;await vm.ClearFilters.ExecuteAsync();await vm.ClearFilters.ExecuteAsync();
+        vm.Scope("account");
+        var lines=log.Lines();
+        Assert.Equal(["Go ","FilesRow ","FilesAncestors ","FilesBack ","FilesForward ","FilesLocation ","FilesShowDeleted True","FilesShowDeleted False"],
+            lines.Select(l=>l.Split('\t')).Where(f=>f[2]==LogFiles.Navigate).Select(f=>f[3]+" "+f[4]));
+        Assert.DoesNotContain(lines,l=>l.Contains("Private")||l.Contains("Inner"));
+    }
+
+    /// <summary>Retry, F5, Preview and Versions leave one line each; what the page reads by itself leaves none.</summary>
+    [Fact]
+    public async Task A_press_that_only_reads_leaves_one_line()
+    {
+        var refused=new ApiResult(ApiResult.Failed);
+        var source=new FilesReadTests.Source{Preview=(_,_)=>Task.FromResult(refused),Reply=_=>refused};var actions=new RecordingExternalActions();
+        var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
+        await FailureLog.Presses(()=>{vm.SetVisible(true);vm.AccountsChanged();vm.Scope("account");});
+        await FailureLog.Presses(()=>vm.Retry.ExecuteAsync(),nameof(ClientKey.Retry));
+        await FailureLog.Presses(vm.Reload,nameof(ClientKey.Refresh));
+        vm.Search="Child";await vm.SubmitSearch.ExecuteAsync();
+        await FailureLog.Presses(vm.ShowChanges);
+        vm.Selection([new(new("A.pdf",false,Preview:true),"")]);
+        await FailureLog.Presses(()=>vm.Preview.ExecuteAsync(),nameof(ClientKey.FilesPreview));
+        await FailureLog.Presses(()=>vm.RowActions.Single(a=>a.Label==ClientText.Get(ClientKey.FilesVersions)).Command.ExecuteAsync(),nameof(ClientKey.FilesVersions));
+        vm.SetVisible(false);
+    }
+
+    /// <summary>An account opened by its row and All Accounts in the path are the choice of an account; the way up is not. Under the header's account
+    /// the header makes the choice, and its own line.</summary>
+    [Fact]
+    public async Task An_account_opened_in_Files_and_All_Accounts_leave_the_word_Account()
+    {
+        var source=new FilesReadTests.Source();var actions=new RecordingExternalActions();int cleared=0;
+        var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>cleared++);
+        using var log=new FailureLog();
+        var account=new FilesRow(new("Personal",true),"",new("account",null,0));
+        vm.Open(account);await vm.Go.ExecuteAsync(vm.AccountsRoot);await vm.Go.ExecuteAsync(vm.AccountsRoot);
+        vm.Open(account);vm.Up();
+        vm.Scope("account");await vm.Go.ExecuteAsync(vm.AccountsRoot);
+        Assert.Equal(1,cleared);
+        Assert.Equal(["Account ","Account ","Account ","FilesAncestors "],
+            log.Lines().Select(l=>l.Split('\t')).Where(f=>f[2]==LogFiles.Navigate).Select(f=>f[3]+" "+f[4]));
     }
 
     /// <summary>Two and four interleaved pages, a repeated frame, a changed selection and a retry.</summary>

@@ -1,8 +1,5 @@
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
 using Massdex.SyncShark.Desktop.Presentation;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 
 namespace Massdex.SyncShark.Desktop.Tests.Views;
 
@@ -10,15 +7,12 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 public sealed class TextEditMenuTests(WpfTestApp wpf)
 {
     [Theory, InlineData("Light"), InlineData("Dark")]
-    public void Text_field_opens_house_menu_with_edit_commands_for_that_field(string theme) => wpf.Run(app =>
+    public void Text_field_opens_house_menu_with_edit_commands_for_that_field(string theme) => wpf.Run(theme, app =>
     {
-        var resources = app.Resources.MergedDictionaries;
-        var previous = resources[0];
         var field = new TextBox { Text = "Search folders", Width = 260 };
         var window = new Window { Content = field, SizeToContent = SizeToContent.WidthAndHeight, ShowActivated = false, ShowInTaskbar = false };
         try
         {
-            resources[0] = new() { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
             window.Show();
             Assert.Same(app.FindResource(typeof(TextBox)), field.Style);
             var menu = Assert.IsType<ContextMenu>(field.ContextMenu);
@@ -43,6 +37,6 @@ public sealed class TextEditMenuTests(WpfTestApp wpf)
             }
             finally { menu.IsOpen = false; }
         }
-        finally { window.Close(); resources[0] = previous; }
+        finally { window.Close(); }
     });
 }

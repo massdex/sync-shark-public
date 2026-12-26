@@ -1,9 +1,4 @@
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 using Massdex.SyncShark.Desktop.Views.FolderPairs;
 using Massdex.SyncShark.Desktop.Views.Shared;
 
@@ -21,30 +16,26 @@ public sealed class FilterSearchTextTests(WpfTestApp wpf)
         var host=new ReleasedCommandHost([pair]); var external=new RecordingExternalActions(); var dialogs=new RecordingDialogService();
         var vm=new PairsViewModel(host,dialogs,external,new(host,external));
         const string typed="Photos 2024 archive";
-        wpf.Run(app=>{
-            var resources=app.Resources.MergedDictionaries; var before=resources[0];
-            resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
+        wpf.Run(theme, app=>{
             var clipped=new List<string>();
-            try {
-                var editor=new PairEditor {DataContext=vm}; Layout(editor,760,540);
-                var filters=Tree(editor).OfType<FolderFilter>().ToArray();
-                var sides=filters.Select(filter=>filter.DataContext==vm.PcBrowser?"PC":"Dropbox").OrderBy(side=>side,StringComparer.Ordinal).ToArray();
-                Assert.Equal(new[]{"Dropbox","PC"},sides);
-                foreach(var filter in filters) {
-                    var side=filter.DataContext==vm.PcBrowser?"PC":"Dropbox";
-                    filter.ShowSearch(); var popup=(FrameworkElement)filter.FilterPopup.Child;
-                    var field=Tree(popup).OfType<TextBox>().Single();
-                    field.Text=typed;
-                    popup.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
-                    Layout(popup,(int)Math.Ceiling(popup.DesiredSize.Width),(int)Math.Ceiling(popup.DesiredSize.Height));
-                    field.UpdateLayout();
-                    FolderChangesRenderTests.PictureFile(popup,$"filter-{side}",theme);
-                    var content=Tree(popup).OfType<ScrollViewer>().First(view=>view.Name=="PART_ContentHost");
-                    var line=LineHeight(field,typed);
-                    if(field.ActualHeight<line) clipped.Add($"{side} at {theme}: box {field.ActualHeight:F1}px is shorter than the {line:F1}px line (font {field.FontSize})");
-                    if(content.ViewportHeight<content.ExtentHeight) clipped.Add($"{side} at {theme}: a {field.ActualHeight:F0}px box with {field.Padding} padding leaves a {content.ViewportHeight:F1}px content viewport for a {content.ExtentHeight:F1}px line, so the typed text is clipped");
-                }
-            } finally { resources[0]=before; }
+            var editor=new PairEditor {DataContext=vm}; Layout(editor,760,540);
+            var filters=Tree(editor).OfType<FolderFilter>().ToArray();
+            var sides=filters.Select(filter=>filter.DataContext==vm.Folders.PcBrowser?"PC":"Dropbox").OrderBy(side=>side,StringComparer.Ordinal).ToArray();
+            Assert.Equal(new[]{"Dropbox","PC"},sides);
+            foreach(var filter in filters) {
+                var side=filter.DataContext==vm.Folders.PcBrowser?"PC":"Dropbox";
+                filter.ShowSearch(); var popup=(FrameworkElement)filter.FilterPopup.Child;
+                var field=Tree(popup).OfType<TextBox>().Single();
+                field.Text=typed;
+                popup.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+                Layout(popup,(int)Math.Ceiling(popup.DesiredSize.Width),(int)Math.Ceiling(popup.DesiredSize.Height));
+                field.UpdateLayout();
+                FolderChangesRenderTests.PictureFile(popup,$"filter-{side}",theme);
+                var content=Tree(popup).OfType<ScrollViewer>().First(view=>view.Name=="PART_ContentHost");
+                var line=LineHeight(field,typed);
+                if(field.ActualHeight<line) clipped.Add($"{side} at {theme}: box {field.ActualHeight:F1}px is shorter than the {line:F1}px line (font {field.FontSize})");
+                if(content.ViewportHeight<content.ExtentHeight) clipped.Add($"{side} at {theme}: a {field.ActualHeight:F0}px box with {field.Padding} padding leaves a {content.ViewportHeight:F1}px content viewport for a {content.ExtentHeight:F1}px line, so the typed text is clipped");
+            }
             Assert.Empty(clipped);
             void Layout(FrameworkElement view,int width,int height) {
                 if(view is Control control) {control.Background=(Brush)app.FindResource("Canvas"); control.Foreground=(Brush)app.FindResource("Ink");}

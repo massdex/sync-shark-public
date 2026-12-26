@@ -1,5 +1,3 @@
-using Massdex.SyncShark.Desktop.Services;
-
 namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 
 /// <summary>Runs host signals inline so a test needs no dispatcher loop.</summary>

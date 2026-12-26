@@ -3,6 +3,7 @@ using SyncShark.Core.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs;
 
+/// <summary>The folders chosen in an editor and what they mean for the pair.</summary>
 public sealed class FolderSelectionTests
 {
     [Fact]
@@ -32,6 +33,14 @@ public sealed class FolderSelectionTests
         selection.PickRoot("remote","/P/C");
         Assert.Equal("/P/C",selection.Root("remote"));
         Assert.True(selection.Tick("remote","/P/C"));
+    }
+    /// <summary>Checks that a chosen folder is the root, and whole, when the only tick below it would make a deeper item the root.</summary>
+    [Theory,InlineData("local",@"C:\P","A.txt"),InlineData("local",@"C:\P","Q/A"),InlineData("remote","/P","A.txt"),InlineData("remote","/P","Q/A")]
+    public void Choosing_a_folder_with_one_tick_below_takes_the_whole_folder(string side,string root,string ticked) {
+        var selection=new FolderSelection(); selection.SetFolder(side,FolderSelection.Child(side,root,ticked),true);
+        selection.PickRoot(side,root);
+        Assert.Equal(root,selection.Root(side));
+        Assert.True(selection.Tick(side,root));
     }
     [Theory,InlineData(4),InlineData(240)]
     public async Task Mixed_depth_branches_share_parent_listings_and_do_not_inventory_selected_subtrees(int width) {

@@ -8,19 +8,14 @@ internal sealed class FilesRows
     internal List<FilesRow> Items {get;private set;}=[];
     internal string Sort {get;private set;}=nameof(FilesRow.Name);
     internal bool Descending {get;private set;}
+    private Func<FolderChild,long?>? value; // what Sort reads from a file; null sorts by name
     internal void Clear() { Items=[]; byItem.Clear(); }
-    internal void Order(string key,bool descending) { Sort=key; Descending=descending; Items.Sort(Compare); }
-    private int Compare(FilesRow a,FilesRow b) {
-        int folders=FolderPicker.FoldersFirst(a.Item,b.Item); if(folders!=0) return folders;
-        if(!a.Item.IsFolder && Sort!=nameof(FilesRow.Name)) {
-            var x=Sort==nameof(FilesRow.Size)?a.Item.Size:a.Item.Modified; var y=Sort==nameof(FilesRow.Size)?b.Item.Size:b.Item.Modified;
-            if(x.HasValue!=y.HasValue) return x.HasValue?-1:1;
-            int value=Nullable.Compare(x,y); if(value!=0) return Descending?-value:value;
-        }
-        int name=ExplorerOrder.Names.Compare(a.Name,b.Name);
-        if(name==0) name=string.CompareOrdinal(a.Account,b.Account) is var id and not 0 ? id : string.CompareOrdinal(a.Path,b.Path);
-        return Descending?-name:name;
+    internal void Order(string key,bool descending) {
+        Sort=key; Descending=descending;
+        value=key==nameof(FilesRow.Name)?null:key==nameof(FilesRow.Size)?item=>item.Size:item=>item.Modified;
+        Items.Sort(Compare);
     }
+    private int Compare(FilesRow a,FilesRow b)=>FolderPicker.CompareRows((a.Item,a.Account,a.Path),(b.Item,b.Account,b.Path),value,Descending,ExplorerOrder.Names);
     internal bool Merge(IEnumerable<FilesRow> rows) {
         var page=rows.Where(row=>byItem.TryAdd(row,row)).ToList();
         if(page.Count==0) return false;

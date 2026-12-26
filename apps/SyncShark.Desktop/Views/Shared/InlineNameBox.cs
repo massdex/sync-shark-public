@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 namespace Massdex.SyncShark.Desktop.Views.Shared;
 
@@ -22,5 +23,9 @@ public sealed class InlineNameBox : TextBox
         if(e.Key is Key.Escape or Key.Enter){e.Handled=true;(e.Key==Key.Enter?Commit:Cancel)?.Execute(null);} else base.OnKeyDown(e);
     }
     /// <inheritdoc/>
-    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e) { base.OnLostKeyboardFocus(e); if(IsVisible)Commit?.Execute(null); }
+    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e) {
+        base.OnLostKeyboardFocus(e);
+        // Editing goes on when focus returns by itself: from the box's own menu, or from another program (no new focus here).
+        if(IsVisible && e.NewFocus is not (null or MenuBase or MenuItem)) Commit?.Execute(null);
+    }
 }

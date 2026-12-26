@@ -139,7 +139,7 @@
       "Sync Shark Desktop": {
         "type": "Project",
         "dependencies": {
-          "SyncShark.Core": "[0.4.68, )"
+          "SyncShark.Core": "[0.4.72, )"
         }
       },
       "syncshark.core": {
@@ -147,6 +147,19 @@
         "dependencies": {
           "Microsoft.Data.Sqlite.Core": "[10.0.11, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )"
+        }
+      },
+      "SyncShark.Core.Host": {
+        "type": "Project",
+        "dependencies": {
+          "SyncShark.Core": "[0.4.72, )",
+          "SyncShark.Dropbox": "[0.4.72, )"
+        }
+      },
+      "syncshark.dropbox": {
+        "type": "Project",
+        "dependencies": {
+          "SyncShark.Core": "[0.4.72, )"
         }
       }
     }

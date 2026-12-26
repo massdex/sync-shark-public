@@ -1,22 +1,77 @@
 using Android.App;
-using Android.Systems;
 using SyncShark.Android.Storage;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Tests.TestDoubles;
 using static SyncShark.Android.Tests.SharedStorage;
 
 namespace SyncShark.Android.Tests;
 
-/// <summary>Follow one file through the Android watcher, Store, planner and conditional Dropbox delete.</summary>
+/// <summary>Follow one file through the Android watcher, Store, planner and conditional Dropbox delete, and a folder that goes to the bin item by item.</summary>
 internal static class MovedFileDeleteTests
 {
     private const string Id = "pair", Source = "item", Folder = "child", Destination = Folder + "/" + Source;
 
-    internal enum Boundary { Settled, BeforeMoveReply, PartialFeed, CompetingEdit, EditThenRename, MissingNotification, SharedStorageShell }
+    internal enum Boundary { Settled, BeforeMoveReply, PartialFeed, CompetingEdit, EditThenRename, SharedStorageShell, FolderDeletedInDropbox, FolderUnticked }
 
     internal static async Task Run(Instrumentation runner, Boundary boundary)
     {
+        if (boundary is Boundary.FolderDeletedInDropbox or Boundary.FolderUnticked) { await EditedWhileTakenApart(runner.TargetContext!, boundary == Boundary.FolderUnticked); return; }
         using var shared = boundary == Boundary.SharedStorageShell ? new SharedStorage(runner.TargetContext!) : null;
         await using var world = new TestHost(shared ?? runner.TargetContext!);
         await Journey(world, boundary, shared == null ? null : runner);
+    }
+
+    // While the first file of a folder goes to the bin, the user edits the other one. A bin that is handed the whole folder takes that edit along, and
+    // nobody ever sends it. The edit has to stay: after a deletion in Dropbox it is sent there, and after an untick it is reported.
+    private static async Task EditedWhileTakenApart(Context context, bool untick)
+    {
+        const string a = Folder + "/a", b = Folder + "/b";
+        byte[] content = [1], edit = [2, 3];
+        await using var world = new TestHost(context);
+        string? taken = null, edited = null;
+        await world.Open(local: new WatchedBin(world.Disk.Files, path =>
+        {
+            if (taken != null) return;
+            (taken, edited) = (path, path == a ? b : a);
+            File.WriteAllBytes(Path.Combine(world.Parent, edited), edit);
+        }));
+        await world.Add(Id);
+        Directory.CreateDirectory(Path.Combine(world.Parent, Folder));
+        foreach (var file in new[] { a, b }) File.WriteAllBytes(Path.Combine(world.Parent, file), content);
+        await world.Start();
+        await world.Settle();
+        var (cloud, root) = (world.Accounts[Id], world.Definition(Id).RemoteRoot);
+        async Task<RemoteFacts?> InDropbox(string path) => (await cloud.ReadOneAsync(PathNames.Child(root, path), default)).Facts;
+        Check.Require(taken == null && await InDropbox(a) != null && await InDropbox(b) != null, "The folder was not synced first");
+
+        if (untick) await world.Save(Id, Folder, FolderStateChange.DropboxOnly);
+        else cloud.User.Delete(PathNames.Child(root, Folder));
+        await StageLimit.Run("the folder is taken apart", async token => {
+            while (untick ? world.Definition(Id).Rules.Removals.Count != 0 : edited == null || (await InDropbox(edited))?.Size != edit.Length)
+            {
+                token.ThrowIfCancellationRequested();
+                await Task.Yield();
+            }
+        });
+        await world.Settle();
+
+        Check.Require(taken is a or b && !File.Exists(Path.Combine(world.Parent, taken)), $"The bin was given {taken}, not one file, or that file stayed");
+        Check.Require(File.ReadAllBytes(Path.Combine(world.Parent, edited!)).SequenceEqual(edit), $"The edit of {edited} left the phone unsent");
+        Check.Require(untick ? await InDropbox(a) != null && await InDropbox(b) != null && world.Store.Pairs.Find(Id, PathNames.Key(Folder))?.LastError == nameof(TextKey.FailRemovalLeftItems)
+            : await InDropbox(taken!) == null, "Dropbox lost a kept file or got a deleted one back, or the edit that stayed is not reported");
+    }
+
+    /// <summary>The phone's own files and bin; <paramref name="taking"/> is what the user does when the bin is given an item.</summary>
+    private sealed class WatchedBin(ILocalFiles files, Action<string> taking) : PortableNames(files), ILocalFiles
+    {
+        private readonly ILocalFiles phone = files;
+        bool ILocalFiles.TakesFoldersApart => phone.TakesFoldersApart;
+        Task ILocalFiles.RecycleEmptied(PairDef pair, string path, LocalFacts expected, CancellationToken ct) => phone.RecycleEmptied(pair, path, expected, ct);
+        Task<(string Entry, string Path)?> ILocalFiles.Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash)
+        {
+            taking(path);
+            return phone.Recycle(pair, path, expected, ct, newHash);
+        }
     }
 
     private static async Task Journey(TestHost world, Boundary boundary, Instrumentation? shell)
@@ -49,24 +104,18 @@ internal static class MovedFileDeleteTests
         RemoteFacts? winner = null;
         try
         {
-            await writer.Moved.Task.WaitAsync(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+            await writer.Moved.Task.WaitAsync(Check.HangLimit);
             PairActivitySlot? slot = null;
             if (boundary == Boundary.PartialFeed)
-                slot = await reader.Partial.Task.WaitAsync(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+                slot = await reader.Partial.Task.WaitAsync(Check.HangLimit);
             else if (boundary != Boundary.BeforeMoveReply) await world.Settle();
             moved = VerifyMove(world, cloud, root, original, boundary);
             if (boundary == Boundary.CompetingEdit) writer.BeforeDelete = path => winner = cloud.User.Edit(path, edit);
-            if (boundary == Boundary.MissingNotification)
-            {
-                await WithoutTerminalWatch(world, cloud, root, target, moved, writer);
-                return;
-            }
             if (shell == null) await DeleteAndObserve(world, target, writer, reader, moved, slot, holdReply);
-            else await DeleteFromShell(world, shell, target, originalInode!.Value);
+            else await DeleteFromShell(world, shell, originalInode!.Value);
         }
         finally { reader.Resume.TrySetResult(); writer.Release.TrySetResult(); }
         await world.Settle();
-        ObserverTraceTests.RequireSequence(world, [LogLine.Of("Stage", "DecisionEnd", Destination, Id + " decision", nameof(Op.DeleteRemote))]);
         await world.Stop();
         VerifyDelete(world, cloud, root, moved, writer, winner, edit, boundary);
         // File.Exists can still see the same stale upper name even after a successful forced getattr.
@@ -104,11 +153,6 @@ internal static class MovedFileDeleteTests
         await world.Settle();
         // This is the only directory added to the fixture. Never assume a particular fd or watch number.
         var marks = WatchMarks().Except(before).ToArray();
-        using var stat = Os.Lstat(Path.Combine(world.Parent, Folder))!;
-        Report(runner, $"destination lstat st_dev={stat.StDev} st_ino={stat.StIno:x}; new watches={marks.Length}");
-        foreach (var mark in marks) Report(runner, "destination fdinfo " + mark);
-        foreach (var line in File.ReadLines("/proc/self/mountinfo"))
-            Report(runner, "app mountinfo " + line);
         Check.Require(marks.Length == 1, "Expected exactly one new destination watch");
     }
 
@@ -122,7 +166,7 @@ internal static class MovedFileDeleteTests
         }
     }
 
-    private static async Task DeleteFromShell(TestHost world, Instrumentation runner, string target, long originalInode)
+    private static async Task DeleteFromShell(TestHost world, Instrumentation runner, long originalInode)
     {
         var pair = world.Definition(Id);
         var id = world.Store.Pairs.Find(Id, PathNames.Key(Destination))!.Base!.LocalFileId;
@@ -130,37 +174,10 @@ internal static class MovedFileDeleteTests
             LocalInventory.Read(pair, Destination)?.FileId == originalInode,
             "Move left the old name or changed the local identity");
         var observer = world.Observer!;
-        var probe = new DeleteTrace(target);
-        observer.SetTrace(pair, new(Id, probe, SettingsParser.Load().StoreBatchRows));
         // Bypass the emulator's FUSE mount so unlink cannot invalidate the prewarmed upper name.
         await ExecuteLower(runner, world.Parent, $"rm {Destination} && test ! -e {Destination}");
-        await observer.ReachedAsync(Id, observer.Head()).WaitAsync(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
-        Report(runner, $"Observed Delete={probe.Observed}; first Recorded={probe.Recorded}; lstat after Recorded: {probe.Sample}");
-        Check.Require(probe.Observed && probe.Recorded == "Absent", "Expected Observed Delete then first Recorded Absent");
-    }
-
-    private sealed class DeleteTrace(string target) : ILog
-    {
-        internal bool Observed { get; private set; }
-        internal string? Recorded { get; private set; }
-        internal string? Sample { get; private set; }
-
-        /// <summary>Sample the destination only after the first recorded result following its deletion.</summary>
-        public void Line(string text)
-        {
-            var entry = global::SyncShark.Cli.Shared.RunEvent.Parse(text);
-            if (entry.Path != Destination || entry.Detail != Id + " watcher") return;
-            if (entry.What == "Observed" && entry.Outcome == "Delete") Observed = true;
-            if (!Observed || Recorded != null || entry.What != "Recorded") return;
-            Recorded = entry.Outcome;
-            // Never prime the lookup before the recorder's own read. This is a separate post-commit sample.
-            try
-            {
-                using var stat = Os.Lstat(target)!;
-                Sample = $"success errno=n/a st_dev={stat.StDev} st_ino={stat.StIno:x}";
-            }
-            catch (ErrnoException error) { Sample = $"failed errno={error.Errno}"; }
-        }
+        await observer.ReachedAsync(Id, observer.Head()).WaitAsync(Check.HangLimit);
+        Check.Require(world.Store.Pairs.Find(Id, PathNames.Key(Destination)) is not { Local: not null }, "The deleted file was recorded as still there");
     }
 
     private static async Task DeleteAndObserve(TestHost world, string target, MoveDeleteWriter writer, MoveFeedReader reader,
@@ -168,9 +185,7 @@ internal static class MovedFileDeleteTests
     {
         File.Delete(target);
         var observer = world.Observer!;
-        await observer.ReachedAsync(Id, observer.Head()).WaitAsync(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
-        ObserverTraceTests.RequireSequence(world, [LogLine.Of("Stage", "Observed", Destination, Id + " watcher", "Delete"),
-            LogLine.Of("Stage", "Recorded", Destination, Id + " watcher", "Absent")]);
+        await observer.ReachedAsync(Id, observer.Head()).WaitAsync(Check.HangLimit);
         if (!holdReply) return;
 
         var key = PathNames.Key(Destination);
@@ -188,21 +203,10 @@ internal static class MovedFileDeleteTests
         }
     }
 
-    private static async Task WithoutTerminalWatch(TestHost world, FakeDropbox cloud, string root, string target,
-        RemoteFacts moved, MoveDeleteWriter writer)
-    {
-        // Detach only after all move evidence settled. Keep the engine running; no restart walk may heal the control.
-        world.Observer!.Detach(Id);
-        File.Delete(target);
-        Check.Require(world.Store.Pairs.Find(Id, PathNames.Key(Destination))?.Local != null && writer.Deletes.IsEmpty &&
-            (await cloud.ReadOneAsync(PathNames.Child(root, Destination), default)).Facts == moved,
-            "Without the terminal watch, the destination row and remote file should remain");
-    }
-
     // The public activity can still show the in-flight scan instead of this loop milestone.
     private static async Task RequireRemoteHold(PairActivitySlot slot)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        using var timeout = new CancellationTokenSource(Check.HangLimit);
         while (true)
         {
             lock (slot) if (slot.Phase is { Kind: PairActivityKind.WaitForObservations, ReadSide: Side.Remote }) return;

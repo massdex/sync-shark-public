@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using SyncShark.Android.Update;
+using SyncShark.Cli.Shared;
 
 namespace SyncShark.Android.Tests;
 
@@ -23,7 +24,9 @@ internal sealed class AndroidReleaseFeedTests : HttpMessageHandler
         var path = request.RequestUri!.AbsoluteUri;
         paths.Add(path);
         if (Hold != null) await Hold.Task.WaitAsync(token);
-        if (Fault == "offline") throw new HttpRequestException();
+        // The failure of the app's own connection, not an invented one: no name ending in .invalid ever resolves (RFC 6761).
+        if (Fault == "offline")
+            using (await StageLimit.Run("a name that never resolves", limit => AndroidReleaseFeed.Default.Read("https://offline.invalid/", limit))) { }
         if (path == Api + Tags)
         {
             var tags = new[] { "v99.0.0", "android-v0.9.9", "android-v1.0.0-rc1", "android-v0.10.0", "android-v01.2.3", "android-v9.1" };
@@ -49,6 +52,8 @@ internal sealed class AndroidReleaseFeedTests : HttpMessageHandler
 
     internal static async Task Run()
     {
+        Check.Require(ReleaseMetadata.ReleaseApi.AbsoluteUri == Api && Asset.StartsWith(ReleaseMetadata.ReleaseSite.AbsoluteUri, StringComparison.Ordinal) &&
+            AndroidReleaseFeed.Releases == ReleaseMetadata.ReleaseSite.AbsoluteUri + "releases", "The phone and Windows share one release address");
         using var handler = new AndroidReleaseFeedTests();
         using var client = new HttpClient(handler);
         var feed = new AndroidReleaseFeed(client);
@@ -66,7 +71,7 @@ internal sealed class AndroidReleaseFeedTests : HttpMessageHandler
             handler.paths.Clear();
             var refused = false;
             try { await feed.Latest(() => { }, default); }
-            catch (Exception error) when (UpdateCheck.Failure(error)) { refused = true; }
+            catch (Exception error) when (UpdateFailure.Explains(error)) { refused = true; }
             Check.Require(refused && handler.paths.SequenceEqual(new[] { Api + Tags, Api + Releases + "0.10.0" }), fault);
         }
     }

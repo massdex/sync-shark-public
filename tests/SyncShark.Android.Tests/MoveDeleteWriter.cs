@@ -13,7 +13,19 @@ internal sealed class MoveDeleteWriter(FakeDropbox account, bool holdReply) : IR
     internal ConcurrentQueue<(DeleteItem Item, Outcome Result)> Deletes { get; } = new();
     public int UploadBatchMaximum => account.UploadBatchMaximum;
     public Task<IReadOnlyList<WriteResult>> CreateFoldersAsync(IReadOnlyList<string> paths, CancellationToken ct) => account.CreateFoldersAsync(paths, ct);
-    public Task<IReadOnlyList<WriteResult>> UploadAsync(IReadOnlyList<UploadItem> items, CancellationToken ct) => account.UploadAsync(items, ct);
+    internal TaskCompletionSource? UploadRelease { get; init; }
+    public async Task<IReadOnlyList<WriteResult>> UploadAsync(IReadOnlyList<UploadItem> items, CancellationToken ct)
+    {
+        // FakeDropbox copies directly; expose the in-flight source as the real provider does.
+        if (UploadRelease != null) {
+            var item = items.Single();
+            item.File!.Start(Op.Upload, item.RemoteRelativePath!, total: item.Source.Size);
+            using var transfer = PairActivitySlot.Show(new(PairActivityKind.Upload, Side.Local, Side.Remote,
+                item.LocalRelativePath, item.RemoteRelativePath, items.Count, BytesDone: 0, BytesTotal: item.Source.Size));
+            await UploadRelease.Task.WaitAsync(ct);
+        }
+        return await account.UploadAsync(items, ct);
+    }
 
     public async Task<IReadOnlyList<WriteResult>> MoveAsync(IReadOnlyList<MoveItem> items, CancellationToken ct)
     {

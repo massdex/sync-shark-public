@@ -1,11 +1,10 @@
+using SyncShark.Cases.Tests.Convergence;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Convergence;
-using SyncShark.Core.Tests.Fakes;
 using SyncShark.Dropbox;
 using static SyncShark.Core.Tests.Dropbox.DropboxProviderChecks;
 
@@ -18,11 +17,12 @@ internal static class ListedNamesCheck
 
     public static async Task Run()
     {
-        foreach (var malformed in new[] { "a/../b", "a\0b" }) await MalformedPage(malformed);
+        await MalformedPage();
+        await RootWithSeparator();
     }
 
     // The account's own pages in Dropbox's words; a listing always takes a second page.
-    private static ReplyWire Wire(FakeDropbox cloud, Action<bool>? listed = null)
+    internal static ReplyWire Wire(FakeDropbox cloud, Action<bool>? listed = null, Func<RemotePage, RemotePage[]>? arrange = null)
     {
         RemotePage? rest = null;
         return new(async (request, ct) =>
@@ -37,7 +37,14 @@ internal static class ListedNamesCheck
                 return await Reply(new(entries[..1], "rest", true));
             }
             var at = body.RootElement.GetProperty(DropboxProtocol.Cursor).GetString()!;
-            return await Reply(at == "rest" ? rest! : await cloud.ContinueAsync(at, ct));
+            if (at == "rest") return await Reply(rest!);
+            var page = await cloud.ContinueAsync(at, ct);
+            if (arrange == null) return await Reply(page);
+            var all = page.Entries.ToList();
+            while (page.HasMore) { page = await cloud.ContinueAsync(page.Cursor, ct); all.AddRange(page.Entries); }
+            var arranged = arrange(page with { Entries = all });
+            rest = arranged[^1];
+            return await Reply(arranged[0]);
         });
     }
     private static Task<HttpResponseMessage> Reply(RemotePage page) => Json(JsonSerializer.Serialize(new Dictionary<string, object> {
@@ -47,7 +54,7 @@ internal static class ListedNamesCheck
             [DropboxProtocol.ContentHash] = e.Facts?.Hash, [DropboxProtocol.Size] = e.Facts?.Size,
             [DropboxProtocol.ClientModified] = DateTimeOffset.FromUnixTimeSeconds(e.Facts?.Modified ?? 0) }),
         [DropboxProtocol.Cursor] = page.Cursor, [DropboxProtocol.HasMore] = page.HasMore }));
-    private static PairLoopChecks.Reader Decoded(FakeDropbox cloud, HttpClient http)
+    internal static PairLoopChecks.Reader Decoded(FakeDropbox cloud, HttpClient http)
     {
         var provider = Provider(http);
         return new(cloud, (at, ct) => provider.ContinueAsync(at, ct)) { Listing = provider.ListAsync };
@@ -58,7 +65,7 @@ internal static class ListedNamesCheck
     {
         using var pc = new PcUser();
         var (pair, cloud) = await RepairChecks.Bound(pc); var database = pc.At("fixture.db"); string saved;
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)); var ct = stop.Token;
+        using var stop = new CancellationTokenSource(Check.HangLimit); var ct = stop.Token;
         string[] names = [.. Unusable, .. Usable];
         foreach (var name in names) cloud.User.Create("/Parent/" + name, [1]);
         var log = new RepairChecks.Log(line => Check.Require(!line.StartsWith($"Stage\t{nameof(TextKey.StageRepair)}\t", StringComparison.Ordinal), "The waiting page needed a Repair"));
@@ -87,14 +94,15 @@ internal static class ListedNamesCheck
         foreach (var deleted in new[] { true, false }) await FirstSyncThenRepair(deleted);
     }
 
-    // Both listings, with Dropbox's deleted names and without; the refused names keep a Respect deletes first sync open, so its Repair lists them again.
+    // Both listings, with Dropbox's deleted names and without. The refused names do not keep a Respect deletes first sync open: it ends, so only
+    // that first listing asks for deleted names and the Repair after it does not.
     private static async Task FirstSyncThenRepair(bool deleted)
     {
         const string folder = "f\tg", gone = "gone\tx", typed = "typed\u0085here";
         using var pc = new PcUser();
         var (pair, cloud) = await RepairChecks.Bound(pc);
         if (deleted) pair = pair with { Rules = pair.Rules with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] } };
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(2 * EngineSettings.QuietSeconds)); var ct = stop.Token;
+        using var stop = new CancellationTokenSource(2 * Check.HangLimit); var ct = stop.Token;
         foreach (var name in Unusable.Concat(Usable).Append("ordinary").Append(gone)) cloud.User.Create("/Parent/" + name, [1]);
         cloud.User.CreateFolder("/Parent/" + folder); cloud.User.Create($"/Parent/{folder}/child", [1]);
         cloud.User.Delete("/Parent/" + gone);
@@ -125,10 +133,11 @@ internal static class ListedNamesCheck
             refused = refused[1..];
             await until(() => Forbidden().Length == refused.Length);
             Refused();
+            Check.Require(db.Pairs.Find(pair.Id)!.Rules.FirstSyncs.Count == 0, "A name this PC cannot use kept the first sync open");
             var before = loop.Status.LastRepairEnd; loop.RequestRepair();
             await until(() => loop.Status.LastRepairEnd != before);
             Refused();
-            Check.Require(listings.SequenceEqual([deleted, deleted]), "The first sync and the Repair listed deleted names: " + string.Join(", ", listings));
+            Check.Require(listings.SequenceEqual([deleted, false]), "The first sync and the Repair listed deleted names: " + string.Join(", ", listings));
             TreeCompare.Multiset([.. Enumerable.Repeat(nameof(Op.Download), 3), .. Enumerable.Repeat(nameof(Op.Upload), 4)], effects, "Effects beside the refused names");
         }, listings.Enqueue);
     }
@@ -139,7 +148,7 @@ internal static class ListedNamesCheck
         const string blank = "\u0085";
         using var pc = new PcUser();
         var (pair, cloud) = await RepairChecks.Bound(pc);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)); var ct = stop.Token;
+        using var stop = new CancellationTokenSource(Check.HangLimit); var ct = stop.Token;
         cloud.User.CreateFolder("/Parent/" + blank); cloud.User.CreateFolder($"/Parent/{blank}/sub"); cloud.User.Create($"/Parent/{blank}/sub/file", [1]);
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct); await db.Pairs.AddAsync(pair, ct);
         await Running(pair, db, cloud, new RepairChecks.Log(), stop, async (loop, until) =>
@@ -154,33 +163,52 @@ internal static class ListedNamesCheck
         });
     }
 
-    // A path that is no place inside the pair still stops its page: nothing is stored and nothing counts as deleted.
-    private static async Task MalformedPage(string name)
+    // A synced pair whose next page of changes is this one.
+    private static async Task<(PairDef Pair, Db Db, RemoteFeed.RemoteFeed Feed, string Saved)> Fed(PcUser pc, Func<RemotePage> page)
     {
-        using var pc = new PcUser();
         var (pair, cloud) = await RepairChecks.Bound(pc);
-        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default); await db.Pairs.AddAsync(pair, default);
+        var db = await RepairChecks.Stored(pc, pair);
         await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, new RepairChecks.Log());
         var saved = await RemoteFeedChecks.SeedSyncedFile(pair, cloud, db, volume, default);
-        var replies = 0;
-        using var http = new HttpClient(new ReplyWire((_, _) => { replies++; return Reply(new([new("/Parent/old", null), new("/Parent/" + name, null)], "after", false)); }));
+        var http = new HttpClient(new ReplyWire((_, _) => Reply(page())));
         var reader = new PairLoopChecks.Reader(cloud, (at, ct) => Provider(http).ContinueAsync(at, ct, retry: false));
-        var feed = new RemoteFeed.RemoteFeed(pair, () => new(pair, DriveType.Fixed), reader, db.Observed);
-        try { await feed.RunAsync(saved, () => { }, default); throw new InvalidOperationException("Accepted a malformed path"); }
+        return (pair, db, new(pair, reader, db.Observed, new(1)), saved);
+    }
+
+    // The pair's own folder reported deleted with a separator after it is an unknown item, not the folder: the page is taken and nothing goes.
+    private static async Task RootWithSeparator()
+    {
+        using var pc = new PcUser();
+        using var stop = new CancellationTokenSource(Check.HangLimit); // A feed that never catches up fails below on its cursor.
+        var (pair, db, feed, saved) = await Fed(pc, () => new([new("/Parent/", null), new("/Parent/ordinary", new(false, "id:o", "r", "h", 1, 0))], "after", false));
+        await using var _ = db;
+        try { await feed.RunAsync(saved, stop.Cancel, stop.Token); } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        Check.Require(await db.Observed.RemoteCursorAsync(pair.Id, default) == "after" && new[] { "old", "ordinary" }.All(n => db.Pairs.Find(pair.Id, PathNames.Key(n))?.Remote != null) &&
+            File.Exists(pc.At("pair/old")), "The pair's folder with a separator after it stopped the page or cleared the pair");
+    }
+
+    // An entry without a path names nothing and still stops its page: nothing is stored and nothing counts as deleted.
+    private static async Task MalformedPage()
+    {
+        using var pc = new PcUser();
+        var replies = 0;
+        var (pair, db, feed, saved) = await Fed(pc, () => { replies++; return new([new("/Parent/old", null), new(null!, null)], "after", false); });
+        await using var _ = db;
+        try { await feed.RunAsync(saved, () => { }, default); throw new InvalidOperationException("Accepted an entry without a path"); }
         catch (InvalidDataException) { }
         Check.Require(replies == 1 && await db.Observed.RemoteCursorAsync(pair.Id, default) == saved && db.Pairs.Find(pair.Id, PathNames.Key("old"))?.Remote != null &&
             File.Exists(pc.At("pair/old")), "A malformed page changed the pair");
     }
 
     private static RemoteFacts? Cloud(FakeDropbox cloud, string path) => cloud.Snapshot("/Parent").Entries.SingleOrDefault(e => e.Path == "/Parent/" + path)?.Facts;
-    private static List<Notice> Notices(Db db, PairDef pair) => db.Pairs.NoticesAsync(pair.Id, default).ToBlockingEnumerable().ToList();
+    private static List<Notice> Notices(Db db, PairDef pair) => db.Notices.NoticesAsync(pair.Id, default).ToBlockingEnumerable().ToList();
     // Runs the pair on decoded pages for the case and then stops it; its waits also need a settled pair.
-    private static async Task Running(PairDef pair, Db db, FakeDropbox cloud, ILog log, CancellationTokenSource stop,
-        Func<PairLoop, Func<Func<bool>, Task>, Task> scenario, Action<bool>? listed = null)
+    internal static async Task Running(PairDef pair, Db db, FakeDropbox cloud, ILog log, CancellationTokenSource stop,
+        Func<PairLoop, Func<Func<bool>, Task>, Task> scenario, Action<bool>? listed = null, Func<RemotePage, RemotePage[]>? arrange = null, PairLoopChecks.Reader? reader = null)
     {
-        using var http = new HttpClient(Wire(cloud, listed));
+        using var http = new HttpClient(Wire(cloud, listed, arrange));
         await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
-        var (loop, work, until) = RepairChecks.Start(pair, db, volume, cloud, log, TimeProvider.System, stop.Token, Decoded(cloud, http));
+        var (loop, work, until) = RepairChecks.Start(pair, db, volume, cloud, log, TimeProvider.System, stop.Token, reader ?? Decoded(cloud, http));
         try { await scenario(loop, done => until(() => done() && RepairChecks.Quiet(loop, db, pair, stop.Token))); }
         finally
         {

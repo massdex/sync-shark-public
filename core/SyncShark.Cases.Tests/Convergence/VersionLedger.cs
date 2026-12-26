@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace SyncShark.Core.Tests.Convergence;
+namespace SyncShark.Cases.Tests.Convergence;
 
 /// <summary>Track user versions by content, not by the name the engine may move them to.</summary>
 public sealed class VersionLedger

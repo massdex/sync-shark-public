@@ -5,7 +5,7 @@ namespace SyncShark.Host.Presentation;
 
 /// <summary>
 /// Folder browsing every client shares: where the Dropbox folder picker starts and searches, which listed or found rows it shows,
-/// and the order of any folder listing. Each client passes its own natural name order.
+/// and the order of any folder listing or Files list. Each client passes its own natural name order.
 /// </summary>
 public static class FolderPicker
 {
@@ -39,4 +39,25 @@ public static class FolderPicker
 
     /// <summary>The first key of every folder listing's order: a folder sorts before a file; 0 when both are the same kind.</summary>
     public static int FoldersFirst(FolderChild a, FolderChild b) => b.IsFolder.CompareTo(a.IsFolder);
+
+    /// <summary>The order of two rows of a Files list: folders first and by name; files by <paramref name="value"/>, a missing one last, or by name
+    /// when it is null. The direction turns the value and the name; equal names go by account ID, then by path.</summary>
+    public static int CompareRows((FolderChild Item, string? Account, string Path) a, (FolderChild Item, string? Account, string Path) b,
+        Func<FolderChild, long?>? value, bool descending, IComparer<string> names)
+    {
+        var folders = FoldersFirst(a.Item, b.Item);
+        if (folders != 0) return folders;
+        if (!a.Item.IsFolder && value != null)
+        {
+            var x = value(a.Item);
+            var y = value(b.Item);
+            if (x.HasValue != y.HasValue) return x.HasValue ? -1 : 1;
+            var byValue = Nullable.Compare(x, y);
+            if (byValue != 0) return descending ? -byValue : byValue;
+        }
+        var byName = names.Compare(a.Item.Name, b.Item.Name);
+        if (byName == 0) byName = string.CompareOrdinal(a.Account, b.Account);
+        if (byName == 0) byName = string.CompareOrdinal(a.Path, b.Path);
+        return descending ? -byName : byName;
+    }
 }

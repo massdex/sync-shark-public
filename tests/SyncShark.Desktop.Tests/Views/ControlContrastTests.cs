@@ -1,13 +1,10 @@
 using System.Reflection;
-using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
-using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 
 namespace Massdex.SyncShark.Desktop.Tests.Views;
 
@@ -17,6 +14,8 @@ public sealed class ControlContrastTests(WpfTestApp wpf)
 {
     // WPF has no public coordinate-bearing mouse event. Feed its input pipeline a move in the
     // fixture's client area instead of moving the system cursor or forcing IsMouseOver.
+    // Activating asks Windows which window lies at the reported point, and WPF then ignores a move to that same
+    // point. So activate outside the client area: the move is a real one and is hit-tested in this window alone.
     private static void MoveMouse(FrameworkElement target)
     {
         Type InputType(string name) => typeof(Mouse).Assembly.GetType("System.Windows.Input." + name, true)!;
@@ -25,22 +24,27 @@ public sealed class ControlContrastTests(WpfTestApp wpf)
         var source = (HwndSource)PresentationSource.FromVisual(target);
         var p = target.TranslatePoint(new Point(target.ActualWidth / 2, target.ActualHeight / 2), (Window)source.RootVisual);
         p = source.CompositionTarget.TransformToDevice.Transform(p);
-        var report = Create("RawMouseInputReport", Enum.Parse(InputType("InputMode"), "Foreground"), Environment.TickCount,
-            source, Enum.Parse(InputType("RawMouseActions"), "Activate, AbsoluteMove"), (int)p.X, (int)p.Y, 0, nint.Zero);
-        var input = (InputEventArgs)Create("InputReportEventArgs", Mouse.PrimaryDevice, report);
-        input.RoutedEvent = (RoutedEvent)typeof(InputManager).GetField("PreviewInputReportEvent", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-        InputManager.Current.ProcessInput(input);
+        Mouse.Capture(null); // A menu of an earlier test can still hold the mouse and would receive the move.
+        Send("Activate", -1, -1);
+        Send("AbsoluteMove", (int)p.X, (int)p.Y);
+
+        void Send(string action, int x, int y)
+        {
+            var report = Create("RawMouseInputReport", Enum.Parse(InputType("InputMode"), "Foreground"), Environment.TickCount,
+                source, Enum.Parse(InputType("RawMouseActions"), action), x, y, 0, nint.Zero);
+            var input = (InputEventArgs)Create("InputReportEventArgs", Mouse.PrimaryDevice, report);
+            input.RoutedEvent = (RoutedEvent)typeof(InputManager).GetField("PreviewInputReportEvent", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            InputManager.Current.ProcessInput(input);
+        }
     }
 
     /// <summary>Checks the actual painted glyph and text, not just their control palette.</summary>
     [Theory, InlineData("Light"), InlineData("Dark"), InlineData("HighContrast")]
-    public void Checked_hover_and_highlighted_choice_keep_their_ink(string theme) => wpf.Run(app =>
+    public void Checked_hover_and_highlighted_choice_keep_their_ink(string theme) => wpf.Run(theme, app =>
     {
-        var themes = app.Resources.MergedDictionaries; var prior = themes[0];
         var window = new Window { SizeToContent = SizeToContent.WidthAndHeight, ShowActivated = false, ShowInTaskbar = false };
         try
         {
-            themes[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
             var tree = new TreeView { Items = { new TreeViewItem { IsExpanded = false, Header = "Folder", Items = { "Child" } } } };
             var choices = new ComboBox { Items = { "First", "Second" }, SelectedIndex = 0 };
             var panel = new StackPanel { Children = { tree, choices }, Width = 180, Background = (Brush)app.FindResource("Canvas") };
@@ -70,18 +74,16 @@ public sealed class ControlContrastTests(WpfTestApp wpf)
             Assert.Equal(ColorOf(app.FindResource("SelectedInk")), ColorOf(text.Foreground));
             Assert.NotEqual(ColorOf(chrome.Background), ColorOf(text.Foreground));
         }
-        finally { window.Close(); themes[0] = prior; }
+        finally { window.Close(); }
     });
 
     /// <summary>Both destructive choices retain their warning ink right up to the click.</summary>
     [Theory, InlineData("Light"), InlineData("Dark"), InlineData("Amoled"), InlineData("HighContrast")]
-    public void Destructive_confirmation_hover_keeps_its_warning(string theme) => wpf.Run(app =>
+    public void Destructive_confirmation_hover_keeps_its_warning(string theme) => wpf.Run(theme, app =>
     {
-        var themes = app.Resources.MergedDictionaries; var prior = themes[0];
         var window = new Massdex.SyncShark.Desktop.Views.Dialogs.ConfirmWindow(new("Remove", "Remove this item?", "Remove", "Cancel", true, "Discard", true)) { ShowActivated = false };
         try
         {
-            themes[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
             window.Show(); window.UpdateLayout();
             window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             foreach (var button in new[] { window.Footer.ConfirmButton, window.Footer.AlternateButton })
@@ -96,7 +98,7 @@ public sealed class ControlContrastTests(WpfTestApp wpf)
                 Assert.NotEqual(ColorOf(button.Background), ColorOf(stroke));
             }
         }
-        finally { window.Close(); themes[0] = prior; }
+        finally { window.Close(); }
     });
 
     private static Color ColorOf(object brush) => Assert.IsType<SolidColorBrush>(brush).Color;

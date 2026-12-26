@@ -3,8 +3,6 @@ using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
-using SyncShark.Core.Store;
-using SyncShark.Core.Tests.Fakes;
 using SyncShark.Core.Tests.Host;
 using SyncShark.Core.Tests.Store;
 using SyncShark.Core.Tests.TestDoubles;
@@ -31,6 +29,34 @@ internal static class RootNoticeChecks
         await Attach(Denied, null, everyStart: true);
         foreach (var failure in new[] { "walk", "listing", "attach", "cancel", "write" })
             await Interrupted(failure);
+        foreach (var (failure, reason) in new (Exception, TextKey)[] { (new UnauthorizedAccessException(), TextKey.RootLocalAccessDenied),
+            (new IOException(), TextKey.RootLocalIdentityUnavailable), (new ItemFailedException("root", TextKey.RootLocalNetworkUnsupported, null), TextKey.RootLocalNetworkUnsupported) })
+        {
+            foreach (var replaced in new[] { null, nameof(TextKey.LocalRootMissing), nameof(TextKey.RootLocalFormatUnsupported) })
+                await Unreadable(failure, replaced, reason.ToString());
+            foreach (var kept in new[] { nameof(TextKey.FailRootChanged), nameof(TextKey.AccountMoved) })
+                await Unreadable(failure, kept, kept);
+        }
+    }
+
+    private sealed class UnreadableRoot(Exception failure) : PortableNames, ILocalFiles
+    {
+        public new (long Volume, string FileId, DriveType? Type) RootIdentity(string path) => throw failure;
+    }
+
+    // The loop alone says why the folder on this device cannot be read, and leaves a notice about Dropbox alone.
+    private static async Task Unreadable(Exception failure, string? prior, string expected)
+    {
+        using var pc = new Convergence.PcUser();
+        var (pair, cloud) = await RepairChecks.Bound(pc);
+        await using var db = await RepairChecks.Stored(pc, pair with { LastError = prior });
+        var log = new RepairChecks.Log();
+        await using var volume = new PairLoopChecks.JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { });
+        var loop = new PairLoop(pair, db, volume, new UnreadableRoot(failure), _ => new((cloud, cloud)), SettingsParser.Load(), log, new FakeTimeProvider());
+        using var stop = new CancellationTokenSource(Check.HangLimit);
+        await Drive(loop, volume, stop, () => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+        Check.Require(loop.Activity?.Kind == PairActivityKind.WaitForRetry && db.Pairs.Find(pair.Id)!.LastError == expected,
+            $"{failure.GetType().Name} after {prior ?? "no notice"} left {db.Pairs.Find(pair.Id)!.LastError ?? "no notice"}, expected {expected}");
     }
 
     private sealed class RootAccess : PortableNames, ILocalFiles
@@ -80,13 +106,13 @@ internal static class RootNoticeChecks
     {
         var clock = new FakeTimeProvider();
         var files = new RootAccess();
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var stop = new CancellationTokenSource(Check.HangLimit);
         var resumed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reader = new PairLoopChecks.Reader(cloud, (cursor, ct) => {
             resumed.TrySetResult(cursor);
             return new TaskCompletionSource<RemotePage>().Task.WaitAsync(ct);
         });
-        var loop = new PairLoop(pair, db, volume, files, _ => (reader, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, files, _ => new((reader, cloud)), SettingsParser.Load(), log, clock);
         var running = loop.RunAsync(stop.Token);
         try
         {
@@ -135,26 +161,25 @@ internal static class RootNoticeChecks
         if (!walk) await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
         await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
         var reader = new PairLoopChecks.Reader(cloud);
-        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader, cloud), SettingsParser.Load(), log,
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((reader, cloud)), SettingsParser.Load(), log,
             new FakeTimeProvider(), () => owned ? (true, true) : (false, null), (_, _) => Task.CompletedTask);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var stop = new CancellationTokenSource(Check.HangLimit);
         await Drive(loop, volume, stop, () => loop.Status.Phase == PairPhase.Idle);
         Check.Require(loop.Status.Phase == PairPhase.Idle && pending && db.Pairs.Find(pair.Id)!.LastError == expected &&
             clears.SequenceEqual(expected == null ? [prior] : Array.Empty<string>()), $"Wrong attachment clear for {prior}, expected {expected}");
         var walks = walk || everyStart ? 1 : 0;
         Check.Require(volume.WholeWalks == walks && repairs.Count == walks && reader.Calls[nameof(reader.ListAsync)] == 0 &&
-            reader.Calls[nameof(reader.RootIdAsync)] == 0 && db.Pairs.RepairOwed(pair.Id) == null, "Warning changed scan scope");
+            reader.Calls[nameof(reader.RootIdAsync)] == 1 && db.Pairs.RepairOwed(pair.Id) == null, "Warning changed scan scope");
     }
 
     private static async Task Interrupted(string failure)
     {
         using var pc = new Convergence.PcUser();
         var (pair, cloud) = await RepairChecks.Bound(pc);
-        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
-        await db.Pairs.AddAsync(pair with { LastError = Denied }, default);
+        await using var db = await RepairChecks.Stored(pc, pair with { LastError = Denied });
         var clears = new ConcurrentQueue<string>();
         var log = PairLoopChecks.RepairLog(out _, clears);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var stop = new CancellationTokenSource(Check.HangLimit);
         var attaching = false;
         await using var volume = new PairLoopChecks.JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) {
             Walks = failure == "walk" ? 0 : 1,
@@ -171,7 +196,7 @@ internal static class RootNoticeChecks
         else await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
         if (failure == "write") SettingsFileChecks.Raw(db,
             "CREATE TRIGGER reject BEFORE UPDATE OF last_error ON pair BEGIN SELECT RAISE(ABORT,'blocked'); END");
-        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, new FakeTimeProvider());
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((cloud, cloud)), SettingsParser.Load(), log, new FakeTimeProvider());
         await Drive(loop, volume, stop, () => loop.Activity?.Kind == PairActivityKind.WaitForRetry || loop.Status.Phase == PairPhase.Idle);
         Check.Require(attaching == (failure is not ("walk" or "listing")) && clears.IsEmpty && db.Pairs.Find(pair.Id)!.LastError == Denied &&
             (failure == "cancel" || loop.Activity?.Kind == PairActivityKind.WaitForRetry), $"Lost denial or retry during {failure}");

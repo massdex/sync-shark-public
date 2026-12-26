@@ -7,15 +7,15 @@ namespace SyncShark.Core.Act;
 public static partial class RecycleRefusal
 {
     // Observations may replace either side without clearing last_error. The failure belongs to the refused version.
-    internal static string Note(PairDef pair, ItemRow row, string content) => nameof(TextKey.RecycleUnavailable) + "\t" +
+    internal static string Note(PairDef pair, ItemRow row, string content) => SavedNotice.Of(nameof(TextKey.RecycleUnavailable),
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { pair.Id, pair.Roots, row.Key,
-            row.LocalName, row.Local, row.RemoteName, row.Remote, row.Base, content }))) + "." + content;
+            row.LocalName, row.Local, row.RemoteName, row.Remote, row.Base, content }))) + "." + content);
 
     /// <summary>Returns the refused content hash only while the stored confirmation still matches this row.</summary>
     public static string? BoundHash(PairDef pair, ItemRow? row, string? version)
     {
         if (row?.Local is not { IsFolder: false, Size: >= 0 } || pair.LastError != null || version == null ||
-            row.LastError != nameof(TextKey.RecycleUnavailable) + "\t" + version) return null;
+            row.LastError != SavedNotice.Of(nameof(TextKey.RecycleUnavailable), version)) return null;
         if (new PathScope(pair).Excludes(row.Path,row.Path,false)) return null;
         var separator = version.IndexOf('.');
         if (separator < 0) return null;

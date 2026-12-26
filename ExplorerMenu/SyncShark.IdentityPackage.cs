@@ -5,13 +5,21 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 
-// Small build-only adapter over the Windows packaging API. It does not register a
-// package, install trust, select a certificate, or execute an external build tool.
+/// <summary>Build-only adapter over the Windows packaging API: writes the unsigned Explorer package. It registers no package and installs no trust.</summary>
 public static class SyncSharkIdentityPackage
 {
     /// <summary>File name of the packaged activation target the Explorer command starts.</summary>
     public const string LauncherName = "ExplorerTarget.exe";
+    /// <summary>File name of the manifest template beside this source.</summary>
     public const string ManifestTemplateName = "AppxManifest.template.xml";
+    private static readonly object[] NoValues = new object[0];
+    private const uint WriteNewFile = 0x00001012; // STGM_READWRITE | STGM_SHARE_EXCLUSIVE | STGM_CREATE, coml2api.h
+    private const uint ReadFile = 0x00000020; // STGM_READ | STGM_SHARE_DENY_WRITE, coml2api.h
+    private const uint OrdinaryFile = 0x80; // FILE_ATTRIBUTE_NORMAL, winnt.h
+    private const uint CanonicalizeUri = 0x100; // Uri_CREATE_CANONICALIZE, urlmon.h
+    private const int NormalCompression = 1; // APPX_COMPRESSION_OPTION_NORMAL, AppxPackaging.h
+    private const string Sha256Method = "http://www.w3.org/2001/04/xmlenc#sha256";
+    private static readonly Guid AppxFactory = new Guid("5842a140-ff9f-4166-8f5c-62f5b7b0c781"); // CLSID_AppxFactory, AppxPackaging.h
     [StructLayout(LayoutKind.Sequential)] private struct Settings { public int ForceZip32; public IntPtr HashMethod; }
     [ComImport, Guid("beb94909-e451-438b-b5a7-d79e767b75d8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface Factory
@@ -41,30 +49,30 @@ public static class SyncSharkIdentityPackage
         string commandDll = facts["CommandDll"];
         Version parsed;
         if (!Version.TryParse(version, out parsed) || parsed.Build < 0 || parsed.Revision < 0 ||
-            parsed.Major > 65535 || parsed.Minor > 65535 || parsed.Build > 65535 || parsed.Revision > 65535)
-            throw new ArgumentException("explorer.package.version");
+            parsed.Major > ushort.MaxValue || parsed.Minor > ushort.MaxValue || parsed.Build > ushort.MaxValue || parsed.Revision > ushort.MaxValue)
+            throw new ArgumentException(text("explorer.package.version", NoValues));
         output = Path.GetFullPath(output); logo = Path.GetFullPath(logo); explorer = Path.GetFullPath(explorer);
-        FileInfo launcher = Inputs(output, logo, explorer, ownerAllocation, commandDll);
+        FileInfo launcher = Inputs(output, logo, explorer, ownerAllocation, commandDll, text);
         Write(output, logo, explorer, launcher, commandDll, Manifest(parsed.ToString(), packageSubject, appName, template, facts, text, architecture), text);
     }
     // Refuses an existing output and any input outside the owner build allocation or behind a reparse point; returns the launcher.
-    private static FileInfo Inputs(string output, string logo, string explorer, string ownerAllocation, string commandDll)
+    private static FileInfo Inputs(string output, string logo, string explorer, string ownerAllocation, string commandDll, Func<string, object[], string> text)
     {
         string allocation = Path.GetFullPath(ownerAllocation).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!output.StartsWith(allocation, StringComparison.OrdinalIgnoreCase) || Path.GetExtension(output) != ".msix")
-            throw new InvalidOperationException("explorer.package.allocation");
-        if (File.Exists(output)) throw new IOException("explorer.package.fresh");
-        if (!File.Exists(logo)) throw new InvalidDataException("explorer.package.logo");
+            throw new InvalidOperationException(text("explorer.package.allocation", NoValues));
+        if (File.Exists(output)) throw new IOException(text("explorer.package.fresh", NoValues));
+        if (!File.Exists(logo)) throw new InvalidDataException(text("explorer.package.logo", NoValues));
         if (!explorer.StartsWith(allocation, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(explorer) != commandDll ||
             !File.Exists(explorer) || new FileInfo(explorer).Length < 1)
-            throw new InvalidDataException("explorer.package.payload");
+            throw new InvalidDataException(text("explorer.package.payload", NoValues));
         for (var entry = new FileInfo(explorer) as FileSystemInfo; entry != null; entry = entry is FileInfo ? ((FileInfo)entry).Directory : ((DirectoryInfo)entry).Parent)
-            if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0) throw new IOException("explorer.package.offline");
+            if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0) throw new IOException(text("explorer.package.offline", NoValues));
         for (var parent = new DirectoryInfo(Path.GetDirectoryName(output)); parent != null; parent = parent.Parent)
-            if ((parent.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("explorer.package.reparse");
+            if ((parent.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException(text("explorer.package.reparse", NoValues));
         var launcher = new FileInfo(Path.Combine(Path.GetDirectoryName(explorer), LauncherName));
         if (!launcher.Exists || (launcher.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
-            throw new InvalidDataException("explorer.package.launcher");
+            throw new InvalidDataException(text("explorer.package.launcher", NoValues));
         return launcher;
     }
     // Writes the package through the Windows packaging API and reads it back; a failure names the phase it stopped in.
@@ -74,31 +82,31 @@ public static class SyncSharkIdentityPackage
         IntPtr hash = IntPtr.Zero; string phase = "explorer.package.factory";
         try
         {
-            factory = (Factory)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("5842a140-ff9f-4166-8f5c-62f5b7b0c781"), true));
-            SHCreateStreamOnFileEx(output, 0x00001012, 0x80, true, IntPtr.Zero, out target);
+            factory = (Factory)Activator.CreateInstance(Type.GetTypeFromCLSID(AppxFactory, true));
+            SHCreateStreamOnFileEx(output, WriteNewFile, OrdinaryFile, true, IntPtr.Zero, out target);
             phase = "explorer.package.hash";
-            CreateUri("http://www.w3.org/2001/04/xmlenc#sha256", 0x100, UIntPtr.Zero, out hash);
+            CreateUri(Sha256Method, CanonicalizeUri, UIntPtr.Zero, out hash);
             var settings = new Settings { ForceZip32 = 1, HashMethod = hash };
             phase = "explorer.package.writer";
             factory.CreatePackageWriter(target, ref settings, out writer);
             phase = "explorer.package.picture";
-            SHCreateStreamOnFileEx(logo, 0x20, 0x80, false, IntPtr.Zero, out picture);
-            writer.AddPayloadFile("Assets\\SyncShark-64.png", "image/png", 1, picture);
+            SHCreateStreamOnFileEx(logo, ReadFile, OrdinaryFile, false, IntPtr.Zero, out picture);
+            writer.AddPayloadFile("Assets\\SyncShark-64.png", "image/png", NormalCompression, picture);
             phase = "explorer.package.command";
-            SHCreateStreamOnFileEx(explorer, 0x20, 0x80, false, IntPtr.Zero, out command);
-            writer.AddPayloadFile(commandDll, "application/octet-stream", 1, command);
+            SHCreateStreamOnFileEx(explorer, ReadFile, OrdinaryFile, false, IntPtr.Zero, out command);
+            writer.AddPayloadFile(commandDll, "application/octet-stream", NormalCompression, command);
             phase = "explorer.package.activation";
-            SHCreateStreamOnFileEx(launcher.FullName, 0x20, 0x80, false, IntPtr.Zero, out activation);
-            writer.AddPayloadFile(launcher.Name, "application/octet-stream", 1, activation);
+            SHCreateStreamOnFileEx(launcher.FullName, ReadFile, OrdinaryFile, false, IntPtr.Zero, out activation);
+            writer.AddPayloadFile(launcher.Name, "application/octet-stream", NormalCompression, activation);
             CreateStreamOnHGlobal(IntPtr.Zero, true, out manifest);
             var bytes = new UTF8Encoding(false).GetBytes(xml); manifest.Write(bytes, bytes.Length, IntPtr.Zero); manifest.Seek(0, 0, IntPtr.Zero);
             phase = "explorer.package.finalize";
             writer.Close(manifest); target.Commit(0);
             Marshal.FinalReleaseComObject(writer); writer = null; Marshal.FinalReleaseComObject(target); target = null;
-            SHCreateStreamOnFileEx(output, 0x20, 0x80, false, IntPtr.Zero, out readback);
+            SHCreateStreamOnFileEx(output, ReadFile, OrdinaryFile, false, IntPtr.Zero, out readback);
             phase = "explorer.package.read"; factory.CreatePackageReader(readback, out reader);
         }
-        catch (Exception error) { throw new IOException(text("explorer.package.failure", new object[] { text(phase, new object[0]), error.HResult.ToString("X8"), error.Message }), error); }
+        catch (Exception error) { throw new IOException(text("explorer.package.failure", new object[] { text(phase, NoValues), error.HResult.ToString("X8"), error.Message }), error); }
         finally
         {
             foreach (object item in new object[] { reader, readback, manifest, activation, picture, command, writer, target, factory })
@@ -109,7 +117,7 @@ public static class SyncSharkIdentityPackage
     /// <summary>The exact AppxManifest.xml text for this version, signer subject and display name; writes nothing.</summary>
     public static string Manifest(string version, string packageSubject, string appName, string template, Dictionary<string, string> facts, Func<string, object[], string> text, string architecture)
     {
-        if (architecture != "x64" && architecture != "arm64") throw new ArgumentException(text("explorer.package.architecture", new object[0]));
+        if (architecture != "x64" && architecture != "arm64") throw new ArgumentException(text("explorer.package.architecture", NoValues));
         string title = System.Security.SecurityElement.Escape(appName);
         return string.Format(System.Globalization.CultureInfo.InvariantCulture, File.ReadAllText(template),
             facts["PackageName"], System.Security.SecurityElement.Escape(packageSubject), version, architecture, title,

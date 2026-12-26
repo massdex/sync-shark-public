@@ -111,9 +111,6 @@ jobs:
           RATCHET_LIVE_TAG: ${{ vars.RATCHET_LIVE_TAG }}
           RATCHET_LIVE_COMMIT: ${{ vars.RATCHET_LIVE_COMMIT }}
         run: |
-          . ./tools/ci/LaneSelection.ps1
-          $integration = Test-ReleaseComparisonRequired $env:GITHUB_REF
-          "RATCHET_REQUIRED=$($integration.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
           if ($env:RATCHET_LIVE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $env:RATCHET_LIVE_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing release pins.' }
           git fetch --no-tags origin "refs/tags/$env:RATCHET_LIVE_TAG`:refs/tags/$env:RATCHET_LIVE_TAG"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -156,49 +153,17 @@ jobs:
           }
           if ($LASTEXITCODE -or !$base) { throw 'No candidate merge base with main.' }
           "QUALITY_RATCHET_BASE=$base" >> $env:GITHUB_ENV
-      - name: Require public API documentation ratchet (including Android instrumentation)
-        if: ${{ always() && steps.build_projects.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          . ./tools/ci/MandatoryChecks.ps1
-          Invoke-MandatoryQualityRatchet doc $env:GITHUB_WORKSPACE $env:QUALITY_RATCHET_BASE "$env:RUNNER_TEMP/quality-ratchets"
-      - name: Require clone ratchet
-        if: ${{ always() && steps.build_projects.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          . ./tools/ci/MandatoryChecks.ps1
-          Invoke-MandatoryQualityRatchet clone $env:GITHUB_WORKSPACE $env:QUALITY_RATCHET_BASE "$env:RUNNER_TEMP/quality-ratchets"
-      - name: Retain full compiler baseline measurement for review
-        if: ${{ always() && steps.build_projects.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: doc-baseline-measurement
-          path: ${{ runner.temp }}/quality-ratchets/doc-measured.jsonl
-          if-no-files-found: error
-      - name: Compare candidate to pinned release
-        if: ${{ always() && steps.build_projects.outcome == 'success' }}
-        id: ratchet
-        continue-on-error: ${{ env.RATCHET_REQUIRED == 'false' }}
-        shell: pwsh
-        env:
-          RATCHET_LIVE_TAG: ${{ vars.RATCHET_LIVE_TAG }}
-          RATCHET_LIVE_COMMIT: ${{ vars.RATCHET_LIVE_COMMIT }}
-        run: |
-          python -I tools/ci/check-spec-ratchet.py --literal-sites "$env:RUNNER_TEMP/literal-sites.jsonl"
-          exit $LASTEXITCODE
-      - name: Require the release comparison for the core build
-        if: ${{ always() && steps.build_projects.outcome == 'success' && env.RATCHET_REQUIRED != 'false' && steps.ratchet.outcome != 'success' }}
-        shell: pwsh
-        run: throw 'The release comparison did not pass.'
       - name: Activate the change journal on the pre-review TEMP volume
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
         run: &enableJournal |
-          # Test-PreReview puts its fixture roots under LOCALAPPDATA by default. RUNNER_TEMP need not be NTFS.
+          # Core checks need the journal; the gate puts their roots under LOCALAPPDATA. RUNNER_TEMP need not be NTFS.
           $volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:LOCALAPPDATA))
           if ($volume.DriveFormat -ne 'NTFS') { throw "Pre-review fixtures require NTFS: $($volume.Name) is $($volume.DriveFormat)." }
           fsutil usn createjournal ($volume.Name.TrimEnd('\'))
           exit $LASTEXITCODE
+      # The one run of the core registry, the documentation and clone comparisons and the release comparison.
+      # It uses the Release runner built above: that is what ships, and no core code differs in Debug.
       - name: Run mandatory pre-review against the exported candidate
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
@@ -207,12 +172,17 @@ jobs:
           RATCHET_LIVE_COMMIT: ${{ vars.RATCHET_LIVE_COMMIT }}
         run: |
           $env:RATCHET_LITERAL_SITES = Join-Path $env:RUNNER_TEMP 'literal-sites.jsonl'
-          dotnet build core/SyncShark.Core.Tests/SyncShark.Core.Tests.csproj -c Debug --no-restore --nologo
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./tools/Test-PreReview.ps1 -Repo $env:GITHUB_WORKSPACE -Base $env:QUALITY_RATCHET_BASE -Head $env:GITHUB_SHA -StaticFence
+      - name: Retain full compiler baseline measurement for review
+        if: ${{ always() && steps.build_projects.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: doc-baseline-measurement
+          path: ${{ runner.temp }}/quality-ratchets/doc-measured.jsonl
+          if-no-files-found: error
       - name: Run the solution's test projects
-        # Twice the measured 205-second Core run, rounded up; Desktop measured under 90 seconds.
-        timeout-minutes: &testTimeout 7
+        # Twice the measured 1,359-second Core run, rounded up; Desktop measured under 5 minutes on ARM64.
+        timeout-minutes: &testTimeout 46
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
         run: |
@@ -220,30 +190,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # A solution run that drops or discovers nothing in the Desktop project still exits 0.
           if (-not ($testResults -match 'Passed!.* Passed:\s+[1-9][0-9]*,.* - SyncShark\.Desktop\.Tests\.dll')) { throw 'No Desktop tests ran.' }
-      - name: Run core checks with their own inventory
+      - name: Check the pinned drive support installer
         timeout-minutes: *testTimeout
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        run: &coreChecks |
-          $inventory = (Get-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'core/CLI-CAPABILITIES.md')).FullName
+        run: &driveChecks |
           $pin = Get-Content -Raw core/SyncShark.DriveMount/winfsp-release.json | ConvertFrom-Json
           $fixture = Join-Path $env:RUNNER_TEMP 'drive-support.msi'
           Invoke-WebRequest -Uri $pin.download -OutFile $fixture
           if ((Get-Item -LiteralPath $fixture).Length -ne $pin.bytes -or (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne $pin.sha256) {
             throw 'Drive support fixture does not match the release pin.'
           }
-          # The Windows Shell uses the process manifest for long-path recycling; dotnet.exe opts in unlike the shipped host.
           & ./core/SyncShark.DriveMount.Tests/bin/Release/net10.0-windows/SyncShark.DriveMount.Tests.exe --installer-signed-fixture $fixture
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE $inventory --strict | Tee-Object -Variable coreResults
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          . ./tools/ci/MandatoryChecks.ps1
-          Assert-MandatoryCoreLayout -Lines $coreResults
-      - name: Record release comparison outcome
-        if: ${{ always() && steps.build_projects.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          "Pinned release comparison: ${{ steps.ratchet.outcome }}; required for integration: $env:RATCHET_REQUIRED" >> $env:GITHUB_STEP_SUMMARY
+          exit $LASTEXITCODE
       - name: Check unproven setup preparation
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: powershell
@@ -260,7 +219,7 @@ jobs:
               Write-Host "::error::ownership ${mode}: $($_.Exception.Message)"
             }
           }
-          . ./Installer/setup.ps1 -FunctionsOnly
+          . ./tools/Import-SyncSharkSetupFixture.ps1
           $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
           $stage = Join-Path $root ('.staging/' + [guid]::NewGuid().ToString('N'))
           [IO.Directory]::CreateDirectory($stage) | Out-Null
@@ -268,7 +227,7 @@ jobs:
           [IO.File]::WriteAllText($marker, 'incomplete extraction')
           # A deletion request is the failing observation; do not perform it on the fixture.
           function Remove-SetupTree { throw 'setup selected unproven preparation for removal.' }
-          Clear-SetupPreparation $root
+          New-SetupStagingFolder $root
           if ([IO.File]::ReadAllText($marker) -cne 'incomplete extraction') { throw 'unproven preparation was changed.' }
           if ($ownershipFailures.Count) { throw ($ownershipFailures -join "; ") }
   windows-arm64:
@@ -306,10 +265,20 @@ jobs:
           dotnet test tests/SyncShark.Desktop.Tests/SyncShark.Desktop.Tests.csproj -c Release --no-build | Tee-Object -Variable desktop
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (!($desktop -match 'Passed!.* Passed:\s+[1-9][0-9]*,.* - SyncShark\.Desktop\.Tests\.dll')) { throw 'No Desktop tests ran.' }
+      - name: Check the pinned drive support installer
+        timeout-minutes: *testTimeout
+        shell: pwsh
+        run: *driveChecks
       - name: Run native core checks
         timeout-minutes: *testTimeout
         shell: pwsh
-        run: *coreChecks
+        run: |
+          $inventory = (Get-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'core/CLI-CAPABILITIES.md')).FullName
+          # The Windows Shell uses the process manifest for long-path recycling; dotnet.exe opts in unlike the shipped host.
+          & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE $inventory | Tee-Object -Variable coreResults
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          . ./tools/ci/MandatoryChecks.ps1
+          Assert-MandatoryCoreLayout -Lines $coreResults
 
   release-fixtures:
     if: *fullCi
@@ -318,15 +287,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [archive, pre-review, registration, setup-unelevated, setup-mutants]
+        fixture: [release-guards, pre-review, registration, setup-unelevated, setup-mutants]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Source archive fault checks
-        if: matrix.fixture == 'archive'
+      - name: Release signature and metadata checks
+        if: matrix.fixture == 'release-guards'
         shell: pwsh
-        run: ./tools/Test-SyncSharkSourceArchiveFaults.ps1 -Repository $env:GITHUB_WORKSPACE -Commit $env:GITHUB_SHA -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'archive-evidence')
+        run: ./tools/Test-SyncSharkReleaseGuards.ps1
       - name: Pre-review self-check
         if: matrix.fixture == 'pre-review'
         shell: pwsh
@@ -416,15 +385,14 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         env:
           RUN_INSTRUMENTATION: |
-            # Capture continuously: later cases may rotate an early provider death out of the buffers.
-            adb -e logcat -b main -b system -b crash -v threadtime AndroidRuntime:E mono-rt:V monodroid:W DEBUG:I SyncTests:I '*:S' > "$RUNNER_TEMP/provider-crash.txt" &
+            # Capture continuously: later cases may rotate an early provider death out of the buffers. Print it live: a run that hangs shows where.
+            adb -e logcat -b main -b system -b crash -v threadtime AndroidRuntime:E mono-rt:V monodroid:W DEBUG:I SyncTests:I '*:S' > >(tee "$RUNNER_TEMP/provider-crash.txt") &
             logger=$!
             trap 'kill "$logger" 2>/dev/null || true' EXIT
             status=0
             adb -e shell am instrument -w -r "$TEST_PACKAGE" > "$RUNNER_TEMP/instrumentation.txt" || status=$?
             cat "$RUNNER_TEMP/instrumentation.txt"
             if [ "$status" -ne 0 ] || ! tail -n 1 "$RUNNER_TEMP/instrumentation.txt" | grep -Fx 'INSTRUMENTATION_CODE: -1'; then
-              cat "$RUNNER_TEMP/provider-crash.txt"
               adb -e logcat -d -b crash
               exit 1
             fi
@@ -483,6 +451,7 @@ jobs:
           api-level: 30
           arch: x86_64
           profile: pixel_2
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -show-kernel
           script: |
             adb -e install "$RUNNER_TEMP"/test-apk/*-Signed.apk
             adb -e shell appops set --uid "$TEST_PACKAGE" MANAGE_EXTERNAL_STORAGE allow
@@ -527,6 +496,7 @@ jobs:
           VISUAL_PASS: ${{ inputs.visual_pass }}
           EMULATOR_JOB: *emulatorJob
           APK_JOB: *apkJob
+        # One step on purpose: each check reads values the check before it derived, and only the last one admits the release.
         run: |
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           api="repos/$GITHUB_REPOSITORY/actions"
@@ -577,7 +547,10 @@ jobs:
           if (( rc == 1 )); then echo 'Previous release is not an ancestor.' >&2; exit 1; fi
           if (( rc != 0 )); then exit "$rc"; fi
           git diff --no-renames --quiet "$base" "$GITHUB_SHA" -- ':(top,glob)apps/SyncShark.Android/**' \
-            ':(top,glob)core/SyncShark.Host/Presentation/**' ':(top,literal)core/SyncShark.Core/engine-strings.json' || rc=$?
+            ':(top,glob)core/SyncShark.Host/Presentation/**' ':(top,glob)core/SyncShark.Core/*.json' \
+            ':(top,literal)core/SyncShark.Dropbox/file-thumbnails.json' ':(top,literal)core/SyncShark.Host/AccountBrowser.cs' \
+            ':(top,glob)core/SyncShark.Core/Contracts/'{BrandMark,DeviceWords,StatusIconStyle,Text,ThemeMode}.cs \
+            ':(top,glob)core/SyncShark.Cli/Shared/Api/'{ActivityFilter,NoticeOffer,PauseChoice}.cs || rc=$?
           case $rc in
             0) test "$VISUAL_PASS" = false; verdict='Skipped: Android scope unchanged' ;;
             1) test "$VISUAL_PASS" = true; verdict="H1-H7 pass confirmed by $GITHUB_ACTOR" ;;

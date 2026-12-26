@@ -1,9 +1,7 @@
 using System.IO;
-using System.Windows.Controls;
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Tests.ViewModels;
 using Massdex.SyncShark.Desktop.Tests.ViewModels.Settings;
-using Massdex.SyncShark.Desktop.ViewModels.Connections;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
 using Massdex.SyncShark.Desktop.Views.Connections;
 using Massdex.SyncShark.Desktop.Views.Settings;
@@ -16,28 +14,40 @@ public sealed partial class ReviewRegressionTests
 {
     /// <summary>A rejected toggle keeps its prior value and shows an explicit action in both themes.</summary>
     [Theory, InlineData(ThemeMode.Light), InlineData(ThemeMode.Dark)]
-    public void Settings_save_rejected(ThemeMode mode) => wpf.Run(app => {
-        var directory = Directory.CreateTempSubdirectory(); var palette = app.Resources.MergedDictionaries[0];
+    public void Settings_save_rejected(ThemeMode mode) => wpf.Run(app => XamlSmokeTests.WithThemes(app, mode, themes => {
+        var source = new DriveSettingsTests.Source();
+        var cause = global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed;
+        source.SetReply.SetResult(new(ApiResult.Failed, Refusal:cause));
+        var settings = new SettingsViewModel(themes, new RecordingExternalActions(), source);
+        settings.FixWindowsNames.Value = true;
+        WithView(new SettingsView { DataContext = settings }, view => {
+            Assert.False(settings.FixWindowsNames.Value);
+            Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(cause), settings.FixWindowsNames.ErrorMessage);
+            FolderChangesRenderTests.PictureFile(view, "Settings-save", mode.ToString());
+            var retry = Assert.Single(XamlSmokeTests.FindVisualChildren<Button>(view), b => b.IsVisible && Equals(b.Content, ClientText.Get(ClientKey.TryAgain)));
+            source.SetReply = new(); source.SetReply.SetResult(ApiResult.Success);
+            retry.Command.Execute(null);
+            Assert.True(settings.FixWindowsNames.Value); Assert.False(settings.CanTryAgain); Assert.False(settings.FixWindowsNames.HasError);
+            source.SetReply = new(); source.SetReply.SetResult(new(ApiResult.Unknown));
+            settings.FixWindowsNames.Value = false;
+            Assert.False(settings.CanTryAgain); Assert.True(settings.FixWindowsNames.Value);
+        });
+    }));
+
+    /// <summary>A choice that cannot be saved keeps its value, says our words and leaves its one cause in the log.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public void Settings_save_that_fails_is_logged_once(bool ours) => wpf.Run(app => {
+        var directory = Directory.CreateTempSubdirectory();
         try {
-            using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt")); themes.Select(mode);
-            var source = new DriveSettingsTests.Source();
-            var cause = global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed;
-            source.SetReply.SetResult(new(ApiResult.Failed, Refusal:cause));
-            var settings = new SettingsViewModel(themes, new RecordingExternalActions(), source);
-            settings.FixWindowsNames.Value = true;
-            WithView(new SettingsView { DataContext = settings }, view => {
-                Assert.False(settings.FixWindowsNames.Value);
-                Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(cause), settings.FixWindowsNames.ErrorMessage);
-                FolderChangesRenderTests.PictureFile(view, "Settings-save", mode.ToString());
-                var retry = Assert.Single(XamlSmokeTests.FindVisualChildren<Button>(view), b => b.IsVisible && Equals(b.Content, ClientText.Get(ClientKey.TryAgain)));
-                source.SetReply = new(); source.SetReply.SetResult(ApiResult.Success);
-                retry.Command.Execute(null);
-                Assert.True(settings.FixWindowsNames.Value); Assert.False(settings.CanTryAgain); Assert.False(settings.FixWindowsNames.HasError);
-                source.SetReply = new(); source.SetReply.SetResult(new(ApiResult.Unknown));
-                settings.FixWindowsNames.Value = false;
-                Assert.False(settings.CanTryAgain); Assert.True(settings.FixWindowsNames.Value);
-            });
-        } finally { app.Resources.MergedDictionaries[0] = palette; directory.Delete(true); }
+            using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
+            var (shown, logged) = FailureLog.Expected(ours);
+            var host = new FailureWordingTests.BrokenHost(Host()) { Fail = method => { if (method == HostMethods.HostSetSettings) FailureLog.Fail(ours); } };
+            var row = new SettingsViewModel(themes, new RecordingExternalActions(), host).BinDays;
+            var kept = row.Value;
+            Assert.Equal((ours ? nameof(IOException) : nameof(FormatException)) + ": " + logged, Assert.Single(FailureLog.Of(() => row.Value = kept + 1)).Text);
+            Assert.Equal(shown, row.ErrorMessage);
+            Assert.Equal(kept, row.Value);
+        } finally { directory.Delete(true); }
     });
 
     /// <summary>An unreadable icon choice shows the applied marks until it is repaired.</summary>
@@ -66,27 +76,23 @@ public sealed partial class ReviewRegressionTests
 
     /// <summary>An account reload fault is explained, and the rows stay until a retry.</summary>
     [Theory, InlineData(ThemeMode.Light), InlineData(ThemeMode.Dark)]
-    public void Account_reload_explains_a_fault_and_keeps_rows_until_retry(ThemeMode mode) => wpf.Run(app => {
+    public void Account_reload_explains_a_fault_and_keeps_rows_until_retry(ThemeMode mode) => wpf.Run(mode.ToString(), app => {
         var host = new DriveSettingsTests.Source(); host.Facts["a"] = new("a", "First account");
         var accounts = new ConnectionsViewModel(host, new RecordingExternalActions());
         accounts.LoadAccounts().GetAwaiter().GetResult(); var rows = accounts.Rows;
         host.Hold = new(); host.Hold.SetException(new InvalidOperationException("Account list unavailable"));
-        var palettes = app.Resources.MergedDictionaries; var previous = palettes[0];
-        try {
-            palettes[0] = new() { Source = new Uri($"/{typeof(ConnectionsView).Assembly.GetName().Name};component/Themes/{mode}Theme.xaml", UriKind.Relative) };
-            accounts.LoadAccounts().GetAwaiter().GetResult();
-            void Picture(UserControl page, string name) => WithView(page, view => {
-                Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(view), text => text.IsVisible && text.Text == "Account list unavailable");
-                FolderChangesRenderTests.PictureFile(view, name, mode.ToString());
-            });
-            Picture(new ConnectionsView { DataContext = accounts }, "Account-read-failure");
-            var files = new FilesViewModel(host, accounts, new RecordingExternalActions(), () => {}, () => {});
-            files.SetVisible(true);
-            try { Picture(new FilesView { DataContext = files }, "All-accounts-read-failure"); }
-            finally { files.SetVisible(false); }
-            Assert.Equal("Account list unavailable", accounts.ReadFailure); Assert.Same(rows, accounts.Rows); Assert.False(accounts.Reading);
-            host.Facts.Clear(); accounts.RefreshAccount.Execute(null);
-            Assert.Null(accounts.ReadFailure); Assert.Empty(accounts.Rows); Assert.Equal(3, host.AccountReads.Count);
-        } finally { palettes[0] = previous; }
+        accounts.LoadAccounts().GetAwaiter().GetResult();
+        void Picture(UserControl page, string name) => WithView(page, view => {
+            Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(view), text => text.IsVisible && text.Text == FailureLog.Shown);
+            FolderChangesRenderTests.PictureFile(view, name, mode.ToString());
+        });
+        Picture(new ConnectionsView { DataContext = accounts }, "Account-read-failure");
+        var files = new FilesViewModel(host, accounts, new RecordingExternalActions(), () => {}, () => {});
+        files.SetVisible(true);
+        try { Picture(new FilesView { DataContext = files }, "All-accounts-read-failure"); }
+        finally { files.SetVisible(false); }
+        Assert.Equal(FailureLog.Shown, accounts.ReadFailure); Assert.Same(rows, accounts.Rows); Assert.False(accounts.Reading);
+        host.Facts.Clear(); accounts.RefreshAccount.Execute(null);
+        Assert.Null(accounts.ReadFailure); Assert.Empty(accounts.Rows); Assert.Equal(3, host.AccountReads.Count);
     });
 }

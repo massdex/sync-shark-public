@@ -10,6 +10,7 @@ using SyncShark.Cli.Shared;
 
 namespace Massdex.SyncShark.Desktop.Tests.Services;
 
+/// <summary>Checks release discovery, the verified download and the start of setup.</summary>
 public sealed class ReleaseUpdatesTests : IDisposable
 {
     private readonly DirectoryInfo scratch = Directory.CreateTempSubdirectory();
@@ -142,6 +143,62 @@ public sealed class ReleaseUpdatesTests : IDisposable
             Assert.Empty(root.EnumerateFileSystemInfos());
         } finally { root.Delete(true); }
     }
+    /// <summary>At the start of the app a finished update goes; a download that runs, and a setup that still runs, stay whole.</summary>
+    [Fact]
+    public void Leftovers_of_a_finished_update_go_and_running_ones_stay()
+    {
+        using var http = new HttpClient(new Feed()); var root = Path.Combine(scratch.FullName, "updates"); var updates = new ReleaseUpdates(http, root);
+        Assert.Empty(FailureLog.Of(() => updates.ClearLeftovers())); // No update was ever downloaded.
+        const string name = "SyncShark-Setup-v0.4.10-x64.exe"; var claimed = Path.Combine(root, "download.lock");
+        string Attempt() { var folder = Directory.CreateDirectory(Path.Combine(root, Guid.NewGuid().ToString("N"))).FullName; File.WriteAllBytes(Path.Combine(folder, name), [1]); return folder; }
+        (SetupFileSystem Folder, SetupFileSystem Setup) Finish(string folder)
+        {
+            var file = Path.Combine(folder, name); var (held, exe) = (SetupFileSystem.OpenDirectory(folder), SetupFileSystem.OpenFile(file));
+            File.WriteAllText(folder + ".complete", string.Join('\n', name, held.Identity, exe.Identity, exe.Hash()));
+            return (held, exe);
+        }
+        var (finished, downloading, installing) = (Attempt(), Attempt(), Attempt());
+        var old = Finish(finished); old.Setup.Dispose(); old.Folder.Dispose();
+        var (folder, setup) = Finish(installing);
+        using var claim = SetupFileSystem.OpenClaim(claimed); // As the running download holds it.
+        using (folder) using (setup)
+        {
+            updates.ClearLeftovers();
+            Assert.Equal(new[] { claimed, downloading, Path.Combine(downloading, name), installing, installing + ".complete", Path.Combine(installing, name) }.Order(StringComparer.Ordinal),
+                Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal));
+        }
+        updates.ClearLeftovers();
+        Assert.Equal(new[] { claimed, downloading }.Order(StringComparer.Ordinal), Directory.GetFileSystemEntries(root).Order(StringComparer.Ordinal));
+    }
+    /// <summary>What a cut-off download left goes at the start, once no download holds its claim. A folder that does not look like one, or that has a marker, stays.</summary>
+    [Fact]
+    public void Leftovers_of_a_cut_off_download_go_and_nothing_else()
+    {
+        using var http = new HttpClient(new Feed()); var root = Path.Combine(scratch.FullName, "updates"); var updates = new ReleaseUpdates(http, root);
+        static string Attempt() => Guid.NewGuid().ToString("N");
+        const string x64 = "SyncShark-Setup-v0.4.10-x64.exe", arm64 = "SyncShark-Setup-v0.4.10-arm64.exe";
+        void Folder(string name, params string[] files)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+            foreach (var file in files) File.WriteAllBytes(Path.Combine(folder, file), [1]);
+        }
+        string[] Left() => [.. Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
+        var marked = Attempt();
+        Folder("Other", x64); Folder(Attempt(), "other.exe"); Folder(Attempt(), x64, "other.txt"); Folder(marked, x64);
+        Folder(Attempt(), "SyncShark-Setup-vnotes.exe"); Folder(Attempt(), "SyncShark-Setup-v0.4-x64.exe"); // No name that a download gives.
+        Directory.CreateDirectory(Path.Combine(root, Attempt(), x64)); // A folder with the name of a setup.
+        File.WriteAllText(Path.Combine(root, marked + ".complete"), "changed");
+        File.WriteAllText(Path.Combine(root, "download.lock"), "");
+        var kept = Left();
+        Folder(Attempt(), x64); Folder(Attempt(), arm64); Folder(Attempt()); // Cut off in the transfer, and before the file was made.
+        var all = Left();
+
+        using (SetupFileSystem.OpenClaim(Path.Combine(root, "download.lock")))
+            Assert.Empty(FailureLog.Of(() => updates.ClearLeftovers())); // A download runs.
+        Assert.Equal(all, Left());
+        updates.ClearLeftovers();
+        Assert.Equal(kept, Left());
+    }
     /// <summary>Keep valid digest parsing isolated from the real installer handoff.</summary>
     [Fact]
     public void Accept_canonical_checksum_and_reject_noncanonical_versions()
@@ -179,21 +236,34 @@ public sealed class ReleaseUpdatesTests : IDisposable
 
     /// <summary>Even an exact-length transfer cannot launch an untrusted or mismatched image.</summary>
     [Theory][InlineData(false, false)][InlineData(true, false)][InlineData(false, true)]
-    public async Task Refused_image_is_sealed_without_a_completion_marker(bool wrongDigest, bool wrongRole)
+    public async Task Refused_image_leaves_nothing_behind(bool wrongDigest, bool wrongRole)
     {
         using var feed = new Feed();
         if (wrongRole) feed.Image = File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "kernel32.dll"));
-        var offer = await Download(scratch.FullName, feed, wrongDigest);
-        var dir = Assert.Single(scratch.EnumerateDirectories());
-        Assert.True(dir.GetAccessControl().AreAccessRulesProtected);
-        var file = Assert.Single(dir.EnumerateFiles());
-        Assert.Equal(offer.Setup, file.Name);
-        using (var setup = file.Create(FileMode.Open, FileSystemRights.ReadAndExecute, FileShare.Read,
-            new FileStreamOptions().BufferSize, FileOptions.None, new FileSecurity()))
-            Assert.Equal(SHA256.HashData(feed.Image), SHA256.HashData(setup));
-        Assert.Throws<UnauthorizedAccessException>(() => File.WriteAllText(file.FullName + ".config", "fixture"));
-        Assert.False(File.Exists(file.FullName + ".config"));
-        Assert.Empty(scratch.EnumerateFiles("*.complete"));
+        await Download(scratch.FullName, feed, wrongDigest);
+        Assert.Equal("download.lock", Assert.Single(scratch.EnumerateFileSystemInfos()).Name);
+    }
+
+    /// <summary>The download seals its own folder before it judges the image: nothing can be added beside it any more.</summary>
+    [Fact]
+    public async Task A_download_seals_its_folder()
+    {
+        SetupFileSystem? held = null; var folder = "";
+        using var feed = new Feed();
+        feed.SetupResponse = () =>
+        {
+            folder = Assert.Single(scratch.EnumerateDirectories()).FullName;
+            held = SetupFileSystem.OpenDirectory(folder); // Keeps the folder of the refused image, so that it can be looked at.
+            return new HttpResponseMessage { Content = new ByteArrayContent(feed.Image) };
+        };
+        try
+        {
+            await Download(scratch.FullName, feed);
+            Assert.True(new DirectoryInfo(folder).GetAccessControl().AreAccessRulesProtected);
+            Assert.Throws<UnauthorizedAccessException>(() => File.WriteAllText(Path.Combine(folder, "setup.exe.config"), "fixture"));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(folder)); // The refused image went, and nothing came.
+        }
+        finally { held?.Dispose(); }
     }
 
     /// <summary>Short, overlong and cancelled setup bodies never reach a completed attempt.</summary>
@@ -302,14 +372,14 @@ public sealed class ReleaseUpdatesTests : IDisposable
         var root = scratch.CreateSubdirectory("first").FullName;
         var other = scratch.CreateSubdirectory("second").FullName;
         // A new attempt reclaims any valid marker, so seed the stale digest first.
-        var changed = await Seed(root, changed: true);
-        var completed = await Seed(root);
-        var separate = await Seed(other);
+        var changed = Seed(root, changed: true);
+        var completed = Seed(root);
+        var separate = Seed(other);
+        var unmarked = Path.GetDirectoryName(Attempt(root))!;
         using (File.OpenRead(completed)) {
             await Download(root, new Feed());
             AssertPresent(completed);
         }
-        var unmarked = Assert.Single(Directory.EnumerateDirectories(root), d => !File.Exists(d + ".complete"));
         await Download(root, new Feed());
         Assert.False(Directory.Exists(Path.GetDirectoryName(completed)));
         Assert.False(File.Exists(Path.GetDirectoryName(completed) + ".complete"));
@@ -323,15 +393,23 @@ public sealed class ReleaseUpdatesTests : IDisposable
         }
     }
 
-    private static async Task<string> Seed(string root, bool changed = false)
+    private static string Attempt(string root)
     {
-        var offer = await Download(root, new Feed());
-        var dir = Assert.Single(Directory.EnumerateDirectories(root), d => !File.Exists(d + ".complete"));
-        var file = Path.Combine(dir, offer.Setup);
+        var file = Path.Combine(root, Guid.NewGuid().ToString("N"), "setup.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllBytes(file, new Feed().Image);
+        return file;
+    }
+
+    // What an earlier download left: one that fails its checks, as every one of these tests does, is deleted at once.
+    private static string Seed(string root, bool changed = false)
+    {
+        var file = Attempt(root);
+        var dir = Path.GetDirectoryName(file)!;
         using var folder = SetupFileSystem.OpenDirectory(dir);
         using var exe = SetupFileSystem.OpenFile(file);
         var digest = changed ? Convert.ToHexString(SHA256.HashData("prior"u8)) : exe.Hash();
-        File.WriteAllText(dir + ".complete", string.Join('\n', offer.Setup, folder.Identity, exe.Identity, digest));
+        File.WriteAllText(dir + ".complete", string.Join('\n', Path.GetFileName(file), folder.Identity, exe.Identity, digest));
         return file;
     }
 
@@ -356,6 +434,11 @@ public sealed class ReleaseUpdatesTests : IDisposable
             await Assert.ThrowsAsync<InvalidDataException>(() => updates.DownloadAndLaunchAsync(offer));
             Assert.Equal(2, feed.Calls);
             Assert.Empty(target.EnumerateFileSystemInfos());
+            // Nor does the clean-up at the start reach through it.
+            var foreign = Path.Combine(target.CreateSubdirectory(Path.Combine("updates", Guid.NewGuid().ToString("N"))).FullName, "SyncShark-Setup-v0.4.10-x64.exe");
+            File.WriteAllBytes(foreign, [1]);
+            Assert.NotEmpty(FailureLog.Of(() => updates.ClearLeftovers()));
+            Assert.True(File.Exists(foreign));
         } finally { Directory.Delete(link); }
     }
 }

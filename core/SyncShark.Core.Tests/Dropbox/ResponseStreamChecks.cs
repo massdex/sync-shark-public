@@ -1,249 +1,138 @@
 using System.Net;
 using SyncShark.Dropbox;
+using static SyncShark.Core.Tests.Dropbox.DropboxProviderChecks;
 
 namespace SyncShark.Core.Tests.Dropbox;
 
-/// <summary>Contract checks for ResponseStream.</summary>
-public static class ResponseStreamChecks
+/// <summary>How the body of a download ends: only one read to its end counts as a finished transfer,
+/// and every ending gives back the transfer slot and the response.</summary>
+internal static class ResponseStreamChecks
 {
-    /// <summary>Verifies body completion, failure, pending cancellation, abandonment and cleanup.</summary>
     public static async Task Run()
     {
-        // Completion: reading to EOF reports Completed once; disposal releases the source.
-        var inner = new TrackingStream(new byte[] { 1, 2, 3 });
-        var completed = new List<ResponseStream.BodyOutcome>();
-        await using (var body = new ResponseStream().Open(new HttpResponseMessage(HttpStatusCode.OK), inner,
-            CancellationToken.None, completed.Add))
+        // The end is reported before disposal, and once however often it is read.
+        await Ends("whole", new Source([1, 2, 3]), 2, async (body, provider, _) =>
         {
             var buffer = new byte[8];
             var total = await body.ReadAsync(buffer.AsMemory(0, 1));
-            Check.Require(total == 1 && completed.Count == 0, "a positive prefix was credited as a completed transfer");
+            Check.Require(total == 1 && await RateLimitChecks.Capacity(provider) == 0,
+                "a positive prefix was credited as a completed transfer");
             int read;
-            while ((read = await body.ReadAsync(buffer.AsMemory())) > 0) total += read;
-            Check.Require(total == 3, "body bytes were not forwarded");
-            Check.Require(completed is [ResponseStream.BodyOutcome.Completed], "EOF did not finish the transfer before disposal");
-        }
-        Check.Require(completed.Count == 1 && completed[0] == ResponseStream.BodyOutcome.Completed,
-            "body completion was not reported once");
-        Check.Require(inner.Disposed, "disposing the body did not release the source");
-
-        // Source failure: the exception is rethrown and reported as Failed.
-        var failed = new List<ResponseStream.BodyOutcome>();
-        await using (var body = new ResponseStream().Open(new HttpResponseMessage(HttpStatusCode.OK),
-            new FailingStream(), CancellationToken.None, failed.Add))
+            while ((read = await body.ReadAsync(buffer.AsMemory())) > 0)
+                total += read;
+            Check.Require(total == 3 && await body.ReadAsync(buffer.AsMemory()) == 0,
+                "body bytes were not forwarded");
+            Check.Require(await RateLimitChecks.Capacity(provider) == 2,
+                "EOF did not finish the transfer before disposal");
+            await body.DisposeAsync();
+            // At level two a second credit for the same body would make this one raise the level.
+            await provider.WithTransferAsync(() => Task.FromResult(true), default);
+        });
+        await Ends("failed", new Source([]) { Failure = new IOException() }, 1,
+            async (body, _, _) =>
         {
-            try
-            {
-                await body.ReadAtLeastAsync(new byte[4],1,throwOnEndOfStream:false);
-                throw new InvalidDataException("source failure swallowed");
-            }
-            catch (IOException)
-            {
-            }
-        }
-        Check.Require(failed.Count == 1 && failed[0] == ResponseStream.BodyOutcome.Failed,
-            "source failure was not reported");
-
-        // Cancellation while a body read is pending surfaces and is reported as Cancelled, not Failed.
-        using var pendingCancel = new CancellationTokenSource();
-        var pendingOutcomes = new List<ResponseStream.BodyOutcome>();
-        await using (var body = new ResponseStream().Open(new HttpResponseMessage(HttpStatusCode.OK),
-            new BlockingStream(), pendingCancel.Token, pendingOutcomes.Add))
+            await Throws<IOException>(() =>
+                body.ReadAtLeastAsync(new byte[4], 1, throwOnEndOfStream: false).AsTask());
+            await body.DisposeAsync();
+        });
+        await Ends("cancelled", new Source([]) { Blocks = true }, 1, async (body, _, stop) =>
         {
             var reading = body.ReadAsync(new byte[4]).AsTask();
-            pendingCancel.Cancel();
-            try
-            {
-                await reading;
-                throw new InvalidDataException("pending cancellation swallowed");
-            }
-            catch (OperationCanceledException)
-            {
-            }
-        }
-        Check.Require(pendingOutcomes.Count == 1 && pendingOutcomes[0] == ResponseStream.BodyOutcome.Cancelled,
-            "pending cancellation was not reported as cancelled");
-
-        // Disposing before EOF abandons the body: never Completed, source released.
-        var abandonedInner = new TrackingStream(new byte[] { 1, 2, 3 });
-        var abandoned = new List<ResponseStream.BodyOutcome>();
-        await using (var body = new ResponseStream().Open(new HttpResponseMessage(HttpStatusCode.OK),
-            abandonedInner, CancellationToken.None, abandoned.Add))
+            stop.Cancel();
+            await Throws<OperationCanceledException>(() => Arrived("the end of a cancelled read",
+                reading));
+            await body.DisposeAsync();
+        });
+        await Ends("abandoned", new Source([1, 2, 3]), 1, async (body, _, _) =>
         {
-            _ = await body.ReadAsync(new byte[] { 0 }.AsMemory());
-        }
-        Check.Require(abandoned.Count == 1 && abandoned[0] == ResponseStream.BodyOutcome.Abandoned,
-            "an abandoned body was not reported as abandoned");
-        Check.Require(abandonedInner.Disposed, "abandoning the body did not release the source");
-
-        // A source-dispose failure must not block response release and is rethrown after cleanup (not lost).
-        var responseContent = new TrackingContent();
-        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = responseContent };
+            _ = await body.ReadAsync(new byte[1].AsMemory());
+            await body.DisposeAsync();
+        });
+        // A source that cannot be closed still gives back the response, and its error is not lost.
         var closeError = new IOException();
-        var thrown = new List<ResponseStream.BodyOutcome>();
-        try
+        await Ends("source not closed", new Source([]) { CloseFailure = closeError }, 1,
+            async (body, _, _) =>
         {
-            await using (var body = new ResponseStream().Open(response, new ThrowingDisposeStream(closeError),
-                CancellationToken.None, thrown.Add))
-            {
-            }
-            throw new InvalidDataException("source close error swallowed");
-        }
-        catch (IOException error) when (ReferenceEquals(error, closeError))
-        {
-        }
-        Check.Require(responseContent.Disposed, "response content survived a source-dispose failure");
-        Check.Require(thrown.Count == 1 && thrown[0] == ResponseStream.BodyOutcome.Abandoned,
-            "a source-dispose failure did not end the body as abandoned");
-
-        // A throwing observer runs outside the read classifier: its exception propagates as itself, once.
-        using var observerStop = new CancellationTokenSource();
-        var observerError = new InvalidOperationException();
-        var observed = new List<ResponseStream.BodyOutcome>();
-        await using (var body = new ResponseStream().Open(new HttpResponseMessage(HttpStatusCode.OK),
-            new TrackingStream(new byte[] { 9 }), observerStop.Token,
-            outcome => { observed.Add(outcome); observerStop.Cancel(); throw observerError; }))
-        {
-            try
-            {
-                var buffer = new byte[2];
-                while (await body.ReadAsync(buffer.AsMemory()) > 0)
-                {
-                }
-                throw new InvalidDataException("observer throw swallowed");
-            }
-            catch (InvalidOperationException error) when (ReferenceEquals(error, observerError))
-            {
-            }
-        }
-        Check.Require(observed is [ResponseStream.BodyOutcome.Completed], "observer did not receive one completion");
+            var thrown = await Throws<IOException>(() => body.DisposeAsync().AsTask());
+            Check.Require(ReferenceEquals(thrown, closeError), "source close error was replaced");
+        });
     }
 
-    private sealed class TrackingStream : MemoryStream
+    private static async Task Ends(string name, Source source, int capacity,
+        Func<Stream, DropboxProvider, CancellationTokenSource, Task> use)
     {
-        internal bool Disposed { get; private set; }
-
-        internal TrackingStream(byte[] bytes) : base(bytes, writable: false)
+        var content = new Reply(source);
+        using var http = new HttpClient(new ReplyWire((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content })));
+        var provider = Provider(new DropboxApi(http, TimeProvider.System, SettingsParser.Load() with
         {
+            InitialLimiterLevel = 1
+        }, new Loop.RepairChecks.Log()));
+        using var stop = new CancellationTokenSource();
+        var (body, _) = await provider.Content("/File", false, stop.Token);
+        await use(body, provider, stop);
+        Check.Require(source.Closed && content.Disposed,
+            name + ": the source or the response was not released");
+        Check.Require(await RateLimitChecks.Capacity(provider) == capacity,
+            name + ": the transfer slot was kept, or the body was credited wrongly");
+    }
+
+    private static async Task<T> Throws<T>(Func<Task> action) where T : Exception
+    {
+        try
+        {
+            await action();
+        }
+        catch (T error)
+        {
+            return error;
+        }
+        throw new InvalidDataException("The end of the body hid its " + typeof(T).Name);
+    }
+
+    private sealed class Source(byte[] bytes) : MemoryStream(bytes, writable: false)
+    {
+        internal IOException? Failure, CloseFailure;
+        internal bool Blocks, Closed;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            if (Failure != null)
+                throw Failure;
+            if (Blocks)
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            return await base.ReadAsync(buffer, cancellationToken);
         }
 
         protected override void Dispose(bool disposing)
         {
-            Disposed = true;
+            Closed = true;
+            if (CloseFailure != null)
+                throw CloseFailure;
             base.Dispose(disposing);
         }
 
         public override ValueTask DisposeAsync()
         {
-            Disposed = true;
-            return base.DisposeAsync();
+            Dispose(true);
+            return ValueTask.CompletedTask;
         }
     }
 
-    private sealed class FailingStream : Stream
+    private sealed class Reply(Stream body) : HttpContent
     {
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override int Read(byte[] buffer, int offset, int count) => throw new IOException();
-
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken) =>
-            throw new IOException();
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    }
-
-    private sealed class BlockingStream : Stream
-    {
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken)
-        {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
-            return 0;
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    }
-
-    private sealed class ThrowingDisposeStream(IOException error) : Stream
-    {
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        protected override void Dispose(bool disposing) => throw error;
-
-        public override ValueTask DisposeAsync() => throw error;
-    }
-
-    private sealed class TrackingContent : HttpContent
-    {
-        internal bool Disposed { get; private set; }
-
-        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
-            Task.CompletedTask;
+        internal bool Disposed;
 
         protected override bool TryComputeLength(out long length)
         {
             length = 0;
-            return true;
+            return false;
         }
-
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new InvalidOperationException("the body was buffered");
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken ct) =>
+            Task.FromResult(body);
         protected override void Dispose(bool disposing)
         {
             Disposed = true;

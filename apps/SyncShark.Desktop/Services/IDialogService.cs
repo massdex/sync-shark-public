@@ -19,9 +19,9 @@ public interface IDialogService
     string? PickFile(string? initialPath);
     /// <summary>Returns the local files chosen for upload.</summary>
     string[] PickFiles()=>PickFile(null) is {} path?[path]:[];
-    /// <summary>Prompts for a replacement name using the current name as the default.</summary>
+    /// <summary>Prompts for a replacement name using the current name as the default; null when the user cancels.</summary>
     string? FileName(string current)=>null;
 
-    /// <summary>Shows the Windows folder picker and returns the chosen path, or null.</summary>
-    string? PickFolder(string? initialPath);
+    /// <summary>Shows the Windows folder picker, with a title of its own when one is given, and returns the chosen path, or null.</summary>
+    string? PickFolder(string? initialPath, string? title = null);
 }

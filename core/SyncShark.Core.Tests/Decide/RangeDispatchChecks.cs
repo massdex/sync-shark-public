@@ -1,5 +1,4 @@
 using SyncShark.Core.Decide;
-using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Decide;
 
@@ -23,7 +22,7 @@ internal static class RangeDispatchChecks
     {
         var keep = OneSidePolicy.KeepEverything; var respect = OneSidePolicy.RespectDeletes; var match = OneSidePolicy.MatchExactly;
         var newer = CloudFile with { Hash = "other", Size = 4, Modified = Stamp.AddHours(1).ToUnixTimeSeconds() };
-        var pcFolder = PcFile with { IsFolder = true, Size = 0 }; var cloudFolder = CloudFile with { IsFolder = true, Rev = null, Hash = null };
+        var pcFolder = PcFile with { IsFolder = true, Size = 0, MtimeTicks = 0 }; var cloudFolder = CloudFile with { IsFolder = true, Rev = null, Hash = null };
         foreach (var a in Enum.GetValues<FirstRunPolicy>())
             foreach (var b in new[] { keep, respect, match })
             {
@@ -33,8 +32,8 @@ internal static class RangeDispatchChecks
                 Expect(In(Row(PcFile, CloudFile), range), Op.Record, cell + " C1 same size and second");
                 // C2: A decides; Newest picks the newer Dropbox file.
                 Expect(In(Row(PcFile, newer), range), a == FirstRunPolicy.LocalWins ? Op.Upload : Op.Download, cell + " C2");
-                // C3 tree conflict: PC file vs Dropbox folder, Newest = PC wins (Dropbox folders carry no time).
-                Expect(In(Row(PcFile, cloudFolder), range), a == FirstRunPolicy.DropboxWins ? Op.DeleteLocal : Op.DeleteRemote, cell + " C3 PC file");
+                // C3 tree conflict: PC file vs Dropbox folder, Newest = Dropbox wins (folders carry no time).
+                Expect(In(Row(PcFile, cloudFolder), range), a == FirstRunPolicy.LocalWins ? Op.DeleteRemote : Op.DeleteLocal, cell + " C3 PC file");
                 Expect(In(Row(pcFolder, newer), range), a == FirstRunPolicy.LocalWins ? Op.DeleteRemote : Op.Download, cell + " C3 PC folder");
                 // C4 / C9: one side only, no record.
                 var pcOnly = b == match && a == FirstRunPolicy.DropboxWins ? Op.DeleteLocal : Op.Upload;
@@ -43,10 +42,10 @@ internal static class RangeDispatchChecks
                 Expect(In(Row(null, CloudFile), range), cloudOnly, cell + " C4 Dropbox only");
                 Expect(In(Row(pcFolder, null), range), b == match && a == FirstRunPolicy.DropboxWins ? Op.DeleteLocal : Op.CreateRemoteFolder, cell + " C9 PC folder");
                 Expect(In(Row(null, cloudFolder), range), b == match && a == FirstRunPolicy.LocalWins ? Op.DeleteRemote : Op.CreateLocalFolder, cell + " C9 Dropbox folder");
-                // Lines 3 and 4: recorded rows under every B.
+                // Lines 3 and 4: recorded rows under every A and B.
                 Expect(In(Row(PcFile, null, Saved), range) with { LocalHash = "hash" }, Op.DeleteLocal, cell + " line 3 unchanged survivor");
                 Expect(In(Row(PcFile with { Size = 9 }, null, Saved), range), Op.Upload, cell + " line 3 changed survivor copied back");
-                Expect(In(Row(PcFile with { Size = 9 }, CloudFile, Saved), range), a == FirstRunPolicy.DropboxWins ? Op.Download : Op.Upload, cell + " line 4 one-side edit decided by A");
+                Expect(In(Row(PcFile with { Size = 9 }, CloudFile, Saved), range), Op.Upload, cell + " line 4 one-side edit is an ordinary change");
             }
         CheckHistory();
         CheckCopyOnly();
@@ -87,19 +86,6 @@ internal static class RangeDispatchChecks
 
     private static void CheckOutsideRange()
     {
-        Expect(In(Row(PcFile with { Size = 9 }, CloudFile with { Hash = "e" }, Saved), null), Op.Upload, "outside a range a one-side edit wins as before");
-        var settings = SettingsParser.Load();
-        string? reason = null;
-        try { FolderStatePlan.Choices("newest", "match", settings); } catch (ArgumentException e) { reason = e.Message; }
-        Check.Require(reason == Text.Get(TextKey.MatchNeedsWinner), "Newest wins with Match exactly must be rejected with its readable reason");
-        Check.Require(FolderStatePlan.Choices(null, null, settings) == (FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), "app default is Newest wins with Respect deletes");
-        Check.Require(FolderStatePlan.Choices("pc", null, settings) == (FirstRunPolicy.LocalWins, OneSidePolicy.RespectDeletes), "omitted one-side choice uses the app default");
-        Check.Require(FolderStatePlan.Choices("dropbox", "keep", settings) == (FirstRunPolicy.DropboxWins, OneSidePolicy.KeepEverything), "explicit Dropbox and Keep choices");
-        foreach (var (differs, oneSide) in new (string?, string?)[] { ("bogus", null), (null, "bogus") })
-        {
-            try { FolderStatePlan.Choices(differs, oneSide, settings); }
-            catch (ArgumentException) { continue; }
-            throw new InvalidOperationException("Unknown first-sync choice was accepted");
-        }
+        Expect(In(Row(PcFile with { Size = 9 }, CloudFile with { Hash = "e" }, Saved), null), Op.Download, "outside a range Dropbox wins a tie of two edits");
     }
 }

@@ -15,19 +15,17 @@ internal static class IgnoreRuleDeltaChecks
         await fixture.Start();
         var pair = await fixture.AddPaused("Pair A");
         var api = new HostApi(fixture.Host,fixture.Commands);
-        Task<ApiResult> Call(string method, object input, string? instance = null) => api.Call(ApiWire.Frame(PipeFrame.Call,
-            new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input,ApiWire.Json),instance)),default);
-        var hello = (HostInfo)(await Call("host.get",new {})).Value!;
+        Task<ApiResult> Update(PairUpdate update) => api.Call(ApiWire.CallFrame("pair.update",update,api.instance),default);
         var rule = new IgnoreRule(IgnoreRule.KindName.FileExtension,"TMP");
         var add = new PairUpdate(pair.Id, IgnoreRuleDelta: new(rule,true));
         var remove = new PairUpdate(pair.Id, IgnoreRuleDelta: new(rule,false));
         var independent = new IgnoreRule(IgnoreRule.KindName.FolderName,"cache");
         await fixture.Call(0,"ignores","set","--pair",pair.Id,"--rules",IgnoreRule.Format(independent));
-        Check.Require((await Call("pair.update",add,hello.Instance)).Value is PairDef added &&
+        Check.Require((await Update(add)).Value is PairDef added &&
             added.Rules.Ignores.SequenceEqual(IgnoreRule.Normalize([independent,rule])),"Adding a rule lost the independent CLI edit");
-        Check.Require((await Call("pair.update",add with { Ignores = [] },hello.Instance)).Status == ApiResult.Invalid,
+        Check.Require((await Update(add with { Ignores = [] })).Status == ApiResult.Invalid,
             "Accepted a whole-list replacement with a single-rule edit");
-        Check.Require((await Call("pair.update",remove,hello.Instance)).Value is PairDef removed &&
+        Check.Require((await Update(remove)).Value is PairDef removed &&
             removed.Rules.Ignores.SequenceEqual([independent]),"Removing one rule changed an unrelated rule");
         await Spellings(fixture,pair.Id);
         await Edits(fixture,pair.Id);
@@ -81,7 +79,7 @@ internal static class IgnoreRuleDeltaChecks
         await Save(new(id,[a,b],OriginalIgnores:[]),a,b);
         var replace=new PairUpdate(id,[d,e],OriginalIgnores:[a,b]);
         var add=new PairUpdate(id,IgnoreRuleDelta:new(c,true));
-        var replies=await Task.WhenAll(api.Call("pair.update",replace),api.Call("pair.update",add));
+        var replies=await HostWaits.Comes("both edits were answered",Task.WhenAll(api.Call("pair.update",replace),api.Call("pair.update",add)));
         var sets=replies.Select(reply=>PairDraft.IgnoreText(ApiExchange.Required<PairDef>(reply).Rules.Ignores)).ToArray();
         Check.Require(sets is ["FileName:d;FileName:e","FileName:c;FileName:d;FileName:e"] or
             ["FileName:c;FileName:d;FileName:e","FileName:a;FileName:b;FileName:c"],"An edit leaked intermediate rules");
@@ -138,7 +136,7 @@ internal static class IgnoreRuleDeltaChecks
             Check.Require(!waiting.IsCompleted && f.Host.Gate.CurrentCount==0,"Edit did not wait for the writer");
             stop.Cancel(); return 0;
         },default);
-        try { await waiting!; throw new InvalidDataException("Cancelled edit completed"); }
+        try { await HostWaits.Comes("the cancelled edit ended",waiting!); throw new InvalidDataException("Cancelled edit completed"); }
         catch(OperationCanceledException e) when(e.CancellationToken==stop.Token) { }
         Check.Require(db.Pairs.Find(id)!.Rules.Ignores.SequenceEqual(original) && db.Pairs.RepairOwed(id)==null,"Invalid or cancelled edit committed work");
         // The first lookup sees healthy state. The queued writer sees a JSON null only after this transaction commits.
@@ -151,7 +149,7 @@ internal static class IgnoreRuleDeltaChecks
                 Check.Require(rows==1 && !pending.IsCompleted && f.Host.Gate.CurrentCount==0,"Edit did not reach the held writer");
                 return rows;
             },default);
-            foreach (var refusal in new[]{await pending!,await Send(valid)})
+            foreach (var refusal in new[]{await HostWaits.Comes("the queued edit answered its client",pending!),await Send(valid)})
                 Check.Require(refusal is {Status:ApiResult.Refused,Refusal:null} && refusal.Reason==id,"A store error became an ignore refusal");
         } finally { SettingsFileChecks.Raw(db,"UPDATE pair SET state_json=(SELECT state_json FROM intact); DROP TABLE intact"); }
         Check.Require((await Send(valid)).IsOk() && db.Pairs.Find(id)!.Rules.Ignores.SequenceEqual([File("b")]),"Corrected edit failed");

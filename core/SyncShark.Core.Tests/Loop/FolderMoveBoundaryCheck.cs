@@ -1,11 +1,10 @@
+using SyncShark.Cases.Tests.Convergence;
 using SyncShark.Core.Act;
 using System.Reflection;
 using static SyncShark.Core.Tests.Harness.SqlTrace;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Convergence;
-using SyncShark.Core.Tests.Fakes;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -21,35 +20,29 @@ internal static class FolderMoveBoundaryCheck
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             if (Full && method!.Name == nameof(Store.ApplyLocalAsync) && args![1] is IReadOnlyList<LocalSeen> seen && seen.Any(r => r.Path == "next"))
-                return Task.FromException(new InsufficientSpaceException(new IOException()));
+                return method.ReturnType == typeof(Task) ? Task.FromException(new InsufficientSpaceException(new IOException())) : Task.FromException<PathScope>(new InsufficientSpaceException(new IOException()));
             var applied = method!.Invoke(Store, BindingFlags.DoNotWrapExceptions, null, args, null);
             if (method.Name == nameof(Store.ApplyLocalAsync) && args![1] is IReadOnlyList<LocalSeen> rows &&
-                rows.Any(r => r.Path == "old" && r.Facts == null)) return Pause((Task)applied!, (CancellationToken)args[3]!);
+                rows.Any(r => r.Path == "old" && r.Facts == null)) return applied is Task<PathScope> rules ? Pause(rules, (CancellationToken)args[^1]!) : Pause((Task)applied!, (CancellationToken)args[^1]!);
             return applied;
         }
         private async Task Pause(Task applied, CancellationToken ct)
         {
             await applied; Tombstone.TrySetResult(); await Release.Task.WaitAsync(ct);
         }
+        private async Task<PathScope> Pause(Task<PathScope> applied, CancellationToken ct) { await Pause((Task)applied, ct); return await applied; }
     }
-
-    // SQLite opens a private connection for each read. Trace the real loop, not a repeat of its SQL.
-    private static readonly System.Collections.Concurrent.ConcurrentQueue<string> Deadlines = new();
-    private static readonly Statement Capture = (_, sql) => {
-        if (sql.StartsWith("SELECT min(next_try)", StringComparison.OrdinalIgnoreCase)) Deadlines.Enqueue(sql);
-    };
-    private static readonly OpenHook Attach = (db, _, _) => { sqlite3_trace(db, Capture, 0); return 0; };
 
     public static async Task Run()
     {
-        var clock = new TestDoubles.FakeTimeProvider();
+        var clock = new FakeTimeProvider();
         using var pc = new PcUser(clock);
         var (pair, cloud) = await RepairChecks.Bound(pc); var root = pair.LocalRoot;
         byte[] bytes = [42];
         Directory.CreateDirectory(pc.At("pair/old")); File.WriteAllBytes(pc.At("pair/old/child"), bytes);
         cloud.User.CreateFolder(pair.RemoteRoot + "/old");
         var original = cloud.User.Create(pair.RemoteRoot + "/old/child", bytes);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct = stop.Token;
+        using var stop = new CancellationTokenSource(Check.HangLimit); var ct = stop.Token;
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct, clock); await db.Pairs.AddAsync(pair, ct);
         var observed = DispatchProxy.Create<IObservedStore, JournalGate>();
         var gate = (JournalGate)(object)observed; gate.Store = db.Observed;
@@ -59,7 +52,7 @@ internal static class FolderMoveBoundaryCheck
             if (line.StartsWith("Effect\tMoveLocal\t", StringComparison.Ordinal)) gate.Tombstone.Task.WaitAsync(ct).GetAwaiter().GetResult();
         });
         await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, observed, log);
-        var loop = new PairLoop(pair, db, volume, PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, PcUser.Device(), _ => new((cloud, cloud)), SettingsParser.Load(), log, clock);
         var pump = volume.RunAsync(ct); var running = loop.RunAsync(ct);
         async Task Settle() {
             while (loop.Status.Phase != PairPhase.Idle || await db.Observed.NextDueAsync(pair.Id, ct) != null) {
@@ -70,20 +63,20 @@ internal static class FolderMoveBoundaryCheck
             await Settle(); effects.Clear();
             using (File.OpenRead(pc.At("pair/old/child"))) {
                 long retry = 0;
-                Deadlines.Clear();
-                Check.Require(sqlite3_auto_extension(Attach) == 0, "Could not trace idle reads");
-                try {
+                // SQLite opens a private connection for each read. Trace the real loop, not a repeat of its SQL.
+                var deadlines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                await TraceOpened(sql => { if (sql.StartsWith("SELECT min(next_try)", StringComparison.OrdinalIgnoreCase)) deadlines.Enqueue(sql); }, async () => {
                     cloud.User.Move(pair.RemoteRoot + "/old", pair.RemoteRoot + "/new");
                     while (db.Pairs.Find(pair.Id, PathNames.Key("old"))?.Tries is not > 0) {
                         ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running; await Task.Yield();
                     }
                     await foreach (var dirty in db.Observed.DirtyKeysAsync(pair.Id, ct))
                         if (dirty.Key == PathNames.Key("old")) retry = dirty.NextTryMs;
-                    while (loop.Status.Phase != PairPhase.Idle || Deadlines.IsEmpty) {
+                    while (loop.Status.Phase != PairPhase.Idle || deadlines.IsEmpty) {
                         ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running; await Task.Yield();
                     }
-                } finally { sqlite3_cancel_auto_extension(Attach); }
-                Check.Require(Deadlines.All(sql => sql.Contains("next_try>", StringComparison.Ordinal) &&
+                });
+                Check.Require(deadlines.All(sql => sql.Contains("next_try>", StringComparison.Ordinal) &&
                     !sql.Contains($"next_try>{long.MinValue}", StringComparison.Ordinal)), "Idle reread waiting children without its batch cutoff");
                 var (atRetry, _) = DueBatch.Read(db, pair.Id, retry, 1, ct);
                 Check.Require(atRetry.Moves.Any(m => m.From.Key == PathNames.Key("old")), "Folder did not become eligible at its deadline");

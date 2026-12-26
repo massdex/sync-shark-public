@@ -6,10 +6,11 @@ namespace SyncShark.Host;
 public sealed class LiveOutput
 {
     // A failed session can enter backoff before the requested scan emits either marker.
+    // One waiting reader owns the read position and the terminal event, so that event is sent once and after everything before it.
     internal async Task<RunEvent?> FollowAsync(RunLog log, Func<Task> requestRepair, bool showFiles, Func<RunEvent?,Task> progress,
         EngineSettings settings,CancellationToken loopEnded,CancellationToken ct)
     {
-        var quietPeriod = TimeSpan.FromSeconds(EngineSettings.QuietSeconds);
+        var quietPeriod = TimeSpan.FromSeconds(settings.QuietSeconds);
         var gate = new object();
         const int empty = 0, signaled = 1;
         using var changed = new SemaphoreSlim(empty, signaled);
@@ -28,13 +29,24 @@ public sealed class LiveOutput
             }
         }
         using var watch = log.Watch(Seen, out var from);
-        using var ended = loopEnded.Register(() => { lock (gate) { stopped = true; Wake(); } });
+        using var ended = loopEnded.Register(() => {
+            lock (gate) {
+                stopped = true;
+                Wake();
+            }
+        });
         ct.ThrowIfCancellationRequested();
         if (!loopEnded.IsCancellationRequested) await requestRepair();
         while (true) {
             ct.ThrowIfCancellationRequested();
-            long to; RunEvent? end; bool done;
-            lock (gate) { to = latest; end = terminal; done = stopped; }
+            long to;
+            RunEvent? end;
+            bool done;
+            lock (gate) {
+                to = latest;
+                end = terminal;
+                done = stopped;
+            }
             if (from < to) {
                 await foreach (var item in ReadPrefix(log,from,to,settings,ct)) {
                     if (item.Kind is RunEventKind.Stage or RunEventKind.Wait or RunEventKind.Failed || showFiles && item.Kind == RunEventKind.Effect)

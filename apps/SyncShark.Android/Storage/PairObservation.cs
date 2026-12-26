@@ -1,9 +1,7 @@
-#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using SyncShark.Core.Contracts;
 
 namespace SyncShark.Android.Storage;
 
@@ -15,7 +13,7 @@ internal sealed class PairObservation(PairDef pair, int bufferSize)
     // Only paths touched since the last successful attach. When the store batch bound is reached,
     // observation is explicitly lost instead of discarding a path or allocating an unbounded queue.
     internal readonly Dictionary<string, (ulong First, bool Arrival)> Pending = new(StringComparer.Ordinal);
-    internal ulong? Recording, LastApplied;
+    internal ulong? Recording;
     internal bool Walking;
     internal bool CanRecord => !Walking && !Queue.AwaitingDestination;
     internal readonly SemaphoreSlim Writer = new(1);
@@ -24,7 +22,6 @@ internal sealed class PairObservation(PairDef pair, int bufferSize)
     internal Action<string, int?>? Repair;
     internal Action? Changed;
     internal Func<PathScope>? Scope;
-    internal ObservationTrace? Trace;
     internal bool Lost;
     internal Task? Pump;
 

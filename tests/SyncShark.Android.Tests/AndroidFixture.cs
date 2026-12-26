@@ -1,10 +1,10 @@
-using SyncShark.Core.Tests.Convergence;
+using SyncShark.Cases.Tests.Convergence;
 using Android.Systems;
 using SyncShark.Android.Storage;
 using SyncShark.Core.Store;
 using SyncShark.Core.Decide;
 using System.Security.Cryptography;
-using static SyncShark.Core.Tests.Convergence.StimulusKind;
+using static SyncShark.Cases.Tests.Convergence.StimulusKind;
 
 namespace SyncShark.Android.Tests;
 
@@ -22,15 +22,15 @@ internal sealed class AndroidFixture(Context context, TimeProvider clock, string
         return observer;
     }
     public void Seed(string root, TreeEntry entry) => Apply(root, new("", Side.Local,
-        entry.Bytes == null ? CreateFolder : CreateFile, entry.Path, Bytes: entry.Bytes, Modified: entry.Modified));
+        entry.Bytes == null ? StimulusKind.CreateFolder : CreateFile, entry.Path, Bytes: entry.Bytes, Modified: entry.Modified));
 
     public void Apply(string root, Stimulus change)
     {
         var path = Path.Combine(At(root), change.Path);
         switch (change.Operation)
         {
-            case ReplaceFileWithFolder: File.Delete(path); goto case CreateFolder;
-            case CreateFolder: Directory.CreateDirectory(path); break;
+            case ReplaceFileWithFolder: File.Delete(path); goto case StimulusKind.CreateFolder;
+            case StimulusKind.CreateFolder: Directory.CreateDirectory(path); break;
             case ReplaceFolderWithFile: Directory.Delete(path, true); goto case CreateFile;
             case CreateFile:
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -42,7 +42,6 @@ internal sealed class AndroidFixture(Context context, TimeProvider clock, string
                 File.WriteAllBytes(path, change.Bytes); File.SetLastWriteTimeUtc(path, stamp); return;
             case Edit: File.WriteAllBytes(path, change.Bytes!); break;
             case SafeSave:
-                TraceReplacement(path, change, "before");
                 var temp = path + Guid.NewGuid().ToString("N");
                 File.WriteAllBytes(temp, change.Bytes!); File.Move(temp, path, true); break;
             case RenameCase:
@@ -60,21 +59,7 @@ internal sealed class AndroidFixture(Context context, TimeProvider clock, string
         // Android storage cannot represent the FILETIME unset sentinel. Use an equally untrusted future stamp.
         bool unset = modified == DateTimeOffset.FromFileTime(0);
         File.SetLastWriteTimeUtc(path, (unset ? DateTimeOffset.FromUnixTimeSeconds(int.MaxValue) : modified).UtcDateTime);
-        if (change.Operation == SafeSave) TraceReplacement(path, change, "after");
         if (unset) Check.Require(TimeRules.Unreliable(File.GetLastWriteTimeUtc(path), clock.GetUtcNow()), path);
-    }
-
-    private void TraceReplacement(string path, Stimulus change, string phase)
-    {
-        var stamp = new { change.Operation, phase, pid = Environment.ProcessId, tick = System.Diagnostics.Stopwatch.GetTimestamp(), change.Pair, path = Path.GetRelativePath(Root, path) };
-        try
-        {
-            using var file = OpenSnapshot(path);
-            var stat = UploadSource.Stamp(UploadSource.DescriptorPath(file));
-            global::Android.Util.Log.Info("SyncTests", new { stamp, stat.Inode, stat.Size, stat.Modified, stat.ModifiedNs, stat.Changed, stat.ChangedNs, sha256 = Convert.ToHexString(SHA256.HashData(file)) }.ToString());
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ErrnoException)
-        { global::Android.Util.Log.Info("SyncTests", new { stamp, unavailable = e.GetType().Name, e.HResult }.ToString()); }
     }
 
     private static FileStream OpenSnapshot(string path) => File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -92,11 +77,7 @@ internal sealed class AndroidFixture(Context context, TimeProvider clock, string
                 {
                     using var file = OpenSnapshot(path);
                     using var bytes = new MemoryStream(); file.CopyTo(bytes);
-                    var entry = new TreeEntry(Path.GetRelativePath(root, path), bytes.ToArray());
-                    entries.Add(entry);
-                    // The seed-zero Churn path is shared by the nested roots. Log only its final snapshots.
-                    if (!inFlight && Path.GetFileName(path) == "file-624e9146")
-                        global::Android.Util.Log.Info("SyncTests", new { root = Path.GetRelativePath(Root, root), entry.Path, sha256 = Convert.ToHexString(SHA256.HashData(entry.Bytes!)) }.ToString());
+                    entries.Add(new(Path.GetRelativePath(root, path), bytes.ToArray()));
                 }
                 else if (path != root) entries.Add(new(Path.GetRelativePath(root, path), null));
                 if (folder) foreach (var child in Directory.EnumerateFileSystemEntries(path)) Visit(child);
@@ -105,7 +86,7 @@ internal sealed class AndroidFixture(Context context, TimeProvider clock, string
             catch (DirectoryNotFoundException) when (inFlight) { }
             catch (IOException e) when (inFlight && ((e.HResult & ushort.MaxValue) is 32 or 33 || e.HResult == OsConstants.Eagain))
             {
-                global::Android.Util.Log.Info("SyncTests", new { snapshotBusy = Path.GetRelativePath(Root, path), sample = System.Diagnostics.Stopwatch.GetTimestamp(), pid = Environment.ProcessId, share = FileShare.ReadWrite | FileShare.Delete, e.HResult }.ToString());
+                global::Android.Util.Log.Info("SyncTests", new { snapshotBusy = Path.GetRelativePath(Root, path), sample = System.Diagnostics.Stopwatch.GetTimestamp(), pid = Environment.ProcessId, share = FileShare.ReadWrite | FileShare.Delete, e.HResult }.ToString()!);
                 entries.Add(new(Path.GetRelativePath(root, path), [], Access: EntryAccess.Unreadable));
             }
         }
@@ -124,8 +105,5 @@ internal sealed class AndroidFixture(Context context, TimeProvider clock, string
             yield return Convert.ToHexString(SHA256.HashData(file));
         }
     }
-    // The shared WindowsOnly tag excludes the only name-denial step on Android's emulated storage.
-    public void DenyAddFile(string folder) => throw new NotSupportedException(nameof(DenyAddFile));
-    public void Unblock(string path) => throw new NotSupportedException(nameof(Unblock));
     public void Dispose() => disk.Dispose();
 }

@@ -1,9 +1,6 @@
 using System.IO.Pipes;
 using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using SyncShark.Cli.Shared;
 
@@ -20,10 +17,68 @@ public sealed class HomeRefreshTests
         new(start.AddSeconds(2),new(RunEventKind.Effect,"DeleteRemote","Held.txt","","Waiting")),
         new(start.AddSeconds(3),new(RunEventKind.Effect,"CreateLocalFolder","Archive","","Local") {IsFolder=true})];
 
+    /// <summary>Retry on Home follows a wait for the network with the host's signal alone; no notice is read for it.</summary>
+    [Fact]
+    public void Retry_on_Home_follows_its_pair_without_a_click() {
+        var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account"); var host=new StatusPairsHost(new ReleasedCommandHost([pair])); host.Set(pair);
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new SynchronousDispatcher(), new RecordingExternalActions());
+        var target=new Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeTarget("p","Pair A",new("a","FailLocalInUse",Actions:["retry"]),false);
+        Assert.True(home.Notices.Retry.CanExecute(target));
+        int asked=0; home.Notices.Retry.CanExecuteChanged+=(_,_)=>asked++;
+        host.Set(pair with {Running=false,HoldReason="Waiting for Wi-Fi"}); home.Refresh();
+        Assert.True(asked>0); Assert.False(home.Notices.Retry.CanExecute(target));
+    }
+
+    /// <summary>Home takes the day from its clock, so the first status read after midnight counts the new day only.</summary>
+    [Fact]
+    public void The_first_status_read_after_midnight_counts_the_new_day() {
+        var host=TestHost.CreateHost(); var midnight=DateTime.Today.AddDays(1); var since=new List<DateTime>();
+        var reader=new TestHostProxy(host){ReadPageHook=(q,_)=>{since.Add(q.Since!.Value.LocalDateTime);return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([],0,null)));}};
+        var clock=new Tray.TrayViewModelTests.StepClock(new DateTimeOffset(midnight.AddMinutes(-1)));
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:reader){Clock=clock};
+        home.ShowActivity(true); Assert.NotEmpty(since); Assert.All(since,at=>Assert.Equal(midnight.AddDays(-1),at));
+        since.Clear(); home.Refresh(); Assert.Empty(since);
+        clock.Now=new DateTimeOffset(midnight.AddMinutes(1)); home.Refresh();
+        Assert.NotEmpty(since); Assert.All(since,at=>Assert.Equal(midnight,at)); home.StopHistory();
+    }
+
+    /// <summary>The totals cover the whole period, not only the rows shown.</summary>
+    [Theory]
+    [InlineData("Today",1)]
+    [InlineData("SevenDays",7)]
+    [InlineData("ThirtyDays",30)]
+    public async Task Home_counts_the_whole_period_even_with_no_preview_rows(string period,int days)
+    {
+        var host=TestHost.CreateHost();var since=DateTime.Today.AddDays(1-days).ToUniversalTime();
+        var until=DateTime.Today.AddDays(1).ToUniversalTime();var seen=new List<RunLines>();
+        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>{
+            seen.Add(q);var row=new LogLineInfo(since,new(RunEventKind.Effect,"Upload","sample","","ok"));
+            return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(Enumerable.Repeat(row,101).ToArray(),101,null)));
+        }};
+        var home=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:proxy);
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Progress) && home.Progress==string.Empty)done.TrySetResult();};
+        home.Period=period; home.ShowActivity(true);
+        await done.Task;Assert.NotEmpty(seen);Assert.All(seen,q=>{Assert.Equal(since,q.Since);Assert.Equal(until,q.Until);});
+        Assert.Equal(string.Empty,home.Progress);Assert.Empty(home.Recent);Assert.Equal(101L*seen.Count,home.Counts[0].Count);
+    }
+
+    /// <summary>A listing that repeats itself ends the read, and the totals say that they are partial.</summary>
+    [Fact]
+    public async Task Home_stops_on_a_log_listing_that_does_not_advance_and_reports_partial()
+    {
+        var host=TestHost.CreateHost();var lists=0;
+        var proxy=new TestHostProxy(host){ListLogsHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([],++lists<5 ? "same" : null)))};
+        var home=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:proxy){SelectedPairId=host.Pairs.First().Definition.Id};
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Progress) && home.Progress!=ClientText.Get(ClientKey.HomeCounting))done.TrySetResult();};
+        home.ShowActivity(true);await done.Task;
+        Assert.Equal(ClientText.Get(ClientKey.HomePartial),home.Progress);Assert.Equal(2,lists);
+    }
+
     /// <summary>One pair (or two) whose logs, pages and watches each test scripts.</summary>
     internal sealed class Rig
     {
-        // shortcut: only a test spanning local midnight can outlive this day; use a shared clock if Home exposes one.
         internal readonly DateTimeOffset Start = DateTime.Today.AddHours(1);
         internal PairInfo A = TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="cur"};
         internal PairInfo B;
@@ -47,7 +102,8 @@ public sealed class HomeRefreshTests
             Reader.ListLogsHook = (q,_) => { Lists++; return ListGate?.Invoke(q) ?? Task.FromResult(Listed(q.Pair=="b" ? ["bcur"] : Logs)); };
             Reader.ReadPageHook = (q,_) => { Reads.Add(q); return Pages.TryGetValue(q.Log,out var page) ? page(q) : Task.FromResult(Lines(q,0)); };
             Host.WatchLog = (q,_) => { Watches.Add(q); if(q.Log==null) return new TaskCompletionSource<ApiResult>().Task; var tail=new TaskCompletionSource<ApiResult>(); Tails[q.Log]=tail; return tail.Task; };
-            Home = new HomeViewModel(Host,_=>Task.CompletedTask,_=>{},_=>{},reader:Reader) {PreviewCapacity=capacity};
+            Home = new HomeViewModel(Host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:Reader) {PreviewCapacity=capacity,Clock=new Tray.TrayViewModelTests.StepClock(Start)}; // The rig's day never ends.
+            if(twoPairs) Home.SelectedPairId = "a";
         }
         internal void Status(params PairInfo[] rows) { Host.Set(rows); Home.ApplyStatus(new(new(ApiResult.Ok),Peer,rows),false); }
         internal void Show() { Status(Host.Pairs.ToArray()); Home.ShowActivity(true); }
@@ -75,7 +131,7 @@ public sealed class HomeRefreshTests
             var page = new LinePage([..lines.Where(l=>request.ShowFiles || l.Event.Kind!=RunEventKind.Effect)],position,null);
             await PipeFrame.WriteAsync(server,ApiWire.ResultFrame(new(ApiResult.Ok,page)),limit.Token);
         }
-        var serving = Serve(); var reply = await LiveHost.ReadLines(client,"instance",q,limit.Token,_=>Task.FromResult(true)); await serving;
+        var serving = Serve(); var reply = await LogReader.ReadPages(client,"instance",q,limit.Token,_=>Task.FromResult(true)); await serving;
         return reply;
     }
     internal static readonly Func<RunLines,Task<ApiResult>> Unreadable = _ => Task.FromResult(new ApiResult(ApiResult.Unreadable));
@@ -115,7 +171,7 @@ public sealed class HomeRefreshTests
         async Task Fire() {
             wire.WatchLog = (q,_) => { rig.Watches.Add(q); return q.Log==null ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(generation+1,null,false){LastStatusChange=generation+1}))
                 : new TaskCompletionSource<ApiResult>().Task; };
-            var changed = await live.WatchDisplays(wire,rig.Reader,generation,null,limit.Token).WaitAsync(limit.Token); generation++;
+            var changed = await live.Logs.WatchDisplays(wire,rig.Reader,generation,limit.Token).WaitAsync(limit.Token); generation++;
             Assert.NotNull(changed); changed!();
         }
         Assert.NotNull(home.PartialStatus); Assert.Equal(1,rig.Lists);
@@ -148,7 +204,7 @@ public sealed class HomeRefreshTests
         var lost = new TaskCompletionSource<ApiResult>();
         wire.WatchLog = (q,_) => { rig.Watches.Add(q); return q.Log==null ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(2,null,false){LastStatusChange=2}))
             : rig.WatchesOf(q.Log)==1 ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(1,null,false))) : lost.Task; };
-        var changed = await live.WatchDisplays(wire,rig.Reader,1,null,limit.Token).WaitAsync(limit.Token);
+        var changed = await live.Logs.WatchDisplays(wire,rig.Reader,1,limit.Token).WaitAsync(limit.Token);
         Assert.Equal(2,rig.Watches.First(w=>w.Log=="cur").Position); Assert.NotNull(home.PartialStatus);
         var (lists,reads) = (rig.Lists,rig.Reads.Count);
         changed!();
@@ -157,7 +213,7 @@ public sealed class HomeRefreshTests
         rig.Watches.Clear(); var after = new TaskCompletionSource<ApiResult>();
         wire.WatchLog = (q,_) => { rig.Watches.Add(q); return q.Log=="cur" && rig.Watches.Count(w=>w.Log=="cur")==1 ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(2,4,true))) : after.Task; };
         rig.Pages["cur"] = q => Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(rig.Uploads(2,300).Select(l=>l with {Event=l.Event with {Outcome="Remote"}}).ToArray(),4,null)));
-        _ = live.WatchDisplays(wire,rig.Reader,2,null,stop.Token);
+        _ = live.Logs.WatchDisplays(wire,rig.Reader,2,stop.Token);
         Assert.Equal(2,rig.Watches.First(w=>w.Log=="cur").Position);
         var range = Assert.Single(rig.Reads.Skip(reads)); Assert.Equal((2L,4L),(range.After,range.End!.Value));
         Assert.Equal(lists,rig.Lists); Assert.Equal(12,home.Counts[0].Count); Assert.Null(home.PartialStatus);
@@ -178,6 +234,31 @@ public sealed class HomeRefreshTests
         if(newLog) rig.Append("cur2",1,1,400); else rig.Append("cur",2,1,400);
         Assert.Equal(11,rig.Home.Counts[0].Count); Assert.Equal(["file400.txt",..shown.Take(rig.Home.PreviewCapacity-1)],Titles(rig.Home));
         Assert.NotNull(rig.Home.PartialStatus);
+        rig.Home.StopHistory();
+    }
+
+    /// <summary>While a log is damaged its good lines and every other log count, the running log is followed, and each status read tries once more; the note goes with the first whole read, and with it the reading.</summary>
+    [Theory, InlineData(ApiResult.Malformed), InlineData(ApiResult.Unrepresentable)]
+    public void A_damaged_log_is_read_again_at_the_next_status_read_until_it_is_whole(string damage) {
+        var rig = new Rig(); rig.Pages["cur"]=rig.Log(2,100); rig.Pages["old"]=Unreadable;
+        rig.Show(); Assert.NotNull(rig.Home.PartialStatus);
+        rig.Pages["old"]=q=>Task.FromResult(new ApiResult(damage,new LinePage(rig.Uploads(3,0),3,null)));
+        rig.Status(rig.A); Assert.Equal(5,rig.Home.Counts[0].Count); Assert.Equal(5,rig.Home.Recent.Count); Assert.NotNull(rig.Home.PartialStatus);
+        var (lists,reads) = (rig.Lists,rig.Reads.Count);
+        rig.Status(rig.A);
+        Assert.Equal((1,2),(rig.Lists-lists,rig.Reads.Count-reads)); Assert.Equal(5,rig.Home.Counts[0].Count); Assert.Equal(5,rig.Home.Recent.Count); Assert.NotNull(rig.Home.PartialStatus);
+        rig.Append("cur",2,1,400);
+        Assert.Equal(6,rig.Home.Counts[0].Count); Assert.Equal("file400.txt",Titles(rig.Home)[0]); Assert.NotNull(rig.Home.PartialStatus);
+        rig.Logs = ["cur2","cur","old"]; rig.Pages["cur"]=rig.Log(3,100); rig.Pages["cur2"]=rig.Log(4,500); rig.A = rig.A with {CurrentLog="cur2"}; rig.Status(rig.A);
+        Assert.Equal(10,rig.Home.Counts[0].Count); Assert.NotNull(rig.Home.PartialStatus);
+        // Damage that the running log meets later leaves the good lines before it on screen too.
+        rig.Pages["cur2"]=_=>Task.FromResult(new ApiResult(damage,new LinePage(rig.Uploads(1,600),5,null))); rig.Tails["cur2"].SetResult(new(ApiResult.Ok,new Wake(1,6,true)));
+        Assert.Equal(11,rig.Home.Counts[0].Count); Assert.Equal("file600.txt",Titles(rig.Home)[0]);
+        // The logs are whole again.
+        rig.Pages["old"]=rig.Log(4,0); rig.Pages["cur2"]=rig.Log(5,500); rig.Status(rig.A);
+        Assert.Equal(12,rig.Home.Counts[0].Count); Assert.Null(rig.Home.PartialStatus);
+        (lists,reads) = (rig.Lists,rig.Reads.Count); rig.Status(rig.A);
+        Assert.Equal((0,0),(rig.Lists-lists,rig.Reads.Count-reads));
         rig.Home.StopHistory();
     }
 

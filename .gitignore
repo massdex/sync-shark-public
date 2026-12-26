@@ -20,4 +20,5 @@ packages/
 __pycache__/
 *.pyc
 .plans/
+.worktrees/
 core/SyncShark.Cases.Export/export/

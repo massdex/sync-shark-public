@@ -8,9 +8,9 @@ internal static class EditorInput
 {
     internal static EditText Add(ScreenActivity ui,LinearLayout parent,string label,string value,bool single=true)
     {
-        var box=(TextInputLayout)ui.LayoutInflater.Inflate(Resource.Layout.editor_text_field,parent,false);
+        var box=(TextInputLayout)ui.LayoutInflater.Inflate(Resource.Layout.editor_text_field,parent,false)!;
         box.Hint=label;
-        var field=box.FindViewById<TextInputEditText>(Resource.Id.editor_input);
+        var field=box.FindViewById<TextInputEditText>(Resource.Id.editor_input)!;
         field.SetSingleLine(single); field.Text=value;
         // A repeated form row has no independent saved value: its enclosing draft/preview owns it.
         field.SaveEnabled=false; box.SaveEnabled=false;

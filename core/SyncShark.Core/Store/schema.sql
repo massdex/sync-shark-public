@@ -5,8 +5,8 @@ PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
 -- A pair's definition (name, roots, account and the user's rules) is in the settings file beside the store, keyed by this id.
--- name through rules_json are kept only as the migration source: a pair's definition as it was before version 5, which the next start
--- copies into the settings file again if that file is missing. Nothing writes them; a pair added since has '' and the default.
+-- name through rules_json held the definition before version 5; a pair added since has '' and the default. No start copies them into a
+-- missing settings file: a store with pairs and no matching settings file is refused.
 CREATE TABLE pair (
   id                  TEXT    PRIMARY KEY,                      -- opaque, assigned at pair add
   name                TEXT    NOT NULL,
