@@ -1,0 +1,16 @@
+<Window x:Class="Massdex.SyncShark.Desktop.Views.Dialogs.NameWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text"
+        Title="{t:Text Key=Rename}" Width="{StaticResource ConfirmWidth}" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="{DynamicResource Canvas}"
+        Foreground="{DynamicResource Ink}"
+        FontFamily="Segoe UI" FontSize="{StaticResource WindowFontSize}">
+  <Border Style="{StaticResource Card}" Margin="0">
+    <StackPanel Margin="{StaticResource ConfirmMargin}">
+      <TextBlock Text="{t:Text Key=Rename}" FontSize="{StaticResource DialogTitleFontSize}" FontWeight="SemiBold" />
+      <h:InlineNameBox x:Name="NameBox" Margin="{StaticResource ConfirmMessageMargin}" AutomationProperties.Name="{t:Text Key=Name}" />
+      <h:ConfirmFooter x:Name="Footer" Margin="{StaticResource ConfirmFooterMargin}" CancelText="{t:Text Key=Cancel}" ConfirmText="{t:Text Key=Rename}" />
+    </StackPanel>
+  </Border>
+</Window>

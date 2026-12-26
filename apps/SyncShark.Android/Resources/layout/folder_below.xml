@@ -1,0 +1,2 @@
+<!-- What a folder page says below its rows: a line of the same list. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/folder_below" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="@dimen/shell_gutter" android:accessibilityLiveRegion="polite"/>

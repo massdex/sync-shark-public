@@ -1,0 +1,9 @@
+{
+  "source": "dropbox-api-spec/files.stone: get_thumbnail_batch",
+  "extensions": [".jpg", ".jpeg", ".png", ".tiff", ".tif", ".gif", ".webp", ".ppm", ".bmp"],
+  "FilePreview": {
+    "pdf": [".pdf"],
+    "document": [".ai", ".doc", ".docm", ".docx", ".eps", ".gdoc", ".gslides", ".odp", ".odt", ".pps", ".ppsm", ".ppsx", ".ppt", ".pptm", ".pptx", ".rtf"],
+    "video": [".mp4", ".m4v", ".wmv", ".avi", ".mov"]
+  }
+}

@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical" android:padding="@dimen/empty_mark_size">
+  <ImageView android:layout_width="@dimen/empty_mark_size" android:layout_height="@dimen/empty_mark_size" android:src="@drawable/shark_fin" android:importantForAccessibility="no"/>
+  <TextView android:id="@+id/empty_text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:gravity="center" android:textAppearance="@style/SectionTitle"/>
+  <TextView android:id="@+id/empty_hint" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:textAppearance="@style/RowText"/>
+  <com.google.android.material.button.MaterialButton android:id="@+id/empty_action" style="@style/ShellAction" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:minWidth="150dp"/>
+</LinearLayout>
