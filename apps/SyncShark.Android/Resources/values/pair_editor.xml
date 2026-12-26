@@ -1,0 +1,4 @@
+<resources>
+  <!-- Inline row fin size. -->
+  <dimen name="inline_fin">16dp</dimen>
+</resources>
