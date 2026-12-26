@@ -1,0 +1,8 @@
+<resources>
+  <!-- Activity and pair card typography follows the desktop row hierarchy. -->
+  <dimen name="row_text_gap">3dp</dimen>
+  <!-- The one row: a plain name, the name of a finished or running item, and every line below or beside it. -->
+  <style name="RowLabel" parent="TextAppearance.Material3.BodyLarge"><item name="android:textSize">15sp</item></style>
+  <style name="RowTitle" parent="RowLabel"><item name="android:textFontWeight">600</item></style>
+  <style name="RowText" parent="TextAppearance.Material3.BodySmall"><item name="android:textSize">13sp</item><item name="android:textColor">?attr/colorOnSurfaceVariant</item></style>
+</resources>
