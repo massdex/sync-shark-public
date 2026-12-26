@@ -1,0 +1,94 @@
+namespace riviera
+
+# Additional declarations reconstructed from the v0.3.95 spec snapshot (docs/design/dropbox-routes.json).
+route download_transform_output (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        host = "content"
+        style = "download"
+        is_preview = true
+
+route get_keyframes_async (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_keyframes_async/check (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_markdown_async (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_markdown_async/check (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_metadata_async (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_metadata_async/check (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_ocr_async (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_ocr_async/check (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_text_async (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_text_async/check (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_transcript_async (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_transcript_async/check (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_transform_async (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
+
+route get_transform_async/check (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        is_preview = true
