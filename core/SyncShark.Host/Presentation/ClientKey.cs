@@ -107,7 +107,7 @@ public enum ClientKey
     RunAutomatic, RunTrigger, RunStarted, RunEnded, RunUnexpected, RunTotals,
     RunEvents, ActivityAll, ActivityFolderScope, ActivityFileScope, ActivityPeriod,
     ActivityWeek, ActivityMonth, Clear, EmptyNotices, EmptyPairs, EmptyAccounts,
-    EmptyIgnoreRules, EmptyExclusions, LoadingRows, ActivitySearch, ActivityDetails, RowNameFormat,
+    EmptyExclusions, LoadingRows, ActivitySearch, ActivityDetails, RowNameFormat,
     ActivityTime, NoticeChoice, NoticeCharacter, NoticeShowCurrent, SwapReplaceAll, UseThisVersion, UseDropboxVersion, ThisVersionUsed, NoticeShortFailNameForbidden,
     NoticeShortFailSkipped, NoticeShortFailLocalUnreadable, NoticeShortFailRemoteUnreadable, NoticeShortFailLocalInUse, NoticeShortFailLocalInUseOrAccessDenied, NoticeShortFailLocalNoSpace,
     NoticeShortRecycleFailed, NoticeShortRecycleUnavailable, NoticeShortFailKindDiffers, NoticeShortInfoFolderKept, NoticeShortInfoHistoryUnread, NoticeShortFailBothCopiesKept, NoticeShortFailChooseVersion, NoticeShortInfoNewestPcWon,

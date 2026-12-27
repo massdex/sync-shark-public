@@ -48,14 +48,16 @@ internal sealed partial class Pair
         // The rows show ticks made before, and a choice in a row is made over them.
         if (projectUnchanged) Start(async () => { await StageTicks(); if (Alive) PendingRows(); }); else PendingRows();
     }
-    // A row of the Exclusions tab, with one action when the rules can change.
+    // A row of the Exclusions tab, with one action when the rules can change. Without a tap the action is shown greyed out.
     private global::Android.Views.View Row(LinearLayout card,string title,string? detail,string? sign = null,ClientKey action = default,Action? tap = null)
     {
         var row = ListRow.Create(card); ListRow.Bind(row,null,title,detail); row.SetPaddingRelative(0,0,0,0);
+        row.FindViewById<TextView>(Resource.Id.row_detail)!.SetMaxLines(int.MaxValue);
         row.FindViewById(Resource.Id.row_icon)!.Visibility = global::Android.Views.ViewStates.Gone;
         if (string.IsNullOrEmpty(detail)) row.FindViewById(Resource.Id.row_detail)!.Visibility = global::Android.Views.ViewStates.Gone;
-        if (tap != null && sign != null && !Moving) {
-            var button = PairEditorView.Sign(ui,ListRow.Trailing(row),sign,ClientText.Get(action),_=>tap());
+        if (sign != null && !Moving) {
+            var button = PairEditorView.Sign(ui,ListRow.Trailing(row),sign,ClientText.Get(action),tap == null ? null : _=>tap());
+            if (tap == null) { button.Enabled = false; button.Alpha = PairChoices.Unavailable; }
             button.ContentDescription = string.Join(ui.GetString(Resource.String.row_separator),ClientText.Get(action),title);
         }
         card.AddView(row); return row;
@@ -65,13 +67,14 @@ internal sealed partial class Pair
         if (rules == null) return;
         rules.RemoveAllViews();
         var list = IgnoreRule.ParseForEdit(ignores);
-        if (list.Count == 0) ui.Label(ClientText.Get(ClientKey.EmptyIgnoreRules),rules).SetTextAppearance(Resource.Style.RowText);
         foreach (var rule in list)
             Row(rules,IgnoreRule.Format(rule),ClientText.Get(rule.Kind switch {
                 IgnoreRule.KindName.FileExtension => ClientKey.FileExtension, IgnoreRule.KindName.FileName => ClientKey.FileName,
                 IgnoreRule.KindName.FolderName => ClientKey.RuleFolders, IgnoreRule.KindName.FileNamePrefix => ClientKey.FileNamePrefix,
                 _ => throw new System.Diagnostics.UnreachableException() }),GlyphPaths.Close,ClientKey.Remove,
                 () => { ignores = PairDraft.IgnoreText(list.Where(r => r != rule)); RuleRows(); Bar(); });
+        // The rule that holds in every pair. It is only shown: it is not in the text of the rules, so no Save stores it.
+        Row(rules,IgnoreRule.Format(IgnoreRule.Reserved),global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason),GlyphPaths.Close,ClientKey.Remove);
     }
     // A rule that cannot be read stays in its field with the reason.
     private bool AddRules(string typed)

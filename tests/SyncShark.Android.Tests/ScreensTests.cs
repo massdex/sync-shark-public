@@ -614,6 +614,8 @@ internal static class ScreensTests
         await RefreshPairs(runner,main);
         sheet.pair=main.Pairs.Single(p=>p.Definition.Id==id);
         await OnScreen(runner,sheet.Show,"A2 empty before overlap");
+        await ReturnedStatus(runner,main,host,sheet);
+        await LostStatus(runner,main,sheet);
         await BusyChange(runner,main,host,sheet,id);
         // The next status must win before the held one-row reply is released.
         bool Winner()=>Items(sheet).Count==2 && Shows(Items(sheet),leaf) && Bulk(sheet).ContentDescription==CountLabel(main,2);
@@ -627,6 +629,53 @@ internal static class ScreensTests
         } finally { runner.RunOnMainSync(()=>release.SetResult()); }
         UiWait.Rest(runner);
         runner.RunOnMainSync(()=>Check.Require(Winner(),"A2 late page cannot replace the winner"));
+    }
+
+    /// <summary>A status that comes while an action reads its rows is not read when the action ends. The next one is, although it is the same again as before the action: other notices can stand behind the same number.</summary>
+    private static async Task ReturnedStatus(Instrumentation runner,Main main,TestHost host,Notices sheet)
+    {
+        // One step on the main thread, so that no status of the host comes between.
+        runner.RunOnMainSync(()=>{
+            PairInfo[] before=[..main.Pairs]; int asked=0;
+            var busy=new Screens.NoticeActions(main,sheet).Busy(()=>sheet.Load(host:new ScreenHost(main.Token,(_,_,_,_)=>{
+                ShellNavigationTests.Serve(main,[..before.Select(p=>p with {Notices=p.Notices+1})]);
+                return Task.FromResult(new ApiResult(ApiResult.Ok,new Page<ItemInfo>([],null)));
+            })));
+            Check.Require(busy.IsCompletedSuccessfully && !sheet.working && sheet.live==null,"The end of an action read the list");
+            ShellNavigationTests.Take(main,before);
+            sheet.PairsChanged(new ScreenHost(main.Token,(method,input,token,progress)=>{
+                asked++;
+                return host.ServiceEndpoint.Api.Call(method,input,token,progress);
+            }));
+            Check.Require(asked!=0,"A status that is the same again as before the action was not read");
+        });
+        await UiWait.Rendered(runner,main,()=>sheet.live==null && sheet.RowsReady && Items(sheet).Count==0,"the list after the returned status");
+    }
+
+    /// <summary>The number of notices changes while an action works, and then the app loses its status. The filter still opens and offers the pairs of the last read. Red when a status that was not read also takes those pairs away.</summary>
+    private static async Task LostStatus(Instrumentation runner,Main main,Notices sheet)
+    {
+        PairInfo[] before=[];
+        // One step on the main thread, so that no status of the host comes between.
+        runner.RunOnMainSync(()=>{
+            before=[..main.Pairs];
+            var busy=new Screens.NoticeActions(main,sheet).Busy(()=>{
+                ShellNavigationTests.Serve(main,[..before.Select(p=>p with {Notices=p.Notices+1})]);
+                return Task.CompletedTask;
+            });
+            ShellNavigationTests.Serve(main,null);
+            Check.Require(busy.IsCompletedSuccessfully && !sheet.working && sheet.RowsReady,"The filter cannot be tapped after the action");
+            sheet.overlay.FindViewById(Resource.Id.notice_filter)!.PerformClick();
+        });
+        UiWait.Rest(runner);
+        runner.RunOnMainSync(()=>{
+            Check.Require(Visible().Any(v=>v.Id==Resource.Id.choice_box),"The filter did not open without a status");
+            var offered=UiWait.Tree(Choice(ClientKey.Pair).FindViewById(Resource.Id.choice_options)!).OfType<CheckedTextView>().Select(v=>v.Text);
+            Check.Require(offered.SequenceEqual([Notices.T(ClientKey.AllPairs),..before.Select(p=>p.Definition.Name)]),"The filter does not offer the pairs of the last read: "+string.Join(", ",offered));
+            Check.Require(Visible().Last(v=>v.Id==Resource.Id.sheet_close).PerformClick(),nameof(Resource.Id.sheet_close));
+            ShellNavigationTests.Serve(main,before);
+        });
+        await UiWait.Rendered(runner,main,()=>sheet.live==null && sheet.RowsReady && Items(sheet).Count==0,"the list after the lost status");
     }
 
     // Holds the actual reply with the rows even if its reader is cancelled.

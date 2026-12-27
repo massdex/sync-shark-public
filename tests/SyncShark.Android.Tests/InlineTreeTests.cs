@@ -220,6 +220,40 @@ internal static class InlineTreeTests
             } finally { Directory.Delete(folder,true); }
         }
     }
+    /// <summary>On both sides the reserved folder below another folder of a saved pair opens, but its tick is off and its line says why. The folder around it, those whose name only begins the same, also with a backslash after it, and a file of that name keep their ticks.
+    /// Would notice a tick that can be tapped, a folder that no longer opens, a line that says it syncs, and a lock that reaches further than that folder.</summary>
+    internal static async Task ReservedFolder(Instrumentation runner,Main main,TestHost fixture,PairDef saved) {
+        const string parent="reserved-parent",files="reserved-files",inside="reserved-inside"; string name=IgnoreRule.Reserved.Value,like=name+" 2",split=name+@"\notes"; // On the phone the last one is one folder.
+        var cloud=fixture.Accounts[saved.ConnectionId].User; string Address(string path)=>PathNames.RootedDropboxPath(saved.RemoteRoot,path);
+        string[] folders=[parent+"/"+name+"/"+inside,parent+"/"+like];
+        try {
+            foreach(var path in folders) { Directory.CreateDirectory(Path.Combine(saved.LocalRoot,path)); cloud.CreateFolder(Address(path)); }
+            Directory.CreateDirectory(Path.Combine(saved.LocalRoot,files)); File.WriteAllBytes(Path.Combine(saved.LocalRoot,files,name),[]); Directory.CreateDirectory(Path.Combine(saved.LocalRoot,files,split));
+            var editor=new Pair(main); Task open=null!;
+            runner.RunOnMainSync(()=>open=editor.Open(null,saved.Id,null)); await StageLimit.Run("editor opens for the reserved folder",token=>open.WaitAsync(token));
+            async Task<ViewGroup> Opened(string side,string folder,string child) {
+                var tree=await Branch(runner,main,editor,side,side==OptionKeys.LocalValue ? saved.LocalRoot : saved.RemoteRoot,folder);
+                runner.RunOnMainSync(()=>Row(tree,folder)!.PerformClick());
+                await UiWait.Rendered(runner,main,()=>Row(tree,child)!=null,"the folder lists "+child); return tree;
+            }
+            foreach(var side in new[]{OptionKeys.LocalValue,SetExclusion.Remote}) {
+                var tree=await Opened(side,parent,name);
+                runner.RunOnMainSync(()=>{
+                    Check.Require(!Tick(tree,name).Enabled && Tick(tree,like).Enabled && Tick(tree,parent).Enabled,"The tick of the reserved folder can change, or that of another folder cannot: "+side);
+                    Check.Require(Row(tree,name)!.FindViewById<TextView>(Resource.Id.row_detail)!.Text==global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason),"The reserved folder does not say why: "+side);
+                    Row(tree,name)!.PerformClick();
+                });
+                await UiWait.Rendered(runner,main,()=>Row(tree,inside)!=null,"the reserved folder opens");
+                runner.RunOnMainSync(()=>Row(tree,parent)!.PerformClick());
+            }
+            var phone=await Opened(OptionKeys.LocalValue,files,name);
+            runner.RunOnMainSync(()=>Check.Require(Tick(phone,name).Enabled,"The tick of a file with the reserved name cannot change"));
+            runner.RunOnMainSync(()=>Check.Require(Tick(phone,split).Enabled && Row(phone,split)!.FindViewById<TextView>(Resource.Id.row_detail)!.Text!=global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason),"A folder with a backslash in its name is taken for the reserved folder"));
+        } finally {
+            foreach(var path in new[]{parent,files}) if(Directory.Exists(Path.Combine(saved.LocalRoot,path))) Directory.Delete(Path.Combine(saved.LocalRoot,path),true);
+            cloud.Delete(Address(parent));
+        }
+    }
     internal static async Task OppositeTick(Instrumentation runner,Main main,Pair editor,PairDef saved,bool rename){
         var shared=FolderAccess.Create(Path.GetDirectoryName(saved.LocalRoot)!,nameof(OppositeTick)); // Beside the pair's folder, so it goes with the fixture whatever happens here.
         try {

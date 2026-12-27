@@ -20,6 +20,7 @@ internal sealed class Notices(ScreenActivity ui)
     internal string? search;
     internal BottomSheetDialog overlay = null!;
     private View body = null!;
+    // The pairs of the last read, which the filter offers while there is no status. They lose their counts when a status was not read.
     private IReadOnlyList<PairInfo>? availablePairs;
     private (string Pair,string? After)? next;
     private ((string Pair,string? After)? cursor,string? result) page;
@@ -68,12 +69,14 @@ internal sealed class Notices(ScreenActivity ui)
     private bool InScope(PairInfo owner) => Id==null || owner.Definition.Id==Id;
     internal void PairsChanged(ScreenHost? host=null)
     {
-        if(!overlay.IsShowing || working)return;
+        if(!overlay.IsShowing)return;
         IEnumerable<(string,string?,long?)> Status(IReadOnlyList<PairInfo> pairs) =>
             pairs.Where(InScope).Select(p=>(p.Definition.Id,p.Definition.LastError,p.Notices));
         // Compare with the requested status: a change back to the displayed count also supersedes it. A read by hand counts too, and one that failed was asked for its status.
         var previous=reading is {} current && !current.Source.IsCancellationRequested ? current.Pairs : availablePairs;
         if(previous!=null && Status(previous).SequenceEqual(Status(ui.Pairs)))return;
+        // Nothing is read for an action. The next status is read, also when it is the same again as the one that the rows were read for: a status always has counts.
+        if(working){ if(ui.Snapshot.Items!=null && availablePairs is {} kept && kept.Any(p=>p.Notices!=null))availablePairs=kept.Select(p=>p with {Notices=null}).ToArray(); return; }
         var source=CancellationTokenSource.CreateLinkedTokenSource(ui.Token);
         ui.Run(()=>Load(page.cursor,page.result,refresh:source,host:host ?? new ScreenHost(source.Token)),source.Token);
     }

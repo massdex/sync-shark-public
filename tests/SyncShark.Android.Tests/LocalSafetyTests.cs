@@ -243,6 +243,11 @@ internal static class LocalSafetyTests
         var seen = new List<LocalSeen>();
         await foreach (var batch in observer.WalkAsync(pair, scope, Asked(folder), default)) seen.AddRange(batch.Seen);
         Check.Require(seen.Single() == new LocalSeen(child, LocalInventory.Read(At(child))), "Sync again did not read what the folder holds");
+        // On Android a backslash is part of a name: a pair of a folder whose name holds one syncs its items, and a pair inside the reserved folder syncs nothing.
+        var holding = new PathScope(new("pair", "Pair", "/storage/Sync Shark Activity\\notes", "/Parent", "provider", "account", new([], []), null, null), DriveType.Fixed);
+        Check.Require(!holding.Excludes("item", null, false) && !holding.Hides("item", null, false), "A pair of the device folder with a backslash in its name syncs nothing");
+        var reserved = new PathScope(new("pair", "Pair", "/storage/Sync Shark Activity/a", "/Parent", "provider", "account", new([], []), null, null), DriveType.Fixed);
+        Check.Require(reserved.Excludes("item", null, false) && reserved.Hides("item", null, false), "A pair of the device folder below the reserved folder syncs its items");
     }
 
     internal static RemoteFacts Remote(byte[] bytes)

@@ -72,7 +72,10 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         }
         catch (Exception e) when (InlineFolderLoad.Expected(e)) {
             await notices.Load(result:LogFiles.Report(nameof(NoticeActions),e));
-        } finally { notices.working = false; }
+        } finally {
+            notices.PairsChanged(); // Still working: a status that came during the last read of the action is not taken for the one it was read for.
+            notices.working = false;
+        }
     }
     private void Confirm(string title, string message, Func<Task> send, string? button = null, bool danger = false) => DetailSheet.Confirmation(ui).SetTitle(title).SetMessage(message)
         .SetNegativeButton(T(ClientKey.Cancel), (_, _) => { }).SetPositiveButton(button ?? title, (_, _) => ui.Run(() => Busy(send)), danger).Show();

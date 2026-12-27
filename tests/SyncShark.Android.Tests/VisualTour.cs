@@ -123,6 +123,11 @@ internal sealed class VisualTour(Instrumentation runner, Main main, string profi
             Id(Resource.Id.folder_children) is ListView list && (list.CanScrollVertically(1) || Text(main.GetString(Resource.String.picker_system)) != null));
         await Tap(() => Id(Resource.Id.folder_cancel), "return to editor");
         await Tap(() => Text(ClientText.Get(ClientKey.Exclusions)), "saved rules");
+        // The rule that holds in every pair: the last row of its card, its reason laid out to fit and its Remove greyed out.
+        View? Reserved() => Text(IgnoreRule.Format(IgnoreRule.Reserved))?.Parent?.Parent is View { Parent: ViewGroup card } row &&
+            card.GetChildAt(card.ChildCount - 1) == row && FolderSettingsTests.SaysReserved(row) &&
+            row.FindViewById<TextView>(Resource.Id.row_detail) is {} reason && VisualHome.Fits(reason) ? row : null;
+        await CaptureWhole("reserved-folder", Reserved);
         View? Rule() => Views.FirstOrDefault(v => v.Id == Resource.Id.row_title && v is TextView name && name.Text == Folder)?.Parent?.Parent as View;
         await CaptureWhole("saved-folder", Rule);
         await Tap(Rule, "saved folder actions");

@@ -18,8 +18,10 @@ public sealed class PathScope
         ignores = [.. pair.Rules.Ignores, IgnoreRule.Reserved];
         Exclusions = pair.Rules.Exclusions;
         var root = PathNames.NormalizeLocalPath(pair.LocalRoot);
+        // Where a backslash is no separator it can be part of a name, so there the device folder is asked as its names are stored.
+        var device = Path.DirectorySeparatorChar == '\\' ? root : RelativePaths.StoredPath(root.Trim('/'));
         // A rule reads a path below a root, so the separators around these two go first.
-        inReserved = new[] { root, pair.RemoteRoot }.Any(own => IgnoreRule.IsIgnored(own.Trim('/', '\\'), true, [IgnoreRule.Reserved]));
+        inReserved = new[] { device, pair.RemoteRoot }.Any(own => IgnoreRule.IsIgnored(own.Trim('/', '\\'), true, [IgnoreRule.Reserved]));
         void Protect(string bin)
         {
             if (PathNames.RelativeUnderLocalRoot(root, bin) is { } rel) localBin.Add(PathNames.Key(rel));

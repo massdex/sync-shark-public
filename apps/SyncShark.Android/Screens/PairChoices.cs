@@ -9,7 +9,7 @@ namespace SyncShark.Android.Screens;
 /// <summary>Folder state and first-sync choices shared by the pair editor and its questions.</summary>
 internal static class PairChoices
 {
-    private const float Unavailable = 0.55f; // A choice that cannot be made, as in the approved drawing.
+    internal const float Unavailable = 0.55f; // A choice that cannot be made, as in the approved drawing.
 
     // A state inherited from above need not be offered here. Like a dash it has a plan, but no selected option.
     internal static void FolderChoice(ScreenActivity ui,LinearLayout form,FolderStateOutcome row,PairDef pair,FolderListings listings,

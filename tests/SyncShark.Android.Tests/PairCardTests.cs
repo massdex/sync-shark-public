@@ -296,6 +296,7 @@ internal static class PairCardTests
                     page.FindViewById<Google.Android.Material.Tabs.TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(1)!.Select();
                     var words=UiWait.Tree(page.Page).OfType<TextView>().Select(v=>v.Text).ToArray();
                     Check.Require(IgnoreRule.Defaults.All(own=>words.Contains(IgnoreRule.Format(own))) && !words.Contains(rule),"The default ignore rules are missing, or those of the other pair came along");
+                    FolderSettingsTests.ReservedRuleLast(page);
                 });
                 var pairs=await StageLimit.Run("the pairs before Save",token=>main.Host.Rows<PairInfo>("pair.list",after=>new PageFrom(after,DefinitionOnly:true)).WaitAsync(token));
                 Check.Require(pairs.Select(p=>p.Definition.Id).ToHashSet().SetEquals(["pair","second",id]) && pairs.Count==3,"The entry saved a pair before Save");

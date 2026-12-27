@@ -111,6 +111,9 @@ internal static class PathScopeChecks
                 Check.Require(inside.Excludes("item", null, false) && inside.Excludes(null, "item", false) && inside.Hides("docs", null, true) && inside.Hides(null, "docs", null) &&
                     !inside.Ignores("", true), $"A pair of {local} and {remote} must sync nothing, and its own folder is not an item");
             }
+            // On Windows a backslash separates folders. On Android it is part of a name: the first folder is an ordinary one, the second lies in the reserved one.
+            foreach (var (local, reserved) in new[] { ("/storage/" + name + @"\notes", Path.DirectorySeparatorChar == '\\'), ("/storage/" + name + @"/a\..\b", true) })
+                Check.Require(Scope(local, "/Parent").Excludes("item", null, false) == reserved, $"A pair of the device folder {local} must sync: {!reserved}");
             // A pair around the folder of another pair hides the same items as that pair does.
             Check.Require(Scope(Path.Combine(root, "pair"), "/").Excludes(null, "Parent/" + name + "/piece", false), "An overlapping pair syncs the reserved folder");
             foreach (var (local, remote) in new[] { (Path.Combine(root, "cache"), "/cache"), (Path.Combine(root, name + " 2"), "/" + name + " 2"), (root, "/") })

@@ -36,7 +36,7 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
     }
 
     // Every line of the text is there to its end and inside its view.
-    private static bool Fits(TextView text) => text.Layout is { LineCount: > 0 } layout && layout.GetLineEnd(layout.LineCount-1)==text.Text!.Length &&
+    internal static bool Fits(TextView text) => text.Layout is { LineCount: > 0 } layout && layout.GetLineEnd(layout.LineCount-1)==text.Text!.Length &&
         layout.Height<=text.Height-text.CompoundPaddingTop-text.CompoundPaddingBottom && Enumerable.Range(0,layout.LineCount).All(i=>
             layout.GetEllipsisCount(i)==0 && layout.GetLineMax(i)<=text.Width-text.CompoundPaddingLeft-text.CompoundPaddingRight);
 

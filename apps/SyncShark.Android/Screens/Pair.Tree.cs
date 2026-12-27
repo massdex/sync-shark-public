@@ -63,7 +63,9 @@ internal sealed partial class Pair
     {
         var other=side==OptionKeys.LocalValue?SetExclusion.Remote:OptionKeys.LocalValue;
         var within=FolderSelection.Relative(side,Endpoint(draft,side),path);
-        string? Ruled()=>!projectUnchanged && SavedPath(side,path) is {Length:>0} own ? own : null; var rel=Ruled();
+        // The folder that no pair syncs: inside the saved pair it opens and says why, but its tick cannot change. A backslash can be part of a name here, so the name is asked as it is stored.
+        var inside=SavedPath(side,path); bool reserved=child.IsFolder && inside is {Length:>0} && IgnoreRule.IsIgnored(RelativePaths.StoredPath(PathNames.Name(inside)),true,[IgnoreRule.Reserved]);
+        string? Ruled(string? own)=>!projectUnchanged && own is {Length:>0} ? own : null; var rel=Ruled(inside);
         var tick=rel!=null?folders.Tick(rel,side,child.Appeared):selection.Tick(side,path);
         var opposite=Endpoint(draft,other);
         var state=rel!=null?folders.Displayed(rel,child.Appeared,saved,listings):selection.Outcome(within,draft,listings);
@@ -71,15 +73,15 @@ internal sealed partial class Pair
         bool broken=child.IsFolder && within is {Length:>0} && (rel!=null?folders.Broken(rel,both):selection.Broken(within,draft,both));
         // A copy that appeared beside its rule shows another state than the rule, but no Save changes it: it does not count here.
         bool planned=rel==null || Changes(rel,child.Appeared?folders.Displayed(rel,false,saved,listings):state);
-        var detail=tick==null || state==null && within!=null && opposite.Length!=0 ? ClientText.Get(ClientKey.FolderPartlyTicked) : state==null?null
+        var detail=reserved ? global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason) : tick==null || state==null && within!=null && opposite.Length!=0 ? ClientText.Get(ClientKey.FolderPartlyTicked) : state==null?null
             : planned ? Planned(state,both) : rel!=null && leaving.Contains(rel) ? ClientText.Format(ClientKey.StillBeingRemoved,DeviceWords.Device) : FolderChangeText.StateName(state,DeviceWords.Device);
         var listed=listedPair;
         // The unsaved ticks in the pair's own folder are in the selection that a tap on it changes, so they do not lock it as other edits do.
-        bool Movable()=>child.IsFolder && PairDraft.AccountEditable(saved,SavedPath(side,path)!=null ? Edits(0) : Edited);
-        return new(detail,tick,broken,rel!=null || Movable() ? Toggle : null);
+        bool Movable(string? own)=>child.IsFolder && PairDraft.AccountEditable(saved,own!=null ? Edits(0) : Edited);
+        return new(detail,tick,broken,!reserved && (rel!=null || Movable(inside)) ? Toggle : null);
         // The row can be older than the draft: what the tap changes is asked at the tap, its direction is the tick the user saw.
         void Toggle() {
-            var now=Ruled(); bool locked=now==null && !Movable();
+            var current=SavedPath(side,path); var now=Ruled(current); bool locked=now==null && !Movable(current);
             if(now!=null) {
                 UseCurrentRules();
                 bool observed=child.Appeared && FolderListings.SameRules(listed,saved);

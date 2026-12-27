@@ -144,6 +144,7 @@ internal static class FolderSettingsTests
                 (nameof(DiscardedThenKept),()=>DiscardedThenKept(runner,main,fixture,saved)),
                 (nameof(InterruptedDraft),()=>InterruptedDraft(runner,main,create,saved)),
                 (nameof(InlineTreeTests.KeptByTick),()=>InlineTreeTests.KeptByTick(runner,main,create)),
+                (nameof(InlineTreeTests.ReservedFolder),()=>InlineTreeTests.ReservedFolder(runner,main,fixture,saved)),
                 (nameof(InlineTreeTests.OnlySeen),()=>InlineTreeTests.OnlySeen(runner,main,saved)),
                 (nameof(InlineTreeTests.Failures),()=>InlineTreeTests.Failures(runner,main,fixture)),
                 (nameof(EditPreview),()=>EditPreview(runner,main,saved)),
@@ -1075,12 +1076,27 @@ internal static class FolderSettingsTests
     /// <summary>The name on the page: the one that was typed, which the page stores, or else the pair's own.</summary>
     private static string? NameOnPage(Pair editor,Bundle state) => state.GetString("name") ?? editor.Name;
 
-    /// <summary>The ignore list as the open Exclusions tab shows it, in the form in which it is edited.</summary>
+    /// <summary>The rules of the pair on the open Exclusions tab, in the form in which the list is edited. Each of them can be removed, and the rule of every pair stands below them.</summary>
     private static string RulesOnPage(ScreenActivity ui)
     {
+        ReservedRuleLast(ui);
         var remove=ClientText.Get(ClientKey.Remove)+ui.GetString(Resource.String.row_separator);
-        return string.Join(';',UiWait.Tree(ui.Page).Select(v=>v.ContentDescription).OfType<string>().Where(s=>s.StartsWith(remove,StringComparison.Ordinal)).Select(s=>s[remove.Length..]));
+        return string.Join(';',UiWait.Tree(ui.Page).Select(v=>v.ContentDescription).OfType<string>().Where(s=>s.StartsWith(remove,StringComparison.Ordinal)).SkipLast(1).Select(s=>s[remove.Length..]));
     }
+    /// <summary>The open Exclusions tab shows the rule that holds in every pair once, as the last one and with its reason; its Remove is there and greyed out, and every other one can be tapped.</summary>
+    internal static void ReservedRuleLast(ScreenActivity ui)
+    {
+        var rule=IgnoreRule.Format(IgnoreRule.Reserved); var remove=ClientText.Get(ClientKey.Remove)+ui.GetString(Resource.String.row_separator);
+        var signs=UiWait.Tree(ui.Page).Where(v=>v.ContentDescription?.StartsWith(remove,StringComparison.Ordinal)==true).ToArray();
+        Check.Require(signs.Length!=0 && signs[^1].ContentDescription==remove+rule && signs.Count(v=>v.ContentDescription==remove+rule)==1,"The reserved folder is not the last ignore rule: "+string.Join(" | ",signs.Select(v=>v.ContentDescription)));
+        Check.Require(signs[^1] is {Enabled:false,Alpha:<1} && signs[..^1].All(v=>v.Enabled),"The Remove of the reserved folder can be tapped or does not look greyed out, or that of another rule cannot be tapped");
+        Check.Require(Line(ui,rule) is {} row && SaysReserved(row) && row.FindViewById<TextView>(Resource.Id.row_detail)!.MaxLines>1,"The reserved folder is shown without its whole reason or its Remove, or with one line for the reason");
+    }
+    /// <summary>The row of the rule that holds in every pair shows its reason to the last word, and its own Remove, greyed out. No layout is needed.</summary>
+    internal static bool SaysReserved(View row) =>
+        row.FindViewById<TextView>(Resource.Id.row_detail) is {IsShown:true} reason && reason.Text==global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason) &&
+        row.FindViewById<ViewGroup>(Resource.Id.row_trailing)!.GetChildAt(0) is {IsShown:true,Enabled:false,Alpha:<1} sign &&
+        sign.ContentDescription==string.Join(row.Context!.GetString(Resource.String.row_separator),ClientText.Get(ClientKey.Remove),IgnoreRule.Format(IgnoreRule.Reserved));
 
     private static async Task IgnoreEdits(Instrumentation runner,Main main,TestHost fixture,string id)
     {
@@ -1109,6 +1125,8 @@ internal static class FolderSettingsTests
             Tap(ClientKey.Add,ClientText.Get(ClientKey.TempRules));
             Check.Require(await Save("") && fixture.Definition(id).Rules.Ignores.Count==4,"The common rules were not added");
             foreach(var rule in fixture.Definition(id).Rules.Ignores) Tap(ClientKey.Remove,IgnoreRule.Format(rule));
+            runner.RunOnMainSync(()=>ReservedRuleLast(main));
+            Check.Require(await Save("") && fixture.Definition(id).Rules.Ignores.Count==0,"A pair without rules of its own stored one");
             foreach(var sigma in new[]{"ΟΣ","Οσ"}) {
                 Check.Require(await Save("FileName:"+sigma) && fixture.Definition(id).Rules.Ignores is [{Value:"οσ"}],"Wrong invariant sigma spelling");
             }
