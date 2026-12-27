@@ -51,6 +51,29 @@ internal static class LocalSafetyTests
             catch (IOException) when (source.Failure is ChangedUnderneathException) { return; }
         }
         await CheckPlacement(disk, context, scenario, pair, name, expected, old, replacement, arrival);
+        if (scenario == "occupied target") await CheckRenamedParent(files, pair, old, replacement);
+    }
+
+    private static async Task CheckRenamedParent(LocalWrites files, PairDef pair, byte[] old, byte[] replacement)
+    {
+        const string folder = "before", path = folder + "/item";
+        var before = Path.Combine(pair.LocalRoot, folder);
+        var after = Path.Combine(pair.LocalRoot, "after");
+        using var first = new MemoryStream(old);
+        using var hash = new ContentHash();
+        var placed = await StageLimit.Run("place in a missing folder", token => files.Place(pair, path, Remote(old), null, first, hash, () => Task.FromResult(true), token));
+        Directory.Move(before, after);
+        using var edit = new MemoryStream(replacement);
+        using var digest = new ContentHash();
+        try
+        {
+            await StageLimit.Run("replace under a renamed folder", token => files.Place(pair, path, Remote(replacement), placed.Facts, edit, digest, () => Task.FromResult(true), token));
+            throw new InvalidDataException("Accepted a replacement at the old name");
+        }
+        catch (ChangedUnderneathException) { }
+        Check.Require(!Directory.Exists(before), "A replacement brought back the renamed folder");
+        Check.Require(edit.Position == 0 && File.ReadAllBytes(Path.Combine(after, Path.GetFileName(path))).SequenceEqual(old),
+            "A replacement read the edit or changed the file in the renamed folder");
     }
 
     private static async Task CheckPlacement(TestStorage disk, Context context, string scenario, PairDef pair, string name,

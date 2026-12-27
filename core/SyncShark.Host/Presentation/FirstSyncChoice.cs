@@ -48,8 +48,10 @@ public static class FirstSyncChoice
     public static string Effect(FirstRunPolicy differs, string oneSide, string device, bool rejoin = false, bool newest = true)
     {
         if (Refusal(differs, oneSide) is { } refusal) return refusal;
-        if (oneSide == FolderStateChange.Match)
-            return ClientText.Format(differs == FirstRunPolicy.LocalWins ? ClientKey.MatchDeviceEffect : ClientKey.MatchDropboxEffect, device);
+        if (oneSide == FolderStateChange.Match) {
+            var effect = ClientText.Format(differs == FirstRunPolicy.LocalWins ? ClientKey.MatchDeviceEffect : ClientKey.MatchDropboxEffect, device);
+            return rejoin ? string.Join(' ', effect, ClientText.Get(ClientKey.MatchAddedMeanwhile)) : effect;
+        }
         var kept = oneSide != FolderStateChange.Respect ? ClientText.Get(ClientKey.KeepEverythingEffect)
             : rejoin ? ClientText.Get(ClientKey.RejoinDeleted) : ClientText.Format(ClientKey.RespectEffect, device);
         return newest && differs == FirstRunPolicy.NewestWins ? string.Join(' ', WinnerEffect(differs, device), kept) : kept;

@@ -95,7 +95,7 @@ internal static class TombstoneChecks
         setup.CommandText = "INSERT INTO item(pair_id,key,path,local_exists,remote_exists) VALUES($p,'TARGET','target',1,1),($p,'TARGET/FILE','target/file',1,1)";
         setup.ExecuteNonQuery();
         using var cmd = c.Cmd(key, ("p", pair), ("k", "TARGET"), ("due", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
-        ObservedStore.BindUnreadKeys(cmd, key == SqlKey.AbsentLocal ? Side.Local : Side.Remote);
+        ObservedStore.BindUnreadKeys(cmd, key == SqlKey.AbsentLocal ? Side.Local : Side.Remote, gone: true);
         cmd.CommandText = "EXPLAIN QUERY PLAN " + Sql.Get(key);
         using (var plan = cmd.ExecuteReader())
         {

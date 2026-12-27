@@ -41,7 +41,7 @@ internal sealed class CliExchange(Stream pipe, CliInvocation cmd, TextWriter out
                 throw new CallFailed(new(ApiResult.Unavailable, Refusal: TextKey.StatusUnavailable));
             }
             calls.Instance = host.Instance;
-            if (host.State != HostInfo.Starting || Key == HostStop) return host;
+            if (host.State != HostInfo.Starting || host.Reason != null || Key == HostStop) return host;
             await calls.Call(HostWatch, new Watch(host.Generation));
         }
     }
@@ -179,7 +179,7 @@ internal sealed class CliExchange(Stream pipe, CliInvocation cmd, TextWriter out
             (ApiResult.Unknown, _) => Text.Get(TextKey.CliOutcomeUnknown),
             (ApiResult.NotReady, _) => Text.Get(TextKey.RequestFailed),
             (ApiResult.Stale, DeleteNotice) => Text.Get(TextKey.NoticeDeleteRefused, (TextArg.Path, Rel())),
-            (ApiResult.Absent, Retry or UseThisVersion or Ignore or MuteNotice or RestoreNotice) =>
+            (ApiResult.Absent, Retry or UseThisVersion or ChooseDevice or ChooseDropbox or Ignore or MuteNotice or RestoreNotice) =>
                 Text.Get(TextKey.ItemNotFound, (TextArg.Path, Rel(allowDriveName: Key is MuteNotice or RestoreNotice))),
             (ApiResult.Absent, _) when cmd.Value(OptionKeys.Pair) is { } id => Text.Get(TextKey.PairUnknown, (TextArg.Pair, id)),
             _ => status

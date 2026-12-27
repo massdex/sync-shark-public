@@ -24,7 +24,7 @@ public sealed class AccountActions(IRemoteReader reader,IRemoteWriter writer,IAc
         return await reader.DownloadAsync(path,(await Version(path,null,ct)).Rev!,ct);
     }
     private async Task<RemoteFacts> Version(string path,string? rev,CancellationToken ct){
-        var seen=await reader.ReadOneAsync(rev==null?path:"rev:"+rev,ct);
+        var seen=await reader.ReadOneAsync(rev==null?path:RemoteFacts.RevisionPrefix+rev,ct);
         if(seen.Facts==null)throw new FileNotFoundException(Text.Get(TextKey.RequestFailed),path);
         if(!PathNames.Same(path,seen.Path) || rev!=null && rev!=seen.Facts.Rev) throw new ChangedUnderneathException(path);
         return seen.Facts;

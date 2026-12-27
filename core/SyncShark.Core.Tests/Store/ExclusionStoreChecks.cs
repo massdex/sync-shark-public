@@ -100,10 +100,14 @@ internal static class ExclusionStoreChecks
         Check.Require(await db.Pairs.IgnoreAsync("p", "D", default, false, nameof(TextKey.MutedItem)) &&
             (await db.Notices.NoticesAsync("p", default).ToListAsync()).Count(n=>n.Path=="D" && n.IsFolder)==2, "Restore did not show both current folder issues");
         // Rename: a rule root renamed on one side keeps its rule at the old path too; a destination record is kept.
-        await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M", copy: true); return 0; }, default);
+        await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M", tree: true, copy: true); return 0; }, default);
         Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M", "N"]), "A one-side rename copies the rule");
-        await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M"); return 0; }, default);
+        // The rule at N gets another kept side than its copy, so the rule left at M shows whose it is.
+        await db.Pairs.SetRulesAsync("p", r => r with { Exclusions = [.. r.Exclusions.Select(e => e.Path == "N" ? e with { Kept = Kept.Local, Since = null } : e)] }, default);
+        var destination = db.Pairs.Find("p")!.Rules.Exclusions.Single(e => e.Path == "M");
+        await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M", tree: true); return 0; }, default);
         Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M"]), "A move onto a recorded path keeps one record");
+        Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Single(e => e.Path == "M") == destination, "The rule that moved onto a recorded path replaced the one there");
         var one = PathNames.Key("a/new.txt");
         Check.Require(db.Pairs.Counts("p", PathNames.Key("a"), Side.Local) == (1, 3) && db.Pairs.Counts("p", one, Side.Local) == (1, 3) && db.Pairs.Counts("p", one, Side.Remote) == (0, 0),
             "Save box counts come from one range aggregate of records: a file counts itself on the side that has it, a folder does not");
@@ -119,10 +123,15 @@ internal static class ExclusionStoreChecks
         {
             await db.Pairs.SetRulesAsync("p", _ => new([new(old + "/hold"), new("Cafés/next")], [],
                 FirstSyncs: [parent with { Path = old + "/child" }], Removals: [new(old + "/hold", Side.Remote, "id")]), default);
-            await db.Write(c => { PairStore.MoveExclusions(c, "p", from, "de\u0301part"); return 0; }, default);
+            var before = db.Pairs.Find("p")!.Rules;
+            await db.Write(c => { PairStore.MoveExclusions(c, "p", from, "de\u0301part", tree: false); return 0; }, default);
+            var kept = db.Pairs.Find("p")!.Rules;
+            Check.Require(kept.Exclusions.SequenceEqual(before.Exclusions) && kept.FirstSyncs.SequenceEqual(before.FirstSyncs) && kept.Removals.SequenceEqual(before.Removals),
+                "The move of a file changed a rule, a first sync or a removal below its name");
+            await db.Write(c => { PairStore.MoveExclusions(c, "p", from, "de\u0301part", tree: true); return 0; }, default);
             var moved = db.Pairs.Find("p")!.Rules;
             Check.Require(moved.Exclusions.Select(e => e.Path).SequenceEqual(["départ/hold", "Cafés/next"]) &&
-                moved.FirstSyncs.Single().Path == "départ/child" && moved.Removals.Single().Path == "départ/hold", "A move sliced a different spelling or consumed its neighbor");
+                moved.FirstSyncs.Single().Path == "départ/child" && moved.FirstSyncs.Single().Since > since && moved.Removals.Single() == new PendingRemoval("départ/hold", Side.Remote, "id"), "A move sliced a different spelling or consumed its neighbor");
         }
     }
 

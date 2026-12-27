@@ -47,8 +47,10 @@ public sealed partial class Host
     {
         // Providers are shared by account; the run log belongs to the calling pair.
         internal static readonly AsyncLocal<ILog?> PairLog = new();
+        private ILog? Run => PairLog.Value ?? host?.CurrentLog(id!);
+        public Exception? LastFailure => Run?.LastFailure;
         public void Line(string text) {
-            if ((PairLog.Value ?? host?.CurrentLog(id!) ?? (ILog?)LogFiles.App) is {} log) log.Line(text);
+            if ((Run ?? LogFiles.App) is {} log) log.Line(text);
             else Console.Error.WriteLine(text);
         }
     }
@@ -61,7 +63,7 @@ public sealed partial class Host
     internal ApiResult? Paired(PairDef pair) => topology.Any(pair.SameEndpoints) ? new(ApiResult.Conflict,Reason:ClientText.AlreadyPaired) : null;
     internal IEnumerable<string> BinRoots => topology.Select(p => p.LocalRoot);
     internal string StartupState => stopped ? HostInfo.Stopping : Refusal != null ? ApiResult.Refused : started ? HostInfo.Ready : HostInfo.Starting;
-    private readonly TimedResumes resumes;
+    internal readonly TimedResumes resumes;
     private volatile bool started, stopped;
     internal readonly SemaphoreSlim Gate = new(1);
     internal EngineSettings Settings { get; }
@@ -85,35 +87,83 @@ public sealed partial class Host
     public async Task AttachAsync(string dataFolder, Action stopIntake, CancellationToken ct)
     {
         var path = ResourceNames.DatabasePath(dataFolder);
-        (Db? existing, string? refusal) = (null, null);
-        try { existing = await Db.OpenExistingAsync(path, local, ct, new DiagnosticLog()); }
+        Attach(null, null, path, ResourceNames.LogDirectory(dataFolder), stopIntake);
+        await OpenExisting(ct);
+    }
+
+    /// <summary>Why the host is waiting for storage before starting or releasing its runners.</summary>
+    public string? StorageReason { get; private set; }
+    /// <summary>Notifies a service without a live endpoint to read the current storage reason.</summary>
+    public IProgress<string?>? StorageProgress { get; set; }
+    private void WaitingForStorage(bool waiting)
+    {
+        if (waiting == (StorageReason != null)) return;
+        StorageReason = waiting ? ClientText.StorageUnavailable : null;
+        Changes.Changed();
+        StorageProgress?.Report(StorageReason);
+    }
+
+    private async Task<bool> OpenExisting(CancellationToken ct)
+    {
+        try { Store = await Db.OpenExistingAsync(database, local, ct, new DiagnosticLog()); }
         catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) {
-            refusal = e.Message;
-            LogFiles.Result(nameof(AttachAsync), RunLog.FailureTag(e));
+            LogFiles.Report(nameof(AttachAsync), e);
+            if (Db.CanRetryStartup(e)) { WaitingForStorage(true); return false; }
+            Refusal = e.Message;
         }
-        Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake);
+        return true;
     }
 
     internal Task<IReadOnlyList<PairDef>> List(CancellationToken ct) => Store?.Pairs.ListAsync(ct) ?? Task.FromResult<IReadOnlyList<PairDef>>([]);
+    /// <summary>Starts the pairs after their complete list is available.</summary>
     public async Task StartAsync(CancellationToken ct)
     {
-        await Gate.WaitAsync(ct);
-        try { await StartLocked(ct); }
-        finally { Gate.Release(); }
+        if (!await StartRunners(release: false, ct)) return;
         Index?.Start(Logs,topology);
 #if WINDOWS
-        if (started) await Drives.RestoreDrives(ct);
+        await Drives.RestoreDrives(ct);
 #endif
         DownloadNote.Clear(ResourceNames.DownloadNotes(database), LogFiles.App);
     }
-    private async Task StartLocked(CancellationToken ct)
+
+    // Only the unfinished read can repeat. Launch and the other effects consume one complete list under the same gate.
+    private async Task<bool> StartRunners(bool release, CancellationToken ct)
     {
-        if (started || stopped) return;
-        if (Refusal != null) {
-            LogFiles.Result(nameof(StartAsync),ApiResult.Refused);
-            return;
-        }
-        var pairs = await List(ct);
+        var retries = new RetryWait();
+        try {
+            while (true) {
+                await retries.WaitAsync(Settings.Backoff.RetryDelay, Settings.Clock, ct);
+                await Gate.WaitAsync(ct);
+                try {
+                    if (stopped || (release ? heldRunners == null : started)) return false;
+                    if (!release && Store == null && StorageReason != null && !await OpenExisting(ct)) {
+                        retries.Failed();
+                        continue;
+                    }
+                    if (Refusal != null) {
+                        LogFiles.Result(nameof(StartAsync), ApiResult.Refused);
+                        return false;
+                    }
+                    IReadOnlyList<PairDef> pairs;
+                    try { pairs = await List(ct); }
+                    catch (Exception e) when (Db.CanRetryStartup(e)) {
+                        LogFiles.Result(nameof(List), RunLog.FailureTag(e));
+                        WaitingForStorage(true);
+                        retries.Failed();
+                        continue;
+                    }
+                    ct.ThrowIfCancellationRequested();
+                    WaitingForStorage(false);
+                    if (release) await ReleaseLocked(pairs, ct);
+                    else await StartLocked(pairs, ct);
+                    return true;
+                } finally { Gate.Release(); }
+            }
+        } finally { WaitingForStorage(false); }
+    }
+
+    private async Task StartLocked(IReadOnlyList<PairDef> pairs, CancellationToken ct)
+    {
         files.Prune(Logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow(),
             e => new DiagnosticLog().Line(RunLog.FailureTag(e)), LogFiles.App);
         SetTopology(pairs);
@@ -168,7 +218,7 @@ public sealed partial class Host
     {
         var store = await OpenStore(ct);
         await Change(await List(ct), pair, false, false, ids => store.Pairs.AddAsync(pair, ct, ids), ct, requireChoice: !download);
-        ActionStage(pair.Id, TextKey.StagePairAdded);
+        ActionStage(pair, TextKey.StagePairAdded);
         resumes.Schedule(pair);
     }
     internal async Task DetachAccount(IReadOnlyList<PairDef> pairs, string connectionId)
@@ -294,7 +344,7 @@ public sealed partial class Host
                 if (left != 0) throw new InvalidDataException(Text.Get(TextKey.PairChangedDuringRequest));
 #endif
             }
-            if (!remove && (await ReadRoots(target,ct)).Roots != target.Roots) throw new InvalidDataException(nameof(target.Roots));
+            if (!remove && (await ReadRoots(target,ct)).Roots != target.Roots) throw new InvalidDataException(Text.Get(TextKey.PairChangedDuringRequest));
             await commit(owned.Select(item => item.Id));
             committed = true;
             SetTopology(after);

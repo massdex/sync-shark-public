@@ -50,8 +50,7 @@ public sealed partial class Actor
         foreach (var above in PathNames.Ancestors(root.Key)) if (await At(above, ct) is { } folder && SideUnread(folder)) return false;
         if (side == Side.Local)
         {
-            var removed = new List<Recorded>();
-            if (!await Unchanged(root, side, ct, removed, removal: true) || GoesByItem(removed)) return false;
+            if (!await Unchanged(root, side, ct, removal: true)) return false;
             if (files.Read(pair, removal.Path) is not { IsFolder: true } now || IdText(now.FileId) != id || !pending()) return false;
             try { await files.Recycle(pair, removal.Path, now, ct); }
             // One locked file keeps the whole folder from moving; item by item everything else still goes.

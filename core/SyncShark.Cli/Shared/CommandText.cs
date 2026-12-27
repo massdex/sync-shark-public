@@ -31,8 +31,9 @@ public sealed class CommandText
     public static string Outcome(string word) => Refusal(word) ?? word;
     /// <summary>Why a notice row is not done, or null for an outcome word that is not a refusal (such as a Save's planned effect).</summary>
     public static string? Refusal(string word) => Outcomes.TryGetValue(word, out var key) ? Text.Get(key) : null;
-    /// <summary>The ignore rules of a pair, one to a line, with a heading.</summary>
-    public static string Ignores(PairDef pair) => string.Join(Environment.NewLine, pair.Rules.Ignores.Select(i =>
-        Text.Get(TextKey.ResultIgnoreRuleLine, (TextArg.Value, IgnoreRule.Format(i)))).Prepend(
+    /// <summary>The ignore rules of a pair, one to a line, with a heading; the last is the one that holds in every pair, with its reason.</summary>
+    public static string Ignores(PairDef pair) => string.Join(Environment.NewLine, pair.Rules.Ignores.Select(IgnoreRule.Format)
+        .Append(IgnoreRule.Format(IgnoreRule.Reserved) + "  " + Text.Get(TextKey.ReservedFolderReason)).Select(rule =>
+        Text.Get(TextKey.ResultIgnoreRuleLine, (TextArg.Value, rule))).Prepend(
         Text.Get(TextKey.ResultIgnoreRulesHeader, (TextArg.Pair, pair.Name))));
 }

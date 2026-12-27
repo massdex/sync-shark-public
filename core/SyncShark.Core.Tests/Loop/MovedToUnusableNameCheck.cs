@@ -11,6 +11,8 @@ internal static class MovedToUnusableNameCheck
         .. from folder in new[] { false, true } from closed in new[] { false, true } select new Check($"renamed, then deleted; folder {folder}, app closed {closed}", () => RenamedThenDeleted(folder, closed)),
         .. from folder in new[] { false, true } from first in new[] { false, true } from closed in new[] { false, true } from end in Enum.GetValues<End>()
            select new Check($"moved out, old folder deleted; folder {folder}, move refused first {first}, app closed {closed}, then {end}", () => MovedOutThenOldFolderDeleted(folder, first, closed, end)),
+        .. from nested in new[] { false, true } from first in new[] { false, true }
+           select new Check($"moved out, a file takes the old folder's name; left-out item in a subfolder {nested}, move refused first {first}", () => FileTakesFolderWithLeftOut(nested, first)),
         new(nameof(MoveInUseThenOldFolderDeleted), MoveInUseThenOldFolderDeleted)]);
 
     private enum End { Deleted, Renamed }
@@ -49,6 +51,32 @@ internal static class MovedToUnusableNameCheck
         Check.Require(!Path.Exists(f.At("A")) && f.Row("A") == null && f.Row(old) == null && await f.InDropbox("A") == null, "The old folder or its notice stayed: " + string.Join(", ", f.sent));
         if (end == End.Deleted) RequireInBin(f, 3);
         else Check.Require(File.Exists(f.At(folder ? "N/good/f" : "N/good")) && (await f.InDropbox(folder ? "N/good/f" : "N/good"))?.Id == original.Id, "The usable name did not finish the move: " + string.Join(", ", f.sent));
+    }
+
+    // The old folder has a left-out item, so it stays: only what was synced and did not change goes to the bin.
+    private static async Task FileTakesFolderWithLeftOut(bool nested, bool first)
+    {
+        const string folder = "A/d", sub = folder + "/sub", moved = folder + "/m";
+        var leftOut = (nested ? sub : folder) + "/out";
+        string[] unchanged = [folder + "/same", sub + "/same"], edited = [folder + "/edited", sub + "/edited"], changed = [.. edited, folder + "/new", sub + "/new"];
+        static byte[] Synced(string path) => System.Text.Encoding.UTF8.GetBytes(path);
+        static byte[] Changed(string path) => Synced(path + " changed");
+        await using var f = await SyncedPair.Synced(Synced, [moved, leftOut, "N/z", .. unchanged, .. edited]);
+        f.Files = Convergence.PcUser.Device(f.pc.OwnBin);
+        await f.Exclude(leftOut);
+        void Move() => f.cloud.User.Move("/Parent/" + moved, "/Parent/" + Bad);
+        if (first) { await InDropbox(f, Move); await f.Settled(); }
+        foreach (var path in changed) File.WriteAllBytes(f.At(path), Changed(path));
+        await f.Observe([.. changed.Select(f.Seen)]);
+        await InDropbox(f, () => { if (!first) Move(); f.cloud.User.Delete("/Parent/" + folder); f.cloud.User.Create("/Parent/" + folder, [4]); });
+        await f.Turns();
+        var sent = string.Join(", ", f.sent);
+        foreach (var path in changed) Check.Require(File.Exists(f.At(path)) && File.ReadAllBytes(f.At(path)).SequenceEqual(Changed(path)), $"{path} did not stay on the PC: {sent}");
+        foreach (var path in new[] { moved, leftOut }) Check.Require(File.Exists(f.At(path)), $"Gone from the PC: {path}; {sent}");
+        var bin = new Convergence.RecycleBinReader().RecoveredVersions(f.pc.OwnBin).ToArray();
+        Check.Require(bin.Contains(VersionLedger.Id(Synced(unchanged[0]))) && !bin.Except(unchanged.Select(p => VersionLedger.Id(Synced(p)))).Any(), "The bin does not hold exactly unchanged files: " + sent);
+        Check.Require(f.Row(folder)?.LastError == nameof(TextKey.FailKindDiffers) && Notice(f, moved), $"The folder's notice is {f.Row(folder)?.LastError}, that of the moved file {f.Row(moved)?.LastError}");
+        Check.Require(await f.InDropbox(folder) is { IsFolder: false, Size: 1 }, "Dropbox's file did not stay: " + sent);
     }
 
     // The new name is a good one and only the PC file is in use: the old folder waits for the move as well.

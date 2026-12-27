@@ -40,6 +40,15 @@ internal static class OldNameOfLeftOutCheck
         .. from folder in new[] { true, false } from taken in Enum.GetValues<OldName>() from oneRead in new[] { true, false }
            select new Check($"{nameof(FolderRenamed)} {(folder ? "folder" : "file")} {taken}{(oneRead ? " one read" : "")}", () => FolderRenamed(folder, taken, oneRead)),
         new(nameof(FolderRenamedInDropbox), FolderRenamedInDropbox),
+        .. from clear in new[] { false, true } from scan in new[] { false, true }
+           select new Check($"{nameof(RenamedAgain)} clear={clear} scan={scan}", () => RenamedAgain(clear, scan)),
+        new(nameof(RenamedAgain) + " folder", () => RenamedAgain(false, false, folder: true)),
+        .. from local in new[] { false, true } from check in new[] { TickWithOldName, EditedAfterTick }
+           select new Check($"{check.Method.Name} local={local}", () => check(local)),
+        .. from local in new[] { false, true } from folder in new[] { false, true } where !folder || !local
+           select new Check($"{nameof(MovedOutThenRenamed)} local={local} folder={folder}", () => MovedOutThenRenamed(local, folder)),
+        new(nameof(SyncedLink), SyncedLink),
+        .. from folder in new[] { false, true } select new Check($"{nameof(TickedAfterRename)} {(folder ? "folder" : "file")}", () => TickedAfterRename(folder)),
         .. from item in Enum.GetValues<LeftOutItem>() from onPc in new[] { true, false } select new Check($"{nameof(MovedWhole)} {item}{(onPc ? "" : ", renamed in Dropbox")}", () => MovedWhole(item, onPc)),
         .. from item in Enum.GetValues<UnreadItem>() from onPc in new[] { true, false } select new Check($"{nameof(IgnoredUnread)} {item}{(onPc ? "" : ", renamed in Dropbox")}", () => IgnoredUnread(item, onPc)),
         .. from item in Enum.GetValues<UnreadItem>() from onPc in new[] { true, false } select new Check($"{nameof(IgnoredUnreadDeleted)} {item}{(onPc ? "" : ", deleted in Dropbox")}", () => IgnoredUnreadDeleted(item, onPc)),
@@ -434,16 +443,147 @@ internal static class OldNameOfLeftOutCheck
     private static readonly DateTimeOffset LongAgo = DateTimeOffset.UtcNow.AddHours(-1);
     private static Task LeftOutLongAgo(SyncedPair f, string path) => f.db.Pairs.SetRulesAsync(f.pair.Id, r => r with { Exclusions = [new(path, Kept.Both, LongAgo)] }, default);
 
-    // The tick of a left-out item with Respect deletes, as a Save writes it, and what the pair's loop then does.
-    private static async Task<string[]> Tick(SyncedPair f, string path)
+    // The hidden child still has its old number. Its last sync survives only a caught-up Save.
+    private static async Task RenamedAgain(bool clear, bool scan, bool folder = false)
     {
+        await using var f = await SyncedPair.Synced("A/f");
+        var original = await f.InDropbox("A/f");
         await f.db.Pairs.SaveRulesAsync<int>(f.pair.Id, null, (pair, _, _) =>
+            (pair.Rules with { Exclusions = [new("A")] }, [new("A", clear ? BaseClear.All : BaseClear.Unclean, false)], 0), default);
+        Move(f, "A", "C");
+        if (!clear) Make(f, "A");
+        await f.Observe(new("A", clear ? null : f.Seen("A").Facts), f.Seen("C"));
+        Check.Require(Rules(f) is ["A", "C"], "The rule did not follow the folder");
+        await Tick(f, "C", OneSidePolicy.KeepEverything);
+        var synced = await f.InDropbox("C/f");
+        var old = f.Row("A/f"); var number = f.Seen("C/f").Facts!.FileId;
+        Check.Require(Rules(f) is ["A"] && synced != null && f.Row("C/f")?.Base?.LocalFileId == number &&
+            old?.Local?.FileId == number && old?.Remote == original && (clear ? old?.Base == null : old?.Base?.LocalFileId == number),
+            "The renamed folder did not sync beside the frozen copy");
+        var from = folder ? "C" : "C/f"; var to = folder ? "D" : "C/notes";
+        await f.Exclude("A", from);
+        File.WriteAllBytes(f.At("C/f"), [7, 8]);
+        if (folder) Move(f, from, to); else File.Move(f.At(from), f.At(to));
+        File.WriteAllBytes(f.At("beside"), [2]);
+        if (scan) await Scan(f); else await f.Observe(new(from, null), f.Seen(to), f.Seen("beside"));
+        await f.Turns();
+        await f.RequireSent(["Upload beside"], "beside");
+        Check.Require(Rules(f).SequenceEqual(["A", from, to]) && await f.InDropbox(to) == null && await f.InDropbox("A/f") == original &&
+            await f.InDropbox("C/f") == synced && File.ReadAllBytes(f.At(folder ? "D/f" : to)) is [7, 8], "The second rename exposed a left-out item");
+    }
+
+    private static async Task MovedOutThenRenamed(bool local, bool folder)
+    {
+        await using var f = await SyncedPair.Synced(folder ? "A/f/" : "A/f");
+        await f.Exclude("A");
+        async Task Rename(string from, string to)
+        {
+            if (local) { File.Move(f.At(from), f.At(to)); await f.Observe(new(from, null), f.Seen(to)); }
+            else { f.cloud.User.Move("/Parent/" + from, "/Parent/" + to); await f.ObserveDropbox(); }
+            await f.Turns();
+        }
+        await Rename("A/f", "file");
+        Check.Require(Rules(f) is ["A"] && f.Row("A/f")?.Base is { } old && f.Row("file")?.Base is { } current &&
+            old.IsFolder == folder && current.IsFolder == folder && (local ? old.LocalFileId == current.LocalFileId : old.RemoteId != null && old.RemoteId == current.RemoteId),
+            "The moved item and its excluded old name do not share a last sync number");
+        await f.Exclude("A", "file"); f.sent.Clear();
+        await Rename("file", "notes");
+        await f.RequireSent([]);
+        var there = await f.InDropbox("notes");
+        Check.Require(Rules(f) is ["A", "file", "notes"] && (local ? File.Exists(f.At("notes")) && there == null : !Path.Exists(f.At("notes")) && there?.IsFolder == folder),
+            "A name below a left-out folder prevented the rule from following the item");
+    }
+
+    private static async Task TickWithOldName(bool local)
+    {
+        await using var f = await SyncedPair.Synced("A/f");
+        await f.Exclude("A");
+        if (local) { Move(f, "A", "C"); await f.Observe(new("A", null), f.Seen("C")); }
+        else { f.cloud.User.Move("/Parent/A", "/Parent/C"); await f.ObserveDropbox(); }
+        Check.Require(Rules(f) is ["A", "C"] && f.Row("A")?.Base != null, "The old name has no rule or last sync");
+        await Tick(f, "C", OneSidePolicy.KeepEverything);
+        Check.Require(Rules(f) is ["A"] && f.Row("C/f")?.Base != null && File.Exists(f.At("C/f")) && await f.InDropbox("C/f") != null,
+            "The scan undid the tick of the renamed folder");
+    }
+
+    private static async Task EditedAfterTick(bool local)
+    {
+        await using var f = await SyncedPair.Synced("report");
+        await f.Exclude("report");
+        if (local) { File.Move(f.At("report"), f.At("notes")); await f.Observe(new("report", null), f.Seen("notes")); }
+        else { f.cloud.User.Move("/Parent/report", "/Parent/notes"); await f.ObserveDropbox(); }
+        Check.Require(Rules(f) is ["notes", "report"], "The exclusion did not follow the rename");
+        await SaveTick(f, "notes", OneSidePolicy.KeepEverything);
+        var old = f.Row("report")!; var moved = f.Row("notes")!;
+        Check.Require(Rules(f) is ["report"] && old.Base != null && (local
+            ? old.Local == null && moved.Local != null && old.Base.LocalFileId == moved.Local.FileId
+            : old.Remote == null && moved.Remote != null && old.Base.RemoteId == moved.Remote.Id), "No absent name with a last sync to follow");
+        if (local) { File.WriteAllBytes(f.At("notes"), [2, 3]); await f.Observe(f.Seen("notes")); }
+        else { f.cloud.User.Edit("/Parent/notes", [2, 3]); await f.ObserveDropbox(); }
+        var edited = f.Row("notes")!;
+        Check.Require(Rules(f) is ["report"] && (local ? edited.Local is { Size: 2 } pc && pc.FileId == moved.Local!.FileId
+            : edited.Remote is { Size: 2 } cloud && cloud.Id == moved.Remote!.Id), "An edit in place undid the tick");
+        await Looped(f, _ => { }, named: false);
+        Check.Require(Rules(f) is ["report"] && File.ReadAllBytes(f.At("notes")) is [2, 3] &&
+            (await f.InDropbox("notes")) is { Size: 2, Hash: { } hash } && hash == f.Row("notes")?.Base?.RemoteHash, "The edit did not sync");
+    }
+
+    private static async Task SyncedLink()
+    {
+        await using var f = await SyncedPair.Synced("left");
+        f.pc.Apply("pair", new("", Side.Local, StimulusKind.HardLink, "left", "other"));
+        await f.Observe(f.Seen("other")); await f.Turns();
+        await f.RequireSent(["Upload other"], "left", "other");
+        await f.Exclude("left"); File.Delete(f.At("left"));
+        File.WriteAllBytes(f.At("other"), [2, 3]);
+        await f.Observe(new("left", null), f.Seen("other")); await f.Turns();
+        Check.Require(Rules(f) is ["left"] && (await f.InDropbox("other"))?.Size == 2 && (await f.InDropbox("left"))?.Size == 1,
+            "The surviving synced link took the deleted link's rule");
+    }
+
+    // The tick of a left-out item, as a Save writes it, and what the pair's loop then does.
+    private static async Task<string[]> Tick(SyncedPair f, string path, OneSidePolicy policy = OneSidePolicy.RespectDeletes)
+    {
+        await SaveTick(f, path, policy);
+        return await Looped(f, _ => { }, named: false);
+    }
+
+    private static Task SaveTick(SyncedPair f, string path, OneSidePolicy policy) =>
+        f.db.Pairs.SaveRulesAsync<int>(f.pair.Id, null, (pair, _, _) =>
         {
             var rule = pair.Rules.Exclusions.Single(e => e.Path == path);
-            return (pair.Rules with { Exclusions = [.. pair.Rules.Exclusions.Where(e => e != rule)], FirstSyncs = [new(path, FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, rule.Since)] },
-                [new(PathNames.Key(path), BaseClear.None, true)], 0);
+            var key = PathNames.Key(path);
+            return (pair.Rules with { Exclusions = [.. pair.Rules.Exclusions.Where(e => !PathNames.IsSelfOrUnderKey(PathNames.Key(e.Path), key))],
+                FirstSyncs = [new(path, FirstRunPolicy.NewestWins, policy, rule.Since)] },
+                [new(key, policy == OneSidePolicy.RespectDeletes ? BaseClear.None : BaseClear.All, true)], 0);
         }, default);
-        return await Looped(f, _ => { }, named: false);
+
+    // Ticking the renamed folder must not let the old name follow the file's last sync back into it.
+    private static async Task TickedAfterRename(bool folder)
+    {
+        var old = folder ? "A/f/diary" : "A/f";
+        var file = folder ? "C/f/diary" : "C/f";
+        await using var f = await SyncedPair.Synced(old);
+        await f.Exclude("A/f", "A");
+        f.cloud.User.Delete("/Parent/A"); await f.ObserveDropbox();
+        Check.Require(f.Row(old)?.Base != null, "The left-out file has no last sync");
+        Move(f, "A", "C"); await f.Observe(new("A", null), f.Seen("C"));
+        var previous = f.Row(old);
+        Check.Require(Rules(f) is ["A/f", "C", "C/f"] && previous?.Base == null, "The old name lost its rule or kept the file's number");
+        await Tick(f, "C");
+        Check.Require(Rules(f) is ["A/f"] && f.Row(file)?.Base != null && await f.InDropbox(file) != null && File.Exists(f.At(file)),
+            "The file did not stay ticked and sync: " + string.Join(", ", Rules(f)));
+        if (!folder) return;
+
+        // A second stored copy of the file number would leave the rename with two destinations and the new name unprotected.
+        const string renamed = "C/f/notes";
+        await f.Exclude("A/f", file);
+        File.Move(f.At(file), f.At(renamed));
+        await f.Observe(new(file, null), f.Seen(renamed));
+        await f.Turns();
+        Check.Require(Rules(f).SequenceEqual(["A/f", file, renamed]) && File.Exists(f.At(renamed)) && await f.InDropbox(renamed) == null,
+            "The renamed file did not stay left out: " + string.Join(", ", Rules(f)));
+        Check.Require(previous?.Local == null && previous?.Remote == null, "The empty name kept an observation of the file");
     }
 
     private static bool InBin(byte[] content) => new RecycleBinReader().RecoveredVersions(PcUser.Bin).Contains(VersionLedger.Id(content));
@@ -613,6 +753,7 @@ internal static class OldNameOfLeftOutCheck
     // The old rows are cleared only in the write that moves the rule, with the same statements however many there are.
     private static async Task ClearingCost(bool local)
     {
+        var clearBase = Sql.Get(SqlKey.ClearBase).Split('$')[0];
         var costs = new List<int>();
         foreach (var files in new[] { 3, 30 })
         {
@@ -620,7 +761,7 @@ internal static class OldNameOfLeftOutCheck
             await Harness.SqlTrace.TraceOpened(sql =>
             {
                 Interlocked.Increment(ref statements);
-                if (sql.StartsWith($"UPDATE item SET {(local ? "remote" : "local")}_name=NULL", StringComparison.Ordinal) || sql.StartsWith("UPDATE item SET base_exists=0", StringComparison.Ordinal)) Interlocked.Increment(ref clearing);
+                if (sql.StartsWith($"UPDATE item SET {(local ? "remote" : "local")}_name=NULL", StringComparison.Ordinal) || sql.StartsWith(clearBase, StringComparison.Ordinal)) Interlocked.Increment(ref clearing);
             }, async () =>
             {
                 await using var f = await SyncedPair.Synced([.. Enumerable.Range(0, files).Select(i => "A/" + i), "beside"]);

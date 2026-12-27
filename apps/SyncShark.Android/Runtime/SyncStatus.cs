@@ -26,9 +26,12 @@ internal sealed class SyncStatus
 
     internal void Starting() => (Items, Generation, State) = (null, null, TrayState.Starting);
 
+    /// <summary>Reads the pairs anew. While the host waits for storage it can give none, and those read before are not the present ones: the status is then as at a start.</summary>
     internal async void Refresh()
     {
         Stop();
+        if (SyncService.StorageReason != null) { Starting(); Changed?.Invoke(null); return; }
+        if (Failed) Starting(); // The failure was the last read's: a release that goes through during this one must not start it again.
         source = new CancellationTokenSource();
         await Observe(new ScreenHost(source.Token), source.Token);
     }

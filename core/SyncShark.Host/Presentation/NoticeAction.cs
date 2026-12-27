@@ -12,6 +12,7 @@ public sealed record NoticeAction(string Word, ClientKey Label, string? State = 
     /// <summary>An action without a Save.</summary>
     public static readonly NoticeAction Retry = new(NoticeOffer.Retry, ClientKey.Retry), Ignore = new(NoticeOffer.Ignore, ClientKey.NoticeIgnore),
         Restore = new(NoticeOffer.Restore, ClientKey.NoticeUnhide), Rename = new(NoticeOffer.Rename, ClientKey.RenameTitle), Swap = new(NoticeOffer.Swap, ClientKey.SwapCharacter),
+        ChooseDevice = new(NoticeOffer.ChooseDevice, ClientKey.UseThisVersion), ChooseDropbox = new(NoticeOffer.ChooseDropbox, ClientKey.UseDropboxVersion),
         Delete = new(NoticeOffer.DeleteRefusedVersion, ClientKey.NoticeDelete), UseThisVersion = new(NoticeOffer.UseThisVersion, ClientKey.UseThisVersion);
     /// <summary>Always ignore, in the words for a file or for a folder.</summary>
     public static readonly NoticeAction MuteFile = new(NoticeOffer.Mute, ClientKey.NoticeMuteFile), MuteFolder = new(NoticeOffer.Mute, ClientKey.NoticeMuteFolder);

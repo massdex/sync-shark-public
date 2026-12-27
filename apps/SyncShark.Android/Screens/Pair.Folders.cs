@@ -16,7 +16,8 @@ internal sealed partial class Pair
     private readonly FolderDraft folders = new();
     private readonly Dictionary<string,(FirstRunPolicy Winner,string Single)> options = new(PathNames.Comparer);
     /// <summary>The first-sync choices of one staged folder; every folder starts with the defaults the question shows.</summary>
-    private (FirstRunPolicy Winner,string Single) Options(string path) => options.GetValueOrDefault(path,(FirstSyncChoice.DefaultDiffers,FirstSyncChoice.DefaultOneSide));
+    private (FirstRunPolicy Winner,string Single) Options(string path) => options.GetValueOrDefault(path,DefaultOptions);
+    private static (FirstRunPolicy Winner,string Single) DefaultOptions => (FirstSyncChoice.DefaultDiffers,FirstSyncChoice.DefaultOneSide);
     private PairBrowser? browser;
     private void Browse(string path, string query = "", int? editorScroll = null, Bundle? restored = null)
     {
@@ -97,57 +98,106 @@ internal sealed partial class Pair
         var row = FolderChangeBatch.Match(data.Rows,[path],DeviceWords.Device).Single(); if (!Alive || busy || appeared && !row.Appeared) return; // A Save that began meanwhile has the draft.
         var form = new LinearLayout(ui) { Orientation = Orientation.Vertical };
         ui.Label(ClientText.Format(ClientKey.FolderCurrent,FolderChangeText.StateName(row.Displayed,DeviceWords.Device)),form);
-        var shown = folders.Displayed(path,row.Appeared,saved,listings); var selected = appeared ? FolderStateChange.Synced : shown;
-        if (row.Reachable.Count == 0) return;
-        var states = row.Reachable.Union([selected]).ToArray(); // A folder above can give it a state that it cannot get by itself.
-        var chooser = new EditorChoice(ui,form,ui.GetString(Resource.String.folder_state),states.Select(v => FolderChangeText.StateName(v,DeviceWords.Device)).ToArray(),Array.IndexOf(states,selected));
-        var settings = new LinearLayout(ui) { Orientation = Orientation.Vertical }; form.AddView(settings);
+        var target = appeared ? FolderStateChange.Synced : folders.Displayed(path,row.Appeared,saved,listings);
+        var settings = new LinearLayout(ui) { Orientation = Orientation.Vertical };
+        void ShowOptions() => settings.Visibility = FolderChangeBatch.OffersChoices(row.Stored,target) ? global::Android.Views.ViewStates.Visible : global::Android.Views.ViewStates.Gone;
+        bool chosen = appeared;
+        PairChoices.FolderChoice(ui,form,row,saved,listings,folders,target,state => { target=state; chosen=true; ShowOptions(); },showPlan:true);
+        form.AddView(settings);
         var (a,b) = Options(path);
-        void ShowOptions() => settings.Visibility = chooser.Index >= 0 && FolderChangeBatch.OffersChoices(row.Stored,states[chooser.Index]) ? global::Android.Views.ViewStates.Visible : global::Android.Views.ViewStates.Gone;
-        PairQuestions.Choices(ui,settings,a,b,(w,s) => { a=w; b=s; },rejoin:true); ShowOptions(); chooser.Changed += ShowOptions;
+        PairChoices.Choices(ui,settings,a,b,(w,s) => { a=w; b=s; },rejoin:true); ShowOptions();
         DetailSheet.Confirmation(ui).SetTitle(path).SetView(form).SetNegativeButton(ClientText.Get(ClientKey.Cancel), (_,_) => {}).SetPositiveButton(Resource.String.apply_to_draft, (_,_) => ui.Run(() => {
-            var target = states[chooser.Index]; bool choices = FolderChangeBatch.OffersChoices(row.Stored,target);
-            if (choices) CheckChoices(a,b);
-            if (target != shown) folders.Stage(path,target,row.Appeared); // The state that the draft gives already is no edit: staged again, it would replace the ticks in the folder.
+            if (FolderChangeBatch.OffersChoices(row.Stored,target)) CheckChoices(a,b);
+            if (chosen) folders.Choose(path,target,row.Appeared);
             options[path] = (a,b); ShowStates();
             Render(); return Task.CompletedTask;
         })).Show();
     }
+
+    // Rows expands mixed folders in place. Keep both the editor and the ticks for the next choice unexpanded.
+    private async Task<FolderStates?> PlanFolders(FolderDraft candidate,FolderListings snapshot,Task? closed = null)
+    {
+        bool CurrentPreview() => Alive && closed?.IsCompleted != true && snapshot == listings;
+        Task<FolderChild[]> Children(string side,string address) => CurrentPreview()
+            ? List(snapshot,side,address) : throw new System.OperationCanceledException();
+        KeyValuePair<string,string>[] rows;
+        try { rows = await candidate.Copy().Rows(saved,Children); }
+        catch (System.OperationCanceledException) when (!CurrentPreview()) { return null; }
+        if (!CurrentPreview()) return null;
+        if (rows.Length == 0) return new FolderStates([],saved.Rules);
+        var request = FolderChangeBatch.Batch(saved.Id,rows.Select(r => (r.Key,r.Value,(string?)null,(string?)null)),null,null);
+        var preview = request with { Siblings=snapshot.Siblings(saved,request.Rows),ExpectedRoots=saved.Roots };
+        var reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsExclude),preview);
+        if (!CurrentPreview()) return null;
+        if (!await CheckFolderReply(reply,editing:closed != null)) return null;
+        var data = ScreenHost.Value<FolderStates>(reply.Value);
+        return data with { Rows=FolderChangeBatch.Match(data.Rows,preview.Rows,DeviceWords.Device).ToArray() };
+    }
+
     private async Task<bool> SaveFolders()
     {
-        var rows = await folders.Rows(saved,List);
-        // Rows can change the draft, also to what the pair already does; then there is nothing to ask. The page can stay open, so its trees are marked again.
-        ShowStates(); if (Alive) foreach (var tree in inlineTrees.Values) tree.Refresh();
-        if (rows.Length == 0) return true;
-        // Which folders ask for first-sync choices is known only from the host's answer; the choices do not change that answer.
-        var request=FolderChangeBatch.Batch(saved.Id,rows.Select(r=>(r.Key,r.Value,(string?)null,(string?)null)),null,null);
-        var preview=request with {Siblings=listings.Siblings(saved,request.Rows),ExpectedRoots=saved.Roots};
-        var planned = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsExclude),preview);
-        if (!await CheckFolderReply(planned)) return false;
-        var data = ScreenHost.Value<FolderStates>(planned.Value);
-        var matched = FolderChangeBatch.Match(data.Rows,preview.Rows,DeviceWords.Device).ToArray();
+        if (folders.Staged.Count == 0) return true;
+        var snapshot = listings;
+        var ticks = folders.Copy();
+        bool Unchanged() {
+            if (!Alive) return false;
+            if (snapshot == listings) return true;
+            ui.Message(ui.GetString(Resource.String.editor_preview_changed)); return false;
+        }
+        var plan = await PlanFolders(ticks,snapshot);
+        if (!Unchanged() || plan == null) return false;
+        var answers = plan.Rows.ToDictionary(row => row.Path,row => Options(row.Path),PathNames.Comparer);
+        string? error = null;
+        async Task Change(FolderStateOutcome row,string state,Task closed) {
+            try {
+                var next = ticks.Copy(); next.Choose(row.Path,state,row.Appeared);
+                if (await PlanFolders(next,snapshot,closed) is not {} updated) { plan = null; return; }
+                answers = updated.Rows.ToDictionary(r => r.Path,r => answers.GetValueOrDefault(r.Path,DefaultOptions),PathNames.Comparer);
+                ticks = next; plan = updated; error = null;
+            } catch (Exception e) when (!ChangedElsewhere(e) && (InlineFolderLoad.Expected(e) || e is System.IO.InvalidDataException or ArgumentException)) {
+                error = LogFiles.Report(nameof(SetExclusion),e);
+            }
+        }
+        if (plan.Rows.Count != 0) {
+            ui.Message(null,Resource.String.editor_preview_changed);
+            while (true) {
+                var answer = await PairQuestions.Folders(ui,saved,plan.Rows,path => answers[path],
+                    (path,winner,single) => answers[path]=(winner,single),(ticks,snapshot,Change),error);
+                if (answer != PairQuestions.Accepted && answer != PairQuestions.Alternate) return false;
+                if (!Unchanged() || plan == null) return false;
+                if (answer == PairQuestions.Accepted) break;
+            }
+            if (plan.Rows.Count != 0 && !await SubmitFolders(plan,answers)) return false;
+        }
+        DropFolders(); LoadRules();
+        if (form.Section == 1) PendingRows();
+        foreach (var tree in inlineTrees.Values) tree.Refresh();
+        return true;
+    }
+
+    private async Task<bool> SubmitFolders(FolderStates plan,Dictionary<string,(FirstRunPolicy Winner,string Single)> answers)
+    {
         (string,string,string?,string?) Confirmed(FolderStateOutcome r) {
             if (r.Outcome != FolderStateOutcome.SyncAgain) return (r.Path,r.State,null,null);
-            var o = Options(r.Path); CheckChoices(o.Winner,o.Single);
+            var o = answers[r.Path]; CheckChoices(o.Winner,o.Single);
             return (r.Path,r.State,FirstSyncChoice.DiffersValue(o.Winner),o.Single);
         }
-        if (Alive) ui.Message(null, Resource.String.editor_preview_changed);
-        if (await PairQuestions.Folders(ui,saved,matched,Options,(path,winner,single) => options[path] = (winner,single)) != PairQuestions.Accepted) return false;
-        var batch = FolderChangeBatch.Batch(saved.Id,matched.Select(Confirmed),null,FolderChangeBatch.Outcomes(matched)) with {Siblings=data.Siblings,ExpectedRoots=saved.Roots};
+        var batch = FolderChangeBatch.Batch(saved.Id,plan.Rows.Select(Confirmed),null,FolderChangeBatch.Outcomes(plan.Rows)) with { Siblings=plan.Siblings,ExpectedRoots=saved.Roots };
         var result = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsExclude),batch);
-        if (!await CheckFolderReply(result)) return false;
-        saved = saved with { Rules = ScreenHost.Value<FolderStates>(result.Value).Rules }; DropFolders(); LoadRules(); return true; // The choices are used up.
+        if (!Alive || !await CheckFolderReply(result)) return false;
+        saved = saved with { Rules = ScreenHost.Value<FolderStates>(result.Value).Rules };
+        return true;
     }
-    private async Task<bool> CheckFolderReply(ApiResult result)
+    private async Task<bool> CheckFolderReply(ApiResult result,bool editing = false)
     {
         if (result.IsOk()) return true;
-        if (result.Status == ApiResult.Refused && result.Reason == ApiResult.Stale) {
+        if (result.Status == ApiResult.Stale || result.Status == ApiResult.Refused && result.Reason == ApiResult.Stale) {
             InvalidateFolders(); Render();
             ui.Message(ui.GetString(Resource.String.editor_preview_changed));
-        } else if (Current.Rules.Removals.FirstOrDefault(r => r.Started && result.Reason == global::SyncShark.Core.Contracts.Text.Get(TextKey.FolderStillRemoving,(TextArg.Path,r.Path))) is {} leaving) {
+        } else if (!editing && Current.Rules.Removals.FirstOrDefault(r => r.Started && result.Reason == global::SyncShark.Core.Contracts.Text.Get(TextKey.FolderStillRemoving,(TextArg.Path,r.Path))) is {} leaving) {
             await PairQuestions.StillRemoving(ui,leaving.Path);
         } else {
-            ScreenHost.CheckSave(result);
+            if (!editing) ScreenHost.CheckSave(result);
             throw new WarningException(ScreenHost.Failure(result),new InvalidOperationException(result.Reason ?? result.Status)); // The page says the first, the log gets both.
         }
         return false;

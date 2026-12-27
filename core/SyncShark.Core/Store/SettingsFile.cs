@@ -62,7 +62,7 @@ internal sealed record SettingsFile(int Version, bool FixWindowsNames, IReadOnly
     /// <summary>Why the file cannot be used: it is from a newer version, or it cannot be read.</summary>
     internal static InvalidDataException Unreadable(string path, Exception e) => e is JsonException && VersionOf(path) is { } version && version > CurrentVersion
         ? new(Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, path), (TextArg.Value, version.ToString(System.Globalization.CultureInfo.InvariantCulture))), e)
-        : new(Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, path), (TextArg.Reason, e.Message)), e);
+        : new(Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, path)), e);
     private static int? VersionOf(string path)
     {
         try
@@ -102,11 +102,10 @@ internal sealed record SettingsFile(int Version, bool FixWindowsNames, IReadOnly
         if (live?.SaveTimestamp == stamp) return live ?? Empty;
         var previous = Read(path + ResourceNames.SettingsPreviousSuffix);
         if (previous == null || previous.SaveTimestamp != stamp)
-            throw new InvalidDataException(Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, path),
-                (TextArg.Reason, Text.Get(TextKey.SettingsSaveMismatch))));
+            throw new InvalidDataException(Text.Get(TextKey.SettingsSaveMismatch, (TextArg.Path, path)));
         try { Restore(path); }
         catch (Exception error) when (LocalErrors.IsFileFailure(error) || error is ItemFailedException)
-        { throw new InvalidDataException(Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, path), (TextArg.Reason, Text.Get(TextKey.SettingsSaveMismatch))), error); }
+        { throw new InvalidDataException(Text.Get(TextKey.SettingsSaveMismatch, (TextArg.Path, path)), error); }
         log?.Line(Text.Get(TextKey.SettingsSaveRestored));
         return previous;
     }

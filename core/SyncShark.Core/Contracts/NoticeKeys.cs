@@ -5,7 +5,7 @@ public static class NoticeKeys
 {
     /// <summary>Whether the notice only informs; its item did not fail.</summary>
     public static bool Informs(string notice) => Key(notice) is
-        TextKey.InfoMovedTwice or TextKey.InfoCapitalsDiffer or TextKey.InfoFolderKept or TextKey.InfoMoveEdited
+        TextKey.InfoMovedTwice or TextKey.InfoCapitalsDiffer or TextKey.InfoFolderKept or TextKey.InfoMoveEdited or TextKey.InfoFolderMovedEdited
         or TextKey.InfoNewestPcWon or TextKey.InfoNewestRemoteWon or TextKey.InfoTiePcWon or TextKey.InfoMoveDeleted
         or TextKey.InfoTieRemoteWon or TextKey.InfoAppearedOnPc or TextKey.InfoAppearedInDropbox
         or TextKey.InfoHistoryUnread;
@@ -18,7 +18,7 @@ public static class NoticeKeys
         or TextKey.FailLocalInUseOrAccessDenied or TextKey.FailDriveRestored or TextKey.FailKindDiffers
         or TextKey.FailLocalUnreadable or TextKey.FailRemoteUnreadable or TextKey.FailRootChanged or TextKey.FailRootUnbound
         or TextKey.FailSkipped or TextKey.FailNameForbidden or TextKey.FailNameForbiddenRenamed or TextKey.FailRemovalLeftItems
-        or TextKey.FailBothCopiesKept;
+        or TextKey.FailBothCopiesKept or TextKey.FailChooseVersion;
 
     /// <summary>Whether the notice says that Dropbox's version took the place of this device's, which went to the bin.</summary>
     public static bool ReplacedLocal(string? notice) => notice != null && Key(notice) is TextKey.InfoNewestRemoteWon or TextKey.InfoTieRemoteWon;

@@ -8,7 +8,7 @@ namespace SyncShark.Core.Tests.Store;
 internal static class RangeCostChecks
 {
     private const int Folder = 200;
-    private static readonly SqlKey[] Statements = [SqlKey.MarkDue, SqlKey.ClearBase, SqlKey.RangeDirty, SqlKey.FolderCounts, SqlKey.RangeWaits, SqlKey.RemovalTargets, SqlKey.Subtree, SqlKey.ClearNames, SqlKey.ScannedChanged, SqlKey.ScannedBase, SqlKey.MovedInDropbox, SqlKey.RefusedNameGone];
+    private static readonly SqlKey[] Statements = [SqlKey.MarkDue, SqlKey.ClearBase, SqlKey.RangeDirty, SqlKey.FolderCounts, SqlKey.RangeWaits, SqlKey.RemovalTargets, SqlKey.Subtree, SqlKey.ClearNames, SqlKey.MarkMissed, SqlKey.ScannedChanged, SqlKey.ScannedBase, SqlKey.MovedInDropbox, SqlKey.RefusedNameGone];
 
     public static async Task Run()
     {
@@ -21,7 +21,7 @@ internal static class RangeCostChecks
             Check.Require(small.Steps[key] == large.Steps[key], $"{key} work grew with rows outside the folder: {small.Steps[key]} -> {large.Steps[key]}");
         }
         // A file found different on both sides, one found the same, one moved in Dropbox, and one whose refused new name is gone, with the folder above it.
-        foreach (var (key, found) in new[] { (SqlKey.ScannedChanged, Folder + 1), (SqlKey.ScannedBase, Folder), (SqlKey.MovedInDropbox, Folder), (SqlKey.RefusedNameGone, Folder / 2 + 1) })
+        foreach (var (key, found) in new[] { (SqlKey.MarkMissed, Folder + Folder + 1), (SqlKey.ScannedChanged, Folder + 1), (SqlKey.ScannedBase, Folder), (SqlKey.MovedInDropbox, Folder), (SqlKey.RefusedNameGone, Folder / 2 + 1) })
             Check.Require(small.Found[key] == found, $"{key} found {small.Found[key]} rows instead of {found}");
         Console.WriteLine($"RangeCost whole-pair settle with one failing tail row: VM steps 10k={small.Settle} 100k={large.Settle}");
         Check.Require(small.Settle > 0 && small.Settle == large.Settle, $"Settle work grew with clean rows: {small.Settle} -> {large.Settle}");
@@ -80,7 +80,7 @@ internal static class RangeCostChecks
             BaseStore.ScannedBase(c, "p", PathNames.Key("Absent"), first: false); // Adds its function to the connection; nothing is there to change.
             (long Steps, long Found) Count(SqlKey sql, string key)
             {
-                using var cmd = c.Cmd(sql, ("p", "p"), ("k", key), ("all", false), ("side", 0), ("after", ""), ("reason", nameof(TextKey.FailNameForbidden)));
+                using var cmd = c.Cmd(sql, ("p", "p"), ("k", key), ("all", false), ("skipped", true), ("side", 0), ("after", ""), ("reason", nameof(TextKey.FailNameForbidden)));
                 long steps = 0, found = 0;
                 raw.sqlite3_progress_handler(c.Connection.Handle!, 1, _ => { steps++; return 0; }, null);
                 try

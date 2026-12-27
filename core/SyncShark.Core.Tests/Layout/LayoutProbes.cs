@@ -28,6 +28,43 @@ internal static class LayoutProbes
         }
     }
 
+    // Use the Dropbox compilation so even its internal members have to pass the module boundary.
+    internal static void Accounts(CSharpCompilation compilation, string core, string folder, List<string> faults)
+    {
+        const string nested = "Google/Nested/Probe.cs", host = "../SyncShark.Host/GoogleAccounts.cs";
+        const string google = "namespace SyncShark.Google.Nested; class Probe { object Read() => SyncShark.Dropbox.";
+        const string start = "class Probe { Action<Uri> Open => SyncShark.Dropbox.LoopbackReturn.StartBrowser; }";
+        const string wire = "namespace SyncShark.Google.Nested { internal class Wire {} } class Probe { object Read() => new SyncShark.Google.Nested.Wire(); }";
+        Probe(nested, google + "SignIn.CreatePkceFlow(); }", null);
+        Probe(nested, google + "LoopbackReturn.ReceiveAsync(null!,null!,null!,default,null); }", null);
+        Probe(nested, google + "LoopbackReturn.AcknowledgementPage(true); }", "C6 Google -> LoopbackReturn.AcknowledgementPage");
+        Probe(nested, google + "SignIn.RequiredScopes; }", "C6 Google -> SignIn.RequiredScopes");
+        Probe(nested, google + "Connections.CreateConnectionId(null!); }", "C6 Google -> Connections");
+        Probe(nested, "namespace SyncShark.Dropbox; class Probe {}", "C1 Google path");
+        Probe("Probe.cs", "namespace SyncShark.Google; class Probe {}", "C1 Google path");
+        Probe(nested, "namespace SyncShark.Google; public class Wire {}", "C1 public Google");
+        Probe("Probe.cs", wire, "C6 Dropbox -> Wire");
+        Probe("../SyncShark.Host/Other.cs", wire, "C6 Host -> Wire");
+        Probe(host, wire, "C6 Host -> Wire");
+        Probe(host, start, null);
+        Probe("SignInCallback.cs", "namespace SyncShark.Dropbox; " + start, null);
+        Probe("../SyncShark.Host/Other.cs", start, "C3 browser launch");
+        Probe("Other.cs", start, "C3 browser launch");
+        Probe(nested, "namespace SyncShark.Google; " + start, "C3 browser launch");
+
+        void Probe(string file, string source, string? rule)
+        {
+            var path = Path.GetFullPath(file, folder);
+            var tree = CSharpSyntaxTree.ParseText(source, LiteralsChecks.WindowsSource, path);
+            var candidate = compilation.AddSyntaxTrees(tree);
+            if (candidate.GetSemanticModel(tree).GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
+                faults.Add($"Invalid account fixture: {source}");
+            var found = CoreLayoutChecks.Scan(candidate, tree, core, folder, new(StringComparer.OrdinalIgnoreCase));
+            if (rule == null ? found.Any() : !found.Any(f => f.StartsWith($"{path}: {rule}", StringComparison.Ordinal)))
+                faults.Add($"Unexpected account boundary in {file}: {source}");
+        }
+    }
+
     internal static void Core(CSharpCompilation compilation, List<string> faults)
     {
         (string Rule, string Module, string File, string Source)[] cases = [
@@ -64,6 +101,7 @@ internal static class LayoutProbes
             ("C6 reader -> ForObserver", "Host", "Commands.cs", "class P { object M(SyncShark.Core.Contracts.IRemoteReader reader) => reader.ForObserver(); }"),
             ("C6 Shared -> LocalStat.Read", "Shared", "LogFiles.cs", "class P { object? M() => SyncShark.Core.LocalFeed.LocalStat.Read(string.Empty); }"),
             ("C6", "Decide", "FeedType.cs", "class P { object M() => typeof(SyncShark.Core.LocalFeed.VolumeFeed); }")];
+        Provider(compilation, faults);
         ModuleEdges.Probe(faults);
         foreach (var (rule, module, file, code) in cases)
         {
@@ -72,5 +110,16 @@ internal static class LayoutProbes
             if (model.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)) faults.Add($"Invalid {rule} fixture: {code}");
             if (!LayoutRules.Violations(model, module, file).Any(f => f.StartsWith(rule, StringComparison.Ordinal))) faults.Add($"Undetected {rule} fixture: {code}");
         }
+    }
+
+    private static void Provider(CSharpCompilation compilation, List<string> faults)
+    {
+        const string provider = "class Probe { string Read(SyncShark.Core.Contracts.PairDef pair) => pair.Provider; }";
+        var access = CSharpSyntaxTree.ParseText(provider);
+        var resolved = compilation.AddSyntaxTrees(access).GetSemanticModel(access);
+        if (resolved.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)) faults.Add("Invalid PairDef fixture");
+        foreach (var module in new[] { "Decide", "LocalFeed", "RemoteFeed", "Act", "Loop", "Repair", "Store" })
+            if (LayoutRules.Violations(resolved, module, "Probe.cs").Contains($"C6 {module} -> PairDef.Provider") != (module != "Store"))
+                faults.Add($"Wrong provider boundary: {module}");
     }
 }

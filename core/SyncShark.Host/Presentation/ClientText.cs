@@ -58,6 +58,9 @@ public static class ClientText
     /// <summary>The answer for a pair whose account and folders another pair already has, wherever it is added, moved or restored.</summary>
     public static string AlreadyPaired => Get(ClientKey.AlreadyPaired);
 
+    /// <summary>Why the host is still waiting to start or resume pairs.</summary>
+    public static string StorageUnavailable => Get(ClientKey.StorageUnavailable);
+
     /// <summary>What became of one restored pair or drive, the same in Settings and on the command line.</summary>
     public static string RestoreLine(string name, ApiResult result) => result.Status == ApiResult.Faults.Missing
         ? Format(ClientKey.PairFolderMissing, name)

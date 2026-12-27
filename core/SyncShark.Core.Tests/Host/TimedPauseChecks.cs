@@ -1,3 +1,5 @@
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
 using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Host;
@@ -7,6 +9,7 @@ internal static class TimedPauseChecks
     public static Task Run() => Check.All(
         new(nameof(Deadline), Deadline),
         new(nameof(DeadlineAcrossRestart), DeadlineAcrossRestart),
+        new(nameof(DiskFullAtDeadline), DiskFullAtDeadline),
         new(nameof(DeadlineNotSaved), DeadlineNotSaved),
         new("A new pause by the app during the wait", () => NewPauseDuringTheWait(byTheApp: true)),
         new("A new pause in the records during the wait", () => NewPauseDuringTheWait(byTheApp: false)),
@@ -132,6 +135,33 @@ internal static class TimedPauseChecks
     }
 
     private static void Accept(Paused p) => Store.SettingsFileChecks.Raw(p.Host.Store!, "DROP TRIGGER full");
+
+    private static async Task DiskFullAtDeadline()
+    {
+        await using var p = await Paused.Open();
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Enqueue);
+        await p.Host.Pause(p.A, true, default, p.Tomorrow);
+        Store.SettingsFileChecks.Raw(p.Host.Store!, Store.FullDiskChecks.FillAtCommit("UPDATE OF state_json ON pair"));
+        lines.Clear();
+        var before = p.Host.Changes.Generation;
+        await Store.FullDiskChecks.WithoutGrowth(async () => {
+            Check.Require(p.Clock.AdvanceToNextTimer(), "No timed pause");
+            await HostWaits.Until("the failure was logged", () => !lines.IsEmpty);
+        });
+        var reads = new PairReads(p.Host);
+        var full = await reads.Info(p.A, false, default);
+        var light = await reads.Info(p.A, true, default);
+        foreach (var row in new[] { full, light, PairStatusUpdates.MergeLive([full], new Dictionary<string, PairLiveStatus>()).Single(),
+            PairStatusUpdates.MergeLight([full], [light]).Single() })
+            Check.Require(row is { Running: false, Phase: nameof(PairPhase.DiskFull), Definition.Rules.Paused: true } &&
+                PairStateMapper.Word(row) == ClientText.Get(ClientKey.WaitingForDiskSpace), "Missing reason for the overdue pause");
+        Check.Require(p.Host.Changes.Generation > before && (await reads.Info(p.B, true, default)).Phase == null, "No wake or wrong pair");
+        Store.SettingsFileChecks.Raw(p.Host.Store!, "DROP TRIGGER fill");
+        await HostWaits.Until("the next try", p.Clock.AdvanceToNextTimer);
+        await p.AResumes();
+        Check.Require((await reads.Info(p.A, false, default)).Phase != nameof(PairPhase.DiskFull), "Resume retained the disk wait");
+    }
 
     private static async Task FailedResumeAll()
     {

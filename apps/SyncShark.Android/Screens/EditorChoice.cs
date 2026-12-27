@@ -15,20 +15,22 @@ internal sealed class EditorChoice
     private readonly View head, options;
     private readonly ImageView arrow;
     private readonly string label;
-    internal int Index { get; private set; }
+    private int? picked;
+    /// <summary>The present choice. Read it only where there is one: from the start, or once a row was tapped.</summary>
+    internal int Index => picked!.Value;
     internal event Action? Changed;
 
-    internal EditorChoice(ScreenActivity ui,LinearLayout parent,string label,string[] values,int initial) : this(ui,parent,label)
+    internal EditorChoice(ScreenActivity ui,LinearLayout parent,string label,string[] values,int? initial) : this(ui,parent,label)
     {
-        Index=values.Length == 0 ? -1 : initial >= 0 ? initial : 0;
+        picked=values.Length==0 ? null : initial<0 ? 0 : initial; // A value that is not among them stands for the first.
         CheckedTextView[] rows=[];
-        rows=Rows(ui,values,i=>{ Index=i; Paint(); Open(false); Changed?.Invoke(); });
+        rows=Rows(ui,values,i=>{ picked=i; Paint(); Open(false); Changed?.Invoke(); });
         Paint();
 
         void Paint()
         {
-            Say(Index<0 ? null : values[Index]);
-            for(int i=0;i<rows.Length;i++) Mark(rows[i],i==Index);
+            Say(picked is int index ? values[index] : null);
+            for(int i=0;i<rows.Length;i++) Mark(rows[i],i==picked);
         }
     }
 

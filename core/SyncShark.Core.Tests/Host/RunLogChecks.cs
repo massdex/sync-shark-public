@@ -15,6 +15,8 @@ internal static class RunLogChecks
     public static Task Run() => Check.All(
         new(nameof(ProcessLog), () => InFolder(ProcessLog)),
         new(nameof(Watch), () => InFolder(Watch)),
+        new(nameof(RepairWhileDenied), RepairWhileDenied),
+        new(nameof(AccountLine), () => InFolder(AccountLine)),
         new(nameof(Boundaries), () => InFolder(Boundaries)),
         new(nameof(CancelledRepair), () => InFolder(CancelledRepair)));
 
@@ -45,6 +47,42 @@ internal static class RunLogChecks
         return Task.CompletedTask;
     }
 
+    private sealed class ProbeWriter(Func<bool> allowProbe) : StringWriter
+    {
+        private bool probe;
+        public override void WriteLine(string? value) => probe = value?.Contains("\tWait\tActivity\t", StringComparison.Ordinal) == true;
+        public override void Flush() { if (!probe || !allowProbe()) throw new UnauthorizedAccessException("private path"); }
+    }
+
+    private static async Task RepairWhileDenied()
+    {
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+        var (pair, cloud) = await Loop.RepairChecks.Bound(pc, clock);
+        await using var db = await Loop.RepairChecks.Stored(pc, pair, clock);
+        bool allow = false; var settings = SettingsParser.Load();
+        using var log = new RunLog(new LiveOutputChecks.BrokenFiles((_, _) => new ProbeWriter(() => allow)), "unused", settings.LogBufferCharacters);
+        await using var volume = new Loop.PairLoopChecks.JournalFree(new SyncShark.Core.LocalFeed.VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { })
+            { WalksEveryStart = false, Walks = 1 };
+        var loop = new SyncShark.Core.Loop.PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((cloud, cloud)), settings, log, clock);
+        using var stop = new CancellationTokenSource(Check.HangLimit); var running = loop.RunAsync(stop.Token);
+        async Task<RunEvent?> WatchRetry()
+        {
+            var waiting = new LiveOutput().FollowAsync(log, () => { loop.RequestRepair(); return Task.CompletedTask; }, false,
+                _ => Task.CompletedTask, settings, default, stop.Token);
+            await Loop.RepairChecks.Until("retry of pending Repair", Task.CompletedTask, running, stop.Token, clock.AdvanceToNextTimer);
+            return await waiting.WaitAsync(stop.Token);
+        }
+        try {
+            await Loop.RepairChecks.Until("log denied before Repair", Task.CompletedTask, running, stop.Token, () => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+            Check.Require(log.LastFailure is UnauthorizedAccessException && log.Snapshot.Position == 0, "An unflushed line advanced the boundary");
+            Check.Require(await WatchRetry() is { Kind: RunEventKind.Wait, What: "PairLoop" } && volume.WholeWalks == 0,
+                "The failed opening did not release the pending watcher");
+            allow = true;
+            Check.Require(await WatchRetry() is { SuccessfulRepairEnd: true } && volume.WholeWalks == 1 && log.Snapshot.Position > 0,
+                "The successful probe ended the watcher instead of the requested scan");
+        } finally { await Loop.RepairChecks.Stopped(running, stop); }
+    }
+
     private static async Task Watch(string folder)
     {
         var path = Path.Combine(folder, "run.log");
@@ -72,6 +110,34 @@ internal static class RunLogChecks
         Check.Require(recorded.HasValue && full.StartTime==recorded,"Live Repair must expose its recorded marker time");
         watch.Dispose(); observed = null; log.Line(line);
         Check.Require(records == 1 && observed == null, "unsubscribed watcher received another record");
+    }
+
+    // An empty log starts with its account, once: also when the file opens only at the first record, and never in a log that already has records.
+    private static Task AccountLine(string folder)
+    {
+        var buffer = SettingsParser.Load().LogBufferCharacters;
+        const string account = "connection-000000000000000000000000";
+        var repair = LogLine.Of(nameof(RunEventKind.Stage),nameof(TextKey.StageRepair),"","",LogLine.InProgressOutcome);
+        var opening = $"Stage\tLogAccount\t\t{account}\tEnded";
+        static string[] Rows(string path) => [.. File.ReadAllLines(path).Select(row => row[(row.IndexOf('\t') + 1)..])];
+        // Opens no file the first time, which is when the log is made.
+        static ILogFiles Late() { var opens = 0; return new LiveOutputChecks.BrokenFiles((name, size) => ++opens == 1 ? throw new IOException() : new LogFiles().Open(name, size)); }
+        foreach (var late in new[] { false, true })
+        {
+            var path = Path.Combine(folder, $"late-{late}.log"); long start;
+            using (var log = new RunLog(late ? Late() : new LogFiles(), path, buffer, "", _ => { }, account)) {
+                log.Line(repair);
+                start = log.Snapshot.Full!.Start;
+            }
+            Check.Require(start == File.ReadAllText(path).IndexOf('\n') + 1, "The Repair does not start at its own line");
+            using (var reopened = new RunLog(new LogFiles(), path, buffer, account: "another")) reopened.Line(repair);
+            Check.Require(Rows(path).SequenceEqual([opening, repair, repair]), $"Opened late {late}: " + string.Join(" | ", Rows(path)));
+        }
+        var old = Path.Combine(folder, "old.log");
+        using (var log = new RunLog(new LogFiles(), old, buffer)) log.Line(repair);
+        using (var log = new RunLog(Late(), old, buffer, account: account)) log.Line(repair);
+        Check.Require(Rows(old).SequenceEqual([repair, repair]), "A log that began without an account got one later");
+        return Task.CompletedTask;
     }
 
     // A Repair the user cancelled is shown as cancelled, from the running log and from the stored one.

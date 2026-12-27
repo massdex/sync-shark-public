@@ -52,6 +52,7 @@ internal static class RateLimitChecks
         await OverlappingPauses();
         await PauseLines();
         await TransferLevel();
+        await GrowthAfterSlowDown();
     }
 
     // A pause for writes alone is no wait for a read; a write that waits says so, and a cancelled one
@@ -161,5 +162,28 @@ internal static class RateLimitChecks
             $"an upload without bytes ended as {outcome} or grew capacity");
         await provider.WithTransferAsync(() => Task.FromResult(true), default);
         Check.Require(await Capacity(provider) == 2, "successful transfer did not grow capacity");
+    }
+
+    // A slow-down halves the level and begins a new round; from then on only a full round adds one.
+    private static async Task GrowthAfterSlowDown()
+    {
+        var clock = new Clock();
+        using var http = new HttpClient(new ReplyWire((_, _) =>
+            Task.FromResult(DispatcherChecks.SlowDown(DropboxProtocol.TooManyRequests))));
+        var provider = Provider(new DropboxApi(http, clock, SettingsParser.Load() with
+        {
+            InitialLimiterLevel = 4
+        }, new Loop.RepairChecks.Log()));
+        await provider.WithTransferAsync(() => Task.FromResult(true), default);
+        await provider.CallRouteAsync(DropboxProtocol.GetMetadata, "{}", null, 0, null, default);
+        clock.Ticks += DispatcherChecks.Named.Ticks;
+        var levels = new List<int> { await Capacity(provider) };
+        for (var finished = 0; finished < 5; finished++)
+        {
+            await provider.WithTransferAsync(() => Task.FromResult(true), default);
+            levels.Add(await Capacity(provider));
+        }
+        Check.Require(levels.SequenceEqual([2, 2, 3, 3, 3, 4]),
+            "the level after a slow-down went " + string.Join(",", levels));
     }
 }

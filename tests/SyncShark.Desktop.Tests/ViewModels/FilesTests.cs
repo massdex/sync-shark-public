@@ -5,6 +5,20 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
 public sealed class FilesTests
 {
+    /// <summary>Files has no provider path into Drive, even when it is the only connection.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Files_lists_only_file_accounts(bool mixed)
+    {
+        var host = new DriveFolderPickerTests.Source();
+        if (!mixed) host.Accounts = [DriveFolderPickerTests.Drive("one")];
+        var actions = new RecordingExternalActions(); var accounts = new ConnectionsViewModel(host, actions);
+        await accounts.LoadAccounts(); var files = new FilesViewModel(host, accounts, actions, () => { }, () => { });
+        files.SetVisible(true);
+        Assert.Equal(!mixed, files.NeedsConnection);
+        if (mixed) Assert.Equal("files", Assert.Single(files.Rows).Account); else Assert.Empty(files.Rows);
+        Assert.Empty(host.Reads); files.SetVisible(false);
+    }
+
     private sealed class FolderHost() : ForwardingHost(TestHost.CreateHost().Commands)
     {
         public override Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default)

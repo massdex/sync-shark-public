@@ -16,7 +16,9 @@ internal static class FolderAfterFilesChecks
         await FirstSync();
         await TouchedFile();
         await Check.All([new(nameof(Unread), Unread), new(nameof(Edited), Edited), new(nameof(EditedSameSize), EditedSameSize), new(nameof(EditedUnseen), EditedUnseen), new(nameof(LeftOut), LeftOut),
-            new(nameof(UnreadFolder), UnreadFolder), new(nameof(FilesFirst), FilesFirst), new(nameof(MadeAgain), MadeAgain), new(nameof(FileAlone), FileAlone)]);
+            new(nameof(UnreadFolder), UnreadFolder), new(nameof(FilesFirst), FilesFirst), new(nameof(MadeAgain), MadeAgain), new(nameof(FileAlone), FileAlone),
+            new(nameof(EmptyFolderUnread), EmptyFolderUnread), new(nameof(DeeperFolderUnread), DeeperFolderUnread), new(nameof(FileUnread), FileUnread), new(nameof(FileNowLink), FileNowLink),
+            new(nameof(UnreadBelowLink), UnreadBelowLink), new(nameof(UnreadBesideLink), UnreadBesideLink)]);
     }
 
     // A first sync with Respect deletes, a folder deleted in Dropbox with all it held: no item has a record.
@@ -36,6 +38,18 @@ internal static class FolderAfterFilesChecks
             await pair.Run("top/a.txt", "top/sub/b.txt", "top/sub");
             await pair.Run("top");
             Check.Require(pair.Left.Length == 0, "In turns: these items stayed: " + string.Join(", ", pair.Left));
+        }
+        await using (var pair = await Items.Create(recorded: false, whole))
+        {
+            // An empty subfolder that Dropbox had too cannot be read: the folder waits for it.
+            await pair.Run("top/a.txt", "top/sub/b.txt");
+            await pair.Unread("top/sub");
+            await pair.Run("top");
+            Check.Require(pair.Left.Length == 2 && pair.Row("top") is { LastError: null, Tries: 1 }, "A folder with an unread subfolder was removed or reported as kept: " + pair.Row("top")?.LastError);
+            await pair.Observe("top/sub");
+            await pair.Run("top/sub");
+            await pair.Run("top");
+            Check.Require(pair.Left.Length == 0, "Once the subfolder was read: these items stayed: " + string.Join(", ", pair.Left));
         }
         await using (var pair = await Items.Create(recorded: false, whole))
         {
@@ -68,7 +82,7 @@ internal static class FolderAfterFilesChecks
     }
 
     // The loop's own turns after "top" with these files was synced: which files are read, what is done and what stays on the PC.
-    private static async Task Turned(Func<Loop.SyncedPair, Task> change, string[] read, string[] effects, string[] left, bool rests = true)
+    private static async Task Turned(Func<Loop.SyncedPair, Task> change, string[] read, string[] effects, string[] left, bool rests = true, string? notice = null)
     {
         await using var f = await Loop.SyncedPair.Synced("top/a", "top/b", "top/sub/c");
         var reads = new List<string>();
@@ -79,6 +93,7 @@ internal static class FolderAfterFilesChecks
         await f.RequireSent(effects);
         var there = Directory.EnumerateFileSystemEntries(f.pair.LocalRoot, "*", SearchOption.AllDirectories).Select(full => PathNames.RelativeUnderLocalRoot(f.pair.LocalRoot, full)!).Order(StringComparer.Ordinal).ToArray();
         Check.Require(there.SequenceEqual(left), "On the PC: " + string.Join(", ", there));
+        Check.Require(notice == null || f.Row("top")?.LastError == notice, "The folder has the notice " + f.Row("top")?.LastError);
     }
 
     private static Task Gone(Loop.SyncedPair f)
@@ -115,6 +130,77 @@ internal static class FolderAfterFilesChecks
     // What is in an unread folder waits for that folder to be read, and the folder above it waits too.
     private static Task UnreadFolder() => Turned(async f => { await f.Observe(new LocalSeen("top/sub", LocalFacts.Unread(true))); await Gone(f); },
         [], ["DeleteLocal top/a", "DeleteLocal top/b"], ["top", "top/sub", "top/sub/c"], rests: false);
+
+    // Nothing else is left in the folder that could hold it: the unread item alone keeps it from being made again in Dropbox.
+    private static Task EmptyFolderUnread() => FolderUnread("top/sub");
+    private static Task DeeperFolderUnread() => FolderUnread("top/mid/sub");
+
+    private static async Task FolderUnread(string unread)
+    {
+        await using var f = await Loop.SyncedPair.Synced("top/a", unread + "/");
+        await f.Observe(new LocalSeen(unread, LocalFacts.Unread(true)));
+        await Waits(f, "DeleteLocal top/a");
+        await f.Observe(f.Seen(unread));
+        await Goes(f);
+    }
+
+    // Each try looks at an unread file again, so this one is really refused.
+    private static async Task FileUnread()
+    {
+        await using var f = await Loop.SyncedPair.Synced("top/a", "top/b");
+        await f.Observe(new LocalSeen("top/a", LocalFacts.Unread(false, listedId: f.Row("top/a")!.Local!.FileId)));
+        await f.Denied("top/a", TestDoubles.AclFixture.MetadataAccess, () => Waits(f, "DeleteLocal top/b"));
+        await Goes(f);
+    }
+
+    // The folder is deleted in Dropbox: only what can be read goes, and the folder keeps its record without a notice.
+    private static async Task Waits(Loop.SyncedPair f, string effect)
+    {
+        await Gone(f);
+        await f.Turns();
+        await f.RequireSent([effect]);
+        Check.Require(await f.InDropbox("top") == null && f.Row("top") is { Base: not null, LastError: null }, $"The folder did not wait for its unread item: {f.Row("top")}");
+    }
+
+    private static async Task Goes(Loop.SyncedPair f)
+    {
+        await f.Settled();
+        Check.Require(!Directory.Exists(f.At("top")) && await f.InDropbox("top") == null && !f.sent.Any(effect => effect.StartsWith("CreateRemoteFolder", StringComparison.Ordinal)),
+            "The folder did not go once its item was read: " + string.Join(", ", f.sent));
+    }
+
+    // A link is stored as unread and never read, so it does not hold the folder.
+    private static Task FileNowLink() => Turned(async f =>
+    {
+        File.Delete(f.At("top/a"));
+        File.CreateSymbolicLink(f.At("top/a"), f.pc.At("target"));
+        await f.Observe(f.Seen("top/a"));
+        await Gone(f);
+    }, [], ["DeleteLocal top/b", "DeleteLocal top/sub", "CreateRemoteFolder top"], ["top", "top/a"], notice: nameof(TextKey.InfoFolderKept));
+
+    // A folder that could not be read is still stored below its parent once that is a link, as a listing never enters a link.
+    private static Task UnreadBelowLink() => FolderNowLink("top/sub/leaf/");
+
+    // Its key stands between those of the link and of the folder below it. It is really unread, so it holds the folder.
+    private static Task UnreadBesideLink() => FolderNowLink("top/sub/leaf/", "top/sub-b/");
+
+    private static async Task FolderNowLink(params string[] folders)
+    {
+        await using var f = await Loop.SyncedPair.Synced(folders);
+        await f.Observe(new LocalSeen("top/sub/leaf", LocalFacts.Unread(true)));
+        Directory.Delete(f.At("top/sub"), recursive: true);
+        Directory.CreateSymbolicLink(f.At("top/sub"), Directory.CreateDirectory(f.pc.At("target")).FullName);
+        f.cloud.User.Delete("/Parent/top");
+        await Loop.UnreadIdentityCheck.Listed(f);
+        Check.Require(f.Row("top/sub/leaf") is { Local.Size: -1, Remote: null, Base: not null }, "The listing did not keep the unread folder below the link");
+        var held = folders.Length > 1;
+        if (held) await f.Observe(new LocalSeen("top/sub-b", LocalFacts.Unread(true)));
+        await f.Turns();
+        await f.RequireSent(held ? [] : ["CreateRemoteFolder top"]);
+        Check.Require(f.Row("top") is { Base: not null } top && top.LastError == (held ? null : nameof(TextKey.InfoFolderKept)), $"The folder above the link: {f.Row("top")}");
+        Check.Require(held == await f.db.Observed.DirtyKeysAsync(f.pair.Id, default).AnyAsync(due => due.Key == PathNames.Key("top")), "Only a held folder is tried again");
+        Check.Require(new DirectoryInfo(f.At("top/sub")).LinkTarget != null, "The link was touched");
+    }
 
     // Without the deletion of the folder each file is a file deleted alone.
     private static Task FilesFirst() => Turned(async f =>
@@ -174,7 +260,9 @@ internal static class FolderAfterFilesChecks
         private string Full(string name) => Path.Combine(pair.LocalRoot, name);
         internal ItemRow? Row(string name) => db.Pairs.Find(pair.Id, PathNames.Key(name));
         internal string[] Left => [.. Directory.EnumerateFileSystemEntries(pair.LocalRoot, "*", SearchOption.AllDirectories).Select(full => PathNames.RelativeUnderLocalRoot(pair.LocalRoot, full)!)];
-        private Task Observe(string name) => db.Observed.ApplyLocalAsync(pair.Id, [new(name, LocalStat.Read(Full(name)))], null, default);
+        internal Task Observe(string name) => db.Observed.ApplyLocalAsync(pair.Id, [new(name, LocalStat.Read(Full(name)))], null, default);
+
+        internal Task Unread(string name) => db.Observed.ApplyLocalAsync(pair.Id, [new(name, LocalFacts.Unread(true))], null, default);
 
         internal async Task Add(string name, bool deleted)
         {

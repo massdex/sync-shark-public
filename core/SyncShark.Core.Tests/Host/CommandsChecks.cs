@@ -86,6 +86,16 @@ internal static class CommandsChecks
         Check.Require(!(await db.Pairs.ListAsync(default)).Single().Rules.NewFilesOnlineOnly, "Download did not clear online-only arrivals");
         await f.Call(2, "ignores", "set", "--pair", id, "--rules", "bad");
         await f.Call(0, "ignores", "set", "--pair", id, "--rules", "none");
+        string reserved = IgnoreRule.Reserved.Value;
+        Check.Require((await f.Call(0, "ignores", "list", "--pair", id)).TrimEnd() == Text.Get(TextKey.ResultIgnoreRulesHeader, (TextArg.Pair, pair.Name)) + Environment.NewLine +
+            Text.Get(TextKey.ResultIgnoreRuleLine, (TextArg.Value, "FolderName:" + reserved + "  " + Text.Get(TextKey.ReservedFolderReason))) &&
+            db.Pairs.Find(id)!.Rules.Ignores.Count == 0, "The list must end with the reserved folder and its reason, and the pair must not store it");
+        // Excluded and included again, the reserved folder is stored as one that a rule of the user hides.
+        await f.Call(0, "ignores", "set", "--pair", id, "--rules", "FolderName:cache");
+        foreach (var name in new[] { "cache", reserved }) { await f.Call(0, "pairs", "exclude", "--pair", id, "--rel", name); await f.Call(0, "pairs", "include", "--pair", id, "--rel", name); }
+        FirstSyncRange Again(string name) => db.Pairs.Find(id)!.Rules.FirstSyncs.Single(r => r.Path == name) with { Path = "", Since = null };
+        Check.Require(Again("cache") == Again(reserved) && db.Pairs.Find(id)!.Rules.Exclusions.Count == 0, "Including the reserved folder must store what including any ignored folder stores");
+        await f.Call(0, "ignores", "set", "--pair", id, "--rules", "none");
         var facts = new LocalFacts(false, 1, 1, 1);
         await db.Observed.ApplyLocalAsync(id, [new("blocked", facts)], null, default);
         var row = DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Single();
@@ -431,7 +441,7 @@ internal static class CommandsChecks
         Check.Require(faults.Count == 0, string.Join(Environment.NewLine, faults));
     }
 
-    /// <summary>A malformed ignore row, and an account detached between the root read and the gate, are refused with catalog text, add nothing, and a retry adds the pair.</summary>
+    /// <summary>A malformed ignore row, a folder replaced after the root read and an account detached before the gate, are refused with catalog text, add nothing, and a retry adds the pair.</summary>
     internal static async Task AddRefusals()
     {
         var (f, cloud, probe, api) = await Started(); await using var host = f;
@@ -447,15 +457,20 @@ internal static class CommandsChecks
         }
         var malformed = await api.Call("pair.add", request with { Ignores = [new(IgnoreRule.KindName.FileName, null!)] });
         Check.Require(malformed is { Status: ApiResult.Invalid, Refusal: TextKey.InvalidIgnoreValue } && malformed.ShownReason() == Text.Get(TextKey.InvalidIgnoreValue), "A malformed ignore row was not refused with catalog text");
-        var root = probe.Hold(nameof(IRemoteReader.RootIdAsync));
-        var adding = api.Call("pair.add", request);
-        try {
-            await HostWaits.Comes("the new pair's Dropbox folder was read", root.Entered.Task, adding);
-            await f.Host.DetachAccount([], "account");
-        } finally { root.Release.TrySetResult(); }
-        var interrupted = await HostWaits.Comes("the interrupted add answered its client", adding);
-        Check.Require(interrupted is { Status: ApiResult.Refused, Refusal: TextKey.PairAddInterrupted } && interrupted.ShownReason() == Text.Get(TextKey.PairAddInterrupted) && (await f.Host.List(default)).Count == 0,
-            "An account change during add was not refused with catalog text, or added the pair");
+        using var log = LogFiles.OpenApp(f.Folder.FullName);
+        foreach (var reason in new[] { TextKey.PairChangedDuringRequest, TextKey.PairAddInterrupted }) {
+            var root = probe.Hold(nameof(IRemoteReader.RootIdAsync));
+            var adding = api.Call("pair.add", request);
+            try {
+                await HostWaits.Comes("the new pair's Dropbox folder was read", root.Entered.Task, adding);
+                if (reason == TextKey.PairAddInterrupted) await f.Host.DetachAccount([], "account");
+                else { cloud.User.Delete(request.Remote); cloud.User.CreateFolder(request.Remote); }
+            } finally { root.Release.TrySetResult(); }
+            var interrupted = await HostWaits.Comes("the interrupted add answered its client", adding);
+            Check.Require(interrupted.Status == ApiResult.Refused && interrupted.Refusal == reason && interrupted.ShownReason() == Text.Get(reason) &&
+                (await f.Host.List(default)).Count == 0 && RunLogChecks.ProcessLines(f.Folder.FullName).Last().Contains(reason.ToString(), StringComparison.Ordinal),
+                $"A change during add lost {reason} or added the pair: {interrupted}");
+        }
         Check.Require((await api.Call("pair.add", request)).Status == ApiResult.Ok && (await f.Host.List(default)).Count == 1, "A retry after the refused add did not add the pair");
     }
 }

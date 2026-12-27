@@ -190,11 +190,36 @@ internal static class DrivePeerChecks
             Check.Require(records.Count(x=>x.Replace(@"\\",@"\").Contains(cause))==1,"The log does not name the cause of a drive failure once");
         } finally {run.Delete(true);}
     }
+    private static async Task GoogleDriveRefused() {
+        await using var f = new HostContractChecks.Fixture();
+        var (api, commands, dropbox) = f.Connected(f.Commands.Api);
+        var root = f.Folder.FullName; var google = Connections.CreateGoogleId("fixture-one");
+        commands.Connections.SetConnected(root, ref root, google, true);
+        var preference = new DrivePreference(char.ToUpperInvariant(root[0]), "Saved");
+        await using (var store = await Db.OpenAsync(f.PathToStore, default)) await store.SetDriveAsync(google, preference, default);
+        f.Host.Drives.AttachDrives(api);
+        using var log = LogFiles.OpenApp(root);
+        await f.Start();
+        var absent = LogLine.Of("Issue", nameof(HostDrives.RestoreDrives), "", "", ApiResult.Absent);
+        Check.Require(RunLogChecks.ProcessLines(root).Any(line => line.EndsWith(absent, StringComparison.Ordinal)),
+            "Starting the host did not reject the saved Google drive");
+        var list = await api.Call("drive.list", new Empty());
+        Check.Require(list.IsOk() && ApiExchange.Optional<DriveStateRow[]>(list) is [{ Account: var account }] && account == dropbox,
+            "The drive list did not contain only the Dropbox account");
+        var generation = f.Host.Changes.Generation;
+        foreach (var request in new[] { new DriveSet(google, preference with { Title = "Change" }), new DriveSet(google) }) {
+            var reply = await api.Call(ApiWire.CallFrame("drive.set", request, api.instance), default);
+            Check.Require(reply.Status == ApiResult.Absent && f.Host.Changes.Generation == generation &&
+                f.Host.AppSettings!.Drives?[google] == preference && !f.Host.Drives.DriveState(google).Mounted,
+                "A Google drive command changed the saved choice or started a drive");
+        }
+    }
     public static async Task Run()
     {
         var host = new Server(_ => throw new InvalidOperationException());
         await CheckRuntimeSetup(host);
         await CheckOccupiedLetterBeforeSetup();
+        await GoogleDriveRefused();
         var api = new HostApi(host,new Commands());
         using var current = Process.GetCurrentProcess();
         using var lifetime = new MemoryStream();
@@ -239,6 +264,9 @@ internal static class DrivePeerChecks
         Check.Require((await Work("host.get",api.instance)).IsOk() && (await Work("drive.list",api.instance)).IsOk(),"Live work pipe not admitted");
         await Denied(()=>Work("drive.list","other-instance"),"Admitted work pipe accepted a foreign instance");
         Task<ApiResult> Scoped(string method,object input) => work.Call(Frame(method,input),default,_=>Task.CompletedTask);
+        var children = new FolderChildren(null,null,"",true,child.Account,StrictMissing:true);
+        Check.Require((await Scoped("folder.children",children)).Status==ApiResult.NotReady,"Path listing did not reach the starting host");
+        await Denied(()=>Scoped("folder.children",children with { ParentId="" }),"Drive accepted an ID listing");
         Check.Require((await Scoped("item.stat",new ItemStat(child.Account,Path:"doc"))).Status==ApiResult.NotReady,"Assigned stat did not reach the starting host");
         Check.Require((await Scoped("item.delete",new ItemDelete(child.Account,[new("folder","id:folder")]))).Status==ApiResult.NotReady,"Folder delete without a revision did not reach host");
         Check.Require((await Scoped("folder.changes",new FolderChanges(child.Account,"cursor"))).Status==ApiResult.NotReady,"Assigned change watch did not reach host");

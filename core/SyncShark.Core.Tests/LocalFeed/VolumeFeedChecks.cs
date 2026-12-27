@@ -22,7 +22,7 @@ internal static partial class VolumeFeedChecks
     }
     private static async Task CheckVolume(CancellationToken ct)
     {
-        await LostBinding(ct); await LostBindingOfUnreadFolder(ct);
+        await LostBinding(ct); await LostBindingOfUnreadFolder(ct); await LostBindingOfUnreadFolder(ct, moved: true);
         await CursorProgress();
         await MoveBeforeWalk(ct);
         var dir=Directory.CreateTempSubdirectory();
@@ -101,7 +101,8 @@ internal static partial class VolumeFeedChecks
         var leaf=Path.Combine(root,"deleted"); File.WriteAllText(leaf,"fixture");
         store.Known[LocalStat.Read(leaf)!.FileId]=["deleted"];
         var loss=new TaskCompletionSource<(string Cause,int? Native)>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var start=feed.Head(); await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(cause,native)=>loss.TrySetResult((cause,native)),ct,owned:true);
+        var start=feed.Head(); await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(cause,native)=>loss.TrySetResult((cause,native)),ct,
+            stillLinked:()=>throw new System.ComponentModel.Win32Exception(CloudFiles.ReadRootInfo(root,out _,out _)));
         File.Delete(leaf);
         await RunUntil(feed,loss.Task,ct);
         Check.Require(store.Saves.Count==1 && store.Saves.Single().Position==start && store.Seen[pair.Id].Count==0,
@@ -112,18 +113,23 @@ internal static partial class VolumeFeedChecks
             "A lost binding must report the Cloud Files query's native result");
     }
     // A folder that was unread is listed whole under a lost binding: what is missing in it proves nothing, so nothing of the listing is stored.
-    private static async Task LostBindingOfUnreadFolder(CancellationToken ct)
+    private static async Task LostBindingOfUnreadFolder(CancellationToken ct, bool moved = false)
     {
         using var pc=new Convergence.PcUser(); var root=Directory.CreateDirectory(pc.At("pair")).FullName;
         var pair=LocalWalkChecks.Pair(root); var store=new Recorder(); await using var feed=new VolumeFeed(root,store,store);
         var folder=Directory.CreateDirectory(Path.Combine(root,"folder")).FullName; var id=LocalStat.Read(folder)!.FileId;
         store.Known[id]=["folder"];
+        if (moved)
+        {
+            var child=Path.Combine(folder,"child"); File.WriteAllText(child,"fixture");
+            store.Known[LocalStat.Read(child)!.FileId]=["old"];
+        }
         await store.ApplyLocalAsync(pair.Id,[new("folder",LocalFacts.Unread(true,listedId:id))],null,ct);
         var loss=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var start=feed.Head(); await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(cause,_)=>loss.TrySetResult(cause),ct,owned:true);
+        var start=feed.Head(); await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(cause,_)=>loss.TrySetResult(cause),ct,stillLinked:()=>false);
         File.SetAttributes(folder,FileAttributes.Directory|FileAttributes.NotContentIndexed);
         await RunUntil(feed,loss.Task,ct);
-        Check.Require(await loss.Task==nameof(CloudFiles.Binding) && store.Seen[pair.Id]["folder"] is {Size:-1} && store.Saves.Last(s=>s.Position!=null).Position==start,
+        Check.Require(await loss.Task==nameof(CloudFiles.Binding) && !store.Seen[pair.Id].ContainsKey("old") && store.Seen[pair.Id]["folder"] is {Size:-1} && store.Saves.Last(s=>s.Position!=null).Position==start,
             "A listing under a lost binding was stored or advanced the cursor");
     }
     private static async Task CursorProgress()

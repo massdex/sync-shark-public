@@ -62,10 +62,10 @@ public enum ClientKey
     ConnectionFailedTitle, ConnectionFailedFallback, DuplicatePairFields, AutomaticSync, AddPair,
     SyncAllNow, Pair, ThisDevice, LocalDeviceNoun, LocalRecoveryBin, Dropbox,
     SeparateVolumes, SaveOrDiscardFirst, Account, FolderSynced, FolderDeviceOnly,
-    FolderDropboxOnly, FolderNotSynced, FolderCurrent, FolderRemoveDropbox,
+    FolderDropboxOnly, FolderNotSynced, FolderPartlyTicked, FolderCurrent, FolderRemoveDropbox,
     FolderRecycleDevice, FolderKeepBoth, FolderCopyDevice, FolderCopyDropbox, FolderRejoin, ConfirmFolders,
     FolderOutcome, FolderBroken, SyncAgain, NoticeSyncAgain, KeepNotSynced, FirstDiffers,
-    FirstOneSide, RespectDeletes, KeepEverything, MatchDeviceEffect, MatchDropboxEffect, RespectEffect,
+    FirstOneSide, RespectDeletes, KeepEverything, MatchDeviceEffect, MatchDropboxEffect, MatchAddedMeanwhile, RespectEffect,
     KeepEverythingEffect, MatchExactly, FolderRemovalCounts, FolderOneFile, FolderCounts, FolderLastKnown, FolderUnknown,
     FolderReplaced, Exclusions, Add, Remove, FileExtension, FileName,
     FilesUpload, FilesUploadFolder, FilesMove, FilesMoveHere, FilesCopyHere, FilesLink, FilesVersions, FilesRestore, FilesDownload, FilesDelete, FilesDeleteQuestion, FilesRestoreQuestion, FilesPending, FilesActionTotals, FilesVersion, FilesProblem, FilesNoMove, FilesPreview, FilesPageCount, FilesRetryFailed, FilesDismiss, FilesMoreVersions, FilesDeletedWebsite, FilesPlayPause, FilesSeek,
@@ -101,17 +101,18 @@ public enum ClientKey
     RulesLabel, RelativePath, Cut, Copy, Paste,
     SelectAll, CopyLocalPath, CopyRemoteLink, OpenRemoteFolder, Minimize,
     Maximize, MoreActions, ViewAllActivity, ViewAllNotices,
-    AllActivity, PauseSync, ResumeSync, Today, StartingHint, PairAccountFormat,
+    AllActivity, PauseSync, ResumeSync, Today, StartingHint, StorageUnavailable, PairAccountFormat,
     OneOpenNotice, OpenNoticeCount, CopyRelativePath, RuleInputHint, ExclusionListLabel,
     PairMenu, OpenCurrentPair, ActivityShow, ActivityFileChanges, ActivityRuns, RunRequested,
     RunAutomatic, RunTrigger, RunStarted, RunEnded, RunUnexpected, RunTotals,
     RunEvents, ActivityAll, ActivityFolderScope, ActivityFileScope, ActivityPeriod,
     ActivityWeek, ActivityMonth, Clear, EmptyNotices, EmptyPairs, EmptyAccounts,
     EmptyIgnoreRules, EmptyExclusions, LoadingRows, ActivitySearch, ActivityDetails, RowNameFormat,
-    ActivityTime, NoticeChoice, NoticeCharacter, NoticeShowCurrent, SwapReplaceAll, UseThisVersion, ThisVersionUsed, NoticeShortFailNameForbidden,
+    ActivityTime, NoticeChoice, NoticeCharacter, NoticeShowCurrent, SwapReplaceAll, UseThisVersion, UseDropboxVersion, ThisVersionUsed, NoticeShortFailNameForbidden,
     NoticeShortFailSkipped, NoticeShortFailLocalUnreadable, NoticeShortFailRemoteUnreadable, NoticeShortFailLocalInUse, NoticeShortFailLocalInUseOrAccessDenied, NoticeShortFailLocalNoSpace,
-    NoticeShortRecycleFailed, NoticeShortRecycleUnavailable, NoticeShortFailKindDiffers, NoticeShortInfoFolderKept, NoticeShortInfoHistoryUnread, NoticeShortFailBothCopiesKept, NoticeShortInfoNewestPcWon,
+    NoticeShortRecycleFailed, NoticeShortRecycleUnavailable, NoticeShortFailKindDiffers, NoticeShortInfoFolderKept, NoticeShortInfoHistoryUnread, NoticeShortFailBothCopiesKept, NoticeShortFailChooseVersion, NoticeShortInfoNewestPcWon,
     NoticeShortInfoNewestRemoteWon, NoticeShortInfoTiePcWon, NoticeShortInfoTieRemoteWon, NoticeShortInfoCapitalsDiffer, NoticeShortInfoMovedTwice, NoticeShortInfoMoveDeleted, NoticeShortInfoMoveEdited,
+    NoticeShortInfoFolderMovedEdited,
     NoticeShortFailRemovalLeftItems, NoticeShortDownloadIncomplete, NoticeShortDownloadHashMismatch, NoticeShortDownloadRevisionMismatch, NoticeShortDropboxRefused, NoticeShortClashNameTaken,
     NoticeShortFailDropboxTooManyFiles, NoticeShortFailDropboxNoPermission, NoticeShortFailDropboxNoSpace, NoticeShortFailDropboxNameRejected, NoticeShortInfoAppearedOnPc, NoticeShortInfoAppearedInDropbox,
     /// <summary>Retention editor title.</summary>
@@ -181,6 +182,34 @@ public enum ClientKey
     PickerTick, DropboxTop, AllOfDropbox, PickerUntick, ClearFilters, PreviousLocations, OnThisDevice, InDropbox, FailedDropboxNoPermissionThen,
     RunWatchingSince, FailedThen, LastStart, WaitBegan, Yesterday, GoToDay, ClearFiltersHint, NoticeNoAction,
     TryBinAgain, IgnoreHint, MuteHint, MutedNow, MutedFolderNow, Undo, IgnoreQuestion, IgnoreQuestionHint, IgnoreOneQuestion, IgnoreOneQuestionHint, NoticesNoMatch, ConnectAnotherAccount, InstalledVersion, BinWhenFull,
+    /// <summary>Google Drive</summary>
+    GoogleDrive,
+    /// <summary>Connect Google Drive</summary>
+    ConnectGoogleDrive,
+    /// <summary>Choose your Google Desktop client file.</summary>
+    GoogleClientFile,
+    /// <summary>This gives Sync Shark read access to all your Drive files. Nothing will sync.</summary>
+    GoogleReadAccess,
+    /// <summary>Disconnect all Google Drive accounts before installing an older version or your Dropbox accounts will not load.</summary>
+    GoogleDowngrade,
+    /// <summary>Connecting to Google Drive.</summary>
+    ConnectingGoogleDrive,
+    /// <summary>Choose a folder</summary>
+    ChooseDriveFolder,
+    /// <summary>My Drive</summary>
+    MyDrive,
+    /// <summary>Opening folder.</summary>
+    OpeningFolder,
+    /// <summary>Open</summary>
+    OpenFolderAction,
+    /// <summary>Choose</summary>
+    ChooseAction,
+    /// <summary>Chosen: name (ID). This choice is not saved.</summary>
+    ChosenFolder,
+    /// <summary>Reconnect</summary>
+    ReconnectAction,
+    /// <summary>Disconnect name from this PC?</summary>
+    DisconnectFromPc,
 #if WINDOWS
     // Texts of client-strings-windows.json: only Windows has these things.
     ExplorerOutsidePair, ExplorerOpenFailed, ExplorerInvalid, ExplorerIcon, OpenLocalFolder, FailedMarkAgreedRoot,

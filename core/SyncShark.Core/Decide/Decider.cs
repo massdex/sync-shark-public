@@ -34,11 +34,14 @@ public static class Decider
                 return new(Op.NeedHash, row);
             return changed switch { null => new(Op.NeedHash, row), true => FromLocal(row), false => new(Op.DeleteLocal, row) };
         }
+        var missed = saved.Missed && !local.IsFolder && !remote.IsFolder;
+        if (missed && string.IsNullOrEmpty(remote.Hash))
+            return new(Op.Fail, row, Note: nameof(TextKey.FailRemoteUnreadable));
         var localChanged = LocalChanged(local, saved, input.LocalHash);
         if (localChanged is null) return new(Op.NeedHash, row);
         var remoteChanged = RemoteChanged(remote, saved);
-        if (localChanged.Value == remoteChanged)
-            return localChanged.Value ? CompareBoth(input, local, remote) : Spelling(input, unchanged: true);
+        if (!localChanged.Value && !remoteChanged) return Spelling(input, unchanged: true);
+        if (missed || localChanged.Value && remoteChanged) return CompareBoth(input, local, remote, missed);
         return localChanged.Value ? FromLocal(row) : FromRemote(input);
     }
 
@@ -64,7 +67,7 @@ public static class Decider
     {
         var row = input.Row;
         var op = row.Remote!.IsFolder ? (row.Local is { IsFolder: false } ? Op.DeleteLocal : Op.CreateLocalFolder)
-            : input.WantOnline && (row.Local is null || LocalFacts.IsPointer(row.Local)) ? Op.PlaceOnline : Op.Download;
+            : input.WantOnline == true && (row.Local is null || LocalFacts.IsPointer(row.Local)) ? Op.PlaceOnline : Op.Download;
         return new(op, row, Note: note);
     }
 
@@ -80,12 +83,14 @@ public static class Decider
     internal static bool RemoteChanged(RemoteFacts remote, BaseFacts saved) => remote.IsFolder != saved.IsFolder ||
         (!remote.IsFolder && remote.Hash != saved.RemoteHash);
 
-    private static Step CompareBoth(DecideInput input, LocalFacts local, RemoteFacts remote)
+    private static Step CompareBoth(DecideInput input, LocalFacts local, RemoteFacts remote, bool missed = false)
     {
         var row = input.Row;
         if (local.IsFolder && remote.IsFolder) return Spelling(input);
         if (!local.IsFolder && !remote.IsFolder && Same(input, local, remote) is var same && same != false)
             return same == null ? new(Op.NeedHash, row) : Spelling(input);
+        if (missed)
+            return new(Op.Fail, row, Note: nameof(TextKey.FailChooseVersion));
         if (input.First?.Differs == FirstRunPolicy.LocalWins) return FromLocal(row);
         if (input.First?.Differs == FirstRunPolicy.DropboxWins) return FromRemote(input);
         return Order(input, local, remote, input.Clock?.Offset ?? TimeSpan.Zero) switch
@@ -122,7 +127,7 @@ public static class Decider
             if (unchanged && row.Local is { IsFolder: false } file && row.Remote!.Id == row.Base.RemoteId && row.Remote.Rev == row.Base.RemoteRev)
             {
                 var pointer = LocalFacts.IsPointer(file);
-                if (pointer != input.WantOnline) return new(pointer ? Op.Download : Op.Release, row);
+                if (input.WantOnline is bool wanted && pointer != wanted) return new(pointer ? Op.Download : Op.Release, row);
             }
             return new(Op.Record, row);
         }

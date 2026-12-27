@@ -43,6 +43,7 @@ public sealed class SharedActivityTests
     /// <summary>A failed item names its recorded reason, whatever follows it in the line, and has the sign of its file; other lines name none.</summary>
     [Theory]
     [InlineData("FailDropboxNoPermission", "No Dropbox permission", "Dropbox did not allow changes to a.txt.")]
+    [InlineData("FailLocalUnreadable", "Not read on this phone", "Could not read this item on this PC.")]
     [InlineData("FailNameForbidden\tother/name", "Invalid name", null)]
     [InlineData("DownloadIncomplete; IOException: lost", "Download incomplete", "The download of folder/a.txt was incomplete.")]
     [InlineData("denied", null, null)]

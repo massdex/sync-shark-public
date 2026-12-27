@@ -129,7 +129,8 @@ public sealed partial class PairsViewModel : ViewModelBase
         public string PrimaryLabel => ClientText.Get(Folder?ClientKey.SyncAgain:ClientKey.Remove);
         public string PrimaryIcon => Folder?"sync":"delete";
     }
-    public IEnumerable<RuleRow> IgnoreRows => IgnoreRule.ParseForEdit(Draft).Select(rule=>new RuleRow(rule.Value,ClientText.Get(rule.Kind.ToString()),Command(()=>Draft=PairDraft.IgnoreText(IgnoreRule.ParseForEdit(Draft).Where(r=>r!=rule)))));
+    public IEnumerable<RuleRow> IgnoreRows => IgnoreRule.ParseForEdit(Draft).Select(rule=>new RuleRow(rule.Value,ClientText.Get(rule.Kind.ToString()),Command(()=>Draft=PairDraft.IgnoreText(IgnoreRule.ParseForEdit(Draft).Where(r=>r!=rule)))))
+        .Append(new(IgnoreRule.Reserved.Value,global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason),Command(()=>{},()=>false)));
     public string RuleInput {get=>ruleInput;set{ if(SetProperty(ref ruleInput,value)) EditsChanged(); }}
     private string ruleInput="";
     public AsyncRelayCommand AddRule {get;}

@@ -18,6 +18,10 @@ internal static class StageLimit
     internal static Task Run(string stage, Func<CancellationToken, Task> wait) =>
         Run(stage, async token => { await wait(token); return true; });
 
+    internal static Task Until(string stage, Func<bool> reached) => Run(stage, async token => {
+        while (!reached()) { token.ThrowIfCancellationRequested(); await Task.Yield(); }
+    });
+
     /// <summary>Holds the caller until a call of Android that knows no limit returns. At the limit only this wait ends: the call keeps its background thread until Android lets it go or the process ends.</summary>
     internal static T Block<T>(string stage, Func<T> call) => Run(stage, token => Task.Run(call).WaitAsync(token)).GetAwaiter().GetResult();
 }

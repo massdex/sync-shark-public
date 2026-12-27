@@ -42,6 +42,11 @@ internal static class LeftOutRenameChecks
                 await Case("A scan", p => Scan(db, p, null, At(B, A), At(A, B)));
             }
             await Follows("The new name comes a page later", [A, B], [], [A], [B], p => Pages(db, p, [Gone(A), Gone(B)], [At(B, A)]));
+            await Follows("Only a scan finds the new name after the departure", [A], [], [A], [B], async p =>
+            {
+                await Pages(db, p, [Gone(A)]);
+                await Scan(db, p, null, At(B, A));
+            });
             await Follows("A name nothing had", [A], [], [A], [B], p => Pages(db, p, [At(B, A)], [Gone(A)]));
             await Follows("Both names are left out", [A, B], [], [A, B], [A, B], p => Pages(db, p, [At(B, A), At(A, B)]), At(B, A), At(A, B));
             await Follows("A folder above it", ["Top", "Other"], ["Top/Out"], ["Top/Out"], ["Other/Out"], p => Pages(db, p, [At("Other", "Top")], [At("Top", "Other")]));
@@ -54,7 +59,7 @@ internal static class LeftOutRenameChecks
                 await Back("A scan finds that it was moved back", p => Scan(db, p, null, now));
             }
             // A scan does not look into what is left out, so what is left out in there goes along with the outer folder, or stays with it.
-            await Follows("A scan, one left-out item in another", [A], [A + "/Own"], [A, A + "/Own"], [B, B + "/Own"], p => Scan(db, p, null, At(B, A)));
+            await Follows("A scan, one left-out item in another", [A], [A + "/Own"], [A, A + "/Own"], [B, B + "/Own", A + "/Own"], p => Scan(db, p, null, At(B, A)));
             await Follows("A scan, one left-out item in another that was moved back", ["Top"], ["Top/Out", "Top/Out/Own"], ["Top/Out", "Top/Out/Own"], ["Top/Out", "Top/Out/Own"],
                 p => Scan(db, p, null, At("Other", "Top"), At("Top", "New"), At("Top/Out", "Top/Out")), At("Other", "Top"), At("Top", "New"), At("Top/Out", "Top/Out"));
             // A scan of the folder it went to finds it there and it settles, before the feed says that the old name is gone.
@@ -100,6 +105,7 @@ internal static class LeftOutRenameChecks
         foreach (var name in new[] { A, B }) await Settle(db, "c", name);
         await Pages(db, "c", [At(B, A), At(A, B)]);
         using var c = db.Connect();
+        ObservedStore.Scope(c, "c");
         int Steps(int from)
         {
             using (var rows = c.Connection.CreateCommand())

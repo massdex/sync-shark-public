@@ -10,6 +10,10 @@ public sealed class RemoteFeed(PairDef pair, IRemoteReader reader, IObservedStor
     internal string? CompletedCursor => completedCursor;
     private volatile string? completedCursor;
 
+    // A lost local observation can end the session before the first continuation saves its page.
+    internal static Task SaveStartAsync(IObservedStore store, string pairId, string cursor, CancellationToken ct) =>
+        store.ApplyRemoteAsync(pairId, [], cursor, ct);
+
     /// <summary>Reads from <paramref name="cursor"/> until cancelled; <paramref name="changed"/> wakes the pair after a page is stored.</summary>
     public async Task RunAsync(string cursor, Action changed, CancellationToken ct)
     {

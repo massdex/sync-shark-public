@@ -151,7 +151,7 @@ internal sealed partial class Pair(ScreenActivity ui)
     {
         var card = form.Card(ui.GetString(Resource.String.editor_first_sync));
         ui.Label(ui.GetString(Resource.String.editor_first_help),card).SetTextAppearance(Resource.Style.RowText);
-        PairQuestions.Choices(ui, card, differs, oneSide, (a,b) => { differs=a; oneSide=b; });
+        PairChoices.Choices(ui, card, differs, oneSide, (a,b) => { differs=a; oneSide=b; });
     }
     private void RenderFolders()
     {

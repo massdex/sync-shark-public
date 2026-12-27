@@ -10,7 +10,7 @@ namespace SyncShark.Core.Tests.Host;
 // An app builds a fresh attached host and its API in process from the portable constructors and the shared provider factory.
 internal static class PortableCompositionChecks
 {
-    private sealed class NoSignIn : SignIn.IAuthorizer
+    internal sealed class NoSignIn : SignIn.IAuthorizer
     {
         public Task<(string AccessToken, string? RefreshToken, DateTime ExpiresUtc, string? AccountId, IReadOnlyList<string> Scopes)>
             AuthorizeAsync(DropboxApi api, CancellationToken ct) => throw new NotSupportedException();
@@ -18,10 +18,44 @@ internal static class PortableCompositionChecks
 
     public static Task Run() => Check.All(
         new(nameof(Compose), Compose),
+        new(nameof(ConnectRequests), ConnectRequests),
         new(nameof(RetainedAccountOnUiThread), RetainedAccountOnUiThread),
         new(nameof(RetainedAccountBrowseReturnsAtOnce), RetainedAccountBrowseReturnsAtOnce),
         new("folder changes: longpoll reset", () => FolderChangesResetIsStale(longpoll: true)),
         new("folder changes: continue reset", () => FolderChangesResetIsStale(longpoll: false)));
+
+    private static async Task ConnectRequests()
+    {
+        await using var fixture = new HostContractChecks.Fixture();
+        await fixture.Start();
+        var calls = 0;
+        using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => {
+            calls++;
+            return ConnectedAccount(request);
+        }));
+        var root = fixture.Folder.FullName;
+        var credentials = new CredentialStoreChecks.Vault().Store();
+        var commands = new Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials,
+            new SignInChecks.FakeAuthorizer("fixture-account"));
+        var api = new HostApi(fixture.Host, commands);
+        const string method = "account.connect", google = Connections.GoogleService;
+        var id = Connections.CreateGoogleId("fixture-one");
+        var file = Path.Combine(root, "client.json");
+        foreach (var bad in new ConnectAccount[] { new("other"), new(ClientFile:file), new("dropbox",Account:id),
+            new(google), new(google,file,id), new(google,"relative"), new(google,@"\\server\share\client.json"),
+            new(google,@"\\.\NUL"), new(google,Account:Connections.CreateConnectionId("fixture-one")) })
+            Check.Require((await api.Call(method,bad)).Status == ApiResult.Invalid, "invalid connection accepted");
+        Check.Require(await api.Call(method,new ConnectAccount(google,file)) is { Status: ApiResult.Invalid, Refusal: TextKey.GoogleClientInvalid } &&
+            (await api.Call(method,new ConnectAccount(google,Account:id))).Status == ApiResult.Invalid, "missing file or unknown reconnect accepted");
+        Check.Require(calls == 0 && commands.Connections.Read(root).Count == 0 && credentials.ObserveGoogle(id) == null,
+            "refused connection had effects");
+        foreach (var request in new object[] { new Empty(), new ConnectAccount(""), new ConnectAccount("dropbox") })
+        {
+            var reply = await api.Call(method, request);
+            Check.Require(reply.IsOk() && reply.Value is JsonElement json && json.Deserialize<AccountId>(ApiWire.Json)?.Id ==
+                Connections.CreateConnectionId("fixture-account"), "default service or account reply changed");
+        }
+    }
 
     // Dropbox's replies for one connected account: its token, then its name and roots.
     private static Task<HttpResponseMessage> ConnectedAccount(HttpRequestMessage request) => DropboxProviderChecks.Json(request.RequestUri == Routes.Endpoint("oauth2/token")
@@ -156,12 +190,12 @@ internal static class PortableCompositionChecks
             var host = new SyncShark.Host.Host(id=>commands.ProviderFor(id,stop.Token),new PortableNames(),(_,_)=>throw new NotSupportedException()) { PublishTopology = _ => { } };
             host.Attach(null,null,Path.Combine(root,"store.db"),Path.Combine(root,"logs"),()=>{}); await host.StartAsync(default);
             try {
-                var disconnect = commands.Disconnect(host,a,stop.Token);
+                var disconnect = commands.Disconnect(host,new(a),stop.Token);
                 Check.Require(!commands.Connections.Read(root).Contains(a) && !disconnect.IsCompleted && probes == 1,
                     "disconnect did not remove the account before its paused legacy probe");
                 if (connect) Check.Require((await HostWaits.Comes("a new sign-in ended during another account's pause",commands.Connect(host,stop.Token))).IsOk() && probes == 1,
                     "a new grant waited for another credential's Retry-After");
-                Check.Require(clock.AdvanceToNextTimer() && await HostWaits.Comes("the disconnect ended after its pause",disconnect) == null && probes == 2 && removedBeforeProbe &&
+                Check.Require(clock.AdvanceToNextTimer() && (await HostWaits.Comes("the disconnect ended after its pause",disconnect)).IsOk() && probes == 2 && removedBeforeProbe &&
                     credentials.ReadOwn(a) == null && credentials.ReadLegacy() == "second", "disconnect lost the quota pause or changed unproven credential custody");
             } finally { stop.Cancel(); await HostWaits.Comes("the host stopped",host.StopAsync(default)); }
         } finally { stop.Cancel(); directory.Delete(true); }

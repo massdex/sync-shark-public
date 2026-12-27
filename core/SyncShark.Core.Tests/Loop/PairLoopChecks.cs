@@ -35,12 +35,20 @@ internal static class PairLoopChecks
         public virtual Task<RemoteSeen> ReadOneAsync(string path, CancellationToken ct) { Calls.Count(nameof(ReadOneAsync)); return account.ReadOneAsync(path, ct); }
         internal Func<string,bool,CancellationToken,IAsyncEnumerable<RemotePage>>? Listing { get; init; }
         public virtual IAsyncEnumerable<RemotePage> ListAsync(string path, bool deleted, CancellationToken ct) { Calls.Count(nameof(ListAsync)); return Listing?.Invoke(path, deleted, ct) ?? account.ListAsync(path, deleted, ct); }
-        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) { Calls.Count(nameof(ChildrenAsync)); return account.ChildrenAsync(path, ct, retry); }
+        internal Func<string,bool,CancellationToken,IAsyncEnumerable<RemotePage>>? Children { get; init; }
+        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) { Calls.Count(nameof(ChildrenAsync)); return Children?.Invoke(path, retry, ct) ?? account.ChildrenAsync(path, ct, retry); }
         public virtual Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) { Calls.Count(nameof(ContinueAsync)); if (!retry) Calls.Count(OneShotContinue); return delayedRead?.Invoke(cursor, ct) ?? account.ContinueAsync(cursor, ct, retry); }
         public virtual Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct) => account.WaitForChangeAsync(cursor, ct);
         public Task<DeletionRecord?> LastDeletionAsync(string path, CancellationToken ct) { Calls.Count(nameof(LastDeletionAsync)); return account.LastDeletionAsync(path, ct); }
         internal Action? BeforeDownload { get; init; }
-        public virtual Task<Stream> DownloadAsync(string path, string rev, CancellationToken ct) { Calls.Count(nameof(DownloadAsync)); BeforeDownload?.Invoke(); return account.DownloadAsync(path, rev, ct); }
+        /// <summary>Fails a download that has been counted, or holds it up.</summary>
+        internal volatile Func<CancellationToken, Task>? BeforeDownloadAsync;
+        public virtual async Task<Stream> DownloadAsync(string path, string rev, CancellationToken ct)
+        {
+            Calls.Count(nameof(DownloadAsync)); BeforeDownload?.Invoke();
+            if (BeforeDownloadAsync is { } before) await before(ct);
+            return await account.DownloadAsync(path, rev, ct);
+        }
         public IContentHash NewHash() => account.NewHash();
     }
     internal static async Task Replacement()
@@ -554,6 +562,121 @@ internal static class PairLoopChecks
             finally { await RepairChecks.Stopped(running, stop); }
         }
     }
+    private sealed class ActivityLog(Func<string, Exception?> append) : ILog
+    {
+        public Exception? LastFailure { get; private set; }
+        public void Line(string text) => LastFailure = append(text);
+    }
+
+    // Linux ENOSPC as reported by a phone, not a Windows disk-full HRESULT.
+    private sealed class PhoneStorage : PortableNames, ILocalFiles
+    {
+        internal const int NoSpace = 28;
+        public bool IsDiskFull(Exception error) => error is IOException { HResult: NoSpace };
+    }
+
+    internal static Task ActivityWrites() => Check.All(
+        new(nameof(ActivityAtOpening), ActivityAtOpening), new(nameof(ActivityAfterScan), ActivityAfterScan),
+        new(nameof(ConfirmedUploads), () => ConfirmedUploads(false)), new(nameof(ConfirmedUploads) + "AfterProbe", () => ConfirmedUploads(true)));
+
+    internal static async Task WithClock(Func<FakeTimeProvider, Convergence.PcUser, PairDef, FakeDropbox, Db, Task> check)
+    {
+        var clock = new FakeTimeProvider();
+        using var pc = new Convergence.PcUser(clock);
+        var (pair, cloud) = await RepairChecks.Bound(pc, clock);
+        await using var db = await RepairChecks.Stored(pc, pair, clock);
+        await check(clock, pc, pair, cloud, db);
+    }
+
+    private static Task ActivityAtOpening() => WithClock(async (clock, _, pair, cloud, db) =>
+    {
+        var denied = new IOException("phone log", PhoneStorage.NoSpace);
+        int calls = 0, probes = 0;
+        var log = new ActivityLog(line => {
+            if (line.StartsWith("Wait\tActivity\t", StringComparison.Ordinal)) probes++;
+            return denied;
+        });
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { });
+        var loop = new PairLoop(pair, db, volume, new PhoneStorage(), _ => { calls++; return new((cloud, cloud)); }, SettingsParser.Load(), log, clock);
+        using var stop = new CancellationTokenSource(Check.HangLimit); var running = loop.RunAsync(stop.Token);
+        try {
+            await RepairChecks.Until("refused binding and probe", Task.CompletedTask, running, stop.Token, () => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+            Check.Require(calls == 0 && probes == 1 && volume.Walks == 0 && loop.Status.Phase == PairPhase.DiskFull &&
+                loop.Activity?.WaitReason == Text.Get(TextKey.FailLocalNoSpace), "A refused Activity write reached the provider or lost the device's full-volume reason");
+        } finally { await RepairChecks.Stopped(running, stop); }
+    });
+
+    private static async Task ActivityAfterScan()
+    {
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+        var (pair, cloud) = await RepairChecks.Bound(pc, clock);
+        File.WriteAllText(Path.Combine(pair.LocalRoot, "local"), "body");
+        await using var db = await RepairChecks.Stored(pc, pair, clock);
+        var refused = new UnauthorizedAccessException("private path"); bool scanning = false;
+        var log = new ActivityLog(line => {
+            if (line.StartsWith("Stage\tStageRepair\t", StringComparison.Ordinal)) scanning = true;
+            return scanning ? refused : null;
+        });
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { Walks = 1, WalksEveryStart = false };
+        var reader = new Reader(cloud);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((reader, cloud)), SettingsParser.Load(), log, clock);
+        using var stop = new CancellationTokenSource(Check.HangLimit); var running = loop.RunAsync(stop.Token);
+        try {
+            await RepairChecks.Until("Activity failed after a completed scan", Task.CompletedTask, running, stop.Token, () => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+            Check.Require(loop.Status.LastRepairEnd != null && loop.Activity?.WaitReason == Text.Get(TextKey.WaitActivityWrite) &&
+                db.Pairs.Find(pair.Id, PathNames.Key("local"))?.Local != null && cloud.Snapshot(pair.RemoteRoot).Entries.Length == 0,
+                "The first turn sent a file or showed the raw append error");
+            scanning = false;
+            await Comes(loop, clock, stop, running, "the saved cursors resumed", () => loop.Status.Phase == PairPhase.Idle);
+            Check.Require(volume.WholeWalks == 1 && reader.Calls[nameof(reader.ListAsync)] == 1 && db.Pairs.RepairOwed(pair.Id) == null &&
+                db.Pairs.Find(pair.Id, PathNames.Key("local"))?.Base?.RemoteRev != null, "Recovery skipped the upload or started a second scan");
+        } finally { await RepairChecks.Stopped(running, stop); }
+    }
+
+    private static async Task ConfirmedUploads(bool probe)
+    {
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+        var cloud = new FakeDropbox(clock) { UploadBatchMaximum = 2 };
+        var pair = await RepairChecks.Bound(Directory.CreateDirectory(pc.At("pair")).FullName, cloud);
+        await using var db = await RepairChecks.Stored(pc, pair, clock);
+        var refused = new UnauthorizedAccessException("private path");
+        int probes = 0, effects = 0, waits = 0, records = 0;
+        var log = new ActivityLog(line => {
+            if (line.StartsWith("Wait\tActivity\t", StringComparison.Ordinal)) { probes++; return null; }
+            if (line.StartsWith("Wait\tPairLoop\t", StringComparison.Ordinal)) waits++;
+            if (line.StartsWith("Stage\tRecordAsync\t", StringComparison.Ordinal)) records++;
+            if (line.StartsWith("Effect\tUpload\t", StringComparison.Ordinal)) return ++effects % cloud.UploadBatchMaximum == 1 ? refused : null;
+            return probe && line.StartsWith("Issue\tStartBindingAsync\t", StringComparison.Ordinal) ? refused : null;
+        });
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false };
+        foreach (var name in new[] { "a", "b", "c", "d", "e" }) {
+            var path = Path.Combine(pair.LocalRoot, name); File.WriteAllText(path, name);
+            await db.Observed.ApplyLocalAsync(pair.Id, [new(name, LocalStat.Read(path))], volume.Head(), default);
+        }
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        var settings = SettingsParser.Load();
+        settings = settings with { Backoff = settings.Backoff with { BackoffJitter = 0 } };
+        var reader = new ExclusionLoopChecks.GatedReader(cloud) { FeedHold = new() };
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((reader, cloud)), settings, log, clock);
+        using var stop = new CancellationTokenSource(Check.HangLimit); var running = loop.RunAsync(stop.Token);
+        try {
+            TimeSpan previous = default;
+            for (int attempt = 1; attempt <= (probe ? 2 : 1); attempt++) {
+                var count = attempt * cloud.UploadBatchMaximum;
+                await RepairChecks.Until("one wait after the confirmed group", Task.CompletedTask, running, stop.Token,
+                    () => effects >= count && loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+                var delay = loop.Activity!.RetryAtUtc!.Value - clock.GetUtcNow();
+                var sent = cloud.Snapshot(pair.RemoteRoot).Entries;
+                Check.Require(delay > previous && delay == settings.Backoff.RetryDelay(attempt) && waits == attempt && probes == (probe ? attempt : 0) &&
+                    loop.Activity?.WaitReason == Text.Get(TextKey.WaitActivityWrite) && records == attempt && effects == count && sent.Length == count &&
+                    sent.All(e => db.Pairs.Find(pair.Id, PathNames.Key(PathNames.Name(e.Path)))?.Base?.RemoteRev == e.Facts!.Rev),
+                    $"Attempt {attempt}: {effects} effects, {records} records, {waits} waits, {probes} probes, delay {delay}");
+                previous = delay;
+                if (probe && attempt == 1) await RepairChecks.Until("the first retry", Task.CompletedTask, running, stop.Token, clock.AdvanceToNextTimer);
+            }
+        } finally { await RepairChecks.Stopped(running, stop); }
+    }
+
     private static async Task DiskFullRetry()
     {
         var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
@@ -585,11 +708,8 @@ internal static class PairLoopChecks
                 "Disk full must recover on the existing backoff without a Repair");
         } finally { await RepairChecks.Stopped(running, stop); }
     }
-    private static async Task DiskFullRepairRetry()
+    private static Task DiskFullRepairRetry() => WithClock(async (clock, _, pair, cloud, db) =>
     {
-        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
-        var (pair, cloud) = await RepairChecks.Bound(pc, clock);
-        await using var db = await RepairChecks.Stored(pc, pair, clock);
         PairLoop loop = null!;
         var waits = new System.Collections.Concurrent.ConcurrentQueue<PairPhase>();
         var phases = new List<PairPhase>();
@@ -613,7 +733,7 @@ internal static class PairLoopChecks
             Check.Require(phases.SequenceEqual([PairPhase.DiskFull, PairPhase.DiskFull]) && waits.SequenceEqual([PairPhase.DiskFull, PairPhase.DiskFull]),
                 "Repair retry cleared disk-full at entry or after an incomplete scan");
         } finally { await RepairChecks.Stopped(run, stop); }
-    }
+    });
 
     internal static RepairChecks.Log RepairLog(out System.Collections.Concurrent.ConcurrentQueue<string> repairs,
         System.Collections.Concurrent.ConcurrentQueue<string>? clears = null)
@@ -785,6 +905,38 @@ internal static class PairLoopChecks
         }
     }
 
+    // Two cold files, both hydrating in the same group. Only the first one's effect line fails.
+    private static async Task SerialPointers()
+    {
+        using var pc = new Convergence.PcUser(); var (seed, cloud) = await RepairChecks.Bound(pc);
+        var pair = seed with { Id = Guid.NewGuid().ToString("N") };
+        await using var db = await RepairChecks.Stored(pc, pair);
+        var reader = new Reader(cloud); using var stop = new CancellationTokenSource();
+        var log = new ActivityLog(line => line.StartsWith("Effect\tDownload\t", StringComparison.Ordinal) ? new IOException() : null);
+        var actor = new Actor(pair, () => new(pair), db.Observed, db.Base, Convergence.PcUser.Device(), reader, cloud,
+            SettingsParser.Load(), log, TimeProvider.System, () => { }, activityFailed: _ => stop.Cancel());
+        CloudFiles.Register(pair);
+        try {
+            var connection = CloudFiles.CfConnectSyncRoot(pair.LocalRoot, (request, path, version, at, length) =>
+                actor.FetchAsync(request, Path.GetRelativePath(pair.LocalRoot, path), version, at, length, default).GetAwaiter().GetResult(), _ => { }, log);
+            try {
+                var steps = new List<Step>();
+                foreach (var name in new[] { "first", "second" }) {
+                    var remote = cloud.User.Create(pair.RemoteRoot + "/" + name, [1]);
+                    CloudFiles.CfCreatePlaceholders(pair.LocalRoot, name, (remote.Rev!, remote.Hash!, remote.Size), DateTimeOffset.FromUnixTimeSeconds(remote.Modified));
+                    await db.Observed.ApplyRemoteAsync(pair.Id, [new(name, remote)], null, default);
+                    await db.Observed.ApplyLocalAsync(pair.Id, [LocalStat.Read(pair, name)], null, default);
+                    steps.Add(new(Op.Download, db.Pairs.Find(pair.Id, PathNames.Key(name))!));
+                }
+                try { await actor.RunAsync(steps, true, stop.Token, true); }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                Check.Require(stop.IsCancellationRequested && log.LastFailure is IOException && reader.Calls[nameof(reader.DownloadAsync)] == 1 &&
+                    db.Pairs.Find(pair.Id, steps[0].Row.Key)?.Base?.RemoteRev == steps[0].Row.Remote!.Rev && LocalFacts.IsPointer(LocalStat.Read(pair, "second").Facts),
+                    "A lost hydration line allowed another fetch or lost the first record");
+            } finally { CloudFiles.CfDisconnectSyncRoot(connection); }
+        } finally { CloudFiles.Unregister(pair.Id); }
+    }
+
     private static async Task LateActivityCompletion() {
         using var pc=new Convergence.PcUser(); var (pair,cloud)=await RepairChecks.Bound(pc);
         await using var db=await Db.OpenAsync(pc.At("fixture.db"),default); await db.Pairs.AddAsync(pair,default);
@@ -829,7 +981,7 @@ internal static class PairLoopChecks
         internal void Saw(string path, string full) { lock (kept) kept.Add((++at, path, full)); }
         public bool CaughtUp(string pairId, JournalPosition head) => true;
         public Task ReachedAsync(string pairId, JournalPosition head) => Task.CompletedTask;
-        public async Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action<string,int?> repair, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
+        public async Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action<string,int?> repair, CancellationToken ct, Func<bool>? stillLinked = null, Action<string,long,bool>? reconcile = null)
         {
             List<LocalSeen> seen; ulong recorded;
             lock (kept) { seen = kept.Where(k => k.At > start.NextUsn).Select(k => new LocalSeen(k.Path, LocalStat.Read(k.Full))).ToList(); recorded = at; }
@@ -939,8 +1091,35 @@ internal static class PairLoopChecks
         finally { await RepairChecks.Stopped(running, stop); }
         Check.Require(Uploaded("local") && File.ReadAllBytes(Path.Combine(root, "remote")).SequenceEqual(new byte[] { 2 }), "Start without a journal did not walk and settle both sides");
     }
+    // A completed parent page cannot authorise either Match exactly winner while the child's listing is incomplete.
+    private static async Task InterruptedTickedFolder(FirstRunPolicy winner)
+    {
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+        var (pair, cloud) = await RepairChecks.Bound(pc, clock);
+        var range = new FirstSyncRange("Top", winner, OneSidePolicy.MatchExactly);
+        pair = pair with { Rules = new([new("Top/left")], [], FirstSyncs: [range], FirstSynced: true) };
+        Directory.CreateDirectory(pc.At("pair/Top/Keep")); File.WriteAllBytes(pc.At("pair/Top/Keep/local"), [1]);
+        var file = cloud.User.Create("/Parent/Top/Keep/remote", [2]); cloud.User.CreateFolder("/Parent/Top/left");
+        await using var db = await RepairChecks.Stored(pc, pair, clock); var log = RepairLog(out var starts);
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false, Walks = 1 };
+        var cursor = cloud.Snapshot(pair.RemoteRoot).Cursor;
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cursor, default);
+        cloud.Faults.Add(new(nameof(cloud.ListAsync), 0, 1, FaultKind.ListingFailed));
+        var reader = new Reader(cloud);
+        var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock); using var stop = startStop;
+        try { await RepairChecks.Until("the incomplete child failed the scan", Task.CompletedTask, running, stop.Token, () => loop.Activity?.WaitReason != null); }
+        finally { await RepairChecks.Stopped(running, stop); }
+        Check.Require(starts.SequenceEqual([range.Path]) && reader.Calls[nameof(reader.ChildrenAsync)] == 1 && reader.Calls[nameof(reader.ListAsync)] == 1 &&
+            db.Pairs.Find(pair.Id)!.Rules.FirstSyncs.SequenceEqual([range]) && await db.Observed.RemoteCursorAsync(pair.Id, default) == cursor &&
+            new[] { "Top", "Top/Keep", "Top/Keep/local", "Top/Keep/remote" }.All(path => db.Pairs.Find(pair.Id, PathNames.Key(path)) == null) &&
+            File.ReadAllBytes(pc.At("pair/Top/Keep/local")).SequenceEqual(new byte[] { 1 }) && (await cloud.ReadOneAsync("/Parent/Top/Keep/remote", default)).Facts == file,
+            $"A partial scan changed records, position or files with {winner}");
+    }
+
     public static async Task Run()
     {
+        foreach (var winner in new[] { FirstRunPolicy.LocalWins, FirstRunPolicy.DropboxWins }) await InterruptedTickedFolder(winner);
         await RootNoticeChecks.Run();
         await GuardedPairError();
         await RootNoticeAfterRepair(nameof(TextKey.FailRootChanged), wrongRemote: true);
@@ -971,6 +1150,7 @@ internal static class PairLoopChecks
         await DiskFullRepairRetry();
         await BindingMatrix();
         await OnlineRecovery();
+        await SerialPointers();
         await Replacement();
         await ReplacementHold();
         await FolderMoveBoundaryCheck.Run();

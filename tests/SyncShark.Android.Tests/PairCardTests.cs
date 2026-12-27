@@ -443,6 +443,9 @@ internal static class PairCardTests
                 Says(ClientText.OpenNotices(1),"An answer to the question of an earlier visit");
                 runner.RunOnMainSync(()=>Answer(4,new ItemInfo("other.txt",nameof(TextKey.RecycleFailed)))); UiWait.Rest(runner);
                 Says(ClientText.Get(ClientKey.HomeNoticeBin),"Another notice with the same number");
+                Return();
+                runner.RunOnMainSync(()=>Answer(5,new ItemInfo("folder",nameof(TextKey.FailLocalUnreadable),Actions:[NoticeOffer.Retry]))); UiWait.Rest(runner);
+                Says("1 notice: could not sync an item","A folder that can be retried");
             });
         } finally {
             runner.RunOnMainSync(()=>{ScreensTests.Reach(main,host);for(int i=0;i<questions.Count;i++)Answer(i);});
@@ -453,16 +456,22 @@ internal static class PairCardTests
     private static async Task FullPhone(Instrumentation runner,Main main)
     {
         var live=main.Pairs[0];
-        var full=live with {Definition=live.Definition with {Rules=live.Definition.Rules with {Paused=false},LastError=null},Running=true,Phase=nameof(PairPhase.DiskFull),Notices=0,ProblemText=null,Activity=null};
+        var message=ClientText.Format(ClientKey.HomeDiskFull,DeviceWords.Device);
         using var monitor=new HealthScreenTests.Capture(); runner.AddMonitor(monitor);
         try {
             runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_home);
-            await Serve(runner,[full],null,async()=>{
-                await UiWait.Rendered(runner,main,()=>main.Page.FindViewById(Resource.Id.home_pair) is {IsShown:true,Clickable:true},"Home says that the phone is full");
-                var opened=UpdateCheckTests.Results(nameof(Storage.FolderAccess.OpenSettings));
-                runner.RunOnMainSync(()=>Check.Require(main.Page.FindViewById(Resource.Id.home_pair)!.PerformClick(),"the line about the full phone"));
-                Check.Require(monitor.Opened?.Action==global::Android.Provider.Settings.ActionInternalStorageSettings && opened().SequenceEqual([LogFiles.Requested+"|"]),"The storage settings: "+monitor.Opened?.Action+", "+string.Join(" / ",opened()));
-            });
+            foreach(var paused in new[]{false,true}) {
+                var full=live with {Definition=live.Definition with {Rules=live.Definition.Rules with {Paused=paused},LastError=null},Running=!paused,Phase=nameof(PairPhase.DiskFull),Notices=0,ProblemText=null,Activity=null};
+                await Serve(runner,[full],null,async()=>{
+                    await UiWait.Rendered(runner,main,()=>main.Pairs.Count==1 && main.Pairs[0].Running==!paused && main.Pairs[0].Definition.Rules.Paused==paused &&
+                        main.Page.FindViewById<TextView>(Resource.Id.home_fact) is {IsShown:true} fact && fact.Text==message &&
+                        main.Page.FindViewById(Resource.Id.home_pair) is {IsShown:true,Clickable:true},$"Home says that the phone is full, paused: {paused}");
+                    monitor.Opened=null;
+                    var opened=UpdateCheckTests.Results(nameof(Storage.FolderAccess.OpenSettings));
+                    runner.RunOnMainSync(()=>Check.Require(main.Page.FindViewById(Resource.Id.home_pair)!.PerformClick(),"the line about the full phone"));
+                    Check.Require(monitor.Opened?.Action==global::Android.Provider.Settings.ActionInternalStorageSettings && opened().SequenceEqual([LogFiles.Requested+"|"]),"The storage settings: "+monitor.Opened?.Action+", "+string.Join(" / ",opened()));
+                });
+            }
         } finally { runner.RemoveMonitor(monitor); await FixturePairs(runner,main); }
     }
     // Shows these pairs in place of those of the fixture while the check runs.

@@ -49,7 +49,7 @@ public enum TextKey
     FailDropboxNoSpace,
     FailDropboxTooManyFiles,
     FailLocalNoSpace,
-    ResultIgnoreRulesHeader, ResultIgnoreRuleLine,
+    ResultIgnoreRulesHeader, ResultIgnoreRuleLine, ReservedFolderReason,
     DownloadHashMismatch,
     FailLocalInUse,
     FailLocalInUseOrAccessDenied,
@@ -126,6 +126,7 @@ public enum TextKey
     HumanLogNotFound,
     HumanLogUnreadable,
     WaitItemRetry,
+    WaitActivityWrite,
     InfoCapitalsDiffer,
     RelativePathRequired,
     UnsafePathSegment,
@@ -155,6 +156,7 @@ public enum TextKey
     InfoFolderKept,
     InfoHistoryUnread,
     InfoMoveEdited,
+    InfoFolderMovedEdited,
     InfoNewestPcWon,
     InfoNewestRemoteWon,
     InfoTiePcWon, // No longer written; still in notices saved by an older version.
@@ -266,4 +268,34 @@ public enum TextKey
     WindowsReplyInvalid,
     /// <summary>A Cloud Files identity that does not fit its reply.</summary>
     CloudIdentityInvalid,
+    /// <summary>A missed file has two versions and needs a choice.</summary>
+    FailChooseVersion,
+    /// <summary>Choose a valid Google Desktop client file.</summary>
+    GoogleClientInvalid,
+    /// <summary>Google Drive sign-in failed. Try again.</summary>
+    GoogleSignInFailed,
+    /// <summary>Google Drive sign-in was cancelled.</summary>
+    GoogleSignInCancelled,
+    /// <summary>Google Drive sign-in timed out. Try again.</summary>
+    GoogleSignInTimedOut,
+    /// <summary>Sign in with the same Google account.</summary>
+    GoogleAccountMismatch,
+    /// <summary>Google Drive did not grant the requested access.</summary>
+    GoogleAccessRefused,
+    /// <summary>Reconnect Google Drive to continue.</summary>
+    GoogleReconnect,
+    /// <summary>Disconnect Google Drive and connect it again.</summary>
+    GoogleConnectAgain,
+    /// <summary>Google Drive is unavailable. Try Refresh.</summary>
+    GoogleUnavailable,
+    /// <summary>The folder list is incomplete. Try Refresh.</summary>
+    FolderListIncomplete,
+    /// <summary>This folder is unavailable.</summary>
+    FolderUnavailable,
+    /// <summary>Google Drive can only list folders for now.</summary>
+    GoogleFoldersOnly,
+    /// <summary>The account change did not finish. Refresh Connections.</summary>
+    AccountChangeStale,
+    /// <summary>Google Drive account access</summary>
+    GoogleCredentialUserName,
 }

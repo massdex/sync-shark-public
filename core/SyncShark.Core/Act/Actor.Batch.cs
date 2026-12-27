@@ -4,6 +4,7 @@ using SyncShark.Core.Store;
 
 namespace SyncShark.Core.Act;
 
+// One batch lifetime: partition, run, report and record its steps in order; the small functions share the same step and result lists.
 public sealed partial class Actor
 {
     private static Side Destination(Op op) => op is Op.Upload or Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote or Op.DeleteRemote or Op.CreateRemoteFolder ? Side.Remote : Side.Local;
@@ -123,13 +124,15 @@ public sealed partial class Actor
         finally {
             try { if(placements!=null) await Drain(placements,results); }
             finally {
-                if(ct.IsCancellationRequested) results=[..results.Where(r=>r.Kind is RecordKind.Synced or RecordKind.Unbase).ExceptBy(remote.Select(s=>s.Row.Key),r=>r.Read.Key)];
+                if(ct.IsCancellationRequested) results=[..results.Where(Confirmed).ExceptBy(remote.Select(s=>s.Row.Key),r=>r.Read.Key)];
                 await RecordGroup(results,ownedRoot,CancellationToken.None);
             }
         }
         if(failed!=null) MarkDependencies(results,op,side,ensured!,failed);
         return (held,stopped);
     }
+
+    private static bool Confirmed(Recorded r) => r.Kind is RecordKind.Synced or RecordKind.Unbase || r.Kind==RecordKind.Refused && r.Remote!=r.Read.Remote;
 
     private async Task SendRemote(Op op,List<Step> remote,List<Recorded> results,Dictionary<(Side,string),string?>? failed,
         HashSet<string>? ensured,bool ownedRoot,CancellationToken ct)
@@ -146,6 +149,13 @@ public sealed partial class Actor
             results.AddRange(remote.Where(s=>moved.Contains(s.Row.Key)).Select(s=>Status(s,RecordKind.Refused)));
             remote.RemoveAll(s=>moved.Contains(s.Row.Key));
         }
+#if WINDOWS
+        if(op==Op.Upload && CopiesInDropbox && remote.ToLookup(s=>LocalFacts.IsPointer(s.Row.Local)) is var parts && parts.Contains(true))
+        {
+            await CopyInDropbox([..parts[true]],results,ownedRoot,ct);
+            remote.Clear(); remote.AddRange(parts[false]); // Only now: at a stop they stay listed, because Submit has recorded what Dropbox confirmed.
+        }
+#endif
         await RemoteBatch(remote,results,ct,ownedRoot);
         Advance(results.Count-sentBefore);
     }
@@ -162,6 +172,10 @@ public sealed partial class Actor
         using var file=new PairActivitySlot.WorkingFile();
         Recorded completed; Exception? error=null;
         try {
+#if WINDOWS
+            if(s is {Op:Op.Record,Note:null,Row.LastError:nameof(TextKey.InfoNewestPcWon)} && CopiesInDropbox && LocalFacts.IsPointer(s.Row.Local) &&
+                s.Row is {Base:{} prior,Remote:{} copy} && copy.Id!=prior.RemoteId && copy.Hash!=prior.RemoteHash) s=s with {Note=s.Row.LastError};
+#endif
             if(await ApplyLocal(s,file,caught,ownedRoot,ct,diskFull,spaceExhausted) is not {} placement) return null;
             completed=await placement;
         }
@@ -236,7 +250,7 @@ public sealed partial class Actor
         }
     }
 
-    private Recorded Report(Step step,Side side,Recorded record,Exception? error=null)
+    private Recorded Report(Step step,Side side,Recorded record,Exception? error=null,bool copied=false)
     {
         if (record.Kind == RecordKind.Failed)
         {
@@ -247,7 +261,8 @@ public sealed partial class Actor
                 return record with { Note = SavedNotice.Of(record.Note, message) };
         }
         if (record.Kind is not (RecordKind.Synced or RecordKind.Unbase)) return record;
-        if (Phase(step.Op) != 0 && record.Note != nameof(TextKey.InfoFolderKept)) log.Line(EffectLine(step.Op,side,record));
+        if (Phase(step.Op) != 0 && record.Note != nameof(TextKey.InfoFolderKept)) log.Line(copied
+            ? LogLine.Effect(step.Op.ToString(),record.Read.Path,LogLine.CopiedInDropbox,side.ToString(),null) : EffectLine(step.Op,side,record));
         else if (!string.IsNullOrEmpty(record.Note)) log.Result(step.Op.ToString(),record.Note,record.Read.Path);
         return record;
     }
@@ -272,7 +287,7 @@ public sealed partial class Actor
         await store.RecordAsync(pair.Id,batch,ct);
         if(named!=null) foreach(var r in batch) if(r.Kind==RecordKind.Failed && SavedNotice.Read(r.Note).Reason==nameof(TextKey.FailNameForbidden)) named.Enqueue(r.Read with {LastError=r.Note});
         foreach (var record in batch)
-            if (record.Note != null && record.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Split or RecordKind.ExportOnly or RecordKind.Waiting)
+            if (record.Note != null && !Confirmed(record) && record.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Split or RecordKind.ExportOnly or RecordKind.Waiting)
                 log.Result(record.Note, record.Kind.ToString(), record.Read.Path);
         // The move reply names the folder, not the revisions or missing names beneath it.
         if(batch.Any(r=>r.Kind==RecordKind.Lost || r is {Kind:RecordKind.Synced,Other:not null,Read:{Remote:not null,Base.IsFolder:true}})) Relist();

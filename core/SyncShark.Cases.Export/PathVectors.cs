@@ -108,14 +108,22 @@ internal static class PathVectors
         var vectors = new JsonArray();
         var keys = new[] { "omit", "OMIT/child", "omitted", "docs/~$draft.docx", "custom.tmp", "$Recycle.Bin", "Recycle Bin", "keep", "keep/child", "old/sub", "old/sub/child", "first", "first/deep", "first/deep/x", "other" }
             .Select(input => (input, PathNames.Key(input))).ToArray();
-        foreach (var scenario in new (string Name, string Root, DriveType Drive, PairRules Rules)[] {
-                     ("fixed-with-exclusion", "C:\\Pair", DriveType.Fixed, new PairRules([new("omit")], IgnoreRule.Parse("FileName:custom.tmp"))),
-                     ("removable-volume-root", "F:\\", DriveType.Removable, new PairRules([], [])),
-                     ("fixed-volume-root", "C:\\", DriveType.Fixed, new PairRules([], [])),
-                     ("ranges", "C:\\Pair", DriveType.Fixed, new PairRules([new("keep", Kept.Both), new("old/sub", Kept.Remote)], IgnoreRule.Parse("FileName:.ds_store"),
+        string reserved = IgnoreRule.Reserved.Value;
+        foreach (var scenario in new (string Name, string Root, string Remote, DriveType Drive, string Account, PairRules Rules)[] {
+                     ("dropbox-root-reserved", "C:\\Pair", "/" + reserved, DriveType.Fixed, "account", new PairRules([], [])),
+                     ("dropbox-root-in-reserved", "C:\\Pair", "/docs/" + reserved.ToUpperInvariant() + "/device", DriveType.Fixed, "account", new PairRules([], IgnoreRule.Parse("FolderName:cache"))),
+                     ("local-root-reserved", "C:\\" + reserved, "/Pair", DriveType.Fixed, "account", new PairRules([], [])),
+                     ("local-root-in-reserved", "C:\\" + reserved + "\\Pair", "/Pair", DriveType.Fixed, "account", new PairRules([], [])),
+                     ("reserved-in-second-account", "C:\\Pair", "/Pair", DriveType.Fixed, "second account", new PairRules([], [])),
+                     ("roots-begin-like-reserved", "C:\\" + reserved + " 2", "/" + reserved + " 2", DriveType.Fixed, "account", new PairRules([], [])),
+                     ("roots-named-like-a-rule", "C:\\cache", "/cache", DriveType.Fixed, "account", new PairRules([], IgnoreRule.Parse("FolderName:cache"))),
+                     ("fixed-with-exclusion", "C:\\Pair", "/Pair", DriveType.Fixed, "account", new PairRules([new("omit")], IgnoreRule.Parse("FileName:custom.tmp"))),
+                     ("removable-volume-root", "F:\\", "/Pair", DriveType.Removable, "account", new PairRules([], [])),
+                     ("fixed-volume-root", "C:\\", "/Pair", DriveType.Fixed, "account", new PairRules([], [])),
+                     ("ranges", "C:\\Pair", "/Pair", DriveType.Fixed, "account", new PairRules([new("keep", Kept.Both), new("old/sub", Kept.Remote)], IgnoreRule.Parse("FileName:.ds_store"),
                          FirstSyncs: [new("first", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), new("first/deep", FirstRunPolicy.LocalWins, OneSidePolicy.CopyOnly)])) })
         {
-            var pair = new PairDef("pair", "Pair", scenario.Root, "/Pair", "dropbox", "account", scenario.Rules, null, null);
+            var pair = new PairDef("pair", "Pair", scenario.Root, scenario.Remote, "dropbox", scenario.Account, scenario.Rules, null, null);
             var scope = new PathScope(pair, scenario.Drive);
             var queries = new JsonArray();
             foreach (var (input, key) in keys)
@@ -129,7 +137,9 @@ internal static class PathVectors
             }
             foreach (var (local, remote, folder) in new (string?, string?, bool?)[] {
                          ("omit/child", null, false), (null, "omit/child", false), ("omitted", null, true), ("docs/~$draft.docx", null, false),
-                         ("custom.tmp", null, false), ("$Recycle.Bin/x", null, false), ("keep/child", "keep/child", false), ("other", null, true) })
+                         ("custom.tmp", null, false), ("$Recycle.Bin/x", null, false), ("keep/child", "keep/child", false), ("other", null, true),
+                         (reserved, null, true), (null, "docs/" + reserved.ToUpperInvariant(), true), (null, reserved + "/piece", false), (reserved + "/piece", null, null),
+                         (reserved, reserved, false), (null, reserved, null), (reserved + " 2", null, true) })
             {
                 Add(queries, "Excludes", new JsonObject { ["local"] = Json.Text(local), ["remote"] = Json.Text(remote), ["is_folder"] = folder is null ? null : JsonValue.Create(folder.Value) }, () => JsonValue.Create(scope.Excludes(local, remote, folder)));
                 Add(queries, "Hides", new JsonObject { ["local"] = Json.Text(local), ["remote"] = Json.Text(remote), ["is_folder"] = folder is null ? null : JsonValue.Create(folder.Value) }, () => JsonValue.Create(scope.Hides(local, remote, folder)));

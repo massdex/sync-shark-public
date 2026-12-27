@@ -11,7 +11,7 @@ internal sealed class SyncedPair : IAsyncDisposable
 {
     private readonly CancellationTokenSource stop = new();
     internal readonly PcUser pc = new();
-    internal readonly List<string> sent = [];
+    internal readonly List<string> sent = [], failed = [];
     internal FakeDropbox cloud = null!;
     internal PairDef pair = null!;
     internal Db db = null!;
@@ -23,6 +23,11 @@ internal sealed class SyncedPair : IAsyncDisposable
     internal IRemoteReader? Reader { get; set; }
     /// <summary>Takes the changes on the PC instead of this machine's own files.</summary>
     internal ILocalFiles Files { get; set; } = PcUser.Device();
+
+    /// <summary>How Dropbox's feed lists an item that the account holds; as it is when null.</summary>
+    internal Func<RemoteFacts, RemoteFacts>? Listed { get; set; }
+    /// <summary>Runs after each turn, when its results are recorded and Dropbox's feed has not answered them yet.</summary>
+    internal Func<Task>? AfterTurn { get; set; }
 
     /// <summary>The most rows one turn decides.</summary>
     internal int TurnSize { get; set; } = int.MaxValue;
@@ -89,7 +94,7 @@ internal sealed class SyncedPair : IAsyncDisposable
     /// <summary>What Dropbox holds now and what it no longer holds, as its feed reports it.</summary>
     internal async Task ObserveDropbox()
     {
-        var now = cloud.Snapshot(pair.RemoteRoot).Entries.Select(e => (Path: PathNames.RelativeUnderDropboxRoot(pair.RemoteRoot, e.Path), e.Facts)).Where(e => e.Path is { Length: > 0 }).Select(e => new RemoteSeen(e.Path!, e.Facts)).ToList();
+        var now = cloud.Snapshot(pair.RemoteRoot).Entries.Select(e => (Path: PathNames.RelativeUnderDropboxRoot(pair.RemoteRoot, e.Path), e.Facts)).Where(e => e.Path is { Length: > 0 }).Select(e => new RemoteSeen(e.Path!, e.Facts is { } facts && Listed != null ? Listed(facts) : e.Facts)).ToList();
         var there = now.Select(e => PathNames.Key(e.Path)).ToHashSet();
         await foreach (var row in db.Observed.SubtreeAsync(pair.Id, "", default)) if (row.Remote != null && !there.Contains(row.Key)) now.Insert(0, new(row.Path, null));
         await db.Observed.ApplyRemoteAsync(pair.Id, now, null, default);
@@ -112,7 +117,7 @@ internal sealed class SyncedPair : IAsyncDisposable
     private async Task Turns(CancellationTokenSource? ended, string? last)
     {
         var settings = SettingsParser.Load();
-        var log = new RepairChecks.Log(line => { if (line.Split(LogLine.FieldSeparator) is not ["Effect", var op, var path, ..]) return; sent.Add(op + " " + path); if (sent[^1] == last) { ended!.Cancel(); ended.Token.ThrowIfCancellationRequested(); } });
+        var log = new RepairChecks.Log(line => { var part = line.Split(LogLine.FieldSeparator); if (part is ["Failed", var tried, var item, ..]) failed.Add(tried + " " + item); if (part is not ["Effect", var op, var path, ..]) return; sent.Add(op + " " + path); if (sent[^1] == last) { ended!.Cancel(); ended.Token.ThrowIfCancellationRequested(); } });
         await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
         var loop = new PairLoop(pair, db, volume, Files, _ => new((Reader ?? cloud, cloud)), settings, log, TimeProvider.System);
         var actor = new Actor(pair, () => new(db.Pairs.Find(pair.Id)!), db.Observed, db.Base, Files, Reader ?? cloud, Writer ?? cloud, settings, log, TimeProvider.System, () => { });
@@ -126,6 +131,7 @@ internal sealed class SyncedPair : IAsyncDisposable
                 due = string.Join(", ", batch.Rows.Select(r => r.Path));
                 ct.ThrowIfCancellationRequested();
                 await BatchPlanner.Turn(loop, actor, batch, cloud, feed, true, false, DateTimeOffset.UtcNow, db, settings, log, new(), ct);
+                if (AfterTurn != null) await AfterTurn();
                 await ObserveDropbox();
             }
         }, ended?.Token ?? default, () => "still due " + due);

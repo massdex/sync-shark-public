@@ -44,6 +44,8 @@ public interface IPairStore
     /// <summary>Return matches in input order in one write: null queues retry, true hides, false restores. Character groups require the listed path and error detail to match.
     /// A retried row comes back as <see cref="RetryAsync"/> gives it.</summary>
     Task<(bool Found, ItemRow? Unread)[]> ApplyNoticesAsync(string pairId, IReadOnlyList<Notice> rows, bool? ignored, bool byCharacter, CancellationToken ct);
+    /// <summary>Queues the chosen version only while this file is still waiting for an answer.</summary>
+    Task<bool> ChooseVersionAsync(string pairId, string path, Side side, string? notice, CancellationToken ct);
     /// <summary>Makes an item due now when it still has the given notice, and gives its row when a pressed Retry has to scan it.</summary>
     Task<(bool Found, ItemRow? Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null);
     ItemRow? VisibleNotice(string pairId, string path);

@@ -5,4 +5,6 @@ public sealed record RemoteFacts(bool IsFolder, string Id, string? Rev, string? 
 {
     /// <summary>The size of a file Dropbox can only export, not download; -1 means unreadable.</summary>
     public const long NonDownloadable = -2;
+    /// <summary>Put before a revision, it addresses that version of a file in place of a path.</summary>
+    public const string RevisionPrefix = "rev:";
 }

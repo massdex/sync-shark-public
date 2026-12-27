@@ -10,24 +10,26 @@ public sealed partial class Host
     /// <summary>Apply the platform's network policy before StartAsync and on later changes, without changing user pause settings.</summary>
     public async Task SetRunnersHeldAsync(bool held,CancellationToken ct,string? reason = null)
     {
+        if (!held) { await StartRunners(release: true, ct); return; }
         await Gate.WaitAsync(ct);
         try {
             if (stopped) return;
-            var nextReason = held ? reason : null;
-            var changed = held != (heldRunners != null) || HoldReason != nextReason;
-            if (held) {
-                heldRunners ??= [];
-                var active = members.Keys;
-                foreach (var id in active) heldRunners.TryAdd(id,default);
-                await Task.WhenAll(active.Select(id => Cancel(id,RunHistory.Paused)));
-            } else if (heldRunners is {} waiting) {
-                foreach (var pair in await List(ct))
-                    if (waiting.TryGetValue(pair.Id, out var requested)) await LaunchOrSwitchOff(pair, () => LaunchNow(pair,ct,requested));
-                heldRunners = null;
-            }
-            HoldReason = nextReason;
+            var changed = heldRunners == null || HoldReason != reason;
+            heldRunners ??= [];
+            var active = members.Keys;
+            foreach (var id in active) heldRunners.TryAdd(id,default);
+            await Task.WhenAll(active.Select(id => Cancel(id,RunHistory.Paused)));
+            HoldReason = reason;
             if (changed) Changes.Changed();
         } finally { Gate.Release(); }
+    }
+    private async Task ReleaseLocked(IReadOnlyList<PairDef> pairs, CancellationToken ct)
+    {
+        foreach (var pair in pairs)
+            if (heldRunners!.TryGetValue(pair.Id, out var requested)) await LaunchOrSwitchOff(pair, () => LaunchNow(pair,ct,requested));
+        heldRunners = null;
+        HoldReason = null;
+        Changes.Changed();
     }
     internal Task Rules(PairDef pair, Func<PairRules, PairRules> edit, CancellationToken ct)
     {
@@ -89,7 +91,7 @@ public sealed partial class Host
             resumes.Schedule(updated);
             if (pause) await Cancel(pair.Id, RunHistory.Paused);
             else if (!await LaunchOrSwitchOff(updated, () => Launch(updated, CancellationToken.None, requested:requested))) return;
-            ActionStage(pair.Id, pause ? TextKey.StagePaused : TextKey.StageResumed, priorRun);
+            ActionStage(pair, pause ? TextKey.StagePaused : TextKey.StageResumed, priorRun);
         }
         try {
             if (pause) await Task.WhenAll(changed.Select(Apply));

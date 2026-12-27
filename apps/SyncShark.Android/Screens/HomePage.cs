@@ -86,7 +86,7 @@ internal sealed partial class HomePage(Main ui,Bundle? state)
         var before=shown; var pairs=ui.Snapshot.Items;
         if(pairs==null){
             Stop();ui.StartPage(T(ClientKey.HomePage)); BuildHealth(); PaintHealth();
-            ui.Label(ui.Snapshot.Failed?T(ClientKey.Unavailable):ui.GetString(Resource.String.loading_pairs));
+            ui.Label(Runtime.SyncService.StorageReason ?? (ui.Snapshot.Failed?T(ClientKey.Unavailable):ui.GetString(Resource.String.loading_pairs)));
             if(ui.Snapshot.Failed)ui.Button(T(ClientKey.Refresh),()=>{LogFiles.Result(LogFiles.Navigate,LogFiles.Requested,nameof(ClientKey.Refresh));Runtime.SyncService.Status.Refresh();});return;
         }
         var previous=selected; shown=pairs; if(shown.All(p=>p.Definition.Id!=selected)) selected=null;

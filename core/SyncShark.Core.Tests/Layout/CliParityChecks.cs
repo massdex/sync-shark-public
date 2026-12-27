@@ -17,6 +17,7 @@ public static class CliParityChecks
         using var catalog = JsonDocument.Parse(stream);
         Published(catalog.RootElement, document);
         await Routing(catalog.RootElement);
+        await AccountRequests();
         Refusals();
         Values(catalog.RootElement);
     }
@@ -31,6 +32,30 @@ public static class CliParityChecks
             Check.Require(document.Count(line => line == $"| `{row.Name}` | `{row.Usage.Replace("|", "\\|")}` | {row.Effect} |") == 1, row.Name);
         var help = CliSyntax.Help().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var row in rows) Check.Require(help.Contains(row.Usage, StringComparer.Ordinal), row.Usage);
+    }
+
+    private static async Task AccountRequests()
+    {
+        var google = global::SyncShark.Dropbox.Connections.GoogleService;
+        var id = global::SyncShark.Dropbox.Connections.CreateGoogleId("fixture-one");
+        const string file = @"C:\Parent\client.json";
+        Check.Require(CliSyntax.GoogleService == google && CliSyntax.Parse(["accounts", "connect", "--service", "other"]) == null,
+            "service vocabulary differs");
+        foreach (var (args, expected) in new (string[], ConnectAccount)[] {
+            ([], new()), (["--service", "dropbox"], new("dropbox")),
+            (["--service", google, "--client-file", file], new(google, file)),
+            (["--service", google, "--account", id], new(google, Account: id)) })
+        {
+            var parsed = CliSyntax.Parse(["accounts", "connect", ..args])!;
+            Check.Require(cli::SyncShark.Cli.CliRequest.Of(parsed, null).Equals(expected) && await Sends(parsed, "account.connect"),
+                "account request or reply changed");
+        }
+        Check.Require(JsonSerializer.Serialize(new ConnectAccount(), ApiWire.Json) == "{}" &&
+            JsonSerializer.Serialize(new FolderChildren(null, null, ""), ApiWire.Json) == "{\"path\":\"\"}" &&
+            JsonSerializer.Serialize(new FolderCursor(null), ApiWire.Json) == "{}", "legacy request or cursor changed");
+        Check.Require(JsonSerializer.SerializeToElement(new FolderChildren(null,null,"",ParentId:""),ApiWire.Json).GetProperty("parentId").GetString() == "" &&
+            JsonSerializer.SerializeToElement(new FolderCursor(null,null,id),ApiWire.Json).GetProperty("parentId").GetString() == id,
+            "root or resolved folder ID was dropped");
     }
 
     // Each command sends its own action's method, a preview only when it asks for one.
@@ -184,6 +209,8 @@ public static class CliParityChecks
                 await PipeFrame.WriteAsync(server, ApiWire.ResultFrame(Reply(invocation, method, call, previews)), default);
             }
         }, client => new cli::SyncShark.Cli.CliExchange(client,invocation,output,error,default).Run());
+        if (invocation.CommandKey == CommandKeys.AccountsConnect)
+            return previews is [false] && exit.ExitCode == CliSyntax.SuccessExitCode && output.ToString().Trim() == Sample;
         if (invocation.CommandKey == CommandKeys.DropboxApi)
             return previews.SequenceEqual([invocation.IsPreview]) && exit.ExitCode == CliSyntax.TransientExitCode && output.ToString().Length == 0 &&
                 JsonDocument.Parse(error.ToString()).RootElement.GetProperty("error").GetProperty("detail").GetString() == "nested";
@@ -205,6 +232,11 @@ public static class CliParityChecks
             if (invocation.CommandKey == CommandKeys.RestoreNotice) Check.Require(ApiWire.Input<SetIgnored>(call.Params) is {Mute:false,Ignored:false,Notice:Sample},"Restore omitted the listed reason");
             bool preview = call.Params.TryGetProperty("preview", out var flag) && flag.GetBoolean();
             previews.Add(preview);
+            if (invocation.CommandKey == CommandKeys.AccountsConnect) {
+                Check.Require(ApiWire.Input<ConnectAccount>(call.Params) == new ConnectAccount(invocation.Value(OptionKeys.Service),
+                    invocation.Value(OptionKeys.ClientFile), invocation.Value(OptionKeys.Account)), "wrong connection frame");
+                return new(ApiResult.Ok, new AccountId(Sample));
+            }
             if (invocation.CommandKey == CommandKeys.DropboxApi) {
                 var request = ApiWire.Input<DropboxCall>(call.Params);
                 Check.Require(request.Preview == invocation.IsPreview && request.Route == invocation.Value(OptionKeys.Route),"wrong Dropbox frame");

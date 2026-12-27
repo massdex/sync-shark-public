@@ -14,6 +14,7 @@ internal static class BatchPlanner
         var carried = new PrefixSet();
         bool Open(string key) => keys.Contains(key) && !carried.Covers(key);
         bool Outside(ItemRow r) => scope.Excludes(r.Path, r.Path, r.Local?.IsFolder ?? r.Remote?.IsFolder ?? false);
+        bool Pending(string key) => pair.Rules.FirstSyncs.Select(f => f.Path).Concat(pair.Rules.Removals.Select(r => r.Path)).Any(path => PrefixSet.ResponsibilityOverlaps(key, PathNames.Key(path), true));
         // A folder gets its new name before anything moves into it: in Dropbox and in Windows the first move into a missing folder makes it, and its name is taken.
         var targets = moves.Select(m => m.To.Key).ToHashSet();
         foreach (var group in moves.GroupBy(m => m.From.Key).OrderBy(g => g.Max(m => PathNames.Ancestors(m.To.Key).Count(targets.Contains))).ThenBy(g => g.Key, StringComparer.Ordinal))
@@ -27,14 +28,23 @@ internal static class BatchPlanner
                 if (carried.CoversAbove(m.To.Key)) carried.Add(m.From.Key);
                 if (!Open(m.To.Key)) continue;
                 var (move, note) = Outside(m.From) || Unread(m.From) || Unread(m.To) ? default : Decider.ForMove(m.From, m.To, m.MovedOn, twice);
-                // Dropbox and Windows move a folder with its current contents, so one folder move is mirrored only while the other side's subtree is unchanged.
+                // Dropbox and Windows move a folder with its current contents, so one folder move is mirrored only while the other side's subtree is unchanged;
+                // one renamed here also takes along what Dropbox added or edited in it, unless a first sync or a removal is pending on either name.
                 if (move != null && m.From.Base?.IsFolder == true && !m.Waits)
                 {
+                    string? told = null;
+                    Func<bool>? carries = move.Op == Op.MoveRemote && m.From is { Base.RemoteId: { Length: > 0 } id, Remote: { IsFolder: true } there } && there.Id == id && !Pending(m.From.Key) && !Pending(m.To.Key)
+                        ? () =>
+                        {
+                            var edited = DueBatch.Carries(db, pair, m, ct);
+                            if (edited == true) told = SavedNotice.Of(nameof(TextKey.InfoFolderMovedEdited), m.From.Path);
+                            return edited != null;
+                        } : null;
                     // An unusable new name must still reach the paired move refusal, never a deletion.
                     bool? whole = move.Op == Op.MoveLocal && !DueBatch.Covered(db, pair, m, ct) && actor.CanName(m.To.Path) ? false
-                        : await actor.MovesWhole(m.From,m.To, m.MovedOn == Side.Local ? Side.Remote : Side.Local, ct);
+                        : await actor.MovesWhole(m.From,m.To, m.MovedOn == Side.Local ? Side.Remote : Side.Local, ct, carries);
                     if (whole == null) { keys.Remove(m.From.Key); keys.Remove(m.To.Key); }
-                    if (whole != true) move = null;
+                    move = whole == true ? move with { Note = told } : null;
                 }
                 // The one place that decides whether a move stands also gives its names their wait, or ends it once the old name is due.
                 if (move != null ? m.Waits : m.From.Base?.IsFolder == true && Open(m.From.Key))
@@ -52,9 +62,9 @@ internal static class BatchPlanner
         }
         keys.RemoveWhere(carried.Covers);
     }
-    private static async ValueTask<(bool Online, bool ReadAncestor)> Residency(Db db, PairDef current, ItemRow row, bool owned, CancellationToken ct)
+    private static async ValueTask<(bool? Online, bool ReadAncestor)> Residency(Db db, PairDef current, ItemRow row, bool? owned, CancellationToken ct)
     {
-        if (!owned) return (false, false);
+        if (owned != true) return (owned, false);
         if (row.Local is { IsFolder: false } file)
             return (LocalFacts.IsOnlineOnlyAttributes(file.Cloud) ? !file.Cloud.HasFlag(LocalFacts.Pinned) : file.Cloud.HasFlag(LocalFacts.Unpinned), false);
         if (row.Local != null || row.Remote is not { IsFolder: false }) return (false, false);
@@ -75,6 +85,10 @@ internal static class BatchPlanner
         var steps = new List<Step>();
         await PlanMoves(actor, db, batch.Pair, batch.Scope, batch.Moves, keys, steps, notes, ct);
         var inputs = new Dictionary<string,DecideInput>();
+        bool? manages = owned;
+#if WINDOWS
+        if (actor.Covered) manages = null;
+#endif
         int ancestorReads = 0; var unread = new List<ItemRow>();
         foreach (var r in batch.Rows.Where(r => keys.Contains(r.Key)))
         {
@@ -88,8 +102,9 @@ internal static class BatchPlanner
             if (anew) range = null;
             var deleted = range is { OneSide: OneSidePolicy.RespectDeletes } && (range.Path.Length == 0 || range.Since != null) &&
                 r.Base == null && r.Local != null && r.Remote == null && await db.Observed.IsDeletedNameAsync(batch.Pair.Id, r.Key, ct);
-            // What arrives in a folder that only the PC will keep has to be on the PC.
-            var (wantOnline, readAncestor) = await Residency(db, batch.Pair, r, owned && !(r.Local == null && batch.Scope.Leaves(Side.Remote, r.Key)), ct);
+            // Keep on PC needs full arrivals and, under an outer pair, the existing online-only files too.
+            var keep = (manages == null || owned && r.Local == null) && batch.Scope.Leaves(Side.Remote, r.Key);
+            var (wantOnline, readAncestor) = await Residency(db, batch.Pair, r, keep ? false : manages, ct);
             if (readAncestor) ancestorReads++;
             var input = new DecideInput(anew ? r with { Base = null } : r, range, now, null, deleted, null, reader.Clock, settings.CaseRenameSuffix, wantOnline);
             inputs.Add(r.Key, input); steps.Add(Decider.For(input));

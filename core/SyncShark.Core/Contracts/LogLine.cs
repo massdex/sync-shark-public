@@ -6,8 +6,12 @@ public static class LogLine
 {
     /// <summary>The record kinds of an effect on an item and of a step of the engine's own work.</summary>
     public const string EffectKind = "Effect", StageKind = "Stage";
+    /// <summary>The step that opens a pair's log: its detail is the connection ID of the account whose history the log holds.</summary>
+    public const string LogAccount = nameof(LogAccount);
     /// <summary>The operation that brings the content of an online-only file when Windows asks for it.</summary>
     public const string Fetch = "Fetch";
+    /// <summary>The detail of an upload that Dropbox made as a copy of a file it already has: no content was sent.</summary>
+    public const string CopiedInDropbox = nameof(CopiedInDropbox);
     /// <summary>Records an operation result without adding a successful sync effect to run history.</summary>
     public static void Result(this ILog? log, string operation, string outcome, string path = "", string detail = "", Exception? error = null) =>
         log?.Line(Of("Issue", operation, path, detail, outcome, error));

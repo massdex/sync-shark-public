@@ -44,8 +44,9 @@ public sealed partial class ReviewRegressionTests
             var before=host.Sends;
             Presentation.OverflowMenuButtonTests.Invoke(add);
             try { var menu=add.ContextMenu; menu.UpdateLayout(); Assert.True(menu.IsOpen); Assert.Equal(before,host.Sends);
-                var provider=Assert.IsType<WorkspaceMenuItem>(Assert.Single(menu.Items)); Assert.Equal("Dropbox",provider.Header);
-                Assert.Equal("dropbox",Assert.IsType<CommandGlyph>(provider.Icon).IconName); Assert.Same(vm.Connect,provider.Command);
+                var providers=menu.Items.Cast<MenuItem>().Select(Assert.IsType<WorkspaceMenuItem>).ToArray(); Assert.Equal(2,providers.Length);
+                var provider=Assert.Single(providers,entry=>Equals(entry.Header,"Dropbox")); Assert.Equal("dropbox",Assert.IsType<CommandGlyph>(provider.Icon).IconName); Assert.Same(vm.Connect,provider.Command);
+                var google=Assert.Single(providers,entry=>Equals(entry.Header,"Google Drive")); Assert.Equal("cloud",Assert.IsType<CommandGlyph>(google.Icon).IconName); Assert.Same(vm.ConnectGoogle,google.Command);
                 provider.Command.Execute(null); Assert.Equal(2,vm.Rows.Count);
             } finally {add.ContextMenu.IsOpen=false;}
         });

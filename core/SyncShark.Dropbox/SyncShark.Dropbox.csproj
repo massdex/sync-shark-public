@@ -9,8 +9,10 @@
   <ItemGroup>
     <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
     <Using Include="SyncShark.Core.Contracts" />
-    <Compile Condition="'$(TargetFramework)' == 'net10.0'" Remove="SignInCallback.cs" />
-    <EmbeddedResource Condition="'$(TargetFramework)' == 'net10.0-windows'" Include="SignInReturn.html" LogicalName="SyncShark.Dropbox.SignInCallback" />
+    <Compile Condition="'$(TargetFramework)' == 'net10.0'" Remove="SignInCallback.cs;LoopbackReturn.cs;Google/**/*.cs" />
+    <EmbeddedResource Condition="'$(TargetFramework)' == 'net10.0-windows'" Include="SignInReturn.html" LogicalName="SyncShark.Dropbox.LoopbackReturn" />
+    <EmbeddedResource Condition="'$(TargetFramework)' == 'net10.0-windows' and Exists('Google/google-routes.json')"
+                      Include="Google/google-routes.json" LogicalName="SyncShark.GoogleRoutes.json" />
     <EmbeddedResource Include="dropbox-routes.json" LogicalName="SyncShark.DropboxRoutes.json" />
     <EmbeddedResource Include="file-thumbnails.json" LogicalName="SyncShark.FileThumbnails.json" />
   </ItemGroup>

@@ -158,7 +158,7 @@ public class PairEditorWorkspaceTests
     {
         var editor = TestHost.Editor(new ReleasedCommandHost([pair]), dialogs);
         editor.Draft = kind + ":sample";
-        Assert.Equal(label, Assert.Single(editor.IgnoreRows).Subtitle);
+        Assert.Equal(label, Assert.Single(editor.IgnoreRows.SkipLast(1)).Subtitle);
     }
 
     /// <summary>Search and a cancelled question send nothing.</summary>

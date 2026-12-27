@@ -109,7 +109,7 @@ internal sealed class SyncRoot(PairDef pair, ILog log)
         lock (this) {
             if (connection != null) return;
             lock (active) closing = false;
-            connection = CloudFiles.CfConnectSyncRoot(pair.LocalRoot, Fetch, Cancel, log);
+            connection = CloudFiles.CfConnectSyncRoot(pair.LocalRoot, Fetch, Cancel, log, Rename);
             Cli.Shared.LogFiles.Result(nameof(Connect),nameof(Outcome.Done),detail:pair.Id);
         }
 #endif
@@ -126,12 +126,56 @@ internal sealed class SyncRoot(PairDef pair, ILog log)
             active.Add(request, stop);
         }
         try { Entry.FetchAsync(request, path, version, offset, length, stop.Token).GetAwaiter().GetResult(); }
-        finally {
-            lock (active) {
-                active.Remove(request);
-                Monitor.PulseAll(active);
-            }
+        finally { End(request); }
+    }
+
+    private void End(Request request)
+    {
+        lock (active) {
+            active.Remove(request);
+            Monitor.PulseAll(active);
         }
+    }
+
+    // The move waits on this thread until its one answer; the download that it may need is a fetch of its own. While closing nothing waits for the
+    // question and nothing is downloaded for it.
+    private void Rename(Request request, string from, string to, long? fileId, Action<bool> answer)
+    {
+        const string contents = "Contents", allowed = "Allowed", refused = "Refused", failed = "Failed";
+        void Note(string operation, string outcome, Exception? error = null)
+        {
+            try { LogLine.Result(Cli.Shared.LogFiles.App, operation, outcome, from, to, error); }
+            catch (Exception) { /* A broken log must not keep Windows waiting. */ }
+        }
+        using var stop = new CancellationTokenSource();
+        lock (active) {
+            if (closing) stop.Cancel();
+            else active.TryAdd(request, stop);
+        }
+        try {
+            Note(nameof(Rename), LogLine.Requested);
+            (bool Allowed, bool? Filled, IDisposable? Held, Exception? Error) move = (true, null, null, null);
+            try { if (fileId is {} id) move = Entry.LeaveSync(Exact(from), Exact(to), id, stop.Token); }
+            catch (Exception e) { move.Error = e; } // Its place in the pair is unknown, so nothing is known of the file.
+            // Nothing stands between the last look at the token and the answer.
+            using (move.Held) {
+                try {
+                    answer(move.Allowed);
+                    Note(nameof(Rename), move.Allowed ? allowed : refused, move.Error);
+                }
+                catch (Exception e) { Note(nameof(Rename), failed, e); }
+            }
+            if (move.Filled is {} filled) Note(contents, filled ? nameof(Outcome.Done) : failed);
+        }
+        finally { End(request); }
+    }
+
+    // The path in the pair with every name as it is; without the prefix a final dot or space would be dropped.
+    private string Exact(string full)
+    {
+        const string prefix = @"\\?\";
+        return PathNames.RelativeUnderLocalRoot(prefix + pair.LocalRoot, prefix + full) ?? PathNames.RelativeUnderLocalRoot(prefix + Physical(pair.LocalRoot), prefix + full)
+            ?? throw new InvalidDataException(full);
     }
 
     private void Cancel(Request request) { lock (active) active.GetValueOrDefault(request)?.Cancel(); }

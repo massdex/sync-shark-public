@@ -16,13 +16,7 @@ public static class RecycleBin
         ct.ThrowIfCancellationRequested();
         if (Prepare(target, expected, ct) is not {} prepared) return null;
         expected = prepared;
-        var access = LocalNative.ReadAttributes | LocalNative.DeleteAccess;
-        if (!expected.IsFolder && newHash != null) access |= LocalNative.ReadData;
-        SafeFileHandle opened;
-        try { opened = target.Open(access, FileShare.Read); }
-        catch (Exception e) when (LocalErrors.IsFileFailure(e) && LocalErrors.Cause(e, TextKey.RecycleFailed) == TextKey.FailLocalInUse)
-        { throw new ItemFailedException(target.Full, TextKey.RecycleFailed, e); }
-        using var held = LocalWrites.Hold(opened, target.Full, expected);
+        using var held = OpenForRecycle(target, expected, newHash);
         var leaf = Path.GetFileName(IdentityPaths.FinalPath(held));
         try
         {
@@ -54,12 +48,24 @@ public static class RecycleBin
         }
     }
 
+    private static SafeFileHandle OpenForRecycle(HeldTarget target, LocalFacts expected, Func<IContentHash>? newHash)
+    {
+        var access = LocalNative.ReadAttributes | LocalNative.DeleteAccess;
+        if (LocalFacts.IsPointer(expected)) return LocalWrites.Hold(target.Open(access, FileShare.None), target.Full, expected);
+        if (!expected.IsFolder && newHash != null) access |= LocalNative.ReadData;
+        SafeFileHandle opened;
+        try { opened = target.Open(access, FileShare.Read); }
+        catch (Exception e) when (LocalErrors.IsFileFailure(e) && LocalErrors.Cause(e, TextKey.RecycleFailed) == TextKey.FailLocalInUse)
+        { throw new ItemFailedException(target.Full, TextKey.RecycleFailed, e); }
+        return LocalWrites.Hold(opened, target.Full, expected);
+    }
+
     private static LocalFacts? Prepare(HeldTarget target, LocalFacts expected, CancellationToken ct)
     {
         if (LocalFacts.IsPointer(expected))
         {
             // Shared with nobody: a pointer another program reads would keep its name and lose its pin, and nothing could be installed there.
-            using var pointer = LocalWrites.Hold(target.Open(LocalNative.ReadAttributes | LocalNative.DeleteAccess, FileShare.None), target.Full, expected);
+            using var pointer = OpenForRecycle(target, expected, null);
             var (version, bytes) = CloudFiles.CfGetPlaceholderInfo(pointer);
             ct.ThrowIfCancellationRequested();
             if (version == null) throw new ChangedUnderneathException(target.Full);
@@ -138,14 +144,18 @@ public static class RecycleBin
     private static readonly Lock room = new();
 
     /// <summary>Makes room for this many bytes on the volume of a held folder; false when even the whole bin there would not be enough.</summary>
-    internal static bool MakeRoom(SafeFileHandle folder, string? fixture, long bytes, Func<(long Blocks, long BlockBytes)>? free, CancellationToken ct, ILog? log)
+    internal static bool MakeRoom(HeldTarget target, string? fixture, long bytes, Func<(long Blocks, long BlockBytes)>? free,
+        CancellationToken ct, ILog? log, LocalFacts? expected = null, Func<IContentHash>? newHash = null)
     {
+        var folder = target.Parent;
         var volume = VolumeRoot(folder);
         free ??= () => NativeWrites.FreeSpace(volume);
         if (BinRoom.Fits(free(), bytes)) return true;
         // One at a time, so that two downloads do not each delete for the room that one of them already made.
         lock (room)
         {
+            // Do not spend older versions on a replacement already blocked by another open file.
+            if (expected is { IsFolder: false }) OpenForRecycle(target, expected, newHash).Dispose();
             DirectoryChain? pin = null;
             try { return BinRoom.Make(bytes, free, OldestFirst, Released, Delete, ct); }
             catch (IOException e) when (LocalErrors.Missing(e.HResult)) { return false; } // No private bin yet.

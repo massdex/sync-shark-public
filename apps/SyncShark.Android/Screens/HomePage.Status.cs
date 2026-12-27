@@ -194,7 +194,7 @@ internal sealed partial class HomePage
     {
         var word=PairStateMapper.Word(pair);
         if(pair.ProblemText is {} problem)return (word,problem,OpenNotices);
-        if(pair is {Running:true,Phase:nameof(PairPhase.DiskFull)})return (word,ClientText.Format(ClientKey.HomeDiskFull,DeviceWords.Device),
+        if(pair.Phase==nameof(PairPhase.DiskFull))return (word,ClientText.Format(ClientKey.HomeDiskFull,DeviceWords.Device),
             ()=>Storage.FolderAccess.OpenSettings(ui,new global::Android.Content.Intent(global::Android.Provider.Settings.ActionInternalStorageSettings)));
         if(live==null || pair.Activity is not {} activity || activity.Kind==K.Idle)return PairStateMapper.Map([pair]) switch {
             TrayState.NeedsAttention=>(word,NoticeText(pair),OpenNotices),

@@ -65,7 +65,7 @@ public sealed partial class HostApi
                 case nameof(CreateFolder):
                     account=Input<CreateFolder>().Account;
                     break;
-                case nameof(FolderChildren) when Input<FolderChildren>() is {Pair:null,Side:null,IncludeDeleted:not true,Paged:true,StrictMissing:true} p:
+                case nameof(FolderChildren) when Input<FolderChildren>() is {Pair:null,Side:null,ParentId:null,IncludeDeleted:not true,Paged:true,StrictMissing:true} p:
                     account=p.Account;
                     break;
                 case nameof(FolderChanges):

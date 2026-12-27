@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Store;
+using static SyncShark.Android.Tests.StageLimit;
 
 namespace SyncShark.Android.Tests;
 
@@ -457,15 +458,16 @@ internal static class ObserverMoveTests
     }
 
     // The service runs, and a whole turn runs before and after every write and merge of the round that has the move: nothing of the left-out item is ever
-    // sent, and what took its place arrives in the same session. A synced folder is replaced in the same round, and its new name sorts before its old one: the
-    // file in it is moved in Dropbox. Were the new place stored before the old name, the turn between the two would send that file as a new one.
+    // sent, and a new folder that took its place arrives in the same session. A new file there is not sent: until an exclusion follows its item by ID, the old name
+    // stays left out too, as an editor that saves a file also leaves a backup and a new file. A synced folder is replaced in the same round, and its new name sorts
+    // before its old one: the file in it is moved in Dropbox. Were the new place stored before the old name, the turn between the two would send that file as a new one.
     internal static async Task ReplacedWhileRunning(TestHost world, bool folder)
     {
         const string id = "pair", old = "A", target = "N/A", kept = "/kept", synced = "T", movedTo = "C", file = "/file";
         string? number = null;
         void NothingSentAnew()
         {
-            Check.Require(!EverSent(world, id, target), "The left-out item was sent");
+            Check.Require(!EverSent(world, id, target) && (folder || !EverSent(world, id, old)), "The left-out item was sent, or the file at its old name");
             Check.Require(InDropbox(world, id).GetValueOrDefault(movedTo + file) is not { } now || now == number, "The synced file was sent as a new one");
         }
         var round = new WatchedRound(world, id, NothingSentAnew);
@@ -509,9 +511,9 @@ internal static class ObserverMoveTests
             else { File.Move(world.At(old), world.At(target)); File.Move(replacement, world.At(old)); }
         });
         Check.Require(!folder || watched!.Merges > 1, "No turn ran around the merges of both folders");
-        await Arrives(folder ? old + kept : old);
         if (folder)
         {
+            await Arrives(old + kept);
             await Arrives(synced + kept);
             await Until("the synced file is moved", () => InDropbox(world, id) is var now && now.ContainsKey(movedTo + file) && !now.ContainsKey(synced + file));
         }
@@ -519,6 +521,7 @@ internal static class ObserverMoveTests
         File.WriteAllText(world.At("last"), old);
         await Arrives("last");
         NothingSentAnew();
+        Check.Require(folder || world.Definition(id).Rules.Exclusions.Any(e => e.Path == old), "The old name of the file is no longer left out");
         Check.Require(round.Turns != 0 && !EverSent(world, id, target), "No turn ran between the writes, or the left-out item was sent");
         Check.Require(world.RepairCount(LogLine.InProgressOutcome) == walks, "The change walked the pair");
     }
@@ -671,10 +674,10 @@ internal static class ObserverMoveTests
     /// rules is one in which they change after it began.</summary>
     private sealed class OldRules(ILocalObserver real) : PassedOn(real)
     {
-        public override Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action<string, int?> repair, CancellationToken ct, bool owned = false, Action<string, long, bool>? reconcile = null)
+        public override Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action<string, int?> repair, CancellationToken ct, Func<bool>? stillLinked = null, Action<string, long, bool>? reconcile = null)
         {
             var old = scope();
-            return base.AttachAsync(pair, () => old, start, changed, repair, ct, owned, reconcile);
+            return base.AttachAsync(pair, () => old, start, changed, repair, ct, stillLinked, reconcile);
         }
     }
 
@@ -924,8 +927,9 @@ internal static class ObserverMoveTests
     }
 
     // A left-out folder is renamed and another one is made at its old name; an item in it is left out by a rule of its own, and nothing of either was ever synced.
-    // The item went back to its own path: its exclusion stays there, and only the folder's goes to the new name. Or it went along: both go, and an unrelated item at
-    // the old path is sent. This notices a round that names only the two folders, which sends the item that stayed, and one that takes any item there for it.
+    // The item went back to its own path: its exclusion stays there, and only the folder's goes to the new name. Or it went along: both go, and until an exclusion
+    // follows its item by ID, the old path stays left out too, so an unrelated item there is not sent. This notices a round that names only the two folders, which
+    // takes the exclusion of the item that stayed along, and one that takes any item there for it, which leaves the item that went along without its own.
     internal static async Task StayedUnderLeftOut(TestHost world, bool folder, bool wentAlong)
     {
         const string id = "pair", place = "A", moved = "C", item = "A/own", along = "C/own", hidden = "/hidden", kept = "A/kept";
@@ -936,7 +940,7 @@ internal static class ObserverMoveTests
             File.WriteAllText(world.At(folder ? item + hidden : item), text);
         }
         Task Rules(params string[] paths) => StageLimit.Run("the store takes the rules", ct => world.Store.Pairs.SetRulesAsync(id, rules => rules with { FirstSyncs = [], Exclusions = [.. paths.Select(path => new Exclusion(path))] }, ct));
-        void RequireRules(string when) => Check.Require(world.Definition(id).Rules.Exclusions.Select(e => e.Path).SequenceEqual([moved, wentAlong ? along : item]),
+        void RequireRules(string when) => Check.Require(world.Definition(id).Rules.Exclusions.Select(e => e.Path).SequenceEqual(wentAlong ? [moved, along, item] : [moved, item]),
             $"An exclusion is at the wrong name {when}: " + string.Join(", ", world.Definition(id).Rules.Exclusions.Select(e => e.Path)));
         Directory.CreateDirectory(world.At(place));
         Make(item);
@@ -956,7 +960,7 @@ internal static class ObserverMoveTests
         await world.Start(); await world.Settle();
         RequireRules("after the turn");
         Check.Require(InDropbox(world, id).ContainsKey(kept) && !EverSent(world, id, moved), "The left-out folder was sent, or the new one at its old name was not");
-        Check.Require(wentAlong ? InDropbox(world, id).ContainsKey(folder ? item + hidden : item) : !EverSent(world, id, item), "The item that stayed was sent, or the unrelated one was left out");
+        Check.Require(!EverSent(world, id, item), "The item at the old path was sent");
     }
 
     // A known folder with files takes the old name of an item that is not left out: it is listed in the round that finds it there, once, also when only the folder
@@ -1234,10 +1238,6 @@ internal static class ObserverMoveTests
         public Task<bool> IsDeletedNameAsync(string pairId, string key, CancellationToken ct) => real.IsDeletedNameAsync(pairId, key, ct);
         public IAsyncEnumerable<ItemRow> RemovalTargetsAsync(string pairId, string key, CancellationToken ct) => real.RemovalTargetsAsync(pairId, key, ct);
     }
-
-    private static Task Until(string outcome, Func<bool> reached) => StageLimit.Run(outcome, async ct => {
-        while (!reached()) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
-    });
 
     // Replace the root after the watcher drained its input, before it commits the observed change.
     internal static async Task ReplacedRoot(Context context)

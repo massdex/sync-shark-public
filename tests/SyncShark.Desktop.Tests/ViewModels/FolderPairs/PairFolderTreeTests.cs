@@ -71,7 +71,7 @@ public sealed class PairFolderTreeTests
         var vm=Page(host,new RecordingDialogService());
         await vm.LoadExclusions(); await Assert.Single(vm.ExcludedPaths).PrimaryCommand.ExecuteAsync(); Assert.Empty(host.Batches);
         await vm.Discard.ExecuteAsync(); await vm.Save.ExecuteAsync(); Assert.Empty(host.Batches);
-        vm.RuleInput="FileName:test"; await vm.AddRule.ExecuteAsync(); await Assert.Single(vm.IgnoreRows).PrimaryCommand.ExecuteAsync(); Assert.Empty(vm.IgnoreRows); Assert.Empty(host.Updates);
+        vm.RuleInput="FileName:test"; await vm.AddRule.ExecuteAsync(); await Assert.Single(vm.IgnoreRows.SkipLast(1)).PrimaryCommand.ExecuteAsync(); Assert.Empty(vm.IgnoreRows.SkipLast(1)); Assert.Empty(host.Updates);
     }
 
     /// <summary>Checks this case: pair tree groups by kind and sorts numbers like Explorer.</summary>
@@ -167,6 +167,38 @@ public sealed class PairFolderTreeTests
         var before=page.ErrorMessage; var cancel=page.Folders.UndoFocusedTicks();
         foreach(var path in new[]{@"C:\Folder",@"D:\Folder"}) await page.Folders.ExplorerToggle("local",path,false,()=>false);
         Assert.NotEqual(before,page.ErrorMessage); cancel(); Assert.Equal(before,page.ErrorMessage);
+    }
+
+    private static readonly string Reserved=IgnoreRule.Reserved.Value;
+
+    /// <summary>In a saved pair the reserved folder opens and shows its tick, but the tick cannot change, also in a search result. A file of that name, a folder whose name only begins the same and the pair's own folder keep theirs.</summary>
+    [Theory, InlineData("local"), InlineData("remote")]
+    public async Task The_reserved_folder_opens_but_its_tick_is_disabled(string side) {
+        var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account").Definition; var host=new SelectionHost(pair,ApiResult.Ok,ApiResult.Ok);
+        var page=Page(host,new RecordingDialogService()); page.SelectPair(pair.Id); await page.LoadExclusions();
+        host.ChildReply=()=>Task.FromResult(new ApiResult(ApiResult.Ok,new FolderChild[]{new(Reserved.ToUpperInvariant(),true),new(Reserved+" 2",true)}));
+        var top=Top(page,side); await top.Load.ExecuteAsync(); var folder=top.Nodes[0]!; var like=top.Nodes[1]!;
+        Assert.True(folder.Included); Assert.False(folder.Toggle.CanExecute(null)); Assert.True(like.Toggle.CanExecute(null)); Assert.True(top.Toggle.CanExecute(null));
+        await folder.Toggle.ExecuteAsync(); Assert.True(folder.Included); Assert.False(page.Edited);
+        await folder.OpenChildren(); Assert.Equal(2,folder.Nodes.Length);
+        string root=side=="local" ? pair.LocalRoot : pair.RemoteRoot, outside=side=="local" ? @"C:\" : "/";
+        FolderNode Node(string parent,string path,string label,bool isFolder) => new(page,pair,side,FolderSelection.Child(side,parent,path),label,isFolder,appeared:true);
+        Assert.False(Node(FolderSelection.Child(side,root,"Docs"),Reserved,"Found",true).Toggle.CanExecute(null));
+        Assert.True(Node(root,Reserved,Reserved,false).Toggle.CanExecute(null)); Assert.True(Node(outside,Reserved,Reserved,true).Toggle.CanExecute(null));
+        // While other folders are being chosen for the pair, the folder can be picked like any other.
+        bool? offered=null; folder.Toggle.CanExecuteChanged+=(_,_)=>offered=folder.Toggle.CanExecute(null);
+        page.Folders.PickRoot(side,FolderSelection.Child(side,outside,"Other")); top.NotifyState(); Assert.True(offered);
+    }
+
+    /// <summary>A tick on the folder above it takes a left-out reserved folder along, as it does one that a rule of the user hides.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task A_tick_on_the_folder_above_takes_the_reserved_folder_along(bool reserved) {
+        var leaf=reserved ? Reserved : "cache";
+        var saved=TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account"); var path="Docs/"+leaf;
+        saved=saved with {Definition=saved.Definition with {Rules=saved.Definition.Rules with {Exclusions=[new(path)],Ignores=[new(IgnoreRule.KindName.FolderName,"cache")]}}};
+        var page=Page(new ReleasedCommandHost([saved]),new RecordingDialogService()); await page.LoadExclusions(); var pair=page.Selected!.Definition;
+        Assert.False(page.Tick(pair,path,"local")); Assert.Null(page.Tick(pair,"Docs","local"));
+        await Click(page,"local","Docs"); Assert.True(page.Tick(pair,path,"local")); Assert.True(page.Edited);
     }
 
     // The row of the pair's own folder on one side.

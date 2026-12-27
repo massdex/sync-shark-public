@@ -47,7 +47,7 @@ public sealed class CompiledWordingTests
         ["Massdex.SyncShark.Desktop.Services.WindowsStartup.get_DesktopCommand"] = ["\"", "Sync Shark Desktop.exe"],
         ["Massdex.SyncShark.Desktop.Services.WindowsStartup.get_StartupCommand"] = [" --tray"],
         ["Massdex.SyncShark.Desktop.Themes.DesktopSizes..ctor"] = ["Border", "Column", "Margin", "Padding", "Radius"],
-        ["Massdex.SyncShark.Desktop.ViewModels.Connections.ConnectionsViewModel..ctor"] = ["ok", "partial"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Connections.ConnectionsViewModel.DisconnectAccount"] = ["ok", "partial"],
         ["Massdex.SyncShark.Desktop.ViewModels.Files.FileMedia.Changed"] = ["Video"],
         ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesRow.get_Icon"] = ["delete", "folder"],
         ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesRow.get_Modified"] = ["g"],

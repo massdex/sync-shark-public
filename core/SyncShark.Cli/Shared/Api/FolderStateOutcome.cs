@@ -18,6 +18,6 @@ public sealed record FolderStateOutcome(string Path, string Stored, string Displ
     /// <summary>Whether this row keeps a synced folder on one side only, so that the other copy goes once the folder has synced.</summary>
     public bool SyncsFirst() => Stored == FolderStateChange.Synced && State is FolderStateChange.PcOnly or FolderStateChange.DropboxOnly;
     /// <summary>What has not synced yet in a folder whose sync this row stops, or null. A folder that syncs first loses none of it.</summary>
-    public string? Waiting() => !SyncsFirst() && ToPc is { } pc && ToDropbox is { } dropbox
+    public string? Waiting() => State == FolderStateChange.NotSynced && ToPc is { } pc && ToDropbox is { } dropbox
         ? Text.Get(TextKey.StatusPendingIncoming, (TextArg.Path, Path), (TextArg.Count, CommandText.Count(pc)), (TextArg.Total, CommandText.Count(dropbox))) : null;
 }

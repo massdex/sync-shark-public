@@ -39,25 +39,29 @@ public sealed class FolderChangeTests
         var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a"); var host=new ReleasedCommandHost([pair]);
         if(start!=Synced.Value) await host.Call("pair.setExclusion",new SetExclusion("p",[new("Photos",start)]));
         FolderChangeRow? row=null;
-        var dialogs=new RecordingDialogService {EditFolders=form=>{ row=Assert.Single(form.Rows); return false; }};
+        var dialogs=new RecordingDialogService {EditFolders=form=>{
+            row=Assert.Single(form.Rows);
+            if(start==Both.Value && expected==Pc.Value) {
+                row.Selection=Synced; var synced=Assert.Single(form.Rows); Assert.True(synced.ShowChoices);
+                Assert.Equal(FirstRunPolicy.NewestWins,synced.Choices.Differs.Rule); Assert.Equal(FolderStateChange.Respect,synced.Choices.OneSide.Value);
+                synced.Selection=Pc; row=Assert.Single(form.Rows); Assert.False(row.ShowChoices);
+            }
+            return false;
+        }};
         var vm=Page(host,dialogs); await vm.LoadExclusions();
         if(vm.Tick(pair.Definition,"Photos","local")!=pc) await Click(vm,"local","Photos");
         if(vm.Tick(pair.Definition,"Photos","remote")!=db) await Click(vm,"remote","Photos");
-        await vm.Save.ExecuteAsync(); Assert.Equal(pc,vm.Tick(pair.Definition,"Photos","local")); Assert.Equal(db,vm.Tick(pair.Definition,"Photos","remote"));
+        await vm.Save.ExecuteAsync(); Assert.False(vm.HasError); Assert.Equal(pc,vm.Tick(pair.Definition,"Photos","local")); Assert.Equal(db,vm.Tick(pair.Definition,"Photos","remote"));
         if(start==expected) { Assert.Null(row); return; }
         Assert.NotNull(row); Assert.Equal(expected,row.Outcome.Value); Assert.Equal(start==Both.Value && expected==Synced.Value,row.ShowChoices);
         if(expected==Synced.Value && start!=Both.Value) Assert.Equal(start==Pc.Value?"Copy from this PC to Dropbox.":"Copy from Dropbox to this PC.",row.Explanation);
         if(expected==Dropbox.Value) Assert.Equal("Sync Shark moves the copy of Photos on this PC to its bin. The folder stays in Dropbox.",row.Explanation);
-        if(start==Both.Value && expected==Pc.Value) {
-            Assert.StartsWith("Sync Shark removes the copy of Photos from Dropbox. The folder stays on this PC.",row.Explanation); row.Outcome=Synced; Assert.True(row.ShowChoices);
-            Assert.Equal(FirstRunPolicy.NewestWins,row.Choices.Differs.Rule); Assert.Equal(FolderStateChange.Respect,row.Choices.OneSide.Value);
-            row.Outcome=Pc; Assert.False(row.ShowChoices); Assert.Contains("removes the copy of Photos from Dropbox",row.Explanation);
-        }
+        if(start==Both.Value && expected==Pc.Value) Assert.StartsWith("Sync Shark removes the copy of Photos from Dropbox. The folder stays on this PC.",row.Explanation);
         Assert.Equal(start==Synced.Value?0:1,host.Pairs.Single().Definition.Rules.Exclusions.Count);
     }
     /// <summary>One click on a child's Dropbox tick changes that tick only, from whatever the child inherited. The Save asks for the folder, which syncs
     /// again, and for each item in it with the state it has now and its new one; an item that comes later syncs. The box shows these states and
-    /// offers no other. An item that now only one side keeps still has to sync with its folder, so its other copy waits.</summary>
+    /// offers each reachable choice. An item that now only one side keeps still has to sync with its folder, so its other copy waits.</summary>
     [Theory]
     [InlineData(FolderStateChange.NotSynced,false,true,FolderStateChange.PcOnly)]
     [InlineData(FolderStateChange.PcOnly,false,false,FolderStateChange.NotSynced)]
@@ -74,7 +78,8 @@ public sealed class FolderChangeTests
         await vm.Save.ExecuteAsync(); Assert.NotNull(rows);
         Assert.Equal([(folder,start,Synced.Value),(child,start,expected),(sibling,start,start)],rows.Select(r=>(r.Path,r.Current.Value,r.Outcome.Value)));
         Assert.Equal((folder,start),Shown().Single());
-        Assert.All(rows,row=>{ var shown=row.Outcome; Assert.True(row.Fixed); Assert.Empty(row.Outcomes); foreach(var other in new[]{Synced,Pc,Dropbox,Both}) row.Outcome=other; Assert.Equal(shown,row.Outcome); });
+        Assert.True(rows[0].PartlyTicked); Assert.Null(rows[0].Selection);
+        Assert.All(rows,row=>{ Assert.Contains(row.Outcome,row.Outcomes); Assert.Contains(Synced,row.Outcomes); });
         Assert.Equal([start==Both.Value,false,false],rows.Select(row=>row.ShowChoices));
         // The sibling stays as it was, but what is chosen for a folder can remove files in it: its own row promises nothing.
         Assert.Equal("",rows[2].Explanation);
@@ -93,13 +98,103 @@ public sealed class FolderChangeTests
         await host.Call("pair.setExclusion",new SetExclusion("p",[new("Documents",FolderStateChange.DropboxOnly),new("Documents/Sub/Child",FolderStateChange.NotSynced),new("Documents2",FolderStateChange.NotSynced)]));
         FolderChangeRow folder=new("Documents",Dropbox,Synced), child=new("Documents/Sub/Child",Both,Synced), alone=new("Documents2",Both,Synced);
         var save=new FolderSave(host,"p",[folder,child,alone]); await save.Preview(); Assert.True(save.Ready); Assert.False(folder.ShowChoices);
-        Assert.Equal([true,true,false],save.Rows.Select(row=>row.Fixed)); Assert.Equal([0,0,4],save.Rows.Select(row=>row.Outcomes.Count));
+        Assert.All(save.Rows,row=>Assert.Contains(Synced,row.Outcomes)); Assert.Equal(4,alone.Outcomes.Count);
         Match(child); Correct(child);
         Match(alone); alone.Outcome=Dropbox; Assert.True(save.Ready); Assert.False(alone.ShowChoices);
         alone.Outcome=Synced; Refused(alone); Correct(alone);
         void Match(FolderChangeRow row) { row.Choices.OneSide=row.Choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); Refused(row); }
         void Refused(FolderChangeRow row) { Assert.False(save.Ready); Assert.True(save.HasError); Assert.Equal(Synced,row.Outcome); Assert.True(row.ShowChoices); }
         void Correct(FolderChangeRow row) { row.Choices.Differs=row.Choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins); Assert.True(save.Ready); }
+    }
+    /// <summary>The final choice collapses the split; Cancel leaves the two original ticks and their exception in the editor.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Last_child_back_to_not_synced_saves_the_whole_folder_only_after_yes(bool accept) {
+        var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a"); var host=new RecordingHost(new([pair]));
+        var dialogs=new RecordingDialogService(); var page=Page(host,dialogs);
+        await Click(page,"local","Photos"); await Click(page,"remote","Photos"); await Click(page,"remote","Photos/Spring");
+        dialogs.EditFolders=form=>{
+            var child=form.Rows.Single(row=>row.Path=="Photos/Spring"); Assert.Equal(Pc,child.Selection);
+            child.Selection=null; child.Selection=Pc; Assert.Single(host.Sent.OfType<SetExclusion>());
+            child.Selection=Both; return accept;
+        };
+        await page.Save.ExecuteAsync(); Assert.False(page.HasError);
+        var batches=host.Sent.OfType<SetExclusion>().ToArray(); Assert.Equal(accept?3:2,batches.Length);
+        Assert.True(batches[0].Preview && batches[1].Preview); Assert.Equal(!accept,batches[^1].Preview);
+        var last=Assert.Single(batches[^1].Rows); Assert.Equal(("Photos",Both.Value),(last.Path,last.State));
+        Assert.Equal(accept?FolderStateOutcome.StopSync:null,last.Outcome); Assert.Equal(!accept,page.Edited);
+        Assert.Equal(accept?false:(bool?)null,page.Tick(pair.Definition,"Photos","remote"));
+        Assert.False(page.Tick(pair.Definition,"Photos/Later","local")); Assert.Equal(!accept,page.Tick(pair.Definition,"Photos/Spring","remote"));
+    }
+    /// <summary>A failed listing restores the last preview, never an invalid answer. A hidden winner returns with its path.</summary>
+    [Fact]
+    public async Task Failed_choice_keeps_the_previous_answers_and_confirm_eligibility() {
+        var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a"); var inner=new ReleasedCommandHost([pair]);
+        await inner.Call("pair.setExclusion",new SetExclusion("p",[new("Photos",Both.Value),new("Documents",Both.Value)]));
+        var host=new RecordingHost(inner); var dialogs=new RecordingDialogService(); var page=Page(host,dialogs);
+        foreach(var path in new[]{"Photos","Documents"}) { await Click(page,"local",path); await Click(page,"remote",path); }
+        var observed=new List<(bool Ready,bool Failed,Option? Selection)>(); using var log=new FailureLog();
+        dialogs.EditFolders=form=>{
+            FolderChangeRow Photo()=>form.Rows.Single(row=>row.Path=="Photos");
+            var choices=Photo().Choices; choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins);
+            Photo().Selection=Pc; Assert.False(Photo().ShowChoices); Photo().Selection=Synced;
+            Assert.Same(choices,Photo().Choices); Assert.Equal(FirstRunPolicy.LocalWins,Photo().Choices.Differs.Rule);
+            FolderChangeRow Other()=>form.Rows.Single(row=>row.Path=="Documents");
+            host.Listing=read=>read.Side=="remote" ? new(ApiResult.Unavailable) : null;
+            void TryChange() { Other().Selection=Pc; observed.Add((form.Ready,form.HasError,Other().Selection)); }
+            // Both folders share their root listing. A new snapshot makes this a real failed read.
+            page.Folders.NewListingSnapshot(); TryChange();
+            choices.OneSide=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match);
+            choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.NewestWins);
+            TryChange(); choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins);
+            return true;
+        };
+        await page.Save.ExecuteAsync(); Assert.False(page.HasError);
+        Assert.Equal([true,false],observed.Select(x=>x.Ready)); Assert.All(observed,x=>{ Assert.True(x.Failed); Assert.Equal(Synced,x.Selection); });
+        var save=Assert.Single(host.Sent.OfType<SetExclusion>(),batch=>!batch.Preview);
+        var photo=save.Rows.Single(row=>row.Path=="Photos"); Assert.Equal(("pc",FolderStateChange.Match),(photo.Differs,photo.OneSide));
+        Assert.All(save.Rows,row=>Assert.Equal(FolderStateOutcome.SyncAgain,row.Outcome));
+    }
+    /// <summary>After a stale confirmation, the new question and its next edit must both use the replacement listing.</summary>
+    [Fact]
+    public async Task Stale_confirm_relists_before_another_edit_and_requires_another_yes() {
+        var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a").Definition;
+        var host=new SelectionHost(pair,ApiResult.Ok,ApiResult.Ok) { SaveReply=new(ApiResult.Refused,Reason:ApiResult.Stale) };
+        var dialogs=new RecordingDialogService(); var page=Page(host,dialogs); var shown=new List<string[]>();
+        host.ChildReply=()=>Task.FromResult(new ApiResult(ApiResult.Ok,new FolderChild[]{new("B",true),new("C",true)}));
+        await Click(page,"local","A"); await Click(page,"remote","A"); await Click(page,"remote","A/B");
+        dialogs.EditFolders=form=>{
+            shown.Add(form.Rows.Select(row=>row.Path).ToArray());
+            if(shown.Count==1) { host.ChildReply=()=>Task.FromResult(new ApiResult(ApiResult.Ok,new FolderChild[]{new("B",true),new("Later",true)})); return true; }
+            form.Rows.Single(row=>row.Path=="A/B").Selection=Dropbox;
+            return false;
+        };
+        await page.Save.ExecuteAsync(); Assert.False(page.HasError); Assert.Equal(2,shown.Count);
+        Assert.Contains("A/C",shown[0]); Assert.Equal(["A/B","A/Later"],shown[1]);
+        Assert.Equal([true,false,true,true],host.Batches.Select(batch=>batch.Preview));
+        Assert.Equal(shown[1],host.Batches.Last().Rows.Select(row=>row.Path)); Assert.Equal(Dropbox.Value,host.Batches.Last().Rows[0].State);
+        Assert.True(page.Edited);
+    }
+    /// <summary>Returning the only edit to the stored state writes no folder batch, even when accepted.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task Empty_after_edit_only_clears_confirmed_folder_ticks(bool accept) {
+        var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a"); var host=new RecordingHost(new([pair]));
+        FolderSave? box=null; var dialogs=new RecordingDialogService {EditFolders=form=>{ box=form; form.Rows.Single().Selection=Synced; return accept; }};
+        var page=Page(host,dialogs); await Click(page,"local","Photos"); page.RuleInput="FileName:c"; await page.Save.ExecuteAsync();
+        Assert.NotNull(box); Assert.Empty(box.Rows); Assert.True(box.Ready); Assert.True(Assert.Single(host.Sent.OfType<SetExclusion>()).Preview);
+        Assert.Equal(accept,page.Tick(pair.Definition,"Photos","local")); if(accept) Assert.Single(host.Sent.OfType<PairUpdate>()); else Assert.Empty(host.Sent.OfType<PairUpdate>());
+    }
+    /// <summary>Cancel during an edit leaves the dialog and editor on their original ticks when the reply arrives.</summary>
+    [Fact]
+    public async Task Cancel_discards_an_outstanding_listing_before_it_can_preview() {
+        var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a").Definition; pair=pair with {Rules=pair.Rules with {Exclusions=[new("Photos")]}};
+        var host=new SelectionHost(pair,ApiResult.Ok,ApiResult.Ok); var pending=new TaskCompletionSource<ApiResult>();
+        var dialogs=new RecordingDialogService(); var page=Page(host,dialogs); await Click(page,"local","Photos"); await Click(page,"remote","Photos");
+        FolderSave? box=null; Task? choice=null; host.ChildReply=()=>pending.Task;
+        dialogs.EditFolders=form=>{ box=form; choice=form.Rows.Single().Choose!(Pc); return false; };
+        await page.Save.ExecuteAsync(); Assert.NotNull(box); Assert.False(box.Ready); Assert.False(box.Editable); Assert.NotEmpty(host.Reads);
+        pending.SetResult(new(ApiResult.Ok,new FolderChild[]{new("Photos",true)}));
+        Assert.NotNull(choice); await choice;
+        Assert.True(Assert.Single(host.Batches).Preview); Assert.Equal(Synced,Assert.Single(box.Rows).Selection); Assert.True(page.Edited);
     }
     /// <summary>The same click on an item in a folder that is in sync: nothing waits, and only the item gets a rule.</summary>
     [Fact]
@@ -157,10 +252,10 @@ public sealed class FolderChangeTests
         Assert.Contains(" Files copy across unless ",new SyncChoices().OneSideEffect);
         // The engine refuses Newest wins with Match exactly; its reason replaces the effect while the choice is made, and the choice stays.
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.DropboxWins);
-        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); choices.OneSide=match; Assert.Equal("Files only in Dropbox copy to this PC. Files only on this PC go to Sync Shark’s bin.",choices.OneSideEffect);
+        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); choices.OneSide=match; Assert.Equal("Files only in Dropbox copy to this PC. Files only on this PC go to Sync Shark’s bin. Files you add before this finishes can go to the recovery bin.",choices.OneSideEffect);
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.NewestWins); Assert.Equal(match,choices.OneSide);
         Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.MatchNeedsWinner),choices.OneSideEffect);
-        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins); Assert.Equal("Files only on this PC copy to Dropbox. Files only in Dropbox are removed from Dropbox.",choices.OneSideEffect);
+        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins); Assert.Equal("Files only on this PC copy to Dropbox. Files only in Dropbox are removed from Dropbox. Files you add before this finishes can go to the recovery bin.",choices.OneSideEffect);
         row.Outcome=Dropbox; row.ApplyPreview(new("Photos","synced","synced",false,"dropbox",FolderStateOutcome.RemovePc,2,1000,FolderStateOutcome.Current,["synced","pc","dropbox","both"],["Photos/Child"]));
         Assert.False(row.ShowChoices); Assert.Equal("Sync Shark moves the copy of Photos on this PC to its bin. The folder stays in Dropbox.",row.Explanation); Assert.DoesNotContain("Last known",row.Counts); Assert.Contains("Photos/Child",row.Nested);
     }

@@ -2,6 +2,8 @@ using System.Text.Json;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host;
+using SyncShark.Core.Tests.Dropbox;
+using SyncShark.Dropbox;
 
 namespace SyncShark.Core.Tests.Host;
 
@@ -18,13 +20,76 @@ internal static class FolderChildrenChecks
         var made=await api.Call("folder.create",new CreateLocalFolder(parent,"Draft"));
         var identity=ApiExchange.Required<CreatedLocalFolder>(made);
         Check.Require(!(await api.Call("folder.create",new {account,localParent=parent,name="Other"})).IsOk(),"Mixed account and PC targets must not create a folder");
-        Task<ApiResult> Rename(CreatedLocalFolder expected) => api.Call("item.move",new RenameLocalFolder(parent,"Draft","Named",expected));
+        Task<ApiResult> Rename(CreatedLocalFolder expected,string name="Named") => api.Call("item.move",new RenameLocalFolder(parent,"Draft",name,expected));
+        var refused=await Rename(identity,"a?b");
+        Check.Require(refused is { Status:ApiResult.Invalid, Refusal:TextKey.RequestFailed } && refused.Reason==Text.Get(TextKey.RequestFailed),
+            $"An invalid folder name exposed a parameter: {refused}");
         Check.Require(!(await Rename(identity with {FileId = ~identity.FileId})).IsOk() &&
             (await Rename(identity)).IsOk() && Directory.Exists(Path.Combine(parent,"Named")),"Rename must match the created PC folder");
     }
 
+    private static async Task GoogleFolders()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var root = f.Folder.FullName; var id = Connections.CreateGoogleId("first"); var store = new CredentialStoreChecks.Vault().Store();
+        var mode = "twins"; var calls = 0; var rows = new List<FolderChild>();
+        using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => {
+            calls++; var uri = request.RequestUri!;
+            if (mode == "client") return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest) {
+                Content = new StringContent("""{"error":"invalid_client"}""") });
+            return DropboxProviderChecks.Json(uri.AbsolutePath switch {
+                "/token" => HostContractChecks.GoogleGrant, "/v1/userinfo" => """{"sub":"first"}""",
+                "/drive/v3/files/root" => mode == "denied" ? DriveApiChecks.Root.Replace("true", "false") : DriveApiChecks.Root,
+                "/drive/v3/files/two" => DriveApiChecks.Root.Replace("parent", "two"),
+                "/drive/v3/files" => Children(SignInChecks.Query(uri)), _ => throw new InvalidOperationException() });
+        }));
+        var commands = HostContractChecks.GoogleCommands(f, store, http); var api = new HostApi(f.Host, commands);
+        var request = new FolderChildren(null, null, "", true, id, ParentId: "");
+        Task<ApiResult> List(FolderChildren input) => api.Call("folder.children", input, default, page => {
+            rows.AddRange(page.Deserialize<FolderChild[]>(ApiWire.Json)!);
+            if (mode == "race") store.SaveGoogle(id, HostContractChecks.GoogleBundle);
+            return Task.CompletedTask;
+        });
+        foreach (var bad in new[] { request with { Account = Connections.CreateConnectionId("first") }, request with { Pair = "pair" },
+            request with { Side = "local" }, request with { Path = "a" }, request with { Paged = false }, request with { IncludeDeleted = false },
+            request with { SingleSide = true }, request with { StrictMissing = true }, request with { ParentId = " " } })
+            Check.Require((await List(bad)).Status == ApiResult.Invalid, "Ambiguous or path-based Google listing accepted");
+        store.SaveGoogle(id, HostContractChecks.GoogleBundle);
+        Check.Require((await List(request)).Status == ApiResult.Stale && calls == 0, "Unconnected bundle used");
+        commands.Connections.SetConnected(root, ref root, id, true);
+        Check.Require(ApiExchange.Required<FolderCursor>(await List(request)) == new FolderCursor(null, null, "parent") &&
+            rows.SequenceEqual([new FolderChild("A/B", true, Id: "one"), new FolderChild("A/B", true, Id: "two")]) && calls == 5,
+            "Lost root, twins, slash or continuation");
+        Check.Require((await api.Call("folder.children", request)).Status == ApiResult.Unrepresentable, "No receiver silently lost rows");
+        rows.Clear();
+        Check.Require(ApiExchange.Required<FolderCursor>(await List(request with { ParentId = "two" })).ParentId == "two" && rows.Count == 0,
+            "Opening the second twin followed its name instead of its ID");
+        foreach (var (failure, status, key) in new[] { ("denied", ApiResult.Refused, TextKey.FolderUnavailable),
+            ("incomplete", ApiResult.Partial, TextKey.FolderListIncomplete), ("client", ApiResult.Failed, TextKey.GoogleConnectAgain),
+            ("race", ApiResult.Stale, TextKey.AccountChangeStale), ("late", ApiResult.Partial, TextKey.FolderListIncomplete) }) {
+            mode = failure; rows.Clear(); var result = await List(request);
+            if (status == ApiResult.Partial) Check.Require(result.Reason?.StartsWith(mode == "late" ? nameof(HttpRequestException) : nameof(InventoryIncompleteException), StringComparison.Ordinal) == true,
+                "Lost the cause of a partial listing: " + failure);
+            Check.Require(result.Status == status && result.Refusal == key && result.Value == null && rows.Count == (mode switch { "race" => 2, "late" => 1, _ => 0 }),
+                "A failed folder listing returned a choice or lost its reason: " + failure);
+        }
+        mode = "huge"; rows.Clear();
+        Check.Require((await List(request)).Status == ApiResult.Unrepresentable && rows.Count == 0, "An oversized row reached the receiver");
+
+        string Children(Dictionary<string,string> fields) {
+            if (fields["q"].StartsWith("'two' ", StringComparison.Ordinal)) return """{"incompleteSearch":false,"files":[]}""";
+            var next = fields.ContainsKey("pageToken");
+            if (next && mode == "late") throw new HttpRequestException();
+            var name = mode switch { "huge" => new string('x', PipeFrame.MaximumPayload), "late" => new string('x', PipeFrame.MaximumPayload / 2), _ => "A/B" };
+            object Row(string child) => new { id = child, name, parents = new[] { "parent" }, mimeType = "application/vnd.google-apps.folder", trashed = false };
+            if (next) return JsonSerializer.Serialize(new { incompleteSearch = mode == "incomplete", files = new[] { Row("two") } });
+            return JsonSerializer.Serialize(new { incompleteSearch = false, files = mode == "late" ? new[] { Row("a"), Row("b") } : new[] { Row("one") }, nextPageToken = "next" });
+        }
+    }
+
     public static async Task Run()
     {
+        await GoogleFolders();
         await UnusableFolder();
         await BlankName();
         await using var f = new HostContractChecks.Fixture();
@@ -111,6 +176,13 @@ internal static class FolderChildrenChecks
         // A paused pair can list a reappeared PC folder before the planner has an item record for it.
         const string reappearedPath = "Parent/RemoteOnly";
         var saved = await new FolderStatesSave(f.Host).SaveFolders(f.Host.Store.Pairs.Find(pair.Id)!, [new(reappearedPath, FolderStateChange.DropboxOnly)], false, default);
+        using (LogFiles.OpenApp(f.Folder.FullName)) {
+            var across = await api.Call("pair.setExclusion", new SetExclusion(pair.Id, [new(reappearedPath, FolderStateChange.PcOnly)], Preview:true));
+            Check.Require(across is { Status: ApiResult.Invalid, Refusal: TextKey.RequestFailed } && across.ShownReason() == Text.Get(TextKey.RequestFailed) &&
+                across.Reason == across.ShownReason() && f.Host.Store.Pairs.Find(pair.Id)!.Rules.Exclusions.SequenceEqual(saved.Rules.Exclusions) &&
+                RunLogChecks.ProcessLines(f.Folder.FullName).Any(line => line.Contains("ArgumentException: Target", StringComparison.Ordinal)),
+                $"An opposite choice exposed a field name or lost its cause: {across}");
+        }
         folder.CreateSubdirectory("RemoteOnly");
         var seen = ((IEnumerable<FolderChild>)(await Children(SetExclusion.Remote, "Parent")).Value!).Single(c => c.Name == "RemoteOnly");
         Check.Require(seen.NotSynced == true && !seen.Appeared && f.Host.Store.Pairs.Find(pair.Id, PathNames.Key(reappearedPath))?.Local == null,
@@ -268,9 +340,12 @@ internal static class FolderChildrenChecks
         }));
         await using var fixture=new HostContractChecks.Fixture(_=>Dropbox.DropboxProviderChecks.Provider(http)); await fixture.Start();
         var rows=new List<JsonElement>();
-        var reply=await new HostApi(fixture.Host,commands).Call("folder.children",new FolderChildren(null,null,"",Paged:true,Account:account,IncludeDeleted:true),default,
+        var request = new FolderChildren(null,null,"",Paged:true,Account:account,IncludeDeleted:true);
+        var reply=await new HostApi(fixture.Host,commands).Call("folder.children",request,default,
             page=>{ rows.AddRange(page.EnumerateArray().Select(row=>row.Clone())); return Task.CompletedTask; });
         Check.Require(reply.IsOk() && rows.Count==files.Length+4 && calls==1 && pictures.Length>0 && previews.Length>0,$"The listing answered {reply.Status} with {rows.Count} rows after {calls} requests");
+        Check.Require(!JsonSerializer.SerializeToElement(request, ApiWire.Json).TryGetProperty("parentId", out _) &&
+            reply.Value is JsonElement cursor && !cursor.TryGetProperty("parentId", out _), "Dropbox listing sent a Drive parent");
         foreach(var row in rows) {
             var name=row.GetProperty("name").GetString()!;
             bool Marked(string mark) => row.TryGetProperty(mark,out var value) && value.GetBoolean();

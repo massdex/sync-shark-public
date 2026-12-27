@@ -220,5 +220,63 @@ internal static class FolderTickChecks
         }
     }
 
-    public static async Task Run() { await Orders(); await BothWays(); await RemovalInside(); await EveryScreen(); await Listings(); await OneCopy(); await NewPair(); }
+    // Projecting a preview must not turn inherited ticks into independent choices for the next edit.
+    private static async Task SaveChoices()
+    {
+        var pair = Pair(); var editor = Clicked(pair, "p:A d:A d:A/B"); var draft = editor.Copy();
+        Check.Require((await Rows(pair, draft.Copy())).Rows == "A/B=pc A/C=both", "The first preview lost a sibling");
+        draft.Choose("A/B", FolderStateChange.NotSynced, false);
+        Check.Require((await Rows(pair, draft.Copy())).Rows == "A=both" && editor.Tick("A", Pc) == null, "Save expanded the original ticks");
+        foreach (var caught in new[] { false, true }) {
+            var saved = (await Saved(pair, draft.Copy(), caught))!;
+            Check.Require(Rules(saved) == Rules((await Saved(pair, Clicked(pair, "p:A d:A"), caught))!) && Draft(saved).Tick("A/later", Pc) == false,
+                "Choosing the last child separately left a later file syncing");
+            var split = (await Saved(pair, editor.Copy(), caught))!;
+            Check.Require(Draft(split).Tick("A/later", Pc) == true, "A partly ticked folder kept a later file out");
+        }
+        var nested = Pair(new Exclusion("A", Kept.Both), new Exclusion("A/B/D", Kept.Both));
+        var mixed = Clicked(nested, "d:A/C"); mixed.Choose("A", FolderStateChange.Synced, false);
+        Check.Require(Rules((await Saved(nested, mixed, false))!) == Rules((await Saved(nested, Clicked(nested, "d:A/C p:A"), false))!) &&
+            mixed.Tick("A/B/D", Pc) == true, "Synced on the dash missed a collapsed grandchild");
+    }
+
+    private static async Task ReturnedCopy()
+    {
+        foreach (var kept in new[] { Kept.Local, Kept.Remote }) {
+            var pair = Pair(new Exclusion("A", kept));
+            foreach (var mixed in new[] { false, true }) {
+                var draft = Draft(pair);
+                if (mixed) {
+                    draft.Toggle(kept == Kept.Local ? Pc : Dropbox, "A/B", false);
+                    draft.Toggle(kept == Kept.Local ? Dropbox : Pc, "A/C", false);
+                    Check.Require(draft.Tick("A", Pc, true) == null, "The returned folder must start on a dash");
+                } else { draft.SetIncluded(Pc, "A", true, true); draft.SetIncluded(Dropbox, "A", true, true); }
+                var tree = draft.Copy();
+                if (mixed) tree.Toggle(Pc, "A", true);
+                tree.Toggle(Pc, "A", true); tree.Toggle(Dropbox, "A", true);
+                draft.Choose("A", FolderStateChange.NotSynced, true);
+                var saved = (await Saved(pair, draft, false))!;
+                Check.Require(Rules(saved) == Rules((await Saved(pair, tree, false))!) && draft.Staged.Count == 0 &&
+                    Draft(saved).Tick("A/later", kept == Kept.Local ? Pc : Dropbox) == false, "Choosing Not synced after a copy returned split the folder");
+            }
+        }
+    }
+
+    private static async Task SingleCopyChoices()
+    {
+        foreach (var side in new[] { Pc, Dropbox }) {
+            var pair = Pair(); var listings = new FolderListings(); var draft = Clicked(pair, "p:A d:A d:A/B");
+            Task<FolderChild[]> List(string where, string address) => listings.Get(where, address, () =>
+                Task.FromResult<FolderChild[]>(where == side ? [new("B", true), new("C", false)] : [new("B", true)]));
+            var rows = await draft.Copy().Rows(pair, List);
+            var changes = rows.Select(row => new FolderStateChange(row.Key, row.Value)).ToArray();
+            var item = FolderStatePlan.Evaluate(changes, SettingsParser.Load(), pair, [], Now, true, Children).Rows.Single(row => row.Path == "A/C");
+            var offered = FolderDraft.Choices(item, pair, listings).ToArray();
+            Check.Require(item.State == FolderStateChange.NotSynced && draft.Tick(item.Path, side) == false && offered.Contains(item.State) &&
+                offered.Contains(FolderStateChange.Synced) && !offered.Contains(side == Pc ? FolderStateChange.DropboxOnly : FolderStateChange.PcOnly),
+                $"Wrong states offered for a file only on {side}");
+        }
+    }
+
+    public static async Task Run() { await Orders(); await BothWays(); await RemovalInside(); await EveryScreen(); await Listings(); await OneCopy(); await NewPair(); await SaveChoices(); await ReturnedCopy(); await SingleCopyChoices(); }
 }

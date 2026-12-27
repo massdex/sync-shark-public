@@ -36,15 +36,15 @@ internal static class ManyFoldersChecks
 
     private static void Moves()
     {
-        static (string Key, string From, string To, bool Copy) Move(string from, string to, bool copy = false) => (PathNames.Key(from), from, to, copy);
-        static string[]? Left(string rule, params (string Key, string From, string To, bool Copy)[] moves) =>
+        static (string Key, string From, string To, bool Copy, bool Tree) Move(string from, string to, bool copy = false, bool tree = true) => (PathNames.Key(from), from, to, copy, tree);
+        static string[]? Left(string rule, params (string Key, string From, string To, bool Copy, bool Tree)[] moves) =>
             new PairRules([new(rule)], []).FollowMoves(moves, DateTimeOffset.UnixEpoch)?.Exclusions.Select(e => e.Path).ToArray();
 
         // One left-out folder got a new name, the ones beside it stayed.
         static long Followed(int folders)
         {
             var names = Enumerable.Range(1, folders).Select(i => "Parent/Out" + i).ToArray();
-            var moves = new Counted<(string Key, string From, string To, bool Copy)>([.. names.Select((name, i) => Move(name, i == 0 ? "Parent/New" : name))]);
+            var moves = new Counted<(string Key, string From, string To, bool Copy, bool Tree)>([.. names.Select((name, i) => Move(name, i == 0 ? "Parent/New" : name))]);
             var next = new PairRules([.. names.Select(name => new Exclusion(name))], []).FollowMoves(moves, DateTimeOffset.UnixEpoch);
             Check.Require(next?.Exclusions.Select(e => e.Path).SequenceEqual(names.Skip(1).Prepend("Parent/New")) == true, "The rules did not follow the one move");
             return moves.Reads;
@@ -58,6 +58,15 @@ internal static class ManyFoldersChecks
         Check.Require(Left(Rule, Move("Top", "New"), Move(Rule, "Copy", copy: true)) is ["New/In/Out", Rule, "Copy"], "A copy did not keep the old rule beside the move above it");
         Check.Require(Left(Rule, Move("Top", "New"), Move(Rule, Rule, copy: true)) is ["New/In/Out", Rule], "The rule did not stay where the other side still has the item");
         Check.Require(Left(Rule, Move(Rule, Rule, copy: true)) == null, "A rule moved although nothing did");
+
+        // A file has nothing below it: its move takes the rule of its own name and passes over one below it, which a folder further up can still take.
+        const string Below = "Top/A/private.txt";
+        Check.Require(Left(Below, Move("Top/A", "Top/B", tree: false)) == null, "A rule below the name of a file followed the file");
+        Check.Require(Left(Below, Move("Top/A", "Copy", copy: true, tree: false), Move("Top", "New")) is ["New/A/private.txt"], "The copy of a file gave its new name a rule, or held the rule at the old name of the folder");
+        Check.Require(Left(Below, Move("Top/A", "Top/a", tree: false), Move("Top", "New")) is ["New/A/private.txt"], "The new capitals of a file stopped a rule from following the folder above");
+        Check.Require(Left(Below, Move("Top/A", "Top/B", tree: false), Move(Below, "Out/private.txt", tree: false)) is ["Out/private.txt"], "A left-out file did not take its own rule along");
+        Check.Require(Left("a", Move("A", "B", tree: false)) is ["B"] && Left("A", Move("A", "B", copy: true, tree: false)) is ["A", "B"], "The rule of a file itself did not follow its move or its copy");
+        Check.Require(Left(Rule, Move("Top", "New"), Move("Top/In", "TOP/IN")) == null, "New capitals of a folder did not hold the rule in it");
 
         // What moved has the time of the move. What stayed, the original of a copy too, keeps its time, and a rule without a time gets none.
         var saved = DateTimeOffset.UnixEpoch; var moved = saved.AddHours(1);

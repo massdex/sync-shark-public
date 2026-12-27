@@ -21,6 +21,10 @@ public static class OptionKeys
     public const string In = nameof(In);
     /// <summary>Non-replacing export destination.</summary>
     public const string Out = nameof(Out);
+    /// <summary>The account service to connect.</summary>
+    public const string Service = nameof(Service);
+    /// <summary>The selected desktop client file.</summary>
+    public const string ClientFile = nameof(ClientFile);
     public const string Account = nameof(Account);
     /// <summary>Whole days to retain recovery entries.</summary>
     public const string Days = nameof(Days);

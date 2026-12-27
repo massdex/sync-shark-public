@@ -120,7 +120,8 @@ public sealed record HomeActivityCard(
             var seconds=a.RetryAtUtc is {} at?Math.Ceiling((at-now).TotalSeconds):0;
             // Other waits carry the address of a folder or of a whole failed session; only a known file is named.
             var file=summary && a is {Kind:K.WaitForRetry,IsFolder:false}?name:null;
-            return card with {ProgressText=Join(seconds>0?Format(ClientKey.HomeRetryIn,seconds):null,file)};
+            var reason=summary && a.Kind==K.WaitForRetry && a.WaitReason==Text.Get(TextKey.WaitActivityWrite)?a.WaitReason:null;
+            return card with {ProgressText=Join(seconds>0?Format(ClientKey.HomeRetryIn,seconds):null,file??reason)};
         }
         var count=a.ItemCount;
         var contents=summary?null:a.Kind switch {

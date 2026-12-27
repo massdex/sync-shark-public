@@ -44,7 +44,8 @@ internal static class ForeignPlaceholderChecks
         internal async Task<SyncShark.Core.Loop.RepairResult> List()
         {
             await using var volume = new VolumeFeed(Path.GetPathRoot(Root)!, Db.Observed, Log);
-            return await SyncShark.Core.Loop.Repair.RunAsync(Pair, volume, Db.Observed, Account, false, null, Log, default, true);
+            return await SyncShark.Core.Loop.Repair.RunAsync(Pair, volume, Db.Observed, Account, false, null, Log, default, true,
+                stillLinked: () => CloudFiles.Binding(Root, Pair.Id) == true);
         }
         internal bool Ticked(string leaf, out string? rev)
         {

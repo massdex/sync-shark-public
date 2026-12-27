@@ -7,7 +7,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
 {
     // winioctl.h USN_REASON_DATA_*, FILE_CREATE, FILE_DELETE, RENAME_*, HARD_LINK_CHANGE, REPARSE_POINT_CHANGE, CLOSE.
     private const uint Content=7, Create=0x100, Delete=0x200, Old=0x1000, New=0x2000, Links=0x10000, Reparse=0x100000, Close=0x80000000;
-    private sealed record Member(PairDef Pair, Func<PathScope> Scope, JournalPosition Start, Action Changed, Action<string,int?> Repair, bool Owned, Action<string,long,bool>? Reconcile)
+    private sealed record Member(PairDef Pair, Func<PathScope> Scope, JournalPosition Start, Action Changed, Action<string,int?> Repair, Func<bool>? StillLinked, Action<string,long,bool>? Reconcile)
     {
         internal readonly PairActivitySlot? Activity = PairActivitySlot.Current.Value;
         internal JournalPosition Cursor = Start;
@@ -62,10 +62,10 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     }
     /// <inheritdoc/>
     // The returned reader reports the state of this attachment, not a later session for the same pair.
-    public async Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action<string,int?> repair, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
+    public async Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action<string,int?> repair, CancellationToken ct, Func<bool>? stillLinked = null, Action<string,long,bool>? reconcile = null)
     {
         await store.ApplyLocalAsync(pair.Id,[],start,ct);
-        var member=new Member(pair,scope,start,changed,repair,owned,reconcile);
+        var member=new Member(pair,scope,start,changed,repair,stillLinked,reconcile);
         lock(pairs) { if(pairs.Remove(pair.Id,out var old)) Release(old,_=>true); pairs[pair.Id]=member; wake?.Cancel(); }
         return () => member.DiskFull;
     }
@@ -161,7 +161,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
             if(hasAbsence)
             {
                 if(!rootReported) CheckRoot();
-                if(m.Owned && BindingLost(m)) return;
+                if(BindingLost(m)) return;
             }
             if(await WalkFolders(m,scope,folders,seen,stored,ct) is not {} read) return;
             seen=read;
@@ -205,16 +205,13 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         return (seen, folders, hasAbsence);
     }
 
-    // An absence under an owned root stands only while the root is still this pair's Cloud Files binding; otherwise retry the page in the next session.
+    // A lost link invalidates the absence, not the journal. Replay from the saved position next session.
     private bool BindingLost(Member m)
     {
-        bool ours; int status=0; Exception? failure=null;
-        try { ours = CloudFiles.Binding(m.Pair.LocalRoot,m.Pair.Id,out _,out status) == true; }
-        catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is System.Runtime.InteropServices.COMException or InvalidDataException) { ours = false; failure = e; }
-        if (ours) return false;
-        // The query's own HRESULT tells a missing registration (native error) from a foreign one (S_OK, blank); a failure after
-        // an S_OK query is the root identity check that follows it, with that check's own native error.
-        int? native = status != 0 ? status : failure == null ? null : LocalErrors.NativeError(failure);
+        int? native = null;
+        try { if (m.StillLinked?.Invoke() != false) return false; }
+        catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is System.Runtime.InteropServices.COMException or InvalidDataException)
+        { native = LocalErrors.NativeError(e); }
         Retry(m, nameof(CloudFiles.Binding), native);
         return true;
     }
@@ -282,6 +279,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                     var rows=batch.Seen.Concat(batch.Unread).ToArray();
                     if(await MovedBehind(pair,rows,ct) is {Count:>0} moved)
                     {
+                        if(BindingLost(m)) return null;
                         waiting.UnionWith(moved.Where(p=>p.Facts!=null).Select(p=>p.Path));
                         scope=new(await store.ApplyLocalAsync(pair.Id,moved,null,scope.Value,ct));
                     }
@@ -293,7 +291,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 }
                 if(unread!=null) { last.Add(unread); continue; }
                 if(listing==null) { last.AddRange(listed.Values); continue; } // An arrived folder is stored already.
-                if(m.Owned && BindingLost(m)) return null;
+                if(BindingLost(m)) return null;
                 await listing.MergeAsync(true,false,ct); m.Changed();
                 last.Add(parent); // With the end of its old name: rules of an old name without a number follow the number that arrives with it.
             }

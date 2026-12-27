@@ -20,6 +20,20 @@ public sealed class IgnoreRuleEditTests
         Assert.All(host.Updates,u=>{ Assert.Null(u.IgnoreRuleDelta); Assert.Equal(pair.Id,u.Id); });
     }
 
+    /// <summary>The reserved folder stands last in the list, with and without other rules; it cannot be removed and is never sent.</summary>
+    [Fact]
+    public async Task The_reserved_folder_is_listed_last_and_cannot_be_removed_or_saved()
+    {
+        var (_, host, vm) = SelectionPage();
+        foreach(var draft in new[]{"","FileName:keep"}) {
+            vm.Draft=draft; var row=vm.IgnoreRows.Last(); Assert.Equal(draft.Length==0 ? 1 : 2,vm.IgnoreRows.Count());
+            Assert.Equal(("Sync Shark Activity","Holds your devices' history. Never synced."),(row.Title,row.Subtitle));
+            Assert.Equal(ClientText.Get(ClientKey.Remove),row.PrimaryLabel); Assert.False(row.PrimaryCommand.CanExecute(null));
+            await row.PrimaryCommand.ExecuteAsync(); Assert.Equal(draft,vm.Draft);
+        }
+        await vm.Save.ExecuteAsync(); Assert.Equal("keep",Assert.Single(Assert.Single(host.Updates).Ignores!).Value);
+    }
+
     /// <summary>Checks direct and staged input against a concurrent edit and the returned draft.</summary>
     [Theory, InlineData(true), InlineData(false)]
     public async Task Typed_rules_are_prepared_once_and_the_reply_becomes_the_next_draft(bool stage)

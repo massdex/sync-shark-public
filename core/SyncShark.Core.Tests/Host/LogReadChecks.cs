@@ -34,6 +34,20 @@ internal static class LogReadChecks
         }
     }
 
+    /// <summary>The line that names the log's account is not printed, and the line after it still is.</summary>
+    internal static async Task AccountRow() {
+        const string account="connection-000000000000000000000000";
+        var opening=Stored(LogLine.Of(LogLine.StageKind,LogLine.LogAccount,"",account,LogLine.EndedOutcome));
+        var paused=Stored(LogLine.Of(LogLine.StageKind,nameof(TextKey.StagePaused),"","",LogLine.EndedOutcome));
+        foreach(var files in new[]{false,true}) {
+            using var alone=new StringWriter(); using var output=new StringWriter();
+            await Read(alone,files,paused);
+            var code=await Read(output,files,opening,paused);
+            Check.Require(code==CliSyntax.SuccessExitCode && output.ToString()==alone.ToString() && alone.ToString().Contains(Text.Get(TextKey.StagePaused)),
+                $"With files {files}, a log that starts with its account reads: {output}");
+        }
+    }
+
     // The builder and its text are at least the row's own text again; a row left out must not cost them.
     internal static async Task HiddenRows() {
         const int length=1<<20;

@@ -88,6 +88,12 @@ internal sealed class PairChanges(Host host, NoticeLists notices)
         await host.Pair(p.Id,ct);
         return await PairEndpoints.AcceptRoots(host,p,p.Choice == OptionKeys.KeepValue ? null : new FirstSyncRange("",differs,oneSide),ct);
     }
+    internal Task<ApiResult> ChooseVersion(ItemPath p,Side side,CancellationToken ct) => host.Mutate(async () => {
+        await host.Pair(p.Pair,ct);
+        if (!await host.Store!.Pairs.ChooseVersionAsync(p.Pair,HostApi.NoticePath(p.Path,p.Notice),side,p.Notice,ct)) return new(ApiResult.Absent);
+        host.Loop(p.Pair)?.Signal();
+        return new(ApiResult.Ok);
+    },ct);
     internal Task<ApiResult> UseThisVersion(ItemPath p,CancellationToken ct) => host.Mutate(async () => {
         var pair = await host.Pair(p.Pair,ct);
         var path = HostApi.NoticePath(p.Path,p.Notice);

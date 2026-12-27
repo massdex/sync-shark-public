@@ -10,6 +10,7 @@ public sealed class RefreshingAccessTokenSource
     private readonly CredentialStore _credentials;
     private readonly string _connectionId;
     private readonly (string AccountId, string RootNamespaceId, string HomeNamespaceId) _expected;
+    internal string HomeNamespaceId => _expected.HomeNamespaceId;
     private readonly TimeSpan refreshMargin;
     private readonly TimeProvider clock;
     private readonly SemaphoreSlim _gate = new(1, 1);

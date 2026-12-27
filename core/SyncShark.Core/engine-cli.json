@@ -44,6 +44,8 @@
     {"key": "ItemSetIgnored", "method": "item.setIgnored", "kind": "act", "cli": ["Ignore", "MuteNotice", "RestoreNotice", "IgnoreAll", "RestoreAll"]},
     {"key": "ItemPin", "method": "item.pin", "kind": "act", "cli": ["MakeOnlineOnly", "KeepOnThisPc"]},
     {"key": "ItemDeleteRefusedVersion", "method": "item.deleteRefusedVersion", "kind": "act", "cli": ["DeleteNotice"]},
+    {"key": "ItemChooseDevice", "method": "item.chooseDevice", "kind": "act", "cli": ["ChooseDevice"]},
+    {"key": "ItemChooseDropbox", "method": "item.chooseDropbox", "kind": "act", "cli": ["ChooseDropbox"]},
     {"key": "ItemUseThisVersion", "method": "item.useThisVersion", "kind": "act", "cli": ["UseThisVersion"]},
     {"key": "ItemRename", "method": "item.rename", "kind": "act", "cli": ["NoticesRename", "NoticesRenameAll"]},
     {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": ["SettingsFixNames", "SettingsTheme", "SettingsStatusIcons", "SettingsBinDays"]},
@@ -367,6 +369,20 @@
       ]
     },
     {
+      "command": "notices choose-device",
+      "usage": "notices choose-device --pair <id> --rel <path>",
+      "effect": "Queue this PC's version for sync. The previous Dropbox version stays in Dropbox history.",
+      "key": "ChooseDevice",
+      "options": ["Pair", "Rel"]
+    },
+    {
+      "command": "notices choose-dropbox",
+      "usage": "notices choose-dropbox --pair <id> --rel <path>",
+      "effect": "Queue Dropbox's version for sync. The previous PC file goes to the recovery bin unless it was online-only.",
+      "key": "ChooseDropbox",
+      "options": ["Pair", "Rel"]
+    },
+    {
       "command": "notices use-this-version",
       "usage": "notices use-this-version --pair <id> --rel <path>",
       "effect": "After a conflict that Dropbox's version won, use this PC's version again. The Dropbox version goes to the recovery bin, unless it was online-only; then it stays in Dropbox's version history.",
@@ -442,10 +458,10 @@
     },
     {
       "command": "accounts connect",
-      "usage": "accounts connect",
-      "effect": "Connect a Dropbox account through browser sign-in.",
+      "usage": "accounts connect [--service google-drive|dropbox] [--client-file <file>] [--account <id>]",
+      "effect": "Connect Dropbox or Google Drive. For Google Drive, choose a client file once or reconnect by account ID.",
       "key": "AccountsConnect",
-      "options": []
+      "options": ["Service", "ClientFile", "Account"]
     },
     {
       "command": "accounts disconnect",
@@ -535,6 +551,8 @@
     {"command":"files restore","usage":"files restore --account <id> --path <path> [--version <rev>] --confirm","effect":"Restore the newest retained deleted file or the selected revision.","key":"FilesRestore","options":["Account","Path","Version","Confirm"]}
   ],
   "options": [
+    {"key":"Service","flag":"--service","takesValue":true,"values":["google-drive","dropbox"]},
+    {"key":"ClientFile","flag":"--client-file","takesValue":true,"values":[]},
     {"key":"Route","flag":"--route","takesValue":true,"values":[]},
     {"key":"Body","flag":"--body","takesValue":true,"values":[]},
     {"key":"In","flag":"--in","takesValue":true,"values":[]},

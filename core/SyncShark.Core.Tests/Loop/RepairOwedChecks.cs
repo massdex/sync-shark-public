@@ -1,13 +1,15 @@
+using SyncShark.Cases.Tests.Convergence;
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
 using SyncShark.Core.Tests.Convergence;
 using SyncShark.Core.Tests.Store;
+using SyncRoot = SyncShark.Host.SyncRoot;
 using static SyncShark.Core.Tests.Harness.SqlTrace;
 
 namespace SyncShark.Core.Tests.Loop;
 
-// Restart checks without journal traffic, with and without an owed scan.
+// Restart checks with and without an owed scan.
 internal sealed class RepairOwedChecks : IAsyncDisposable
 {
     private readonly Db db;
@@ -83,7 +85,8 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         await CancelScan();
         foreach (var press in new[] { false, true }) await CancelInFirstSync(press);
         foreach (var walk in new[] { false, true }) await LostPosition(walk);
-        foreach (var point in new[] { "running", "restart", "pressed" }) await LostHistory(point);
+        foreach (var point in new[] { "running", "failed walk", "pressed", "pressed after" }) await LostHistory(point);
+        foreach (var owned in new[] { false, true }) await ExpiredDuringFirstSync(owned);
         await LostHistoryOfOnlinePair();
         foreach (var point in new[] { "missing", "ordinary", "before", "after", "restart" }) await InterruptedRepair(point);
         foreach (var online in new[] { false, true }) await AfterReplacement(online);
@@ -92,7 +95,13 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             await Successor(before);
         }
         await OpeningEdit(); await TakeRace(); await FailedWrites(); await BlockedJournal();
-        await IgnoredRangeStaysPending();
+        string reserved = IgnoreRule.Reserved.Value;
+        foreach (var place in new[] { "PC folder", "PC file", "Dropbox folder" })
+        {
+            await IgnoredRangeStaysPending("folder", [new(IgnoreRule.KindName.FolderName, "folder")], place);
+            await IgnoredRangeStaysPending(reserved, [], place);
+        }
+        foreach (var onPc in new[] { false, true }) await PairInReservedFolder(onPc);
         foreach (var restart in new[] { false, true }) await FailedRangeWaitsForRetryOrStart(restart);
         await FirstSyncWalk();
         await FirstSyncFeedDeletes();
@@ -106,21 +115,60 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         return (cloud, pair with { Rules = pair.Rules with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] } });
     }
 
-    private static async Task IgnoredRangeStaysPending()
+    // The reserved name waits as a folder rule of the user does.
+    private static async Task IgnoredRangeStaysPending(string name, IReadOnlyList<IgnoreRule> ignores, string place)
     {
         using var pc = new PcUser();
         var (pair, cloud) = await RepairChecks.Bound(pc);
-        var range = new FirstSyncRange("folder", FirstRunPolicy.LocalWins, OneSidePolicy.MatchExactly);
-        Directory.CreateDirectory(Path.Combine(pair.LocalRoot, range.Path));
-        var rules = pair.Rules with { FirstSyncs = [range], Ignores = [new(IgnoreRule.KindName.FolderName, range.Path)] };
+        var range = new FirstSyncRange(name, FirstRunPolicy.LocalWins, OneSidePolicy.MatchExactly);
+        var local = Path.Combine(pair.LocalRoot, range.Path); var remote = pair.RemoteRoot + "/" + range.Path;
+        if (place == "PC file") File.WriteAllBytes(local, [1]);
+        else if (place == "PC folder") File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(local).FullName, FileName), [1]);
+        else { cloud.User.CreateFolder(remote); cloud.User.Create(remote + "/" + FileName, [1]); }
+        string[] OnPc() => [.. Directory.GetFileSystemEntries(pair.LocalRoot, "*", SearchOption.AllDirectories).Order()];
+        (string, RemoteFacts?)[] InDropbox() => [.. cloud.Snapshot(pair.RemoteRoot).Entries.Select(e => (e.Path, e.Facts))];
+        var pcBefore = OnPc(); var dropboxBefore = InDropbox();
+        var rules = pair.Rules with { FirstSyncs = [range], Ignores = ignores };
         await using var f = await Open(pc, cloud, pair with { Rules = rules });
         await f.Drive(() => f.loop.Status.Phase == PairPhase.Idle || f.loop.Activity?.Kind == PairActivityKind.WaitForRetry);
         Check.Require(f.loop.Status.Phase == PairPhase.Idle && f.db.Pairs.Find(pair.Id)!.Rules.FirstSyncs.SequenceEqual([range]),
             "An ignored folder must not block the pair or count as scanned");
+        Check.Require(f.volume.Walks == 1 && f.reader.Calls[nameof(f.reader.ListAsync)] == 0 && f.starts.Count == 0 &&
+            OnPc().SequenceEqual(pcBefore) && InDropbox().SequenceEqual(dropboxBefore), $"{name}, {place}: the waiting folder was scanned, or an item was copied or deleted");
         await f.loop.UpdateRulesAsync(r => r with { Ignores = [] }, default);
         var saved = f.db.Pairs.Find(pair.Id)!.Rules;
         Check.Require(saved.Ignores.Count == 0 && saved.FirstSyncs.SequenceEqual([range]),
             "Removing the ignore must preserve the pending folder and both first-sync choices");
+    }
+
+    // A new pair whose own folder is the reserved one, or lies in it: its first sync ends without a file, though the empty side wins with Match exactly.
+    private static async Task PairInReservedFolder(bool onPc)
+    {
+        string name = IgnoreRule.Reserved.Value;
+        using var pc = new PcUser();
+        var cloud = new FakeDropbox(new FakeTimeProvider()) { ServerOffset = TimeSpan.Zero };
+        var pair = await RepairChecks.Bound(Directory.CreateDirectory(pc.At(onPc ? name + "/pair" : "pair")).FullName, cloud);
+        if (!onPc)
+        {
+            pair = pair with { RemoteRoot = pair.RemoteRoot + "/" + name };
+            cloud.User.CreateFolder(pair.RemoteRoot);
+            pair = pair with { Roots = (await SyncShark.Host.Host.ReadRootsAsync(PcUser.Device(), pair.LocalRoot, pair.RemoteRoot, cloud, default)).Item1 };
+        }
+        var local = Path.Combine(pair.LocalRoot, FileName); var remote = pair.RemoteRoot + "/" + FileName;
+        if (onPc) File.WriteAllBytes(local, [1, 2]); else cloud.User.Create(remote, [1, 2]);
+        var rules = pair.Rules with { FirstSyncs = [new("", onPc ? FirstRunPolicy.DropboxWins : FirstRunPolicy.LocalWins, OneSidePolicy.MatchExactly)] };
+        await using var f = await Open(pc, cloud, pair with { Rules = rules });
+        await f.Drive(() => f.loop.Status.Phase == PairPhase.Idle && f.db.Pairs.Find(pair.Id)!.Rules.FirstSyncs.Count == 0);
+        Check.Require(f.db.Pairs.Find(pair.Id)!.Rules.FirstSyncs.Count == 0 && f.db.Pairs.Find(pair.Id, PathNames.Key(FileName)) == null, "The first sync did not end, or stored an item");
+        var facts = (await cloud.ReadOneAsync(remote, default)).Facts;
+        Check.Require(onPc ? File.ReadAllBytes(local) is [1, 2] && facts == null : !File.Exists(local) && Bytes(cloud, facts) is [1, 2], "An item of the reserved folder was copied or deleted");
+    }
+
+    internal static byte[]? Bytes(FakeDropbox cloud, RemoteFacts? facts)
+    {
+        if (facts?.Rev is not { } rev) return null;
+        using var stream = cloud.OpenRevision(rev); using var copy = new MemoryStream(); stream.CopyTo(copy);
+        return copy.ToArray();
     }
 
     private static async Task FailedRangeWaitsForRetryOrStart(bool restart)
@@ -242,52 +290,132 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
     private static readonly PendingRepair HistoryLoss = new(false, Text.Get(TextKey.RepairCauseDetail, (TextArg.Reason, nameof(NtfsUsnPageStatus.HistoryLost)), (TextArg.Value, "1181")));
     private void LoseHistory() => volume.LoseObservation!(nameof(NtfsUsnPageStatus.HistoryLost), 1181);
 
-    // A lost change history scans the PC side alone, also when the app ended before that scan; Dropbox goes on from its saved position.
-    // A Repair the user asked for that still waited lists Dropbox and has no Cancel.
+    // A user request on either side of the loss still lists Dropbox once, without Cancel.
     private static async Task LostHistory(string point)
     {
         using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
-        var pressed = point == "pressed";
-        await using (var f = await Open(pc, cloud, pair))
-        {
-            f.onAttached = () => {
-                File.WriteAllText(pc.At("pair/local"), "local"); cloud.User.Create(pair.RemoteRoot + "/remote", [1]);
-                if (pressed) f.loop.RequestRepair(userOnly:true);
-                f.LoseHistory();
-            };
-            var cancel = false;
-            f.onLine = fields => {
-                if (point == "restart" && fields is ["Stage", nameof(PairLoop.RequestRepair), ..]) f.stop.Cancel();
-                if (fields is ["Stage", nameof(TextKey.StageDropboxPages), ..]) cancel |= f.loop.Status.CanCancelRepair;
-            };
-            await f.Drive();
-            Check.Require(f.starts.SequenceEqual([HistoryLoss with { Requested = pressed }]) && f.Owed == null && !cancel,
-                $"Lost history, {point}: wrong scan, a request left or a Cancel offered: {string.Join(",", f.starts)}");
-            if (point != "restart") { await Settled(f); return; }
-            Check.Require(f.volume.WholeWalks == 0 && await f.db.Observed.LocalCursorAsync(pair.Id, default) == null, "The end of the app before the scan left the lost position saved");
-        }
-        await using var next = await Open(pc, cloud);
-        await next.Drive();
-        await Settled(next);
+        await using var f = await Open(pc, cloud, pair);
+        var retry = point == "failed walk";
+        if (retry) f.volume.Walks = 0;
+        f.onAttached = () => {
+            File.WriteAllBytes(pc.At("pair/local"), [2]); cloud.User.Create(pair.RemoteRoot + "/remote", [1]);
+            if (point == "pressed") f.loop.RequestRepair(userOnly:true);
+            f.LoseHistory();
+            if (point == "pressed after") f.loop.RequestRepair(userOnly:true);
+        };
+        var cancel = false;
+        f.onLine = fields => { if (fields is ["Stage", nameof(TextKey.StageDropboxPages), ..]) cancel |= f.loop.Status.CanCancelRepair; };
+        await f.Drive(() => {
+            if (f.loop.Activity?.Kind == PairActivityKind.WaitForRetry) f.time.AdvanceToNextTimer();
+            return f.loop.Status.Phase == PairPhase.Idle;
+        });
+        var pressed = point is "pressed" or "pressed after";
+        var starts = Enumerable.Repeat(HistoryLoss with { Requested = pressed }, retry ? 2 : 1);
+        Check.Require(f.starts.SequenceEqual(starts) && f.Owed == null && !cancel && f.loop.Status.Phase == PairPhase.Idle &&
+            f.volume.WholeWalks == 1 && f.reader.Calls[nameof(f.reader.ListAsync)] == (pressed ? 1 : 0) &&
+            f.reader.Calls[nameof(f.reader.RootIdAsync)] == (pressed || retry ? 3 : 2),
+            $"Lost history, {point}: wrong scan, a request left or a Cancel offered: {string.Join(",", f.starts)}");
+        Check.Require(Bytes(cloud, (await cloud.ReadOneAsync(pair.RemoteRoot + "/local", default)).Facts) is [2] &&
+            File.ReadAllBytes(pc.At("pair/remote")) is [1] && await f.db.Observed.LocalCursorAsync(pair.Id, default) != null,
+            $"Lost history, {point}: a change made meanwhile was missed");
+    }
 
-        async Task Settled(RepairOwedChecks f)
+    // Only the tail remains. Each completed walk can lose its start before the real volume reader attaches.
+    private sealed class ShortHistory : IVolumeJournal
+    {
+        internal JournalPosition Tail = new(1, 0);
+        public (ulong First, JournalPosition Tail) Retained(string root) => (Tail.NextUsn, Tail);
+        public async Task<NtfsUsnPage> ReadAsync(string root, JournalPosition from, JournalPosition? end, int bytes, CancellationToken ct)
         {
-            var lists = f.reader.Calls[nameof(f.reader.ListAsync)];
-            Check.Require(f.loop.Status.Phase == PairPhase.Idle && f.starts.Count == 1 && f.volume.WholeWalks == 1 && lists == (pressed ? 1 : 0),
-                $"Lost history, {point}: {f.volume.WholeWalks} scans of the PC, {lists} listings of Dropbox");
-            Check.Require((await cloud.ReadOneAsync(pair.RemoteRoot + "/local", default)).Facts?.Size == "local".Length &&
-                File.Exists(pc.At("pair/remote")) && await f.db.Observed.LocalCursorAsync(pair.Id, default) != null, $"Lost history, {point}: a change made meanwhile was missed");
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException();
         }
     }
 
-    // With online-only files the saved PC position stays, as a start without it puts deleted online-only files back, and the whole pair is compared.
+    // No initial cursors. The first two walks lose their start before Dropbox answers even once. Stop the second recovery and reopen the store.
+    private static async Task ExpiredDuringFirstSync(bool owned)
+    {
+        using var pc = new PcUser(); var (cloud, seed) = await FirstSyncPair(pc);
+        if (owned && !LocalFeed.PlaceholdersChecks.RegistrationAvailable(pc.Root, nameof(ExpiredDuringFirstSync))) return;
+        var pair = seed with { Id = ResourceNames.NewId(), Rules = seed.Rules with { FirstSyncs = [new("", FirstRunPolicy.LocalWins, OneSidePolicy.RespectDeletes)] } };
+        var journal = new ShortHistory(); var scans = 0;
+        var removed = cloud.User.Create("/Parent/removed", [1]);
+        var stale = cloud.User.Create("/Parent/edited", [2]);
+        cloud.User.Create("/Parent/remote", [3]);
+        var saved = cloud.HeadCursor(pair.RemoteRoot);
+        var reader = new PairLoopChecks.Reader(cloud, async (cursor, ct) => {
+            if (scans < 4) await Task.Delay(Timeout.Infinite, ct);
+            return await cloud.ContinueAsync(cursor, ct);
+        });
+        var path = pc.At("pair/removed"); var edited = pc.At("pair/edited");
+        RemoteFacts? displaced = null;
+        if (owned) CloudFiles.Register(pair);
+        try
+        {
+            var stamp = DateTimeOffset.FromUnixTimeSeconds(removed.Modified);
+            if (owned) CloudFiles.CfCreatePlaceholders(pair.LocalRoot, "removed", (removed.Rev!, removed.Hash!, removed.Size), stamp);
+            else { File.WriteAllBytes(path, [1]); File.SetLastWriteTimeUtc(path, stamp.UtcDateTime); }
+            Check.Require(LocalFacts.IsPointer(LocalStat.Read(path)) == owned, "Wrong starting residency");
+            await RunUntilStop(false);
+            await RunUntilStop(true);
+            TreeEntry[] expected = [new("edited", [4]), new("remote", [5, 6])];
+            TreeCompare.Equal(expected, PcUser.Local(pair.LocalRoot), "PC after journal loss");
+            TreeCompare.Equal(expected, TreeCompare.Remote(cloud, pair.RemoteRoot).Tree, "Dropbox after journal loss");
+            Check.Require(Bytes(cloud, removed) is [1] && Bytes(cloud, stale) is [2] && Bytes(cloud, displaced) is [7, 8], "Lost the original versions");
+        }
+        finally { if (owned) CloudFiles.Unregister(pair.Id); }
+
+        async Task RunUntilStop(bool restart)
+        {
+            using var stop = new CancellationTokenSource(Check.HangLimit);
+            await using var db = restart ? await Db.OpenAsync(pc.At("fixture.db"), default) : await RepairChecks.Stored(pc, pair);
+            var log = new RepairChecks.Log(line => {
+                var fields = line.Split(LogLine.FieldSeparator);
+                if (fields is ["Stage", nameof(PairLoop.RequestRepair), "", ..] && ++scans == 3 && !restart) stop.Cancel();
+                if (fields is not ["Stage", nameof(TextKey.StageRepair), "", _, LogLine.EndedOutcome] || restart || stop.IsCancellationRequested) return;
+                journal.Tail = journal.Tail with { NextUsn = journal.Tail.NextUsn + 1 };
+                if (scans != 1) return;
+                File.Delete(path);
+                File.WriteAllBytes(edited, [4]); File.SetLastWriteTimeUtc(edited, DateTimeOffset.FromUnixTimeSeconds(stale.Modified).UtcDateTime);
+                displaced = cloud.User.Edit("/Parent/edited", [7, 8]); cloud.User.Edit("/Parent/remote", [5, 6]);
+            });
+            await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log, journal);
+            var root = owned ? new SyncRoot(pair, log) : null;
+            var loop = new PairLoop(pair, db, volume, PcUser.Device(), _ => new((reader, cloud)), SettingsParser.Load(), log, TimeProvider.System,
+                root == null ? null : () => root.State(true), root == null ? null : root.SetBound);
+            if (root != null) root.Entry = loop;
+            var pump = volume.RunAsync(stop.Token); var run = loop.RunAsync(stop.Token);
+            try
+            {
+                if (restart) await RepairChecks.Until("the expired position was recovered", pump, run, stop.Token,
+                    () => loop.Status.Phase == PairPhase.Idle && db.Pairs.Find(pair.Id)!.FirstSyncDone);
+                else try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            }
+            finally
+            {
+                try { await RepairChecks.Stopped(Task.WhenAll(run, pump), stop); }
+                finally { root?.Disconnect(); }
+            }
+            var position = await db.Observed.LocalCursorAsync(pair.Id, default);
+            Check.Require(scans == (restart ? 4 : 3) && reader.Calls[nameof(reader.ListAsync)] == 1 && db.Pairs.RepairOwed(pair.Id) == null &&
+                (restart ? position == journal.Tail : position == (journal.Tail with { NextUsn = journal.Tail.NextUsn - 1 })),
+                $"Owned {owned}, restart {restart}: {scans} scans, position {position}, lists {reader.Calls[nameof(reader.ListAsync)]}");
+            if (!restart) Check.Require(await db.Observed.RemoteCursorAsync(pair.Id, default) == saved &&
+                db.Pairs.Find(pair.Id, PathNames.Key("removed")) is { Base: not null, Local: null } &&
+                db.Pairs.Find(pair.Id)!.Rules.FirstSyncs is [{ Scanned: true }] && db.Pairs.Find(pair.Id, PathNames.Key("edited")) is { Local: not null, Base: null },
+                "A lost observation discarded the completed listing or recorded agreement with stale Dropbox data");
+        }
+    }
+
+    // Every pair keeps its PC position and reuses the Dropbox list. Losing that position could also restore deleted online-only files.
     private static async Task LostHistoryOfOnlinePair()
     {
         using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
         await using var f = await Open(pc, cloud, pair, owned: true);
         f.onAttached = f.LoseHistory;
         await f.Drive(() => f.loop.Activity?.Kind == PairActivityKind.WaitForRetry); // The folder is not registered with Windows, so its scan does not count.
-        Check.Require(f.starts.SequenceEqual([HistoryLoss]) && f.Owed == HistoryLoss && f.reader.Calls[nameof(f.reader.ListAsync)] == 1 &&
+        Check.Require(f.starts.SequenceEqual([HistoryLoss]) && f.Owed == null && f.reader.Calls[nameof(f.reader.ListAsync)] == 0 && f.volume.WholeWalks == 1 &&
+            f.loop.Activity?.Kind == PairActivityKind.WaitForRetry && f.loop.Status.LastRepairEnd == null &&
             await f.db.Observed.LocalCursorAsync(pair.Id, default) != null, $"Lost history of a pair with online-only files: {string.Join(",", f.starts)}, owed {f.Owed}");
     }
 

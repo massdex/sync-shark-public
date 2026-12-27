@@ -41,6 +41,8 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
     private TextWriter? writer;
     private bool partial, disposed;
     private long offset;
+    /// <inheritdoc/>
+    public Exception? LastFailure { get; private set; }
     internal long Position => offset;
     internal bool Available => writer != null;
     internal static LogFiles? App { get; private set; }
@@ -63,7 +65,8 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
     private static bool LogFailure(Exception e) => e is IOException or UnauthorizedAccessException or ObjectDisposedException;
 
     void ILog.Line(string text) { lock (this) if (!disposed && files != null) Append(text); }
-    internal (DateTimeOffset At, long Start) Append(string text)
+    // The first line goes into an empty file together with the record, so no failed write can leave a log that has records but not this line.
+    internal (DateTimeOffset At, long Start) Append(string text, string? first = null)
     {
         var before = offset; var recordStart = before; var at = DateTimeOffset.UtcNow;
         try {
@@ -75,12 +78,19 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
                 recordStart = writer is StreamWriter streamAt ? streamAt.BaseStream.Position + Encoding.UTF8.GetByteCount(separator) : before;
                 record = separator + record;
             }
+            if (first != null && writer is StreamWriter { BaseStream.Position: 0 }) {
+                first = at.ToString(LogLine.TimestampFormat, CultureInfo.InvariantCulture) + LogLine.FieldSeparator + first + writer.NewLine;
+                recordStart = Encoding.UTF8.GetByteCount(first);
+                record = first + record;
+            }
             writer.WriteLine(record);
             writer.Flush();
             offset = writer is StreamWriter stream ? stream.BaseStream.Position :
                 offset + Encoding.UTF8.GetByteCount(record) + Encoding.UTF8.GetByteCount(writer.NewLine);
             partial = false;
+            LastFailure = null;
         } catch (Exception e) when (LogFailure(e)) {
+            LastFailure = e;
             if (writer != null) { partial = true; CloseWriter(); }
         }
         return (at, recordStart);

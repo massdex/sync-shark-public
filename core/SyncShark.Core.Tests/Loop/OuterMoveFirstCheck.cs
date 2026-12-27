@@ -40,7 +40,7 @@ internal static class OuterMoveFirstCheck
         }
     }
 
-    private static List<string> Count(SyncedPair f)
+    internal static List<string> Count(SyncedPair f)
     {
         f.Writer = DispatchProxy.Create<IRemoteWriter, Counted>();
         var counted = (Counted)(object)f.Writer; counted.Cloud = f.cloud;

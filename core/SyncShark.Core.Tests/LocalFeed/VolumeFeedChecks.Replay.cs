@@ -268,7 +268,7 @@ internal static partial class VolumeFeedChecks
             foreach (var member in new[] { pair, peer })
                 await feed.AttachAsync(member, () => new(member, DriveType.Fixed), member == pair ? start : start with { NextUsn = start.NextUsn - 1 },
                     () => { if (member == pair) changes++; }, (cause, native) => stops.Add((member.Id, cause, native)), ct,
-                    owned: member == pair && replaced && !returned);
+                    stillLinked: member == pair && replaced && !returned ? () => CloudFiles.Binding(member.LocalRoot, member.Id) == true : null);
             var reached = feed.ReachedAsync(pair.Id, head);
             if (removeRoot) Directory.Delete(pair.LocalRoot, true);
             else Directory.Move(pair.LocalRoot, pc.At("away"));

@@ -6,8 +6,17 @@ namespace SyncShark.Host;
 /// <summary>Lists one folder of an account, a saved pair or a pair not created yet.</summary>
 internal sealed class FolderListing(Host host, AccountBrowser browser)
 {
-    internal async Task<ApiResult> Children(FolderChildren p, Func<object?,Task> sendPage, CancellationToken ct)
+    internal async Task<ApiResult> Children(Commands commands, FolderChildren p, Func<object?,Task> sendPage, CancellationToken ct)
     {
+        if (p.ParentId is {} parent) {
+            if (p is not { Account: {} id, Path: "", Paged: true, Pair: null, Side: null, IncludeDeleted: null, SingleSide: false, StrictMissing: false }
+                || !Dropbox.Connections.IsGoogle(id) || parent.Length != 0 && string.IsNullOrWhiteSpace(parent)) return new(ApiResult.Invalid);
+#if WINDOWS
+            return await commands.Google.Folders(commands, id, parent, sendPage, ct);
+#else
+            return new(ApiResult.Unsupported);
+#endif
+        }
         if (p.Account != null) {
             if (p.Pair != null || p.Side != null) return new(ApiResult.Invalid);
             return await AccountBrowser.Pages((await browser.Browser(p.Account,ct)).Children(AccountBrowser.BrowsePath(p.Path),p.IncludeDeleted == true,ct),sendPage,false,ct,missingStatus:p.StrictMissing ? ApiResult.Absent : ApiResult.Ok);

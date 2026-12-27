@@ -190,10 +190,15 @@ internal static class AppSettingsChecks
                 if (text is null) Directory.CreateDirectory(path); // File.Exists hides this open error.
                 else await File.WriteAllTextAsync(path, text);
                 var host = new global::SyncShark.Host.Host(_ => throw new NotSupportedException(), new TestDoubles.PortableNames(), (_, _) => throw new NotSupportedException());
+                using var log = LogFiles.OpenApp(data.FullName);
                 await host.AttachAsync(data.FullName, () => { }, default);
                 Check.Require(refused ? host.Refusal?.Contains(ResourceNames.SettingsFile, StringComparison.Ordinal) == true && host.Store == null : host.Refusal == null && host.FixWindowsNames,
                     $"A settings file of {text} with no database was not {(refused ? "refused" : "used")} at start");
-                if (refused && text != null) Check.Require(await File.ReadAllTextAsync(path) == text, "Refused settings were overwritten");
+                if (refused && text != null) {
+                    Check.Require(await File.ReadAllTextAsync(path) == text, "Refused settings were overwritten");
+                    Check.Require(RunLogChecks.ProcessLines(data.FullName).Any(line => line.Contains("JsonException: ", StringComparison.Ordinal)),
+                        "The startup log lost the settings reader's reason");
+                }
                 if (host.Store != null) await host.Store.DisposeAsync();
             }
             finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); data.Delete(true); }

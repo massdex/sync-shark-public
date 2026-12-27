@@ -111,6 +111,7 @@ internal static class ScreensTests
     private static View Bulk(Notices sheet) => sheet.overlay.FindViewById(Resource.Id.notice_bulk)!;
     private static string CountLabel(Main main,int count) => string.Format(main.GetString(Resource.String.bulk_actions),count);
     internal static IEnumerable<View> Visible() => WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).Where(v=>v.IsShown);
+    internal static Button[] SheetActionButtons() => Visible().OfType<Button>().Where(b=>((View)b.Parent!).Id==Resource.Id.sheet_actions).ToArray();
     /// <summary>What stands in place of the rows when there is none.</summary>
     private static bool Nothing(Notices sheet,ClientKey text) => Items(sheet).Visibility==ViewStates.Gone && Shows(sheet.overlay.FindViewById(Resource.Id.notice_empty)!,Notices.T(text));
     private static string SetLabel(ClientKey action,int count) => action==ClientKey.NoticeIgnore && count==1 ? Notices.T(ClientKey.IgnoreOneNotice) : ClientText.Format(action switch {
@@ -240,7 +241,7 @@ internal static class ScreensTests
         });
         await UiWait.Rendered(runner,main,()=>Visible().OfType<TextView>().Any(v=>v.Text?.EndsWith(message,StringComparison.Ordinal)==true));
         runner.RunOnMainSync(()=>{
-            string[] buttons=Visible().OfType<Button>().Where(b=>((View)b.Parent!).Id==Resource.Id.sheet_actions).Select(b=>b.Text!).ToArray();
+            string[] buttons=SheetActionButtons().Select(b=>b.Text!).ToArray();
             Check.Require(buttons.SequenceEqual([Notices.T(ClientKey.NoticeIgnore)+"\n"+Notices.T(ClientKey.IgnoreHint),Notices.T(ClientKey.Retry)]),"The opened notice offers "+string.Join(", ",buttons));
             Check.Require(Visible().Last(v=>v.Id==Resource.Id.sheet_close).PerformClick(),nameof(Resource.Id.sheet_close));
         });
@@ -862,24 +863,44 @@ internal static class ScreensTests
         Check.Require(restored.Items.Single().Path==leaf,nameof(RestoreIgnored));
     }
 
-    /// <summary>"Use This Phone's Version" is sent once, for the notice of its row. A version that the bin refused is deleted only after a yes, and the request names that version; Cancel sends nothing.
-    /// Would notice an action that only shows its words, a deletion without its question or after Cancel, and one that does not name the version.</summary>
+    /// <summary>"Use This Phone's Version" is sent once, for the notice of its row. The opened row of a file with two versions has a button for each version and Ignore, one below the other; a button sends its one request,
+    /// and only a refusal is told. A version that the bin refused is deleted only after a yes, and the request names that version; Cancel sends nothing.
+    /// Would notice an action that only shows its words, a button that sends the other version, a deletion without its question or after Cancel, and one that does not name the version.</summary>
     private static async Task KeptVersionSent(Instrumentation runner,Main main)
     {
         const string leaf="kept.txt", version="refused-version"; var real=main.Host; var sent=new List<(string Method,object Input)>(); var sheet=new Notices(main);
         var pair=main.Pairs[0]; string id=pair.Definition.Id, code=nameof(TextKey.InfoNewestRemoteWon);
+        var held=new ItemInfo(leaf,nameof(TextKey.FailChooseVersion),Actions:[NoticeOffer.ChooseDevice,NoticeOffer.ChooseDropbox,NoticeOffer.Ignore,NoticeOffer.Mute]);
+        var answer=new ApiResult(ApiResult.Ok); bool serves=false;
         void Start(ItemInfo item,NoticeAction action)=>runner.RunOnMainSync(()=>new Screens.NoticeActions(main,sheet).Start([new(pair,item)],false,action));
         bool Idle()=>!sheet.working && sheet.RowsReady && Question()==null;
         try {
             await OnScreen(runner,sheet.Show,"notices for the kept version");
             runner.RunOnMainSync(()=>Reach(main,new ScreenHost(main.Token,(method,input,_,progress)=>{
+                if(serves && input is ItemList list) return Task.FromResult(new ApiResult(ApiResult.Ok,new Page<ItemInfo>(list.GroupBy==null && list.Pair==id ? [held] : [],null)));
                 if(input is not (ItemPath or DeleteRefusedVersion)) return real.Request(method,input,progress);
-                sent.Add((method,input)); return Task.FromResult(new ApiResult(ApiResult.Ok));
+                sent.Add((method,input)); return Task.FromResult(answer);
             })));
             Start(new(leaf,code,Actions:[NoticeOffer.UseThisVersion]),NoticeAction.UseThisVersion);
             await UiWait.Rendered(runner,main,()=>Idle() && Feedback(sheet)==ClientText.Format(ClientKey.ThisVersionUsed,DeviceWords.Device,DeviceWords.Bin),"the phone's version is used");
             Check.Require(sent.SequenceEqual([(ScreenHost.Method(CommandKeys.UseThisVersion),new ItemPath(id,leaf,code))]),"Another request for the phone's version: "+string.Join(", ",sent));
-            sent.Clear();
+            serves=true;
+            await OnScreen(runner,()=>sheet.Load(),"the row of a file with two versions");
+            string[] words=["Use This Phone's Version","Use Dropbox's Version",Notices.T(ClientKey.NoticeIgnore)+"\n"+Notices.T(ClientKey.IgnoreHint)];
+            foreach(var status in new[]{ApiResult.Ok,ApiResult.Absent}) foreach(var (button,command) in new[]{(0,CommandKeys.ChooseDevice),(1,CommandKeys.ChooseDropbox)}) {
+                string step=command+", "+status; sent.Clear(); answer=new(status);
+                await UiWait.Rendered(runner,main,()=>Idle() && Items(sheet) is {Count:1,IsLayoutRequested:false} list && list.GetChildAt(0) is {IsLaidOut:true},"the row on screen, "+step);
+                runner.RunOnMainSync(()=>Check.Require(((ViewGroup)Items(sheet).GetChildAt(0)!).GetChildAt(0)!.PerformClick(),"the row"));
+                await UiWait.Rendered(runner,main,()=>SheetActionButtons().Length!=0,"the opened row, "+step);
+                runner.RunOnMainSync(()=>{
+                    var shown=SheetActionButtons();
+                    Check.Require(shown.Select(b=>b.Text).SequenceEqual(words) && ((LinearLayout)shown[0].Parent!).Orientation==Orientation.Vertical,"The opened row: "+string.Join(", ",shown.Select(b=>b.Text)));
+                    Check.Require(sent.Count==0 && shown[button].PerformClick(),"A version was chosen before the answer");
+                });
+                await UiWait.Rendered(runner,main,()=>Idle() && SheetActionButtons().Length==0 && sent.Count!=0 && Feedback(sheet)==(answer.IsOk() ? "" : ScreenHost.Failure(answer)),"the end of the choice, "+step);
+                Check.Require(sent.SequenceEqual([(ScreenHost.Method(command),new ItemPath(id,leaf,held.Code))]),"Another request for "+step+": "+string.Join(", ",sent));
+            }
+            serves=false; answer=new(ApiResult.Ok); sent.Clear();
             foreach(var yes in new[]{false,true}) {
                 Start(new(leaf,nameof(TextKey.RecycleUnavailable),Actions:[NoticeOffer.DeleteRefusedVersion],Version:version),NoticeAction.Delete);
                 await UiWait.Rendered(runner,main,()=>!sheet.working && Question()!=null,"the question before the version is deleted");
@@ -925,7 +946,7 @@ internal static class ScreensTests
         } finally { runner.RunOnMainSync(()=>{ Reach(main,real); if(Box()!=null)ClickDialog(global::Android.Resource.Id.Button2); sheet.overlay?.Dismiss(); }); }
     }
 
-    /// <summary>A notice that names the kept version offers it first, in the words for this phone; a word the app does not know offers nothing.</summary>
+    /// <summary>A notice that names the kept version offers it first, in the words for this phone; a word the app does not know offers nothing. A file with two versions offers both first, and its summary, as the host sends it, neither.</summary>
     private static void KeptVersion(Main main)
     {
         var sheet=new Notices(main); var actions=new Screens.NoticeActions(main,sheet); var pair=main.Pairs[0];
@@ -934,6 +955,11 @@ internal static class ScreensTests
             var offered=actions.Offered(target);
             Check.Require(offered.Select(c=>c.Word).SequenceEqual([NoticeOffer.UseThisVersion,NoticeOffer.Ignore]) && actions.Label(offered[0],target)=="Use This Phone's Version","Offered for "+code+": "+string.Join(", ",offered.Select(c=>c.Word)));
         }
+        const string choose=nameof(TextKey.FailChooseVersion);
+        var held=new NoticeRows.Target(pair,new("a.txt",choose,Actions:[NoticeOffer.ChooseDevice,NoticeOffer.ChooseDropbox,NoticeOffer.Ignore,NoticeOffer.Mute]));
+        sheet.scope=[new(pair,new(null,choose,Actions:[NoticeOffer.Ignore],Count:2))];
+        string one=string.Join(", ",actions.Offered(held).Select(c=>actions.Label(c,held))), set=string.Join(", ",actions.Offered(null).Select(c=>c.Word));
+        Check.Require(one==string.Join(", ","Use This Phone's Version","Use Dropbox's Version",Notices.T(ClientKey.NoticeIgnore),Notices.T(ClientKey.NoticeMuteFile)) && set==NoticeOffer.Ignore,"Offered for two versions: "+one+"; for the set: "+set);
         var refused=new NoticeRows.Target(pair,new("a.txt",nameof(TextKey.RecycleUnavailable),Actions:[NoticeOffer.Retry,NoticeOffer.DeleteRefusedVersion],Version:"version"));
         Check.Require(actions.Refused(refused) && actions.Label(NoticeAction.Retry,refused)==Notices.T(ClientKey.TryBinAgain),"A version the bin refused is not sent to the bin again by name");
     }

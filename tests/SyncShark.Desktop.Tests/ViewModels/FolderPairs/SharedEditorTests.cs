@@ -121,6 +121,14 @@ public sealed class SharedEditorTests
         Assert.Equal("This phone wins", FirstSyncChoice.DiffersText(FirstRunPolicy.LocalWins, "phone"));
         Assert.Equal("Files only in Dropbox copy to this phone. Files only on this phone go to Sync Shark’s bin.",
             FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Match, "phone"));
+        // A folder that syncs again adds one sentence at the end, for both winners; a first sync does not.
+        const string Added = " Files you add before this finishes can go to the recovery bin.";
+        Assert.Equal("Files only in Dropbox copy to this phone. Files only on this phone go to Sync Shark’s bin." + Added,
+            FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Match, "phone", rejoin: true));
+        Assert.Equal("Files only on this phone copy to Dropbox. Files only in Dropbox are removed from Dropbox." + Added,
+            FirstSyncChoice.Effect(FirstRunPolicy.LocalWins, FolderStateChange.Match, "phone", rejoin: true));
+        Assert.Equal("Files only on this phone copy to Dropbox. Files only in Dropbox are removed from Dropbox.",
+            FirstSyncChoice.Effect(FirstRunPolicy.LocalWins, FolderStateChange.Match, "phone"));
         Assert.Equal("The newer version wins. If the times don't tell us which is newer, Dropbox wins. Files copy across unless Sync Shark can verify that the same copy was deleted from Dropbox after it last changed on this phone. In that case the phone copy goes to Sync Shark’s bin.",
             FirstSyncChoice.Effect(FirstRunPolicy.NewestWins, FolderStateChange.Respect, "phone"));
         // What was synced before counts too: a folder that syncs again gets the same sentence as a new pair.

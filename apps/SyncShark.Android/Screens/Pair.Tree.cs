@@ -71,7 +71,7 @@ internal sealed partial class Pair
         bool broken=child.IsFolder && within is {Length:>0} && (rel!=null?folders.Broken(rel,both):selection.Broken(within,draft,both));
         // A copy that appeared beside its rule shows another state than the rule, but no Save changes it: it does not count here.
         bool planned=rel==null || Changes(rel,child.Appeared?folders.Displayed(rel,false,saved,listings):state);
-        var detail=tick==null || state==null && within!=null && opposite.Length!=0 ? ui.GetString(Resource.String.editor_mixed_folders) : state==null?null
+        var detail=tick==null || state==null && within!=null && opposite.Length!=0 ? ClientText.Get(ClientKey.FolderPartlyTicked) : state==null?null
             : planned ? Planned(state,both) : rel!=null && leaving.Contains(rel) ? ClientText.Format(ClientKey.StillBeingRemoved,DeviceWords.Device) : FolderChangeText.StateName(state,DeviceWords.Device);
         var listed=listedPair;
         // The unsaved ticks in the pair's own folder are in the selection that a tap on it changes, so they do not lock it as other edits do.

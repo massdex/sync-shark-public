@@ -40,7 +40,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         catch (ArgumentException) when (!path.Split('/').Any(part => part is "" or "." or "..")) { return RelativePaths.StoredPath(path); }
     }
 
-    // An absence is the place's next change: it clears that side's unread or skipped mark, as a readable observation does.
+    // An absence is the place's next change: it clears that side's unread or skipped mark, as a readable observation does, and ends a clash of kinds.
     internal static int MarkAbsent(StoreConnection c, string p, string key, Side side, Microsoft.Data.Sqlite.SqliteCommand? deletedNames = null)
     {
         // A folder tombstone can be the only evidence for its children. Capture them before clearing their facts.
@@ -51,7 +51,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         }
         using var cmd = key.Length == 0 ? c.Cmd(side == Side.Local ? SqlKey.AbsentLocalPair : SqlKey.AbsentRemotePair, ("p", p))
             : c.Cmd(side == Side.Local ? SqlKey.AbsentLocal : SqlKey.AbsentRemote, ("p", p), ("k", key));
-        BindUnreadKeys(cmd, side);
+        BindUnreadKeys(cmd, side, gone: true);
         return cmd.ExecuteNonQuery();
     }
 
@@ -118,8 +118,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         StoreConnection.Facts(cmd, l, r, local ? leaf : null, local ? null : leaf);
     }
 
-    /// <summary>Binds the unread and skipped marks; the clear marks are the ones a readable observation or an absence on side clears.</summary>
-    internal static void BindUnreadKeys(Microsoft.Data.Sqlite.SqliteCommand cmd, Side side)
+    /// <summary>Binds the unread and skipped marks; the clear marks are the ones a readable observation or an absence on side clears. With gone also the clash of kinds, which only the statements of an absence read.</summary>
+    internal static void BindUnreadKeys(Microsoft.Data.Sqlite.SqliteCommand cmd, Side side, bool gone = false)
     {
         StoreConnection.Bind(cmd, "skipped", Skipped);
         StoreConnection.Bind(cmd, "skipDetail", AnySkip);
@@ -128,6 +128,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         StoreConnection.Bind(cmd, "clearUnread", local ? LocalUnread : RemoteUnread);
         StoreConnection.Bind(cmd, "clearSkipped", local ? Skipped : null);
         StoreConnection.Bind(cmd, "clearSkipDetail", local ? AnySkip : null);
+        if (gone) StoreConnection.Bind(cmd, "kindDiffers", nameof(TextKey.FailKindDiffers)); // Read again, both are still there.
     }
 
     // Only a rule or its ancestors can carry an exclusion. Snapshot their identities before tombstones clear them. The action tells whether a rule moved.
@@ -142,39 +143,48 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
             ("p", p), ("keys", System.Text.Json.JsonSerializer.Serialize(keys))).ToDictionary(r => r.Key);
         var rules = scope.Exclusions.SelectMany(e => PathNames.Ancestors(e.Path).Prepend(e.Path)).Select(PathNames.Key).Distinct().ToArray();
         ItemRow[] watched = rules.Length == 0 ? [] : [.. Read(rules).Values];
+        // In Dropbox the new name is due, whatever it held before, as no turn runs between two pages; once settled, its last sync has the number.
+        List<string> Elsewhere(ItemRow old, object id, bool folder) => c.Rows(local ? SqlKey.LocalRenameDestination : SqlKey.RemoteRenameDestination,
+            r => PathNames.Folder(r.GetString(PathColumn)) + r.GetString(NameColumn), ("p", p), ("id", id), ("folder", folder), ("k", old.Key));
+        var arrived = new Lazy<HashSet<object?>?>(() => arriving?.Select(a => a.Id).ToHashSet());
+        // A phone gives the number of a deleted item to the next one it makes, so the number is followed with the kind it was read with.
+        var followed = new List<(ItemRow Old, object Id, bool Folder, List<string>? Known)>();
+        foreach (var old in watched)
+        {
+            var observed = Id(old);
+            var id = observed ?? (local ? (object?)old.Base?.LocalFileId : old.Base?.RemoteId);
+            if (id is null or 0L or "" || (observed == null || local && old.Local is { IsFolder: false, Size: < 0 }) && arrived.Value?.Contains(id) == false) continue;
+            var folder = observed == null ? old.Base!.IsFolder : local ? old.Local!.IsFolder : old.Remote!.IsFolder;
+            // An edit at a known name must not undo a tick. An unread item can still be there while the feed lists its new name.
+            var missing = local ? old.Local == null : old.Remote == null;
+            followed.Add((old, id, folder, observed == null && (arriving == null || missing) ? Elsewhere(old, id, folder) : null));
+        }
         return () =>
         {
-            var arrived = new Lazy<HashSet<object?>?>(() => arriving?.Select(a => a.Id).ToHashSet());
-            // A phone gives the number of a deleted item to the next one it makes, so the number is followed with the kind it was read with.
-            var followed = new List<(ItemRow Old, object Id, bool Folder)>();
-            foreach (var old in watched)
-            {
-                var id = Id(old) ?? (local ? (object?)old.Base?.LocalFileId : old.Base?.RemoteId);
-                if (id is null or 0L or "" || (Id(old) == null || local && old.Local is { IsFolder: false, Size: < 0 }) && arrived.Value?.Contains(id) == false) continue;
-                followed.Add((old, id, Id(old) == null ? old.Base!.IsFolder : local ? old.Local!.IsFolder : old.Remote!.IsFolder));
-            }
             if (followed.Count == 0) return false;
             var current = Read(followed.Select(f => f.Old.Key));
-            var moves = new List<(string From, string To, bool Copy)>(); var there = new List<ItemRow>();
-            foreach (var (old, id, folder) in followed)
+            var moves = new List<(string From, string To, bool Copy, bool Tree)>(); var there = new List<ItemRow>();
+            foreach (var (old, id, folder, known) in followed)
             {
                 var now = current.GetValueOrDefault(old.Key);
                 // An item stored unread before and after this write has not gone, whatever other name has its number.
                 if (local && old.Local is { FileId: 0 } && now?.Local is { FileId: 0 }) continue;
-                // In Dropbox the new name is due, whatever it held before, as no turn runs between two pages; once settled, its last sync has the number.
-                List<string> Elsewhere() => c.Rows(local ? SqlKey.LocalRenameDestination : SqlKey.RemoteRenameDestination,
-                    r => PathNames.Folder(r.GetString(PathColumn)) + r.GetString(NameColumn), ("p", p), ("id", id), ("folder", folder), ("k", old.Key));
                 // The number an unread folder keeps is what was known last: a folder that was read with it elsewhere is where the item went.
                 if (now != null && Equals(id, Id(now)) && !(local && now.Local is { IsFolder: true, Size: < 0 } &&
-                    Elsewhere().Any(d => c.Find(p, PathNames.Key(d))?.Local is { Size: >= 0 })))
+                    Elsewhere(old, id, folder).Any(d => c.Find(p, PathNames.Key(d))?.Local is { Size: >= 0 })))
                 {
                     there.Add(old);
                     continue;
                 }
-                var destinations = Elsewhere();
+                var destinations = Elsewhere(old, id, folder);
                 // A rule root renamed on one side while the other side still holds the old path keeps its rule there too.
                 var copy = scope.IsRuleRoot(old.Key) && (local ? now?.Remote : (object?)now?.Local) != null;
-                if (destinations.Count == 1) moves.Add((old.Path, destinations[0], copy));
+                if (destinations.Count == 1 && known?.Any(path => PathNames.Key(path) == PathNames.Key(destinations[0])) != true)
+                {
+                    // A save can rename the file to a backup. Keep its name without following a moved parent as well.
+                    if (!folder && (local ? now?.Local?.IsFolder : now?.Remote?.IsFolder) == false) moves.Add((old.Path, old.Path, true, false));
+                    moves.Add((old.Path, destinations[0], copy, folder));
+                }
             }
             if (moves.Count == 0) return false;
             // What this write names in its place, or a scan finds there, did not go with a folder above it. A row can also stand for what is no
@@ -182,16 +192,27 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
             // not enter what is left out.
             var named = arriving?.Select(a => PathNames.Key(a.Path)).ToHashSet();
             bool Unread(string key) => current.GetValueOrDefault(key) is { } above && (local ? above.Local?.Size : above.Remote?.Size) < 0;
-            moves.AddRange(there.Where(old => named?.Contains(old.Key) ?? !scope.HidesKey(side, old.Key) && !PathNames.Ancestors(old.Key).Any(Unread)).Select(old => (old.Path, old.Path, false)));
+            moves.AddRange(there.Where(old => named?.Contains(old.Key) ?? !scope.HidesKey(side, old.Key) && !PathNames.Ancestors(old.Key).Any(Unread)).Select(old => (old.Path, old.Path, false, true)));
             // What the other side still has at a left-out name stays left out there when a folder above it moves here. If that folder is moved there as a
             // whole, the record of that move takes the rule along.
-            moves.AddRange(watched.Where(old => scope.IsRuleRoot(old.Key) && (local ? old.Remote : (object?)old.Local) != null).Select(old => (old.Path, old.Path, true)));
+            moves.AddRange(watched.Where(old => scope.IsRuleRoot(old.Key) && (local ? old.Remote : (object?)old.Local) != null).Select(old => (old.Path, old.Path, true, true)));
             // Together: one item can take the name another one left in the same write.
             if (!PairStore.MoveExclusions(c, p, moves)) return false;
             // The old names of left-out items that the other side does not have there any more, also when a folder above them was renamed.
             // Below such a name stands what was known when it was left out: on this side it went along, and the other has nothing there. So what is
-            // found there from now on is new. Only what has the name itself was read; what a rule still covers stays.
+            // found there from now on is new. A rule kept at an empty name must not follow its old number on the next scan.
+            var stayed = new PrefixSet();
+            foreach (var key in moves.Where(m => !m.Copy && m.From == m.To).Select(m => PathNames.Key(m.From)))
+                if (scope.HidesKey(Side.Remote, key)) stayed.Add(key);
             var after = Scope(c, p);
+            bool Kept(string key) => stayed.Covers(key) && after.CoversKey(Side.Remote, key);
+            // A kept name hides its children from ordinary observations, not from clearing the tree that went with the move.
+            c.Connection.CreateFunction<long, string, bool, bool>("observed", (which, path, folder) =>
+            {
+                var key = PathNames.Key(path);
+                return after.CoversKey(Side.Remote, key) ? !Kept(key) :
+                    !after.Hides(which == (int)Side.Local ? path : null, which == (int)Side.Remote ? path : null, folder);
+            }, isDeterministic: true);
             var freed = watched.Select(old => old.Key).Where(key => scope.IsRuleRoot(key) && !after.CoversKey(Side.Remote, key));
             using var cmd = c.Cmd(local ? SqlKey.ObserveLocal : SqlKey.ObserveRemote);
             foreach (var key in freed)
@@ -199,7 +220,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
                 var root = c.Find(p, key);
                 MarkAbsent(c, p, key, Side.Local);
                 MarkAbsent(c, p, key, Side.Remote);
-                BaseStore.ClearBase(c, p, key, all: true, k => after.CoversKey(Side.Remote, k));
+                BaseStore.ClearBase(c, p, key, all: true, kept: Kept);
                 if (root != null && (local ? root.LocalName : root.RemoteName) is { } name)
                     Apply(c, cmd, p, after, PathNames.Folder(root.Path) + name, local ? root.Local : null, local ? null : root.Remote, side, false);
             }
@@ -256,7 +277,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         {
             var before = scope;
             scope = Scope(c, pairId);
-            // What has the old name of a left-out item now is not left out any more, so its reason is stored after all.
+            // A name freed by the move needs its unread reason after all.
             foreach (var s in seen.Where(s => s.Facts is { Size: < 0 } && before.IsRuleRoot(PathNames.Key(s.Path))))
                 Apply(c, cmd, pairId, scope, s.Path, s.Facts, null, Side.Local, false);
         }

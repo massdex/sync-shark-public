@@ -17,31 +17,25 @@ public sealed partial class Actor
     }
     private async Task<bool> SafeFolder(ItemRow root,Side side,bool caught,CancellationToken ct,List<Recorded>? removed=null)
     {
-        var rules=scope();
         if(!caught || !MayDelete(root,side)) return false;
-        if(rules.HasRuleAtOrUnder(side,root.Key))
-        {
-            if(side==Side.Remote)
-            {
-                foreach(var rule in rules.Exclusions)
-                    if(PrefixSet.ResponsibilityOverlaps(root.Key,PathNames.Key(rule.Path),true) &&
-                        (await reader.ReadOneAsync(Remote(rule.Path),ct)).Facts!=null) return false;
-            }
-            else
-            {
-                // Observers filter protected children; check the actual PC directory before recycling it.
-                if(files.HasEntries(pair,On(root,side),root.Local)) return false;
-            }
-        }
+        if(side==Side.Local) { if(MayHoldLeftOut(root)) return false; }
+        else if(scope() is var rules && rules.HasRuleAtOrUnder(side,root.Key))
+            foreach(var rule in rules.Exclusions)
+                if(PrefixSet.ResponsibilityOverlaps(root.Key,PathNames.Key(rule.Path),true) &&
+                    (await reader.ReadOneAsync(Remote(rule.Path),ct)).Facts!=null) return false;
         return await Unchanged(root,side,ct,removed);
     }
+    // The pair's rules as they are saved at this moment: what is left out can have moved into the folder since the turn began.
+    private PathScope SavedRules() => (savedScope ?? scope)();
+    // Something is left out at or below the folder, and the folder is not empty. Observers filter protected children, so the actual PC directory is checked.
+    private bool MayHoldLeftOut(ItemRow root) => SavedRules().HasRuleAtOrUnder(Side.Local,root.Key) && files.HasEntries(pair,On(root,Side.Local),root.Local);
     // A complete look: a full directory read, or every page of a Dropbox listing. An unread or partly listed folder is never empty.
     private async Task<bool> Empty(ItemRow root,Side side,CancellationToken ct)
     {
         if(side==Side.Local) return !files.HasEntries(pair,On(root,side));
         await foreach(var page in reader.ChildrenAsync(Remote(On(root,side)),ct,retry:false))
         {
-            if(page.Entries.Count!=0) return false;
+            if(page.Entries.Any(e=>!StageNames.IsStage(PathNames.Name(e.Path)))) return false;
             if(!page.HasMore) return true;
         }
         return false;
@@ -53,9 +47,10 @@ public sealed partial class Actor
     }
     // Every observed descendant on the given side still matches its base, so one folder-level effect on that side carries exactly the synced subtree.
     // Null when the folder row changed since it was read: the loop decides it again next turn.
-    internal async Task<bool?> MovesWhole(ItemRow root,ItemRow to,Side side,CancellationToken ct)
+    // With carries, what Dropbox added or edited in it goes along too when carries says so; it is asked once, for the first such item.
+    internal async Task<bool?> MovesWhole(ItemRow root,ItemRow to,Side side,CancellationToken ct,Func<bool>? carries=null)
     {
-        try { return await Unchanged(root,side,ct,arrival:to); } catch(ChangedUnderneathException) { return null; }
+        try { return await Unchanged(root,side,ct,arrival:to,carries:carries); } catch(ChangedUnderneathException) { return null; }
     }
     // Whether something in a synced folder that met a file is new or edited on the folder's own side: then both sides changed.
     private async Task<bool> BothChanged(ItemRow root,Side side,CancellationToken ct)
@@ -65,9 +60,17 @@ public sealed partial class Actor
         return await observed.SubtreeAsync(pair.Id,root.Key,ct).AnyAsync(r=>r.Key!=root.Key && (side==Side.Local?r.Local?.IsFolder:r.Remote?.IsFolder) is {} folder
             && !SideUnread(r) && !Matches(r,side) && !rules.Excludes(r.Path,r.Path,folder),ct);
     }
-    private async Task<bool> Unchanged(ItemRow root,Side side,CancellationToken ct,List<Recorded>? removed=null,ItemRow? arrival=null,bool removal=false)
+    // At the old name of a folder renamed here: a readable or export-only item new in Dropbox, or a synced file with other content there.
+    private static bool ChangedInDropbox(ItemRow r)
     {
-        var rules=scope();
+        if(r is not {Local:null,Remote: {} f}) return false;
+        var file=f is {IsFolder:false,Id.Length:>0,Rev.Length:>0,Hash.Length:>0,Size:>=0};
+        if(r.Base is {} b) return file && !b.IsFolder && b.RemoteId==f.Id && b.RemoteHash!=null && b.RemoteHash!=f.Hash;
+        return file || (f.IsFolder ? f is {Id.Length:>0,Size:>=0} : f.Size==RemoteFacts.NonDownloadable);
+    }
+    private async Task<bool> Unchanged(ItemRow root,Side side,CancellationToken ct,List<Recorded>? removed=null,ItemRow? arrival=null,bool removal=false,Func<bool>? carries=null)
+    {
+        var rules=scope(); bool? carried=null;
         // A file of Dropbox takes this folder's place: what only this device has in it, new or edited, goes to the bin with it.
         var loses=side==Side.Local && KindChange(root) && arrival==null && !removal;
         bool rootSeen=false;
@@ -77,7 +80,8 @@ public sealed partial class Actor
             var kind = r.Local != null && r.Remote != null && r.Local.IsFolder != r.Remote.IsFolder ? null : r.Local?.IsFolder ?? r.Remote?.IsFolder;
             var ignored = rules.Ignores(r.Path,kind);
             if(arrival!=null && (ignored || rules.CoversKey(Side.Remote,r.Key))) continue; // What is left out or ignored goes along, whatever is stored of it.
-            if(SideUnread(r) && !ignored) return false;
+            if(carries!=null && ChangedInDropbox(r)) { if(!(carried??=carries())) return false; continue; }
+            if(SideUnread(r) && !ignored || removal && side==Side.Local && rootSeen && GoesByItem(r)) return false;
             if(r.Local==null && r.Remote==null && (arrival==null || r.Base==null)) continue;
             if(!ignored && !Eligible(r,side,removal) && !(loses && r.Remote==null))
             {
@@ -89,9 +93,9 @@ public sealed partial class Actor
         if(!rootSeen) throw new ChangedUnderneathException(root.Path);
         return true;
     }
-    // Items under a folder that one move of it cannot carry safely: a file without its content, or any recorded file when the bin takes the folder apart.
-    private bool GoesByItem(List<Recorded> under) => under.Any(x=>LocalFacts.IsPointer(x.Read.Local) ||
-        files.TakesFoldersApart && x.Read.Local is {IsFolder:false} && !scope().Ignores(x.Read.Path,false));
+    // An item that one move of its folder cannot carry safely: a file without its content, or any recorded file when the bin takes the folder apart.
+    private bool GoesByItem(ItemRow r) => LocalFacts.IsPointer(r.Local) ||
+        files.TakesFoldersApart && r.Local is {IsFolder:false} && !scope().Ignores(r.Path,false);
     // A folder without recorded files goes into the bin. A bin that takes it apart gets each folder that holds nothing as an emptied one, the
     // innermost first, so what comes in while the bin works stays; one that still holds something, or is ignored, goes with it.
     private async Task<(string Entry,string Path)?> RecycleFolder(string path,LocalFacts expected,List<Recorded> under,CancellationToken ct)
@@ -111,7 +115,7 @@ public sealed partial class Actor
         if(side==Side.Local)
         {
             if(!await SafeFolder(r,side,caught,ct,removed)) return Kept();
-            if(GoesByItem(removed)) return null;
+            if(removed.Any(x=>GoesByItem(x.Read))) return null;
             using var removing=PairActivitySlot.Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:On(r,side)) {IsFolder=true});
             if (await RecycleFolder(On(r,side),r.Local!,removed,ct) is {} copy && !replacement)
             {
@@ -159,11 +163,13 @@ public sealed partial class Actor
     // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
     // In a pending first sync a folder with no record goes item by item and only when a complete look then finds it empty, so excluded,
     // ignored and unread content stays; one with a record was synced and then deleted, as outside a first sync.
-    // A losing conflict folder, on the PC any that a file of Dropbox replaces and in Dropbox one that never synced as a folder, has its own
-    // items as its children. The whole-pair deleted-name folder is the one whole-folder case.
+    // A losing conflict folder, on the PC any with nothing left out in it that a file of Dropbox replaces and in Dropbox one that never synced
+    // as a folder, has its own items as its children. The whole-pair deleted-name folder is the one whole-folder case.
     private async Task<Recorded> FolderDelete(Step s,Side side,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool loser=false,bool replacement=false)
     {
         var r=s.Row;
+        // A folder with something left out in it stays, also in a first sync, so nothing in it goes for the file of Dropbox.
+        if(side==Side.Local && KindChange(r) && MayHoldLeftOut(r)) return Status(s,RecordKind.Failed,nameof(TextKey.FailKindDiffers));
         var perItem=r.Base==null && scope().Range(r.Key) is {} range && !(range is {Path.Length:0,OneSide:OneSidePolicy.RespectDeletes} && side==Side.Local && r.Remote==null && await observed.IsDeletedNameAsync(pair.Id,r.Key,ct));
         replacement |= KindChange(r);
         loser|=KindChange(r) && (side==Side.Local || r.Base is not {IsFolder:true});
@@ -206,15 +212,19 @@ public sealed partial class Actor
         if(!caught && await SafeFolder(r,side,true,ct)) return Status(s,RecordKind.Waiting);
         return await KeptFolder(s,side,ct);
     }
-    // A kept folder counts as new and is made again on the other side, so it is kept only once no file in it can still go by its own decision.
+    // A kept folder counts as new and is made again on the other side, so it is kept only once no file in it can still go by its own decision,
+    // and on the device not while an item that Dropbox had is unread. A skipped item, such as a link, is never read: neither
+    // it nor what is still stored below it from before holds the folder.
     private async Task<Recorded> KeptFolder(Step s,Side side,CancellationToken ct)
     {
+        var skipped=new PrefixSet(); // The rows come in the order of their keys, so a folder before what is below it.
         await foreach(var r in observed.SubtreeAsync(pair.Id,s.Row.Key,ct))
-            if(r.Local is {} l && !scope().Excludes(r.Path,r.Path,l.IsFolder) && (side==Side.Remote
+            if(side==Side.Local && r.Local?.Size<0 && LocalFacts.IsSkipped(r.LastError)) skipped.Add(r.Key);
+            else if(r.Local is {} l && !scope().Excludes(r.Path,r.Path,l.IsFolder) && (side==Side.Remote
                 // Held at its old name while its new place cannot be read: its own move takes it along first.
                 ? r.Remote!=null && l.Size<0
-                : r.Remote==null && l is {IsFolder:false,Size:>=0} &&
-                    (r.Base is {} b ? !b.IsFolder && b.LocalFileId==l.FileId && b.LocalSize==l.Size : await observed.IsDeletedNameAsync(pair.Id,r.Key,ct))))
+                : r.Remote==null && (l.Size<0 || !l.IsFolder) && !skipped.Covers(r.Key) &&
+                    (r.Base is {} b ? l.Size<0 || !b.IsFolder && b.LocalFileId==l.FileId && b.LocalSize==l.Size : await observed.IsDeletedNameAsync(pair.Id,r.Key,ct))))
                 return Status(s,RecordKind.Refused);
         return Status(s,RecordKind.Unbase,nameof(TextKey.InfoFolderKept));
     }
@@ -224,6 +234,7 @@ public sealed partial class Actor
     {
         var r = s.Row;
         var children=new List<Step>();
+        var rules=side==Side.Local ? SavedRules() : null;
         // Its own children only: after each child folder's first item the reading goes on behind that folder.
         for(string? after=string.Empty; after!=null;)
         {
@@ -242,7 +253,8 @@ public sealed partial class Actor
                 // Unread or export-only items are never admitted: unknown is never removable.
                 var mine=Eligible(child,side) || loser && (side==Side.Local || child.Base==null) && !SideUnread(child) &&
                     (side==Side.Local ? child.Local!=null && child.Remote==null : child.Remote!=null && child.Local==null);
-                if(mine && !scope().Excludes(child.Path,child.Path,(side==Side.Local?child.Local?.IsFolder:child.Remote?.IsFolder)??false)) children.Add(new(s.Op,child));
+                var folder=(side==Side.Local?child.Local?.IsFolder:child.Remote?.IsFolder)??false;
+                if(mine && !scope().Excludes(child.Path,child.Path,folder) && rules?.Excludes(child.Path,null,folder)!=true) children.Add(new(s.Op,child));
             }
         }
         return children;

@@ -5,6 +5,9 @@ namespace SyncShark.Core.Contracts;
 /// <see cref="ChangedUnderneathException"/> and changes nothing. A full volume surfaces as <see cref="InsufficientSpaceException"/>.</summary>
 public interface ILocalFiles
 {
+    /// <summary>Whether the device reported a full volume when writing a file.</summary>
+    bool IsDiskFull(Exception error) => InsufficientSpaceException.IsDiskFull(error);
+
     /// <summary>Refuses a name this device cannot store, or a respelled path (<see cref="RelativePaths.IsRespelled"/>), with <see cref="ItemFailedException"/> (FailNameForbidden).</summary>
     void CheckName(string path);
 

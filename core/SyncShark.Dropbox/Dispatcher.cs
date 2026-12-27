@@ -36,7 +36,8 @@ public sealed class Dispatcher(DropboxApi scope)
 
     // One function: a rename of case only takes two moves, and both count as the item's one result.
     internal async Task<IReadOnlyList<WriteResult>> Moves(IReadOnlyList<MoveItem> items,
-        CancellationToken ct, bool copy = false)
+        CancellationToken ct, bool copy = false,
+        Func<CancellationToken, Task<bool>>? confirm = null)
     {
         static object Entry(MoveItem item) => new
         {
@@ -59,6 +60,10 @@ public sealed class Dispatcher(DropboxApi scope)
         WriteResult Result(MoveItem item, JsonElement m)
         {
             var result = DropboxEntries.Written(m, item.ToPath);
+            // The hash tells which content a copy has; text that is no hash tells nothing.
+            if (copy && result.Facts is { Hash: { } hash } facts
+                && !SyncShark.Dropbox.ContentHash.IsValid(hash))
+                result = result with { Facts = facts with { Hash = null } };
             return item.Id != null && result.Facts != null && (result.Facts.Id == item.Id) == copy
                 ? DropboxErrors.Unknown : result;
         }
@@ -67,7 +72,8 @@ public sealed class Dispatcher(DropboxApi scope)
             : MoveBatchCheck, item => item.FromPath, Single,
             rows => copy ? new { entries = rows.Select(Entry),
                 autorename = false } : (object)new { entries = rows.Select(Entry),
-                autorename = false, allow_ownership_transfer = false }, Result, ct);
+                autorename = false, allow_ownership_transfer = false }, Result, ct,
+                confirm);
         var first = items.ToArray();
         for (int i = 0; i < first.Length; i++)
             if (!copy && PathNames.CaseOnly(first[i].FromPath, first[i].ToPath))

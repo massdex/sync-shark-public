@@ -39,6 +39,8 @@ public sealed class SyncService : Service
     private static CancellationTokenSource? lifetime;
     /// <summary>Ends with the running host; without one it has ended already.</summary>
     internal static CancellationToken Lifetime => lifetime?.Token ?? new(canceled: true);
+    /// <summary>What the host of the present service waits for before it starts or releases its runners; null while it waits for nothing.</summary>
+    internal static string? StorageReason => hosting == current ? runner?.StorageReason : null;
 
     /// <summary>Set by the application before Android starts a service, including after process recreation.</summary>
     public static Func<Action, CancellationToken, Task<(Runner Host, HostApi Api)>> CreateHost { private get; set; } = null!;
@@ -96,11 +98,13 @@ public sealed class SyncService : Service
         Status.Stop();
         UnregisterReceiver(actions);
         UnregisterReceiver(network);
+        var waited = StorageReason != null;
         current = null;
         if (Api.IsCompletedSuccessfully) endpoint = new(TaskCreationOptions.RunContinuationsAsynchronously);
         stopping = endpoint;
         if (hosting == this) lifetime?.Cancel();
         else stopping.TrySetResult(null);
+        if (waited) Status.Refresh(); // The host's own signal comes too late: no service is left that it counts for. This read ends with the endpoint.
         Reconcile();
         base.OnDestroy();
     }
@@ -132,6 +136,8 @@ public sealed class SyncService : Service
                     return;
                 }
                 await service.ApplyCurrentPolicy(policy);
+                // A host that has just let its runners go has read its pairs, so a status that could not read them can do so now.
+                if (service.applied == NetworkPolicy.Decision.Allowed && Status.Failed) Status.Refresh();
             } catch (Exception error) when (error is not OutOfMemoryException) {
                 if (service != current) { Fail(service.stopping!, error); continue; } // Its OnDestroy has set the answer it still owes.
                 if (Api.IsCompleted) endpoint = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -216,6 +222,9 @@ public sealed class SyncService : Service
             var session = await Task.Run(() => CreateHost(service.StopSelf, token));
             runner = session.Host;
             token.ThrowIfCancellationRequested();
+            // Made here on the main thread, so its signals arrive there. One from a host that no longer serves is late and says nothing.
+            session.Host.StorageProgress = new System.Progress<string?>(_ => { if (hosting == current && runner == session.Host) Status.Refresh(); });
+            if (StorageReason != null) Status.Refresh(); // The host tried its store before anybody could listen.
             // Build membership held: the network seen before an asynchronous start cannot admit transfers afterwards.
             await service.ApplyPolicy(NetworkPolicy.Decision.Offline, token);
             await Task.Run(() => session.Host.StartAsync(token));

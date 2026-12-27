@@ -10,6 +10,9 @@ public sealed record PairDef(string Id, string Name, string LocalRoot, string Re
     /// <summary>Whether both definitions map the same local folder to the same account and folder.</summary>
     public bool SameEndpoints(PairDef other) => ConnectionId == other.ConnectionId && PathNames.SameSpelling(LocalRoot, other.LocalRoot) && PathNames.Same(RemoteRoot, other.RemoteRoot);
 
+    /// <summary>Whether both pairs use the same namespace of the same account on the same service.</summary>
+    public bool SameAccountSpace(PairDef other) => (Provider, ConnectionId, Roots?.RemoteNamespaceId) == (other.Provider, other.ConnectionId, other.Roots?.RemoteNamespaceId);
+
     /// <summary>Compares independently decoded definitions, including each ordered rule list.</summary>
     public static bool SameValues(PairDef? a,PairDef? b) {
         if(a==b) return true;

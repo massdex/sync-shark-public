@@ -47,7 +47,7 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
         items=new(root,walker.Navigate);
         var refresh=FolderNavigation.Sign(root,Resource.Id.folder_refresh,GlyphPaths.Refresh,ClientKey.Refresh); refresh.Visibility=ViewStates.Visible;
         refresh.Click+=(_,_)=>{ LogFiles.Result(LogFiles.Navigate,LogFiles.Requested,nameof(ClientKey.Refresh)); Created?.Invoke(); walker.Refresh(); }; // drops what the pair has listed so far; the ticks stay
-        FolderNavigation.DropboxSearch(ui,root,query,text=>walker.Search(text));
+        root.FindViewById(Resource.Id.folder_search_box)!.SaveEnabled=FolderNavigation.DropboxSearch(ui,root,query,text=>walker.Search(text)).SaveEnabled=false; // the page stores the search itself
         walker.Show(root,start,query);
     }
     private string Shown(IReadOnlyList<FolderChild> rows,string path,string query,ApiResult? reply)

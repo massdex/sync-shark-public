@@ -122,6 +122,45 @@ internal static class StoreMoveChecks
         Check.Require((await Row(db, p, "n/f"))! is { Local: not null, Remote: null } && (await Row(db, p, "m/f"))?.Remote == facts[1].Dropbox, "A move on the PC noted an item in Dropbox");
     }
 
+    // Only the answer for the very folder that was planned retires what Dropbox had added and brings the notice; a folder that took the old name keeps its items.
+    internal static async Task AnswerForAnotherFolder(string root)
+    {
+        await using var db = await Db.OpenAsync(Path.Combine(root, "answer.db"), default);
+        foreach (var pcMoved in new[] { false, true }) await ReplacedAfterMove(db, root, pcMoved);
+        var note = SavedNotice.Of(nameof(TextKey.InfoFolderMovedEdited), "m");
+        foreach (var (answered, stands) in new[] { (true, true), (false, true), (true, false) })
+        {
+            var p = $"answer{answered}{stands}";
+            var facts = await SyncedFolder(db, p, root, "m/", "m/f");
+            await Local(db, p, "m", null); await Local(db, p, "n", facts[0].Pc);
+            await Remote(db, p, "m/new", facts[1].Dropbox with { Id = "added" });
+            var source = (await Row(db, p, "m"))!; var target = (await Row(db, p, "n"))!;
+            if (!stands) await Remote(db, p, "m", facts[0].Dropbox with { Id = "another" });
+            await db.Base.RecordAsync(p, [new(source, RecordKind.Synced, facts[0].Pc, answered ? facts[0].Dropbox : facts[0].Dropbox with { Id = "another" }, "n", note, 0, target)], default);
+            Check.Require(await Row(db, p, "m/new") == null == (answered && stands), $"What Dropbox had added, answered {answered}, stands {stands}");
+            Check.Require((await Row(db, p, "n"))!.LastError == (answered ? note : null) && (await Row(db, p, "m"))?.LastError == null, $"The notice, answered {answered}, stands {stands}");
+        }
+    }
+
+    // The old name is taken again before the answer: pruning an empty row cannot clear this notice.
+    private static async Task ReplacedAfterMove(Db db, string root, bool pcMoved)
+    {
+        var p = "replaced" + pcMoved;
+        var (local, remote) = (await SyncedFolder(db, p, root, "m/"))[0];
+        var note = SavedNotice.Of(nameof(TextKey.InfoFolderMovedEdited), "before");
+        await db.Base.RecordAsync(p, [new((await Row(db, p, "m"))!, RecordKind.Synced, local, remote, null, note, 0)], default);
+        if (pcMoved) { await Local(db, p, "m", null); await Local(db, p, "n", local); }
+        else { await Remote(db, p, "m", null); await Remote(db, p, "n", remote); }
+        var source = (await Row(db, p, "m"))!;
+        var replacement = OnPc(1, true); var other = InDropbox(1, true);
+        if (pcMoved) await Remote(db, p, "m", other);
+        else await Local(db, p, "m", replacement);
+        Check.Require((await Row(db, p, "m"))?.LastError == note, "The original notice did not reach the move");
+        await db.Base.RecordAsync(p, [new(source, RecordKind.Synced, local, remote, "n", null, 0, await Row(db, p, "n"))], default);
+        Check.Require(await Row(db, p, "m") is { Base: null, LastError: null } stayed && (pcMoved ? stayed.Remote == other : stayed.Local == replacement) &&
+            await Row(db, p, "n") is { Base: not null, LastError: null }, $"PC moved {pcMoved}: a replacement disappeared or inherited the notice");
+    }
+
     private static readonly int MoveStatements = Sql.Get(SqlKey.SeedMove).Split(';').Length + Sql.Get(SqlKey.MoveDescendant).Split(';').Length;
 
     // A folder move records all its descendants in a fixed number of statements on either side: two descendants or five cost the same.
@@ -167,8 +206,8 @@ internal static class StoreMoveChecks
                 finally { rename.CommandText = "ALTER TABLE unavailable_item RENAME TO item"; rename.ExecuteNonQuery(); }
             }
             var traced = (await StoreTrace.Of(() => db.Base.RecordAsync(p, [new(source, RecordKind.Synced, facts[0].Pc, facts[0].Dropbox, "n", null, 0, target)], default))).Statements;
-            // Only the descendant statements ask rule_covers: each must run exactly once, so an inactive trace or a per-descendant loop fails.
-            Check.Require(traced.Count(sql => sql.Contains("rule_covers(", StringComparison.Ordinal)) == MoveStatements, "Folder move statements were not traced once each: " + traced.Length);
+            // Only the descendant statements ask rule_covers, and on a rename here the one for what Dropbox had added: each must run exactly once, so an inactive trace or a per-descendant loop fails.
+            Check.Require(traced.Count(sql => sql.Contains("rule_covers(", StringComparison.Ordinal)) == MoveStatements + (pcMoved ? 1 : 0), "Folder move statements were not traced once each: " + traced.Length);
             counts.Add(traced.Length);
             foreach (var path in tree.Skip(1))
                 Check.Require(db.Pairs.Find(p, PathNames.Key("n" + path[1..]))?.Base != null && db.Pairs.Find(p, PathNames.Key(path))?.Base == null, "A folder move left a descendant behind: " + path);

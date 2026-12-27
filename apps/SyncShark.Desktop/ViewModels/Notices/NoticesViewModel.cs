@@ -65,7 +65,10 @@ public sealed partial class NoticesViewModel : ViewModelBase
         ResetRoots = actions.Roots(reset:true);
         Rename = actions.RenameAction(NoticeOffer.Rename,swap:false);
         Swap = actions.RenameAction(NoticeOffer.Swap,swap:true);
-        UseThisVersion = actions.Action(NoticeOffer.UseThisVersion, t => host.Call(HostMethods.ItemUseThisVersion,new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)),set:false);
+        AsyncRelayCommand Version(string word, string method) => actions.Action(word, t => host.Call(method,new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)),set:false);
+        UseThisVersion = Version(NoticeOffer.UseThisVersion,HostMethods.ItemUseThisVersion);
+        ChooseDevice = Version(NoticeOffer.ChooseDevice,HostMethods.ItemChooseDevice);
+        ChooseDropbox = Version(NoticeOffer.ChooseDropbox,HostMethods.ItemChooseDropbox);
         Delete = actions.Action(NoticeOffer.DeleteRefusedVersion, t =>
             dialogs.Confirm(ConfirmRequest.DeletePcFile(NoticeActionDisplay.Delete.Label,t.PairName,FullPath(t)))
                 ? host.Call(HostMethods.ItemDeleteRefusedVersion,new DeleteRefusedVersion(t.PairId,t.Item.Path!,t.Item.Version!)) : null, set:false);
@@ -180,6 +183,10 @@ public sealed partial class NoticesViewModel : ViewModelBase
     public AsyncRelayCommand Swap { get; }
     /// <summary>Put this PC's version, which a conflict replaced, back in place.</summary>
     public AsyncRelayCommand UseThisVersion { get; }
+    /// <summary>Queue this PC's version of the waiting file.</summary>
+    public AsyncRelayCommand ChooseDevice { get; }
+    /// <summary>Queue Dropbox's version of the waiting file.</summary>
+    public AsyncRelayCommand ChooseDropbox { get; }
     /// <summary>Confirm deletion of the refused version only.</summary>
     public AsyncRelayCommand Delete { get; }
 

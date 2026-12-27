@@ -15,9 +15,24 @@ internal static class PrivateBinTests
         var newer = full.Add();
         full.Oldest.LastWriteTimeUtc = DateTime.UnixEpoch;
         var files = full.Files;
+        full.RequireFull();
+        var expected = files.Read(pair, name)!;
+        using (var refused = new MemoryStream(replacement))
+        using (var digest = new ContentHash())
+        {
+            var different = expected with { FileId = expected.FileId ^ 1 };
+            try
+            {
+                await StageLimit.Run("changed target", token => files.Place(pair, name, LocalSafetyTests.Remote(replacement), different, refused, digest, () => Task.FromResult(true), token));
+                throw new InvalidDataException("Replaced a different file");
+            }
+            catch (ChangedUnderneathException) { }
+            Check.Require(File.Exists(Path.Combine(full.Oldest.FullName, full.Version.Path)) && Directory.Exists(newer.FullName), "A changed target cost a bin entry");
+            Check.Require(refused.Position == 0, "Read the download for a changed target");
+        }
         using var body = new MemoryStream(replacement);
         using var hash = new ContentHash();
-        await StageLimit.Run("the file is placed", token => files.Place(pair, name, LocalSafetyTests.Remote(replacement), files.Read(pair, name), body, hash, () => Task.FromResult(true), token));
+        await StageLimit.Run("the file is placed", token => files.Place(pair, name, LocalSafetyTests.Remote(replacement), expected, body, hash, () => Task.FromResult(true), token));
         Check.Require(File.ReadAllBytes(Path.Combine(pair.LocalRoot, name)).SequenceEqual(replacement) && !Directory.Exists(full.Oldest.FullName) && Directory.Exists(newer.FullName) &&
             File.ReadAllBytes(Directory.GetFiles(full.Bin, name, SearchOption.AllDirectories).Single()).SequenceEqual(old), "The bin did not make room for the replaced version from its oldest entry alone");
     }

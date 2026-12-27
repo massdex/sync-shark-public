@@ -101,7 +101,7 @@ internal static class SettingsCopyTests
         await fresh.Call("host.setSettings", new HostSettings(Theme: ThemeMode.Light));
         File.WriteAllText(path, "{ not json");
         var refused = await Send(fresh, new(path, Preview: true));
-        Check.Require(refused.Status == ApiResult.Refused && refused.ShownReason()!.Contains(Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, path), (TextArg.Reason, ""))) &&
+        Check.Require(refused.Status == ApiResult.Refused && refused.ShownReason() == $"The settings file {path} cannot be read." &&
             fresh.Store.AppSettings.Theme == ThemeMode.Light && (await Pairs(fresh)).Length == 2, "A file that is no backup was applied or lost its reason");
     }
 
@@ -267,7 +267,7 @@ internal static class SettingsCopyTests
             var other = Path.Combine(files, "photo.jpg");
             File.WriteAllText(other, "no settings");
             await Restore(other);
-            await UiWait.Rendered(runner, main, () => Texts().Any(view => view.Text!.StartsWith("The settings file photo.jpg cannot be read: ", StringComparison.Ordinal)), "the reason below the rows");
+            await UiWait.Rendered(runner, main, () => Texts().Any(view => view.Text == "The settings file photo.jpg cannot be read."), "the reason below the rows");
             Check.Require(File.ReadAllBytes(live).SequenceEqual(untouched), "A file that is no backup changed something");
 
             // The log names a pair by its id: each time the copy is sent, the pair without a folder is missing once, and a No to its folder question skips it.

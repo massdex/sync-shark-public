@@ -48,18 +48,23 @@ public sealed partial class PairsViewModel
     private void ClearFolderDraft() { folderDraft.Clear(); TicksChanged(); }
     private async Task<bool> SaveFolders(PairInfo pair) {
         if(folderDraft.Staged.Count==0) return true;
-        var rows=(await folderDraft.Rows(pair.Definition,Folders.Listing)).Select(e=>new FolderChangeRow(e.Key,State(folderDraft.CurrentState(e.Key)),State(e.Value))).ToArray();
-        if(rows.Length==0) { TicksChanged(); return true; } // Every tick is what the folders have already.
-        var reply=await FolderSave.Confirm(host,dialogs,pair.Definition.Id,rows,mapping:pair.Definition,listings:Folders.Listings);
-        if(reply==null || Selected?.Definition.Id!=pair.Definition.Id) return false;
-        ErrorMessage=HostOutcomeText.Failure(pair.Definition.Name,reply);
+        var tree=Folders.Selection; var mapping=pair.Definition;
+        bool Current() => Folders.CurrentTree(tree) && Editing is {} open && open.Id==mapping.Id && open.SameEndpoints(mapping) && open.Roots==mapping.Roots;
+        var reply=await FolderSave.Confirm(host,dialogs,mapping.Id,[],mapping:mapping,folders:Folders,draft:folderDraft,current:Current);
+        if(reply==null || !Current() || Selected is not {} editor) return false;
+        ErrorMessage=HostOutcomeText.Failure(mapping.Name,reply);
         if(!reply.IsOk()) return false;
-        foreach(var row in rows) folderDraft.Unstage(row.Path);
-        if(ApiExchange.Optional<FolderStates>(reply)?.Rules is {} rules) selected=Selected with { Definition=Selected.Definition with { Rules=rules } };
+        // No proposed rows: Confirm did not call the host.
+        if(ReferenceEquals(reply,ApiResult.Success)) { ClearFolderDraft(); return true; }
+        if(ApiExchange.Optional<FolderStates>(reply) is not { Rules: not null, Rows.Count: > 0 } result) throw FolderChangeText.Unusable(ApiResult.Faults.Malformed);
+        folderDraft.Clear();
+        selected=editor with { Definition=editor.Definition with { Rules=result.Rules } };
         await LoadExclusions();
+        if(!Current()) return false;
         // A loaded child keeps the status flag from its listing; relist the branches that hold a saved folder.
-        var saved=rows.Select(r=>r.Path).ToHashSet(PathNames.Comparer);
+        var saved=result.Rows.Select(r=>r.Path).ToHashSet(PathNames.Comparer);
         foreach(var branch in Loaded(Folders.LocalTree.Concat(Folders.RemoteTree)).Where(n=>n.Nodes.Any(c=>c!=null && saved.Contains(c.RelativePath))).ToArray()) await branch.Load.ExecuteAsync(this);
+        if(!Current()) return false;
         TicksChanged(); return true;
     }
     private static IEnumerable<FolderNode> Loaded(IEnumerable<FolderNode?> nodes) => nodes.OfType<FolderNode>().SelectMany(n=>Loaded(n.Nodes).Prepend(n));

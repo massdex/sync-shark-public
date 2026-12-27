@@ -34,6 +34,9 @@ internal static class LogTextChecks
         Check.Require(card.Contains(Text.Get(TextKey.HumanCardFrom, (TextArg.Path, "old"))) &&
             card.Contains(Text.Get(TextKey.HumanCardTo, (TextArg.Path, "new"))), "move lost its endpoints");
         Check.Require(!LogText.Format(move with { Outcome = "Pending" }).Contains(Text.Get(TextKey.HumanOkLabel)), "uncommitted move rendered as success");
+        var sent = RunEvent.Parse(LogLine.Effect(nameof(Op.Upload), "file", "", nameof(Side.Remote), null));
+        var direction = Text.Get(TextKey.HumanDirectionUpload);
+        Check.Require(LogText.Format(sent).Contains(direction) && !LogText.Format(sent with { Detail = LogLine.CopiedInDropbox }).Contains(direction), "A copy inside Dropbox is shown as sent from this device");
         foreach (var path in new[] { "", "folder" })
         foreach (var local in new[] { 0, 1 })
         foreach (var remote in new[] { 0, 1 })

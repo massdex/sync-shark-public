@@ -21,7 +21,8 @@ internal static class Sql
         var entries = new List<(string Name, string Value)>
         {
             (nameof(LocalFacts.Unpinned), ((int)LocalFacts.Unpinned).ToString(CultureInfo.InvariantCulture)),
-            (nameof(StoreConnection.OnlineFileMask), StoreConnection.OnlineFileMask.ToString(CultureInfo.InvariantCulture))
+            (nameof(StoreConnection.OnlineFileMask), StoreConnection.OnlineFileMask.ToString(CultureInfo.InvariantCulture)),
+            (nameof(TextKey.InfoFolderMovedEdited), nameof(TextKey.InfoFolderMovedEdited))
         };
         foreach (var property in doc.RootElement.EnumerateObject())
         {

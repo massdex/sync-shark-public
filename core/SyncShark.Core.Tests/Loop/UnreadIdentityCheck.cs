@@ -9,7 +9,7 @@ internal static class UnreadIdentityCheck
 {
     private const string File = "A/f";
 
-    public static Task Run() => Check.All([.. new Func<Task>[] { ReadableAgain, NeverSynced, ReplacedWhileUnread, MadeWhileUnread, ReplacementListed, ReplacedBelowUnread, ReplacedBelowUnreadReported, ExclusionFollows, ExclusionLeavesUnread,
+    public static Task Run() => Check.All([.. new Func<Task>[] { ReadableAgain, NeverSynced, ReplacedWhileUnread, MadeWhileUnread, ReplacementListed, ReplacedBelowUnread, ReplacedBelowUnreadReported, ExclusionFollows, UnnumberedFolder, ExclusionLeavesUnread,
         ExclusionNeedsArrival, ExclusionStays, NewItemUnderOldName, TickStays, SkippedThenDeleted, UnreadableThenDeleted, UnreadIsNoNewName }.Select(check => new Check(check.Method.Name, check))]);
 
     // Access to a synced folder is denied and allowed again, and nothing in it changed.
@@ -145,6 +145,23 @@ internal static class UnreadIdentityCheck
         await f.RequireSent([], File);
     }
 
+    // A listing stores the new folder before the journal ends the old name and repeats the arrival.
+    private static async Task UnnumberedFolder()
+    {
+        await using var f = await SyncedPair.Synced(File);
+        await f.Exclude("A");
+        await f.Observe(new("A", null), new("A", LocalFacts.Unread(true)));
+        Directory.Move(f.At("A"), f.At("B"));
+        await f.Observe(f.Seen("B"));
+        Check.Require(f.Row("A") is { Local: { IsFolder: true, Size: -1, FileId: 0 }, Base.LocalFileId: { } id } &&
+            id != 0 && f.Row("B")?.Local?.FileId == id && OldNameOfLeftOutCheck.Rules(f) is ["A"], "The listing did not precede the departure");
+        await f.Observe(new("A", null), f.Seen("B"));
+        await f.Observe(f.Seen("B/f")); await f.Turns();
+        await f.RequireSent([], File);
+        Check.Require(OldNameOfLeftOutCheck.Rules(f) is ["A", "B"] && System.IO.File.ReadAllBytes(f.At("B/f")) is [1] &&
+            await f.InDropbox("B") == null, "The left-out folder went online after the listing");
+    }
+
     // Another name that already had the number of a left-out unread file is not its new name when that file goes.
     private static async Task ExclusionNeedsArrival()
     {
@@ -179,7 +196,10 @@ internal static class UnreadIdentityCheck
         System.IO.File.Move(f.At("left"), f.At("moved")); System.IO.File.WriteAllBytes(f.At("left"), [2]);
         await f.Observe(f.Seen("left"), f.Seen("moved"));
         await f.Turns();
-        await f.RequireSent(["Upload left"]);
+        await f.RequireSent([]);
+        Check.Require(OldNameOfLeftOutCheck.Rules(f) is ["left", "moved"] && System.IO.File.ReadAllBytes(f.At("left")) is [2] &&
+            System.IO.File.ReadAllBytes(f.At("moved")) is [1] && await f.InDropbox("left") == null && await f.InDropbox("moved") == null,
+            "The save did not keep both versions on the PC alone");
     }
 
     // The user ticks the item under its new name: a further rename does not leave it out again.

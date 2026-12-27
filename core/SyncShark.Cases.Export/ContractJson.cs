@@ -48,6 +48,7 @@ internal static class ContractJson
         ["remote_hash"] = Json.Text(@base.RemoteHash),
         ["remote_size"] = Json.Ticks(@base.RemoteSize),
         ["remote_modified"] = Json.Ticks(@base.RemoteModified),
+        ["missed"] = JsonValue.Create(@base.Missed),
     };
 
     public static JsonObject Deletion(DeletionRecord deletion) => new()

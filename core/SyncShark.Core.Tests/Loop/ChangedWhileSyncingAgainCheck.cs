@@ -9,7 +9,7 @@ internal static class ChangedWhileSyncingAgainCheck
 {
     private const string Folder = "A", File = "A/f", Inner = "A/d", InnerFile = "A/d/g", Other = "A/x";
 
-    public static Task Run() => Check.All([.. Cases(), .. OtherKinds(), .. LosingKinds(), .. LosingFolders(), .. LosingFiles(), .. ChoicesDecide(), new(nameof(BothChangedToo), BothChangedToo), new(nameof(BeforeTheScanEnds), BeforeTheScanEnds), new(nameof(UnequalStaysOut), UnequalStaysOut), new(nameof(Cost), Cost)]);
+    public static Task Run() => Check.All([.. Cases(), .. OtherKinds(), .. LosingKinds(), .. LosingFolders(), .. LosingFiles(), .. ChoicesDecide(), new(nameof(NewBesideLeftOut), NewBesideLeftOut), new(nameof(NeverSyncedWithLeftOut), NeverSyncedWithLeftOut), new(nameof(BothChangedToo), BothChangedToo), new(nameof(BeforeTheScanEnds), BeforeTheScanEnds), new(nameof(UnequalStaysOut), UnequalStaysOut), new(nameof(Cost), Cost)]);
 
     private static IEnumerable<Check> Cases() =>
         from choice in new[] { (OneSidePolicy.KeepEverything, FirstRunPolicy.NewestWins), (OneSidePolicy.RespectDeletes, FirstRunPolicy.NewestWins), (OneSidePolicy.MatchExactly, FirstRunPolicy.LocalWins), (OneSidePolicy.MatchExactly, FirstRunPolicy.DropboxWins) }
@@ -212,6 +212,41 @@ internal static class ChangedWhileSyncingAgainCheck
         }, default, () => string.Join(", ", f.sent));
         await f.RequireSent(["DeleteRemote " + InnerFile], Inner, Inner + "/new");
         Check.Require(System.IO.File.Exists(f.At(Inner)) && System.IO.File.ReadAllBytes(f.At(Inner)) is [2, 3] && f.Row(Inner) is { Base: not null, LastError: nameof(TextKey.FailKindDiffers) }, "The PC's file did not stay with its notice: " + f.Row(Inner)?.LastError);
+    }
+
+    // Dropbox makes a file of a folder with a left-out item, and Match exactly would remove what only the PC has. What was synced goes to the bin; a
+    // file saved after the scan was never in Dropbox and stays, also in a subfolder.
+    private static async Task NewBesideLeftOut()
+    {
+        const string leftOut = Inner + "/out", nested = Inner + "/sub/h"; string[] saved = [Inner + "/new", Inner + "/sub/new"];
+        await using var f = await SyncedPair.Synced(InnerFile, nested, leftOut, Other);
+        f.Files = Convergence.PcUser.Device(f.pc.OwnBin);
+        await MovedIntoRangeCheck.Listed(f, await MovedIntoRangeCheck.SyncAgain(f, Folder, OneSidePolicy.MatchExactly, FirstRunPolicy.DropboxWins));
+        await f.Exclude(leftOut);
+        foreach (var path in saved) System.IO.File.WriteAllBytes(f.At(path), [2, 3]);
+        f.cloud.User.Delete("/Parent/" + Inner); f.cloud.User.Create("/Parent/" + Inner, [4]);
+        await f.Observe([.. saved.Select(f.Seen)]); await f.ObserveDropbox();
+        await f.Turns();
+        await f.RequireSent(["DeleteLocal " + InnerFile, "DeleteLocal " + nested], Inner, Other);
+        foreach (var path in (string[])[.. saved, leftOut]) Check.Require(System.IO.File.Exists(f.At(path)), "Gone from the PC: " + path);
+    }
+
+    // A first sync finds a folder with a left-out item here and a file of its name in Dropbox: both wait, and what else is in the folder stays.
+    private static async Task NeverSyncedWithLeftOut()
+    {
+        const string leftOut = Inner + "/out", sub = Inner + "/sub"; string[] onlyHere = [Inner + "/new", sub + "/new"];
+        await using var f = await SyncedPair.Synced(Other);
+        f.Files = Convergence.PcUser.Device(f.pc.OwnBin);
+        await f.Range(FirstRunPolicy.DropboxWins, OneSidePolicy.KeepEverything);
+        await f.Exclude(leftOut);
+        Directory.CreateDirectory(f.At(sub));
+        foreach (var path in (string[])[.. onlyHere, leftOut]) System.IO.File.WriteAllBytes(f.At(path), [2, 3]);
+        f.cloud.User.Create("/Parent/" + Inner, [4]);
+        await f.Observe([f.Seen(Inner), f.Seen(sub), .. onlyHere.Select(f.Seen)]); await f.ObserveDropbox();
+        await f.Turns();
+        await f.RequireSent([], Inner, Other);
+        foreach (var path in (string[])[.. onlyHere, leftOut]) Check.Require(System.IO.File.Exists(f.At(path)), "Gone from the PC: " + path);
+        Check.Require(f.Row(Inner)?.LastError == nameof(TextKey.FailKindDiffers), "The notice of the folder is " + f.Row(Inner)?.LastError);
     }
 
     // The winning side edits the file that becomes a folder on the losing side: one of the two versions wins on both sides, and its notice stays.

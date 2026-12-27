@@ -132,7 +132,16 @@ internal sealed class VisualTour(Instrumentation runner, Main main, string profi
         runner.RunOnMainSync(() => Check.Require(Rule()!.PerformLongClick(), "saved folder history"));
         await Capture("saved-folder-history", () => Text(main.GetString(Resource.String.show_history)) != null);
         Back();
+        await Tap(Rule, "edit the saved folder");
+        await Tap(() => Id(Resource.Id.choice_head), "choose a folder state");
+        await Tap(() => Text(FolderChangeText.StateName(FolderStateChange.Synced,DeviceWords.Device)), "sync the saved folder");
+        await Tap(() => Text(main.GetString(Resource.String.apply_to_draft)), "stage the state");
+        await Tap(() => Text(ClientText.Get(ClientKey.Save)), "preview the saved folder");
+        await Tap(() => Id(Resource.Id.choice_head), "open the choice in Save");
+        await Capture("saved-folder-confirm", () => Text(Folder) != null && Id(Resource.Id.choice_options) != null && Id(global::Android.Resource.Id.Button1) != null);
+        Back();
         await Tap(() => Named(main.GetString(Resource.String.close)), "close sample pair");
+        await Tap(() => Text(ClientText.Get(ClientKey.DiscardRules)), "discard the staged change");
         page = main;
         await Ready(() => main.HasWindowFocus, "sample editor closed");
     }

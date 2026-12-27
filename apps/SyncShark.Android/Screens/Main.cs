@@ -129,7 +129,7 @@ public sealed class Main : ScreenActivity
         if (pager.CurrentItem != pos) pager.SetCurrentItem(pos,false);
         FindViewById(Resource.Id.add_pair_fab)!.Visibility = id == Resource.Id.tab_pairs ? ViewStates.Visible : ViewStates.Gone;
         if (id == Resource.Id.tab_home) home.Open();
-        else if (id == Resource.Id.tab_pairs) { OpenPairs(); pairsPage.AskAccounts(); }
+        else if (id == Resource.Id.tab_pairs) { if (pairsPage == null) OpenPairs(); else pairsPage.Update(); }
         else if (id == Resource.Id.tab_activity) history.Open();
         else if (id == Resource.Id.tab_files) files.Open();
         else if (id == Resource.Id.tab_settings) { settings.Show(); RestoreSettingsPosition(); }

@@ -17,6 +17,9 @@ internal static class MovedBackCheck
         .. from folder in new[] { true, false } from back in new[] { true, false }
            select new Check($"{nameof(Scanned)} {(folder ? "folder" : "file")} {(back ? "back" : "went along")}", () => Scanned(folder, back)),
         .. from moved in new[] { true, false } select new Check($"{nameof(ScannedInside)} {(moved ? "moved" : "stayed")}", () => ScannedInside(moved)),
+        .. from when in new[] { "same page", "later", "restart", "scan", "Dropbox" }
+           select new Check($"{nameof(NestedReturn)} {when}", () => NestedReturn(when)),
+        new(nameof(AboveRule), AboveRule), new(nameof(RenamedTwice), RenamedTwice), new(nameof(StayedBesideMove), StayedBesideMove),
         new(nameof(UnreadAbove), UnreadAbove),
         // Known limit: a left-out item out of a renamed folder loses its exclusion here. The page begins with the old rules, so it drops the new place
         // below A, and when the listing finds the item there, the renamed folder has taken its old name and number from the store.
@@ -95,8 +98,87 @@ internal static class MovedBackCheck
             await scan.AddLocalAsync([.. (moved ? new[] { "R", "R/f", "y" } : ["R", "R/new", "T", "T/f", Item]).Select(f.Seen)], default);
             await scan.MergeAsync(true, false, default);
         }
-        var place = moved ? "y" : Item;
-        Check.Require(Rules(f).SequenceEqual([place, place + "/own"]), "Left out is " + string.Join(", ", Rules(f)));
+        string[] expected = moved ? [Item + "/own", "y", "y/own"] : [Item, Item + "/own"];
+        Check.Require(Rules(f).SequenceEqual(expected), "Left out is " + string.Join(", ", Rules(f)));
+    }
+
+    // Only the folder has a stored number. A replacement R must sync its new file, not the separately unticked one.
+    private static async Task NestedReturn(string when)
+    {
+        await using var f = await SyncedPair.Synced();
+        await f.Exclude("R", Item);
+        string[] sent;
+        if (when == "Dropbox")
+        {
+            f.cloud.User.CreateFolder("/Parent/R"); f.cloud.User.Create("/Parent/R/x", [7]); await f.ObserveDropbox();
+            sent = await Looped(f, x =>
+            {
+                x.cloud.User.Move("/Parent/R", "/Parent/T"); x.cloud.User.CreateFolder("/Parent/R");
+                x.cloud.User.Move("/Parent/T/x", "/Parent/R/x"); x.cloud.User.Create("/Parent/R/new", [3]);
+            }, named: false, reader: new PairLoopChecks.Reader(f.cloud, PairLoopChecks.WholeChange(f.cloud)));
+        }
+        else
+        {
+            Make(f, "R"); File.WriteAllBytes(f.At(Item), [7]); await f.Observe(f.Seen("R"));
+            if (when is "later" or "restart")
+            {
+                var first = await Looped(f, Rename, named: false);
+                if (when == "restart") await f.Reopen();
+                sent = [.. first, .. await Looped(f, x => Move(x, "T/x", Item), named: false)];
+            }
+            else if (when == "scan")
+            {
+                Rename(f); Move(f, "T/x", Item);
+                await using var scan = await f.db.Observed.OpenRepairAsync(f.pair.Id, false, null, default);
+                await scan.AddLocalAsync([f.Seen("R"), f.Seen("T"), f.Seen(Item), f.Seen("R/new")], default);
+                await scan.MergeAsync(true, false, default);
+                await f.Turns(); sent = [.. f.sent];
+            }
+            else sent = await Looped(f, x => { Rename(x); Move(x, "T/x", Item); }, named: false);
+        }
+        Check.Require(!sent.Any(s => s.EndsWith("/x", StringComparison.Ordinal)), "The left-out file was acted on: " + string.Join(", ", sent));
+        Check.Require(Rules(f) is [Item, "T", "T/x"], "Left out are " + string.Join(", ", Rules(f)));
+        Check.Require(when == "Dropbox" ? !File.Exists(f.At(Item)) && await f.InDropbox(Item) != null : File.ReadAllBytes(f.At(Item)) is [7] && await f.InDropbox(Item) == null,
+            "The left-out file crossed sides or was lost");
+        if (when != "scan") Check.Require(File.ReadAllBytes(f.At("R/new")) is [3] && await f.InDropbox("R/new") != null && f.Row("R/new")?.Base != null, "The new sibling did not sync");
+    }
+
+    // The only move reported is above both rules.
+    private static async Task AboveRule()
+    {
+        await using var f = await SyncedPair.Synced();
+        Make(f, "P/R/x"); await f.Observe(f.Seen("P")); await f.Exclude("P/R", "P/R/x");
+        Move(f, "P", "Q"); await f.Observe(new("P", null), f.Seen("Q"));
+        Check.Require(Rules(f) is ["P/R/x", "Q/R", "Q/R/x"], "Left out are " + string.Join(", ", Rules(f)));
+    }
+
+    private static async Task RenamedTwice()
+    {
+        await using var f = await SyncedPair.Synced();
+        Make(f, Item); await f.Observe(f.Seen("R")); await f.Exclude("R", Item);
+        foreach (var (from, to) in new[] { ("R", "T"), ("T", "U") })
+        {
+            Move(f, from, to); await f.Observe(new(from, null), f.Seen(to));
+        }
+        Check.Require(Rules(f) is [Item, "T/x", "U", "U/x"], "Left out are " + string.Join(", ", Rules(f)));
+        await f.db.Pairs.SetRulesAsync(f.pair.Id, r => r.KeepOneSide("U/x", Kept.Local, null).Rules, default);
+        Move(f, "U", "R"); await f.Observe(new("U", null), f.Seen("R"));
+        Check.Require(Rules(f) is ["R", Item, "T/x", "U/x"] && f.db.Pairs.Find(f.pair.Id)!.Rules.Exclusions.Single(e => e.Path == Item).Kept == Kept.Local,
+            "The returning rule lost its current choice or a name was repeated: " + string.Join(", ", Rules(f)));
+    }
+
+    // The same write proves that x stayed, but says nothing about y below the old name.
+    private static async Task StayedBesideMove()
+    {
+        await using var f = await SyncedPair.Synced(Item, "R/y");
+        await f.Exclude("R", Item, "R/y");
+        f.cloud.User.Delete("/Parent/R"); await f.ObserveDropbox();
+        var saved = f.Row(Item)!.Base;
+        Check.Require(f.Row("R/y")?.Base != null, "The other child has no last sync");
+        Rename(f); Move(f, "T/x", Item);
+        await f.Observe(f.Seen("R"), f.Seen("T"), f.Seen(Item));
+        Check.Require(saved != null && f.Row(Item)?.Base == saved && f.Row("R/y")?.Base == null && Rules(f) is [Item, "R/y", "T", "T/y"],
+            "The rule or record did not stay with its item: " + string.Join(", ", Rules(f)));
     }
 
     // R cannot be read, so what is stored below it is only what was known last: the exclusion goes with the folder that has the number of R.

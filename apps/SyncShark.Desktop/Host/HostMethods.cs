@@ -25,6 +25,8 @@ internal static class HostMethods
     internal static string ItemSetIgnored {get;}=Catalog[nameof(ItemSetIgnored)];
     internal static string ItemRetry {get;}=Catalog[nameof(ItemRetry)];
     internal static string ItemDeleteRefusedVersion {get;}=Catalog[nameof(ItemDeleteRefusedVersion)];
+    internal static string ItemChooseDevice {get;}=Catalog[nameof(ItemChooseDevice)];
+    internal static string ItemChooseDropbox {get;}=Catalog[nameof(ItemChooseDropbox)];
     internal static string ItemUseThisVersion {get;}=Catalog[nameof(ItemUseThisVersion)];
     internal static string PairAdd {get;}=Catalog[nameof(PairAdd)];
     internal static string PairRemove {get;}=Catalog[nameof(PairRemove)];

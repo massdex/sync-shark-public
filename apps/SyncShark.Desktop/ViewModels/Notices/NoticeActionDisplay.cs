@@ -26,10 +26,11 @@ public sealed record NoticeActionDisplay(NoticeAction Action, string Icon, Func<
         SyncAgain = new(NoticeAction.SyncAgain, "sync", v => v.SyncAgain, ForUnlinked: true), KeepNotSynced = new(NoticeAction.KeepNotSynced, CommandGlyph.BrokenSync, v => v.KeepNotSynced, ForUnlinked: true),
         Exclude = new(NoticeAction.Exclude, "folder", v => v.Exclude), KeepDropboxOnly = new(NoticeAction.KeepDropboxOnly, "cloud", v => v.KeepDropboxOnly),
         Rename = new(NoticeAction.Rename, "edit", v => v.Rename), Swap = new(NoticeAction.Swap, CommandGlyph.Paste, v => v.Swap),
+        ChooseDevice = new(NoticeAction.ChooseDevice, CommandGlyph.Device, v => v.ChooseDevice), ChooseDropbox = new(NoticeAction.ChooseDropbox, "cloud", v => v.ChooseDropbox),
         Delete = new(NoticeAction.Delete, "delete", v => v.Delete), UseThisVersion = new(NoticeAction.UseThisVersion, CommandGlyph.Device, v => v.UseThisVersion);
 
     /// <summary>Every action, in the order the row menu shows them.</summary>
-    internal static readonly NoticeActionDisplay[] All = [UseThisVersion, Retry, Ignore, MuteFile, Restore, SyncAgain, KeepNotSynced, Exclude, KeepDropboxOnly, Rename, Swap, Delete];
+    internal static readonly NoticeActionDisplay[] All = [UseThisVersion, ChooseDevice, ChooseDropbox, Retry, Ignore, MuteFile, Restore, SyncAgain, KeepNotSynced, Exclude, KeepDropboxOnly, Rename, Swap, Delete];
     /// <summary>The actions the title row offers for the whole filtered set, in its order.</summary>
     internal static readonly NoticeActionDisplay[] Set = [Retry, Ignore, Restore, Exclude, KeepDropboxOnly, Rename, Swap, KeepNotSynced];
 

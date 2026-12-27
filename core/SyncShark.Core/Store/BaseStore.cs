@@ -57,11 +57,10 @@ internal sealed class BaseStore(Db db) : IBaseStore
     {
         (string, object?)[] move = [("p", p), ("k", row.Key), ("from", PathNames.Composed(row.Path)), ("to", to.Key), ("path", PathNames.Composed(to.Path)), ("local", row.Remote == null)];
         c.Exec(SqlKey.SeedMove, move);
-        using var cmd = c.Cmd(SqlKey.MoveDescendant, move);
-        BindBase(cmd, null);
-        cmd.ExecuteNonQuery();
+        c.Exec(SqlKey.MoveDescendant, move);
         DueBatch.Wait(c, p, row.Key, to.Key, waits: false);
     }
+    private static bool MovedEdited(string? note) => SavedNotice.Read(note).Reason == nameof(TextKey.InfoFolderMovedEdited);
     // A recorded effect updates its baseline and observed sides in the same transaction.
     private static void Record(StoreConnection c, string p, Recorded a, bool ranged, CancellationToken ct)
     {
@@ -69,8 +68,13 @@ internal sealed class BaseStore(Db db) : IBaseStore
         if (a.Kind == RecordKind.Synced && a.Other is { } to)
         {
             var localTarget = row.Remote == null;
-            PairStore.MoveExclusions(c, p, row.Path, to.Path);
+            PairStore.MoveExclusions(c, p, row.Path, to.Path, row.Base?.IsFolder == true);
+            // Dropbox confirmed that this very folder moved: what it had added at the old name went along and is reported at the new one.
+            var same = row is { Base: { IsFolder: true, RemoteId: { Length: > 0 } id }, Remote: { IsFolder: true } planned } && planned.Id == id && a.Remote?.Id == id;
+            if (same && c.Find(p, row.Key)?.Remote is { IsFolder: true } still && still.Id == row.Base!.RemoteId)
+                c.Exec(SqlKey.RetireAdditions, ("p", p), ("k", row.Key), ("to", to.Key), ("export", RemoteFacts.NonDownloadable));
             Move(c, p, row, to, localTarget, a.Local, a.Remote);
+            if (same && MovedEdited(a.Note)) c.Exec(SqlKey.SetNotice, ("p", p), ("k", to.Key), ("note", a.Note));
             return;
         }
 
@@ -91,14 +95,14 @@ internal sealed class BaseStore(Db db) : IBaseStore
             _ => throw new ArgumentOutOfRangeException(nameof(a))};
         using var cmd = c.Cmd(statement, ("p", p), ("k", row.Key), ("note", note), ("old_error", row.LastError), ("next", a.NextTryMs), ("dirty", a.Kind == RecordKind.Unbase || a.Kind == RecordKind.Synced && a.Again), ("new", nextPath), ("path", row.Path),
             // The observer can tell the replacing file only after its record: the same baseline once more leaves the notice of the version that won.
-            ("replaced", !cleared && (NoticeKeys.ReplacedLocal(row.LastError) || row.LastError == nameof(TextKey.InfoNewestPcWon))));
+            ("moved", MovedEdited(row.LastError)), ("replaced", !cleared && (NoticeKeys.ReplacedLocal(row.LastError) || row.LastError == nameof(TextKey.InfoNewestPcWon))));
         StoreConnection.Facts(cmd, row.Local, row.Remote, row.LocalName, row.RemoteName, "old_");
         var name = nextPath == null ? null : PathNames.Name(nextPath);
         StoreConnection.Facts(cmd, a.Local, a.Remote, a.Local == null ? null : name ?? row.LocalName ?? PathNames.Name(row.Path), a.Remote == null ? null : name ?? row.RemoteName ?? PathNames.Name(row.Path));
         BindBase(cmd, cleared ? row.Base : a.Kind != RecordKind.Synced || a.Local == null && a.Remote == null ? null : new(a.Local?.IsFolder ?? a.Remote!.IsFolder, a.Local?.FileId, a.Local?.Size, a.Local?.MtimeTicks, a.Remote?.Id, a.Remote?.Rev, a.Remote?.Hash, a.Remote?.Size, a.Remote?.Modified));
-        var written = cmd.ExecuteNonQuery();
-        if (written != 0 && a.NewPath != null && a.Kind is RecordKind.Synced or RecordKind.Unbase)
-            PairStore.MoveExclusions(c, p, row.Path, a.NewPath);
+        cmd.ExecuteNonQuery();
+        if (a.Kind == RecordKind.Refused && a.Remote != row.Remote)
+            c.Exec(SqlKey.SetNotice, ("p", p), ("k", row.Key), ("note", note));
         // The new name of an unfinished move gets its old name's next try, unless it changed meanwhile: then the next turn decides it.
         if (a is { Kind: not RecordKind.Synced, Other: { } arrival } && c.Find(p, arrival.Key) is { } now && now.Local == arrival.Local && now.Remote == arrival.Remote)
             DueBatch.Wait(c, p, row.Key, arrival.Key);
@@ -116,14 +120,26 @@ internal sealed class BaseStore(Db db) : IBaseStore
     /// <summary>What the scan of a range found the same on both sides counts as synced from here on, by the rule a first sync uses without
     /// reading a file: one size and one second. What the first scan found different on both sides, and changed since an old record, loses that
     /// record: the choices of the range decide it. So a change after the scan is told from what the scan already found. What no turn may decide
-    /// yet, as below a folder that could not be read, was not found by the scan: its facts are older, and it keeps the record it has or has not.</summary>
-    internal static int ScannedBase(StoreConnection c, string p, string key, bool first)
+    /// yet keeps its old record. A rejoined folder that respects deletes marks those missed files so their versions can be compared later.</summary>
+    internal static int ScannedBase(StoreConnection c, string p, string key, bool first, bool respectDeletes = false)
     {
         var now = DateTimeOffset.FromUnixTimeMilliseconds(c.DueAt!.Value);
         c.Connection.CreateFunction<long, long, bool>("same_time", (ticks, seconds) =>
             TimeRules.Compare(new(ticks, TimeSpan.Zero), DateTimeOffset.FromUnixTimeSeconds(seconds), now) == TimeOrder.Equal, isDeterministic: true);
+        if (first && respectDeletes && key.Length != 0) MarkMissed(c, p, key, skipped: false);
         if (first) c.Exec(SqlKey.ScannedChanged, ("p", p), ("k", key));
         return c.Exec(SqlKey.ScannedBase, ("p", p), ("k", key));
+    }
+
+    internal static void MarkMissed(StoreConnection c, string p, string key, bool skipped) =>
+        c.Exec(SqlKey.MarkMissed, ("p", p), ("k", key), ("skipped", skipped));
+
+    // Only a parked row has no turn in flight. Leave the chosen side different from the baseline so the ordinary turn sends it.
+    internal static bool ChooseVersion(StoreConnection c, string p, string key, Side side, string? notice)
+    {
+        const string reason = nameof(TextKey.FailChooseVersion);
+        return (notice == null || notice == reason) && c.Exec(SqlKey.ChooseVersion, ("p", p), ("k", key),
+            ("local", side == Side.Local), ("reason", reason), ("named", notice != null)) != 0;
     }
 
     private static void Move(StoreConnection c, string p, ItemRow from, ItemRow to, bool local, LocalFacts? l, RemoteFacts? r)
@@ -173,5 +189,6 @@ internal sealed class BaseStore(Db db) : IBaseStore
         Add("base_remote_hash", b?.RemoteHash);
         Add("base_remote_size", b?.RemoteSize);
         Add("base_remote_modified", b?.RemoteModified);
+        Add("base_missed", b?.Missed == true ? 1 : null);
     }
 }

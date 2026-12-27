@@ -145,19 +145,18 @@ internal static class ShellNavigationTests
     private static async Task TargetedFilters(Instrumentation runner,Main main)
     {
         await StartAt(runner,main,Resource.Id.tab_activity);
-        var history=new HistoryPage(main,null);
-        runner.RunOnMainSync(()=>{history.Target(nameof(TargetedFilters),nameof(SeedRun),true);history.Filters();});
-        UiWait.Rest(runner);
-        try {
-            Choose(runner,ClientKey.ActivityPeriod,ClientText.Get(ClientKey.Today));
-            runner.RunOnMainSync(()=>{
-                var fields=FilterViews().ToArray();
-                fields.OfType<EditText>().Single().Text=EventFile;
-                fields.OfType<Button>().Single(b=>b.Text==main.GetString(Resource.String.apply_filters)).PerformClick();
-                Check.Require(history.PairId==nameof(TargetedFilters) && history.Period==ActivityFilter.Today && history.Search==EventFile &&
-                    history.Scope?.Matches(nameof(SeedRun)+"/"+EventFile)==true && !history.Scope.Matches(EventFile),nameof(TargetedFilters));
-            });
-        } finally {runner.RunOnMainSync(history.Stop);}
+        // All in one step: the next status of the host takes this pair back, because the host does not have it.
+        runner.RunOnMainSync(()=>{
+            // The page of this screen: a second one would share its history and cancel the read that it waits for.
+            var history=(HistoryPage)typeof(Main).GetField("history",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(main)!;
+            history.Target(nameof(TargetedFilters),nameof(SeedRun),true); history.Filters();
+            Choose(ClientKey.ActivityPeriod,ClientText.Get(ClientKey.Today));
+            var fields=FilterViews().ToArray();
+            fields.OfType<EditText>().Single().Text=EventFile;
+            fields.OfType<Button>().Single(b=>b.Text==main.GetString(Resource.String.apply_filters)).PerformClick();
+            Check.Require(history.PairId==nameof(TargetedFilters) && history.Period==ActivityFilter.Today && history.Search==EventFile &&
+                history.Scope?.Matches(nameof(SeedRun)+"/"+EventFile)==true && !history.Scope.Matches(EventFile),nameof(TargetedFilters));
+        });
     }
     // Opens a choice trigger and selects one label from the anchored menu it shows.
     internal static void Pick(Instrumentation runner,Func<View?> trigger,string label)
@@ -196,8 +195,9 @@ internal static class ShellNavigationTests
     private static IEnumerable<View> FilterViews()=>WindowInspector.GlobalWindowViews.Where(root=>root.IsShown).Select(UiWait.Tree)
         .Single(views=>views.Any(v=>Names(v,ClientKey.ActivityShow)));
     private static bool Names(View view,ClientKey choice)=>view.Id==Resource.Id.choice_box && view.FindViewById<TextView>(Resource.Id.choice_label)!.Text==ClientText.Get(choice);
-    private static void Choose(Instrumentation runner,ClientKey choice,string value)=>runner.RunOnMainSync(()=>Check.Require(
-        UiWait.Tree(FilterViews().Single(v=>Names(v,choice))).OfType<CheckedTextView>().Single(v=>v.Text==value).PerformClick(),value));
+    // For use on the main thread.
+    private static void Choose(ClientKey choice,string value)=>Check.Require(
+        UiWait.Tree(FilterViews().Single(v=>Names(v,choice))).OfType<CheckedTextView>().Single(v=>v.Text==value).PerformClick(),value);
     private static void EnteringPairsClearsMessage(Instrumentation runner,Main main)
     {
         runner.RunOnMainSync(()=>{
@@ -292,9 +292,9 @@ internal static class ShellNavigationTests
         halfway();
         Send(MotionEventActions.Move,finish); Send(MotionEventActions.Up,finish);
     }
-    /// <summary>Gives the screen these pairs without a request and without painting them. For use on the main thread.</summary>
+    /// <summary>Gives the screen these pairs without a request and without painting them. A lost status has failed, as in the app. For use on the main thread.</summary>
     internal static void Take(Main main,params PairInfo[]? pairs) =>
-        typeof(ScreenActivity).GetProperty(nameof(main.Snapshot),System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(main,main.Snapshot with {Items=pairs});
+        typeof(ScreenActivity).GetProperty(nameof(main.Snapshot),System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(main,main.Snapshot with {Items=pairs,Failed=pairs==null});
     /// <summary>Shows these pairs at once and without a request, until the next status of the host. For use inside one step on the main thread. Null stands for a status that was lost.</summary>
     internal static void Serve(Main main,params PairInfo[]? pairs)
     {
@@ -516,7 +516,6 @@ internal static class ShellNavigationTests
         ItemInfo[] items=[new(EventFile,nameof(TextKey.FailLocalInUse),Actions:[NoticeOffer.Retry,NoticeOffer.Ignore]),
             new(EventFile,nameof(TextKey.RecycleUnavailable),Actions:[NoticeOffer.Retry,NoticeOffer.DeleteRefusedVersion],Version:"version")];
         ListView List()=>sheet.overlay.FindViewById<ListView>(Resource.Id.notice_items)!;
-        Button[] Buttons()=>ScreensTests.Visible().OfType<Button>().Where(b=>((View)b.Parent!).Id==Resource.Id.sheet_actions).ToArray();
         try {
             runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_pairs);
             await ScreensTests.OnScreen(runner,sheet.Show,"the sheet for one Retry");
@@ -543,12 +542,12 @@ internal static class ShellNavigationTests
                 runner.SendKeyDownUpSync(Keycode.Back);
                 await UiWait.Rendered(runner,main,()=>OpenMenu(main)==null,"the menu closes, "+step);
                 runner.RunOnMainSync(()=>{ Serve(main,status); Check.Require(((ViewGroup)List().GetChildAt(0)!).GetChildAt(0)!.PerformClick(),"the row"); });
-                await UiWait.Rendered(runner,main,()=>Buttons().Length==2,"the sheet of "+step);
+                await UiWait.Rendered(runner,main,()=>ScreensTests.SheetActionButtons().Length==2,"the sheet of "+step);
                 runner.RunOnMainSync(()=>{
-                    Check.Require(Buttons().Single(b=>b.Text==label).Enabled==able && Buttons().Single(b=>b.Text!=label).Enabled,"The sheet of "+step+": "+string.Join(", ",Buttons().Select(b=>b.Text+" "+b.Enabled)));
+                    Check.Require(ScreensTests.SheetActionButtons().Single(b=>b.Text==label).Enabled==able && ScreensTests.SheetActionButtons().Single(b=>b.Text!=label).Enabled,"The sheet of "+step+": "+string.Join(", ",ScreensTests.SheetActionButtons().Select(b=>b.Text+" "+b.Enabled)));
                     Check.Require(ScreensTests.Visible().Last(v=>v.Id==Resource.Id.sheet_close).PerformClick(),nameof(Resource.Id.sheet_close));
                 });
-                await UiWait.Rendered(runner,main,()=>Buttons().Length==0,"the sheet closes, "+step);
+                await UiWait.Rendered(runner,main,()=>ScreensTests.SheetActionButtons().Length==0,"the sheet closes, "+step);
             }
         } finally { runner.RunOnMainSync(()=>{ ScreensTests.Reach(main,real); sheet.overlay?.Dismiss(); if(before.Length!=0)Serve(main,before); }); }
     }
@@ -621,7 +620,7 @@ internal static class ShellNavigationTests
     {
         await StartAt(runner,main,Resource.Id.tab_activity);
         runner.RunOnMainSync(()=>main.FindViewById(Resource.Id.activity_filter)!.PerformClick());UiWait.Rest(runner);
-        Choose(runner,ClientKey.ActivityShow,ClientText.Get(ClientKey.ActivityRuns));
+        runner.RunOnMainSync(()=>Choose(ClientKey.ActivityShow,ClientText.Get(ClientKey.ActivityRuns)));
         runner.RunOnMainSync(()=>FilterViews().OfType<Button>().Single(b=>b.Text==main.GetString(Resource.String.apply_filters)).PerformClick());
         View? Repair()=>Row(UiWait.Tree(main.Page),ClientText.Get(ClientKey.RunKindRepair));
         await UiWait.Rendered(runner,main,()=>Repair()!=null,"initial Runs list");

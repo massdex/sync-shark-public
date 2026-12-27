@@ -17,6 +17,7 @@ public sealed class RunLog : ILog, IDisposable
     internal void End() { lock (gate) if (!disposed) ended.Cancel(); }
     private readonly Action<bool>? publish;
     private readonly RunTracker tracker;
+    private readonly string? first;
     internal string? StopReason { set => tracker.StopReason = value; }
     internal bool IsOpen(RunHistory run)
     {
@@ -35,8 +36,10 @@ public sealed class RunLog : ILog, IDisposable
     internal (long Position,bool Available,RepairSpan? Full,RepairSpan? Last) Snapshot { get { lock(gate) return (stream.Position,stream.Available,full,last); } }
     private bool disposed;
 
-    public RunLog(ILogFiles files, string path, int bufferCharacters,string id = "",Action<bool>? publish = null)
+    /// <summary>Opens the log at the path. An empty one starts with a line that names the account, when one is given.</summary>
+    public RunLog(ILogFiles files, string path, int bufferCharacters,string id = "",Action<bool>? publish = null,string? account = null)
     {
+        if (account != null) first = LogLine.Of(LogLine.StageKind, LogLine.LogAccount, "", account, LogLine.EndedOutcome);
         Id = id;
         this.publish = publish;
         tracker = new(Line);
@@ -45,13 +48,15 @@ public sealed class RunLog : ILog, IDisposable
         stream = new(files, path, bufferCharacters);
     }
 
+    /// <inheritdoc/>
+    public Exception? LastFailure { get { lock (gate) return stream.LastFailure; } }
     public void Line(string text)
     {
         lock (gate) {
             if (disposed) return;
             var before = stream.Position;
             var available = stream.Available;
-            var (at, recordStart) = stream.Append(text);
+            var (at, recordStart) = stream.Append(text, first);
             var offset = stream.Position;
             // Repair completion is an engine event even if the file never opened or the flush failed.
             if (tracker.Active || watchers != null || publish != null) {

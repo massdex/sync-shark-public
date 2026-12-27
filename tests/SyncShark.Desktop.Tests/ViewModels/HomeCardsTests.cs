@@ -150,6 +150,12 @@ public sealed class HomeCardsTests
         var now=DateTimeOffset.UnixEpoch;
         var card=HomeActivityCard.Summary(pair,now,"Phone","phone");
         Assert.Equal("Uploading 2 files",card?.Headline);
+        const string reason="Cannot save Activity. Check the log drive and write access. Sync will retry.";
+        Assert.Equal(reason,global::SyncShark.Core.Contracts.Text.Get(TextKey.WaitActivityWrite));
+        var wait=new PairActivityInfo(K.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:reason);
+        Assert.Equal("Retry in 4 s; "+reason,HomeActivityCard.Summary(pair with {Activity=wait},now,"Phone","phone")?.ProgressText);
+        Assert.Equal("Reason: "+reason,HomeActivityCard.From(wait,pair,now,"Phone","phone").Reason);
+        Assert.Equal("Retry in 4 s",HomeActivityCard.Summary(pair with {Activity=wait with {WaitReason="private path"}},now,"Phone","phone")?.ProgressText);
         foreach(var hidden in new[] { pair with {Running=false}, pair with {CurrentLog=null},
             pair with {Activity=null}, pair with {ProblemText="Unavailable"} })
             Assert.Null(HomeActivityCard.Summary(hidden,now,"Phone","phone"));

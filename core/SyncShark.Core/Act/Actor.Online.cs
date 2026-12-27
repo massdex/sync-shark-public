@@ -1,3 +1,4 @@
+using Microsoft.Win32.SafeHandles;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Store;
 using FileVersion = (string Rev, string Hash, long Size);
@@ -50,7 +51,9 @@ public sealed partial class Actor
 
     /// <summary>Make all physically present owned placeholders resident; throw naming the blocking item, or the disk-full error unchanged.
     /// Returns what stays online-only: without <paramref name="download"/> nothing is fetched, and it is every placeholder and their size together.</summary>
-    public async Task<(long Files,long Bytes)> MaterializeAsync(CancellationToken ct,bool download=true)
+    public Task<(long Files,long Bytes)> MaterializeAsync(CancellationToken ct,bool download=true) => MaterializeAsync(pair,ct,download,appLog);
+
+    internal static async Task<(long Files,long Bytes)> MaterializeAsync(PairDef pair,CancellationToken ct,bool download,ILog? appLog)
     {
         long files=0,bytes=0;
         var roots=pair.Roots ?? throw new ItemFailedException(pair.LocalRoot,TextKey.FailRootUnbound,null);
@@ -137,6 +140,31 @@ public sealed partial class Actor
         }
     }
 
+    /// <summary>Whether Windows may move this file. An online-only file that <paramref name="leaves"/> sync is downloaded first; it is held until the caller has answered.
+    /// Filled is null when no download ran, and otherwise says whether the contents arrived.</summary>
+    internal static (bool Allowed,bool? Filled,IDisposable? Held,Exception? Error) LeaveSync(PairDef pair,string path,long fileId,Func<bool> leaves,CancellationToken ct)
+    {
+        bool online=false; bool? filled=null; SafeFileHandle? held=null;
+        bool Resident()=>LocalNative.Facts(held!) is {Size:>=0} now ? !LocalFacts.IsOnlineOnlyAttributes(now.Cloud) : throw new ChangedUnderneathException(path);
+        try
+        {
+            var roots=pair.Roots ?? throw new ItemFailedException(pair.LocalRoot,TextKey.FailRootUnbound,null);
+            held=LocalWalk.OpenOnlineOnly(pair.LocalRoot,roots,path,fileId,()=>{ online=true; return leaves(); });
+            if(held!=null && !Resident())
+            {
+                ct.ThrowIfCancellationRequested();
+                filled=false;
+                CloudFiles.CfHydratePlaceholder(held); // The connected fetch verifies the contents.
+                if(!Resident()) throw new ChangedUnderneathException(path);
+                filled=true;
+                ct.ThrowIfCancellationRequested(); // The fetch has a token of its own and can end well after this move was cancelled.
+            }
+            return (true,filled,held,null);
+        }
+        // Nothing holds a move up until the file is known to be online-only. From then on a failure keeps it where it is.
+        catch(Exception e) { return (!online,filled,held,e); }
+    }
+
     // Runs one Release inside the provider's transfer pool, like a download; a full disk stops releases not yet admitted.
     private async Task<Task<Recorded>?> PooledRelease(Step s,PairActivitySlot.WorkingFile work,CancellationToken ct,CancellationToken spaceExhausted)
     {
@@ -187,18 +215,20 @@ public sealed partial class Actor
         return Done(s,LocalNative.Facts(h),row.Remote);
     }
 
+    internal bool Covered => Covering is not null;
+
     private async Task Keep(Step s,PairActivitySlot.WorkingFile file,CancellationToken ct)
     {
         if(await Hydrate(s,ct)) return;
         // A changed version replaces the online-only file the way every download does: a complete, verified stage is renamed into place.
-        var placement=await Download(s,file,true,ct,true,InsufficientSpaceException.IsDiskFull,default);
+        var placement=await Download(s,file,true,ct,!Covered,InsufficientSpaceException.IsDiskFull,default);
         var record=await placement!;
         if(record is not {Kind:RecordKind.Synced,Local:{} local})
         {
             await Record([Report(s,Side.Local,record)],ct);
             return;
         }
-        var pinned=s.Row.Local!.Cloud.HasFlag(LocalFacts.Pinned);
+        var pinned=!Covered && s.Row.Local!.Cloud.HasFlag(LocalFacts.Pinned);
         if(pinned)
         {
             ExplorerMarks.Pin(pair,scope(),On(s.Row,Side.Local),true);
@@ -221,18 +251,27 @@ public sealed partial class Actor
         return true;
     }
 
+    // The version an online-only file names, read without fetching it.
+    private FileVersion Label(string path,LocalFacts? expected)
+    {
+        using var t=new HeldTarget(pair,path);
+        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadAttributes,FileShare.Read),t.Full,expected);
+        return CloudFiles.CfGetPlaceholderInfo(h).Version ?? throw new ChangedUnderneathException(t.Full);
+    }
+
     // Fills an online-only file with the version it names and checks the bytes; null when another version is wanted.
     private async Task<LocalFacts?> Fetched(string path,LocalFacts? expected,FileVersion? wanted,CancellationToken ct)
     {
         using var t=new HeldTarget(pair,path);
-        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadData|LocalNative.WriteData,FileShare.Read),t.Full,expected);
+        // Opening for data can fetch the file before its identity and available space are checked.
+        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadAttributes,FileShare.Read),t.Full,expected);
         var v=CloudFiles.CfGetPlaceholderInfo(h).Version ?? throw new ChangedUnderneathException(path);
         if(wanted is {} other && other!=v) return null;
         // The fetch stages the whole file and then fills this one, so both must fit.
         if(!files.MakeRoom(pair,2*v.Size,ct)) throw new ItemFailedException(path,TextKey.FailLocalNoSpace,null);
         CloudFiles.CfHydratePlaceholder(h); // The connected fetch verifies and stages this exact revision.
         var local=LocalNative.Facts(h);
-        using var resident=new FileStream(h,FileAccess.Read);
+        using var resident=files.Source(pair,path,local);
         using var hash=reader.NewHash();
         if(LocalFacts.IsPointer(local) || local.Size!=v.Size || !await ContentDigest.Matches(resident,hash,v.Hash,ct)) throw new ChangedUnderneathException(path);
         return local;

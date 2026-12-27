@@ -2,7 +2,7 @@ namespace SyncShark.Core.Contracts;
 /// <summary>Answers for one pair which paths take part in sync and which pending first sync covers them.</summary>
 public sealed class PathScope
 {
-    private readonly bool volumeRoot;
+    private readonly bool volumeRoot, inReserved;
     private readonly PrefixSet localBin = new();
     private readonly PrefixSet excluded;
     // Folders whose copy on that side goes once they have synced.
@@ -15,9 +15,11 @@ public sealed class PathScope
     /// <summary>Computes scope with an explicit drive classification.</summary>
     public PathScope(PairDef pair, DriveType driveType)
     {
-        ignores = pair.Rules.Ignores;
+        ignores = [.. pair.Rules.Ignores, IgnoreRule.Reserved];
         Exclusions = pair.Rules.Exclusions;
         var root = PathNames.NormalizeLocalPath(pair.LocalRoot);
+        // A rule reads a path below a root, so the separators around these two go first.
+        inReserved = new[] { root, pair.RemoteRoot }.Any(own => IgnoreRule.IsIgnored(own.Trim('/', '\\'), true, [IgnoreRule.Reserved]));
         void Protect(string bin)
         {
             if (PathNames.RelativeUnderLocalRoot(root, bin) is { } rel) localBin.Add(PathNames.Key(rel));
@@ -49,6 +51,12 @@ public sealed class PathScope
     /// <summary>Outside the synced scope: under or at a rule, in the PC Recycle Bin, ignored or a stage name. Nothing here is decided or acted on.</summary>
     public bool Excludes(string? localPath, string? remotePath, bool? isFolder) =>
         localPath is not null && Outside(Side.Local, localPath, isFolder) || remotePath is not null && Outside(Side.Remote, remotePath, isFolder);
+    /// <summary>As Excludes for a path on the PC, except that what lies in a bin is not meant, whatever the rules say of it.</summary>
+    internal bool ExcludesOutsideBin(string localPath, bool isFolder)
+    {
+        var key = PathNames.Key(localPath);
+        return !InLocalBin(key) && (excluded.ResponsibilityOverlaps(key, false) || Ignores(localPath, isFolder));
+    }
     /// <summary>Not observed: as Excludes, except that a rule's own root stays observed on both sides.</summary>
     public bool Hides(string? localPath, string? remotePath, bool? isFolder) =>
         localPath is not null && Unobserved(Side.Local, localPath, isFolder) || remotePath is not null && Unobserved(Side.Remote, remotePath, isFolder);
@@ -71,7 +79,7 @@ public sealed class PathScope
     /// not a deletion.</summary>
     internal bool Leaves(Side side, string key) => (side == Side.Local ? localLeaving : remoteLeaving).Overlaps(key);
     // A tombstone has no kind. Discard it only if neither kind can be in scope.
-    internal bool Ignores(string path, bool? folder) => folder is bool known ? IgnoreRule.IsIgnored(path, known, ignores) :
+    internal bool Ignores(string path, bool? folder) => inReserved ? path.Length != 0 : folder is bool known ? IgnoreRule.IsIgnored(path, known, ignores) :
         IgnoreRule.IsIgnored(path, false, ignores) && IgnoreRule.IsIgnored(path, true, ignores);
     private bool Outside(Side side, string path, bool? folder) => CoversKey(side, PathNames.Key(path)) || Ignores(path, folder);
     private bool Unobserved(Side side, string path, bool? folder) => HidesKey(side, PathNames.Key(path)) || Ignores(path, folder);

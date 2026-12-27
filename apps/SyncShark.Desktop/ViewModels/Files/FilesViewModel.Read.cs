@@ -20,7 +20,7 @@ public sealed partial class FilesViewModel
         }
     }
 
-    public bool NeedsConnection => All && accounts.Rows.Count == 0 && !accounts.Reading && accounts.ReadFailure == null;
+    public bool NeedsConnection => All && !accounts.FileAccounts.Any() && !accounts.Reading && accounts.ReadFailure == null;
     public bool Reading => Status != null;
     public string? Empty => Rows.Count > 0 ? null
         : Status ?? (HasError || All ? null : Searching ? ClientText.Format(ClientKey.FilesNoResults, query) : ClientText.Get(ClientKey.FilesEmpty));
@@ -183,7 +183,7 @@ public sealed partial class FilesViewModel
     private void ListAccounts()
     {
         rows.Clear();
-        rows.Merge(accounts.Rows.Select(r => new FilesRow(new(r.Facts == null ? ClientText.Get(ClientKey.Unavailable) : AccountName.Label(accounts.Names, r.Id), true), "", r)));
+        rows.Merge(accounts.FileAccounts.Select(r => new FilesRow(new(r.Facts == null ? ClientText.Get(ClientKey.Unavailable) : AccountName.Label(accounts.Names, r.Id), true), "", r)));
         Publish();
         Status = accounts.Reading ? ClientText.Format(ClientKey.FilesReading, Label(Current)) : null;
         ErrorMessage = accounts.ReadFailure;

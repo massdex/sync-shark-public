@@ -6,6 +6,18 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs;
 /// <summary>Choosing another account or Dropbox folder for a pair.</summary>
 public sealed class PairAccountTests
 {
+    /// <summary>Drive is never a pair default or an option.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Drive_is_not_a_pair_account(bool mixed)
+    {
+        var host = new DriveFolderPickerTests.Source();
+        if (!mixed) host.Accounts = [DriveFolderPickerTests.Drive("one")];
+        var page = Page(host, new RecordingDialogService()); await page.Add.ExecuteAsync();
+        Assert.Equal(mixed ? "files" : "", page.Account);
+        if (mixed) Assert.Equal("files", Assert.Single(page.AccountOptions).Key); else Assert.Empty(page.AccountOptions);
+        Assert.Empty(host.Reads);
+    }
+
     /// <summary>Checks this case: account change clears the Dropbox folder and Save moves with the chosen folder and choices.</summary>
     [Fact]
     public async Task Account_change_clears_the_Dropbox_folder_and_Save_moves_with_the_chosen_folder_and_choices()

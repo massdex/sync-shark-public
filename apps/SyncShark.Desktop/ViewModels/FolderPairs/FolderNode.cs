@@ -1,5 +1,6 @@
 using Massdex.SyncShark.Desktop.Services;
 using Massdex.SyncShark.Desktop.Presentation;
+using PathNames = SyncShark.Core.Contracts.PathNames;
 using LogFiles = SyncShark.Cli.Shared.LogFiles;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
@@ -34,11 +35,13 @@ public sealed class FolderNode : ViewModelBase
             if(Nodes.Any(n=>n?.IsFile==false)) await page.Folders.Counterpart(side,path);
         },_=>true);
         Load.CanExecuteChanged+=(_,_)=>{ OnPropertyChanged(nameof(Loading)); (side==SetExclusion.Remote?page.Folders.Browser:page.Folders.PcBrowser)?.ListingChanged(); };
-        Toggle=Command(async ()=>{ await page.Folders.ExplorerToggle(side,path,Included,()=>Appeared); NotifyState(); },()=>page.Folders.CurrentTree(owner) && (side!=SetExclusion.Remote || page.Account==pair.ConnectionId) && (!IsFile || !page.Folders.ProjectUnchanged && InPair is {Length:>0}));
+        Toggle=Command(async ()=>{ await page.Folders.ExplorerToggle(side,path,Included,()=>Appeared); NotifyState(); },()=>!Reserved && page.Folders.CurrentTree(owner) && (side!=SetExclusion.Remote || page.Account==pair.ConnectionId) && (!IsFile || !page.Folders.ProjectUnchanged && InPair is {Length:>0}));
         Keep=Command(()=>page.PinPath(pair,InPair!,true),()=>InPair is {Length:>0}); Free=Command(()=>page.PinPath(pair,InPair!,false),()=>InPair is {Length:>0});
     }
     public bool Loading=>Load.IsExecuting;
     private string? InPair=>page.Folders.SavedPath(side,path);
+    // The folder that no pair syncs: inside the saved pair it opens, but its tick cannot change.
+    private bool Reserved=>!IsFile && InPair is {Length:>0} rel && IgnoreRule.IsIgnored(PathNames.Name(rel),true,[IgnoreRule.Reserved]);
     internal string Address=>path;
     public string RelativePath=>InPair??path;
     public string Name {get;}
@@ -56,7 +59,7 @@ public sealed class FolderNode : ViewModelBase
     public FolderNameEdit? Edit { get=>edit; internal set=>SetProperty(ref edit,value); }
     public bool Expanded { get=>expanded; set { if(SetProperty(ref expanded,value) && value) Load.Execute(this); } }
     public bool? Included => page.Folders.ExplorerTick(side,path,Appeared);
-    internal void NotifyState() { if(IsFile) Toggle.RaiseCanExecuteChanged(); OnPropertyChanged(nameof(Included)); OnPropertyChanged(nameof(NotSynced)); foreach(var node in Nodes) node?.NotifyState(); }
+    internal void NotifyState() { Toggle.RaiseCanExecuteChanged(); OnPropertyChanged(nameof(Included)); OnPropertyChanged(nameof(NotSynced)); foreach(var node in Nodes) node?.NotifyState(); }
     // A relisted parent keeps this node (and its expansion and children) and takes only the fresh status flag.
     private FolderNode Observe(FolderChild row) { appeared=row.Appeared; OnPropertyChanged(nameof(NotSynced)); OnPropertyChanged(nameof(Included)); return this; }
     public AsyncRelayCommand Load {get;}

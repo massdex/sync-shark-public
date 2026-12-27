@@ -534,6 +534,163 @@ internal static class HostContractChecks
             db.Pairs.Find(pair.Id)!.Rules.NewFilesOnlineOnly && db.Pairs.RepairOwed(pair.Id) == null, "Completed member received a new scan");
     }
 
+    internal const string GoogleBundle = """{"client_id":"marker-client","client_secret":"marker-secret","refresh_token":"marker-refresh"}""";
+    internal const string GoogleGrant = """{"access_token":"marker-access","token_type":"Bearer","refresh_token":"marker-refresh","scope":"openid https://www.googleapis.com/auth/drive.readonly"}""";
+    internal static Commands GoogleCommands(Fixture f, CredentialStore store, HttpClient http, Action<Uri>? browser = null) =>
+        new(f.Folder.FullName, DropboxProviderChecks.BoundApi(http, TimeProvider.System), store, new SignInChecks.FakeAuthorizer("other")) {
+            Google = new(http, browser ?? (_ => throw new InvalidOperationException())) };
+
+    private static async Task GoogleAdmission(CancellationToken ct)
+    {
+        await using var f = new Fixture(); await f.Start();
+        using var log = LogFiles.OpenApp(f.Folder.FullName);
+        var file = Path.Combine(f.Folder.FullName, "marker-file.json");
+        await File.WriteAllTextAsync(file, """{"installed":{"client_id":"marker-client","client_secret":"marker-secret"}}""", ct);
+        var id = Connections.CreateGoogleId("first"); var store = new CredentialStoreChecks.Vault().Store();
+        var flow = "deny"; var grant = GoogleGrant; var subject = "first"; var requests = 0;
+        using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => {
+            requests++;
+            if (flow == "lost") throw new HttpRequestException("marker-error");
+            if (flow == "race" && request.Method == HttpMethod.Post) store.SaveGoogle(id, GoogleBundle);
+            return DropboxProviderChecks.Json(request.RequestUri!.AbsolutePath switch {
+                "/token" => grant, "/v1/userinfo" => JsonSerializer.Serialize(new { sub = subject }),
+                "/drive/v3/files/root" => flow == "root" ? "{}" : DriveApiChecks.Root,
+                "/drive/v3/about" => """{"user":{"displayName":"Account A"}}""", _ => throw new InvalidOperationException() });
+        }));
+        Task<string>? receipt = null;
+        void Browser(Uri uri) {
+            var query = SignInChecks.Query(uri); var redirect = new Uri(query["redirect_uri"]);
+            var answer = flow == "deny" ? "error=access_denied" : "code=marker-code";
+            receipt = SignInChecks.SendAsync(redirect.Port, $"GET {redirect.AbsolutePath}?{answer}&state={query["state"]} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        }
+        await Replaced(f, file, http, store, ct);
+        var commands = GoogleCommands(f, store, http, Browser);
+        async Task<ApiResult> Connect(string? account = null) {
+            receipt = null;
+            var result = await new HostApi(f.Host, commands).Call("account.connect", new ConnectAccount(Connections.GoogleService, account == null ? file : null, account), ct);
+            if (receipt != null) await receipt;
+            Check.Require(!JsonSerializer.Serialize(result).Contains("marker-"), "Private sign-in data reached the reply");
+            return result;
+        }
+        Check.Require(await Connect() is { Status: ApiResult.Failed, Refusal: TextKey.GoogleSignInFailed } && requests == 0, "Denial reached Google");
+        flow = "lost"; Check.Require((await Connect()).Status == ApiResult.Unknown && requests == 1, "Lost exchange was retried or treated as certain");
+        flow = "grant";
+        foreach (var invalid in new[] { GoogleGrant.Replace("openid https://www.googleapis.com/auth/drive.readonly", "openid"), GoogleGrant.Replace("marker-refresh", "") }) {
+            grant = invalid;
+            Check.Require(await Connect() is { Status: ApiResult.Refused, Refusal: TextKey.GoogleAccessRefused }, "Unproven grant admitted");
+        }
+        flow = "root"; grant = GoogleGrant;
+        Check.Require(await Connect() is { Status: ApiResult.Refused, Refusal: TextKey.FolderUnavailable } && store.ObserveGoogle(id) == null &&
+            commands.Connections.Read(commands.ProductRoot).Count == 0, "Saved before proof of root access");
+        flow = "grant";
+        Check.Require(ApiExchange.Required<AccountId>(await Connect()).Id == id && commands.Connections.ReadAccounts(commands.ProductRoot)[id] == "Account A",
+            "Google admission did not publish the proved identity");
+        var before = store.ObserveGoogle(id); File.Delete(file); await f.Restart(); commands = GoogleCommands(f, store, http, Browser);
+        subject = "other";
+        var mismatch = await Connect(id);
+        Check.Require(mismatch is { Status: ApiResult.Refused, Refusal: TextKey.GoogleAccountMismatch } &&
+            mismatch.ShownReason() == "Sign in with the same Google account." && store.ObserveGoogle(id) == before &&
+            store.ObserveGoogle(Connections.CreateGoogleId(subject)) == null && commands.Connections.Read(commands.ProductRoot).Single() == id,
+            "A different account replaced the original or was not refused by the host");
+        subject = "first"; flow = "race";
+        Check.Require((await Connect(id)).Status == ApiResult.Stale && store.ObserveGoogle(id)?.Stamp == before?.Stamp + 1, "Stale reconnect overwrote a change");
+        flow = "grant"; Check.Require(ApiExchange.Required<AccountId>(await Connect(id)).Id == id, "Reconnect required the file after restart");
+        await BackupChecks.GooglePrivacy(f, commands, ct);
+        await FailedPublication(f, http, Browser, id, ct);
+        await receipt!;
+    }
+
+    private static async Task Replaced(Fixture f, string file, HttpClient http, CredentialStore store, CancellationToken ct)
+    {
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commands = GoogleCommands(f, store, http, _ => opened.TrySetResult());
+        var api = new HostApi(f.Host, commands); var input = new ConnectAccount(Connections.GoogleService, file);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var pending = api.Call("account.connect", input, cancel.Token);
+        await opened.Task.WaitAsync(ct); cancel.Cancel();
+        try { await pending; throw new InvalidOperationException("Cancelled sign-in completed"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        pending = api.Call("account.connect", input, ct); await opened.Task.WaitAsync(ct);
+        var replacement = new HostApi(f.Host, new Commands(f.Folder.FullName, commands.Api, store, new PortableCompositionChecks.NoSignIn()));
+        Check.Require((await replacement.Call("account.connect", new Empty(), ct)).Status == ApiResult.Failed, "Unexpected Dropbox grant");
+        Check.Require(await pending is { Status: ApiResult.Failed, Refusal: TextKey.GoogleSignInCancelled } &&
+            commands.Connections.Read(commands.ProductRoot).Count == 0, "Dropbox did not replace the pending Google attempt");
+        opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dropbox = new Commands(f.Folder.FullName, commands.Api, store, new SignInCallback(_ => opened.TrySetResult()));
+        pending = new HostApi(f.Host, dropbox).Call("account.connect", new Empty(), ct); await opened.Task.WaitAsync(ct);
+        Check.Require(await api.Call("account.connect", input with { ClientFile = file + ".missing" }, ct) is { Refusal: TextKey.GoogleClientInvalid } &&
+            (await pending).Refusal == TextKey.SignInReplaced, "Google did not replace the pending Dropbox attempt");
+    }
+
+    private static async Task FailedPublication(Fixture f, HttpClient http, Action<Uri> browser, string id, CancellationToken ct)
+    {
+        var blocked = f.Folder.CreateSubdirectory("blocked").FullName;
+        var store = new CredentialStoreChecks.Vault().Store(); var commands = GoogleCommands(f, store, http, browser);
+        var file = Path.Combine(blocked, "client.json");
+        await File.WriteAllTextAsync(file, """{"installed":{"client_id":"marker-client","client_secret":"marker-secret"}}""", ct);
+        var isolated = new Commands(blocked, commands.Api, store) { Google = commands.Google };
+        File.WriteAllText(Path.Combine(blocked, "state"), "blocked");
+        var reply = await new HostApi(f.Host, isolated).Call("account.connect", new ConnectAccount(Connections.GoogleService, file), ct);
+        Check.Require(reply is { Status: ApiResult.Partial, Refusal: TextKey.AccountChangeStale } && store.ObserveGoogle(id) != null,
+            "A failed membership publication was reported as a connected account");
+    }
+
+    private static async Task GoogleFoldersOnly()
+    {
+        using var pc = new Convergence.PcUser();
+        var root = pc.Root; var google = Connections.CreateGoogleId("fixture-one");
+        int calls = 0;
+        using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((_, _) => { calls++; throw new InvalidOperationException(); }));
+        var commands = new Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), new CredentialStoreChecks.Vault().Store());
+        commands.Connections.SetConnected(root, ref root, google, true);
+        var host = new Server(id => commands.ProviderFor(id, default), Convergence.PcUser.Device(), Fixture.Observe) {
+            PublishTopology = _ => { }, EligibleRoot = (_, _) => false
+        };
+        var path = pc.At(ResourceNames.DatabaseFile);
+        host.Attach(null, null, path, pc.At(ResourceNames.LogsFolder), () => { });
+        try {
+            await host.StartAsync(default);
+            var api = new HostApi(host, commands);
+            var db = await host.OpenStore(default);
+            var pair = LocalFeed.LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("Existing")).FullName) with {
+                Id = ResourceNames.NewId(), ConnectionId = Connections.CreateConnectionId("fixture-one"), Rules = new([], [], Paused: true)
+            };
+            await db.Pairs.AddAsync(pair, default);
+            var saved = File.ReadAllBytes(SettingsFile.PathFor(path)); var generation = host.Changes.Generation;
+            var add = new AddPair("Other", Directory.CreateDirectory(pc.At("Other")).FullName, "/Other", google);
+            var move = new AcceptRoots(pair.Id, "first-sync", Account: google, Remote: "/Other");
+            Check.Require((await Send(api, "pair.add", add with { Preview = true }, api.instance)).IsOk() &&
+                (await Send(api, "pair.acceptRoots", move with { Preview = true }, api.instance)).IsOk(), "A pair preview required a provider");
+            await GoogleFileRequests(api, google, add, move, pc.At("missing.json"));
+            Check.Require(calls == 0 && host.Changes.Generation == generation && PairDef.SameValues(pair, (await host.List(default)).Single()) &&
+                File.ReadAllBytes(SettingsFile.PathFor(path)).SequenceEqual(saved), "A refused request contacted Dropbox or changed a pair");
+        } finally { await host.StopAsync(default); }
+    }
+
+    private static async Task GoogleFileRequests(HostApi api, string google, AddPair add, AcceptRoots move, string missing)
+    {
+        // Opening the missing argument or upload source first would give a file error, not the account refusal.
+        (string Method, object Input)[] requests = [
+            ("pair.add", add), ("pair.acceptRoots", move), ("item.stat", new ItemStat(google, Path: "doc")),
+            ("folder.children", new FolderChildren(null, null, "", Paged: true, Account: google)),
+            ("item.search", new ItemSearch(google, "", "doc")), ("folder.create", new CreateFolder(google, "", "Child")),
+            ("item.move", new ItemMove(google, [new(new("doc", "id:doc"), new("folder", "id:folder"), "doc")])),
+            ("item.link", new ItemLink(google, ["doc"])), ("item.restore", new ItemRestore(google, [new("doc", "rev")])),
+            ("item.revisions", new ItemRevisions(google, "doc")), ("item.preview", new ItemPreview(google, "doc.pdf")),
+            ("item.thumbnails", new ItemThumbnails(google, ["doc.png"], ThumbnailSize.List)),
+            ("folder.changes", new FolderChanges(google, "cursor")),
+            ("item.upload", new ItemUpload(google, [new(missing, "doc")])),
+            ("item.download", new ItemDownload(google, [new("doc", null)], Path.GetDirectoryName(missing)!)),
+            ("item.delete", new ItemDelete(google, [new("doc", "id:doc")])),
+            ("dropbox.api", new DropboxCall(google, DropboxProtocol.GetMetadata, true, "@" + missing)),
+            ("dropbox.api", new DropboxCall(google, DropboxProtocol.Upload, false, In: missing))];
+        foreach (var (method, input) in requests) {
+            var result = await Send(api, method, input, api.instance, _ => throw new InvalidOperationException("Unexpected output"));
+            Check.Require(result is { Status: ApiResult.Refused, Refusal: TextKey.GoogleFoldersOnly }, $"{method} answered {result}");
+        }
+    }
+
     private static async Task RefusedCatalog()
     {
         await using var f = new Fixture(); await f.Start();
@@ -617,10 +774,11 @@ internal static class HostContractChecks
             if (path == "/own") throw new ItemFailedException(path,TextKey.FailRemoteUnreadable,null);
             Convert.FromBase64String("!"); return null!;
         }
+        public (IRemoteReader Reader,IRemoteWriter Writer) ForHome() => throw new NotSupportedException();
         public int DeleteMaximum => 1;
         public int RelocateMaximum(bool copy) => 1;
         public string? DestinationNamespace(string path,string id) => null;
-        public Task<IReadOnlyList<WriteResult>> Relocate(IReadOnlyList<MoveItem> moves,bool copy,CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<WriteResult>> Relocate(IReadOnlyList<MoveItem> moves,bool copy,CancellationToken ct,Func<CancellationToken,Task<bool>>? confirm=null) => throw new NotSupportedException();
         public Task<RevisionList> Revisions(string path,CancellationToken ct) => throw new NotSupportedException();
         public Task<WriteResult> Restore(string path,string? rev,CancellationToken ct) => throw new NotSupportedException();
         internal const string Zip = "Route files/download_zip; HTTP 409";
@@ -840,6 +998,8 @@ internal static class HostContractChecks
         foreach (var id in LogFilesChecks.PairIds) await IndexedHistory(id);
         foreach (var running in new[] { false, true })
             await Check.Within($"rule edits kept their order (running: {running})", ct => RuleEdits(running, ct));
+        await GoogleFoldersOnly();
+        await Check.Within("Google account admission", GoogleAdmission);
         await RefusedCatalog();
         await BrokenUploadDelivery();
         await SingleFileFailures();

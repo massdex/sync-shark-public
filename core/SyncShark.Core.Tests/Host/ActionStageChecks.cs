@@ -100,19 +100,27 @@ internal static class ActionStageChecks
         catch (OperationCanceledException) { }
         await f.Call(0, "pause"); await f.Call(0, "pause");
         await f.Call(0, "resume"); await f.Call(0, "resume");
-        var stages = new List<string>();
+        var stages = new List<string>(); int logs = 0;
         await foreach (var (_,run) in f.Host.RunReader.Runs(new(pair.Id), default)) {
-            long position = 0;
+            long position = 0; logs++;
             do {
                 var result = await f.Host.RunReader.Lines(new(pair.Id, run.Log, position), default);
                 Check.Require(result.Status == ApiResult.Ok, "Action history could not be read");
                 var page = (LinePage)result.Value!;
+                Check.Require(position != 0 || page.Items[0].Event is { What: LogLine.LogAccount } named && named.Detail == pair.ConnectionId, "A log does not start with its account");
                 stages.AddRange(page.Items.Where(x => x.Event.Kind == RunEventKind.Stage).Select(x => x.Event.What));
                 if (page.Next == null) break;
                 position = page.Next.Value;
             } while (true);
         }
+        Check.Require(stages.Count(s => s == LogLine.LogAccount) == logs, $"{logs} logs, accounts: {stages.Count(s => s == LogLine.LogAccount)}");
         foreach (var key in new[] { TextKey.StagePairAdded, TextKey.StagePaused, TextKey.StageResumed })
             Check.Require(stages.Count(s => s == key.ToString()) == 1, $"Expected one action in history: {key}");
+        // A pair added while paused never runs, so the action itself makes the log and must name the account.
+        var idle = await f.AddPaused("B");
+        var rows = File.ReadAllLines(new LogFiles().Retained(f.LogFolder, idle.Id).Single().File.FullName);
+        var added = rows.Select(row => RunEvent.TryParseStored(row, out _, out var item) ? item : default).ToArray();
+        Check.Require(added is [{ What: LogLine.LogAccount } owner, { What: nameof(TextKey.StagePairAdded) }] && owner.Detail == idle.ConnectionId,
+            "The log of a pair added while paused holds: " + string.Join(" | ", rows));
     }
 }

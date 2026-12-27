@@ -10,7 +10,7 @@ namespace SyncShark.Core.LocalFeed;
 // Full walks and range reads share the same handle-relative directory lookup so neither follows a replaced child.
 public static partial class LocalWalk
 {
-    private sealed record DirectoryEntryInfo(string Name,long FileId,long Size,long LastWriteFileTime,FileAttributes Attributes,uint ReparseTag);
+    private sealed record DirectoryEntryInfo(string Name,long FileId,FileAttributes Attributes,uint ReparseTag);
     private const int FileIdBothDirectoryInfo = 10;
     private const int FileIdBothDirectoryInformation = 37;
     private const int ErrorNoMoreFiles = 18; // winerror.h ERROR_NO_MORE_FILES
@@ -25,8 +25,6 @@ public static partial class LocalWalk
     // reparse tag in EaSize (the same value FindFirstFile returns in dwReserved0), so the listing derives the tag without
     // opening the leaf; a held reparse object is classified separately on its opened handle.
     private const int NextEntryOffsetOffset = 0;
-    private const int LastWriteTimeOffset = 24;
-    private const int EndOfFileOffset = 40;
     private const int FileAttributesOffset = 56;
     private const int FileNameLengthOffset = 60;
     private const int EaSizeOffset = 64;
@@ -71,12 +69,37 @@ public static partial class LocalWalk
                 if (hidden) return null;
                 if (i == names.Length - 1) return ReadLeaf(dir, row, path, nominate);
                 if (!row.Attributes.HasFlag(FileAttributes.Directory)) return KnownSpecial(row) ? null : new(range, null);
-                var child = OpenListed(dir, row.Name, row.FileId, path, out _, out var skip, out _, out _);
-                if (skip is not null) { child.Dispose(); throw new ChangedUnderneathException(path); }
-                dir.Dispose(); dir = child;
+                Descend(ref dir, row, path);
             }
         }
         finally { dir.Dispose(); }
+    }
+
+    /// <summary>Opens this file for its attributes when its folder lists it as online-only and the caller then wants it. Null: it was left unopened.</summary>
+    internal static SafeFileHandle? OpenOnlineOnly(string root, RootIds expected, string path, long fileId, Func<bool> wanted)
+    {
+        var names = path.Split('/');
+        var dir = DriveIdentity.Open(root, list: true, expectedRoot: Expected(expected));
+        try
+        {
+            for (var i = 0; ; i++)
+            {
+                var last = i == names.Length - 1;
+                // A file in place of a folder is not opened: opening it to be listed would download it.
+                if (Named(dir, names[i]) is not {} row || row.Attributes.HasFlag(FileAttributes.Directory) == last || last && row.FileId != fileId) throw new ChangedUnderneathException(path);
+                if (last) return LocalFacts.IsOnlineOnlyAttributes(row.Attributes) && wanted() ? OpenListed(dir, row.Name, row.FileId, path, out _, out _, out _, out _, folder: false) : null;
+                Descend(ref dir, row, path);
+            }
+        }
+        finally { dir.Dispose(); }
+    }
+
+    private static void Descend(ref SafeFileHandle dir, DirectoryEntryInfo row, string path)
+    {
+        var child = OpenListed(dir, row.Name, row.FileId, path, out _, out var skip, out _, out _);
+        if (skip is not null) { child.Dispose(); throw new ChangedUnderneathException(path); }
+        dir.Dispose();
+        dir = child;
     }
 
     private static LocalSeen ReadLeaf(SafeFileHandle dir, DirectoryEntryInfo row, string path, bool nominate)
@@ -253,9 +276,7 @@ public static partial class LocalWalk
         var name = Marshal.PtrToStringUni(record + FileNameOffset, nameLength / sizeof(char));
         if (name is null or "." or "..") return null;
         var attributes = (FileAttributes)(uint)Marshal.ReadInt32(record, FileAttributesOffset);
-        return new DirectoryEntryInfo(name, Marshal.ReadInt64(record, FileIdOffset),
-            Marshal.ReadInt64(record, EndOfFileOffset),
-            Marshal.ReadInt64(record, LastWriteTimeOffset), attributes,
+        return new DirectoryEntryInfo(name, Marshal.ReadInt64(record, FileIdOffset), attributes,
             (attributes & FileAttributes.ReparsePoint) != 0 ? (uint)Marshal.ReadInt32(record, EaSizeOffset) : 0);
     }
 

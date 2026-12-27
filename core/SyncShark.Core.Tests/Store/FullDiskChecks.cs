@@ -17,11 +17,16 @@ internal static class FullDiskChecks
     /// <summary>Requires the action to report a full disk as one when no database file can grow.</summary>
     internal static async Task DiskFull(Func<Task> action)
     {
+        try { await WithoutGrowth(action); }
+        catch (InsufficientSpaceException e) when (e.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: raw.SQLITE_FULL }) { return; }
+        throw new InvalidOperationException("The store grew on a full disk");
+    }
+
+    internal static async Task WithoutGrowth(Func<Task> action)
+    {
         Check.Require(sqlite3_auto_extension(NoGrowth) == 0, "Could not limit the store");
         try { await action(); }
-        catch (InsufficientSpaceException e) when (e.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: raw.SQLITE_FULL }) { return; }
         finally { sqlite3_cancel_auto_extension(NoGrowth); }
-        throw new InvalidOperationException("The store grew on a full disk");
     }
 
     // Opening, committing and backing up each name a full disk; another backup failure keeps SQLite's reason.

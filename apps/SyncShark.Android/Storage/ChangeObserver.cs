@@ -201,7 +201,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
 
     /// <inheritdoc/>
     public async Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start,
-        Action changed, Action<string, int?> repair, CancellationToken ct, bool owned = false, Action<string, long, bool>? reconcile = null)
+        Action changed, Action<string, int?> repair, CancellationToken ct, Func<bool>? stillLinked = null, Action<string, long, bool>? reconcile = null)
     {
         var m = await MemberFor(pair).TakeWriterAsync(ct).ConfigureAwait(false);
         try

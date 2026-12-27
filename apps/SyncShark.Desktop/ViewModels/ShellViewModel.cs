@@ -53,6 +53,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
     private readonly FreshnessGate _statusFreshness;
 
     /// <summary>Creates the shell with its services and builds the workspace and tray.</summary>
+    // One construction: the pages refer to each other and to this shell, so they are made, wired and listed in the one order in which each has what it needs.
     public ShellViewModel(IHostClient host, IUiDispatcher dispatcher, IDialogService dialogs,
         IExternalActions external, IStructuredHost released, ThemeService? themes = null, EngineSettings? settings=null)
     {
@@ -79,13 +80,19 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         var home = homePage = CreateHome(scoped,notices,external,host,released,dialogs,settings);
         Navigation.Insert(0, new(ClientText.Get(ClientKey.HomePage), NavGlyph.home.ToString(), home));
         Navigation.Add(new(ClientText.Get(ClientKey.Notices), NavGlyph.attention.ToString(), notices));
-        Navigation.Add(new(ClientText.Get(ClientKey.ConnectionsPage), NavGlyph.cloud.ToString(), connections));
+        var accountPage = new NavigationItem(ClientText.Get(ClientKey.ConnectionsPage), NavGlyph.cloud.ToString(), connections);
+        Navigation.Add(accountPage);
+        Accounts.EnterConnections = async () => {
+            ShowWindowRequested?.Invoke();
+            return await pairs.ResolveDraft() && await Navigate(accountPage, null, null, draftResolved: true);
+        };
+        Accounts.AllAccounts = () => ApplyAccount(string.Empty, readActivity: true);
         if (themes != null) Navigation.Add(new(ClientText.Get(ClientKey.SettingsPage), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, external, released, connections, dialogs, settings)));
         _selectedNavigation = Navigation[0];
         _currentViewModel = home;
         home.Refresh();
         navigate = Bind(NavigateItem,item => item is NavigationItem or ValueTuple<NavigationItem,string>);
-        HideWindow = Bind(async hide => { if (await PairsPage.ResolveDraft()) ((Action)hide!)(); },hide=>hide is Action);
+        HideWindow = Bind(async hide => { if (await PairsPage.ResolveDraft()) { Accounts.Leave(); ((Action)hide!)(); } },hide=>hide is Action);
         StartHostCommand = Command(StartHostAsync,
             () => !IsStarting && ShowStartButton);
         ListenToHost();
@@ -168,7 +175,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
     private void ApplyAccount(string value, bool readActivity)
     {
         if (!SetProperty(ref selectedAccountId, value, nameof(SelectedAccountId))) return;
-        Accounts.ScopeChanged();
+        Accounts.Leave(); Accounts.ScopeChanged();
         filesPage.Scope(value);
         ApplyTrayStatus(lastStatus with { Pairs = StatusPairs }, _hostUsable);
         if (CurrentViewModel == homePage) homePage.Refresh();
@@ -359,7 +366,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        _disposed = true;
+        _disposed = true; Accounts.Leave();
         StopListeningToHost();
         WindowShown(false);
         homePage.StopHistory();
@@ -385,6 +392,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         var wasUsable = _hostUsable;
         _hostUsable = HostConnectionStateMapper.IsUsable(connection);
         bool replaced=lastStatus.Host?.Instance!=status.Host?.Instance;
+        if (replaced) Accounts.Leave();
         lastStatus = status;
         var filesChanged = ApplyFilesCapability(status, connection);
         IsConnecting = false;
@@ -429,7 +437,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         var detail = connection switch
         {
             HostConnectionState.NotRunning => ClientText.Get(ClientKey.ConnectionNotRunningDetail),
-            HostConnectionState.NoAnswer => status.Host?.State == HostInfo.Starting ? ClientText.Get(ClientKey.StartingHint) : ClientText.Get(ClientKey.ConnectionNoAnswerDetail),
+            HostConnectionState.NoAnswer => status.Host?.State == HostInfo.Starting ? status.Host.Reason ?? ClientText.Get(ClientKey.StartingHint) : ClientText.Get(ClientKey.ConnectionNoAnswerDetail),
             _ => null,
         };
         ShowConnectionProblem(title, detail, start: connection == HostConnectionState.NotRunning);
@@ -438,6 +446,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
     private void InteractionChanged()
     {
         filesItem.IsEnabled = IsInteractionEnabled && Navigation.Contains(filesItem);
+        if (!IsInteractionEnabled) Accounts.Leave();
         if (CurrentViewModel == filesPage) WindowShown(windowShown);
         OnPropertyChanged(nameof(IsInteractionEnabled));
     }
@@ -509,6 +518,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         if (SetProperty(ref _selectedNavigation, value, nameof(SelectedNavigation)) && value is not null)
         {
             if(CurrentViewModel==Runs) Runs.SetVisible(false);
+            if (CurrentViewModel == Accounts) Accounts.Leave();
             CurrentViewModel = value.ViewModel;
             if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting,refreshNotices:true);
             if (_hostUsable && CurrentViewModel == noticesPage) noticesPage.Refresh();

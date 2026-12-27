@@ -18,6 +18,7 @@ internal sealed class PairsPage(Main ui)
     private ListView list = null!;
     private PairRows rows = null!;
     private View loading = null!, empty = null!;
+    private TextView word = null!;
     private Button retry = null!, repairAll = null!;
     private Bundle? restore;
     private string[] asked = []; // The accounts of the pairs when their names were last looked at.
@@ -27,7 +28,7 @@ internal sealed class PairsPage(Main ui)
     {
         restore = state;
         ui.StartPage(ClientText.Get(ClientKey.Pairs), false);
-        loading = InlineFolderLoad.Loading(ui);
+        loading = InlineFolderLoad.Loading(ui, word = new TextView(ui));
         retry = ui.Button(ClientText.Get(ClientKey.Refresh), () => { LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, nameof(ClientKey.Refresh)); Show(retry, false); Show(loading, true); SyncService.Status.Refresh(); });
         retry.Id = Resource.Id.retry_pairs;
         repairAll = ui.Button(ClientText.Get(ClientKey.SyncAllNow), () => ui.Run(RepairAll));
@@ -38,16 +39,16 @@ internal sealed class PairsPage(Main ui)
         list = new ListView(ui) { ItemsCanFocus = true, Divider = null };
         list.SetClipToPadding(false);
         rows = new PairRows(ui); list.Adapter = rows; ui.Page.AddView(list);
-        Show(retry, false); Show(repairAll, false); Show(empty, false);
-        if (ui.Snapshot.Items != null || ui.Snapshot.Failed) Update();
+        Update();
     }
     private static void Show(View view, bool shown) => view.Visibility = shown ? ViewStates.Visible : ViewStates.Gone;
     internal void Update()
     {
         AskAccounts();
         rows.Update(ui.Pairs.OrderBy(p => p.Definition.Name, StringComparer.CurrentCultureIgnoreCase).ToArray(), accounts);
-        Show(loading, false);
-        Show(retry, ui.Snapshot.Items == null);
+        if (ui.Snapshot.Items == null) word.Text = SyncService.StorageReason ?? ClientText.Get(ClientKey.LoadingRows);
+        Show(loading, ui.Snapshot.Items == null && !ui.Snapshot.Failed);
+        Show(retry, ui.Snapshot.Failed);
         Show(empty, ui.Snapshot.Items?.Count == 0);
         Show(list, rows.Count > 0); Show(repairAll, rows.Count > 0);
         if (restore == null || ui.Snapshot.Items == null) return;
@@ -68,7 +69,7 @@ internal sealed class PairsPage(Main ui)
         } finally { repairAll.Enabled = true; }
     }
     /// <summary>Reads the names of the accounts once while the page is open and its pairs have two or more, and again only when these accounts change. Until a name is here, and when it cannot be read, the path stands alone.</summary>
-    internal void AskAccounts()
+    private void AskAccounts()
     {
         if (!ui.IsPairs || ui.Snapshot.Items is not {} pairs) return;
         var ids = pairs.Select(p => p.Definition.ConnectionId).Distinct().Order(StringComparer.Ordinal).ToArray();

@@ -10,6 +10,12 @@ internal static class ModuleEdges
     internal static IEnumerable<string> Faults(SyntaxNode node, ISymbol symbol, INamedTypeSymbol type, string module, string file)
     {
         var target = CoreLayoutChecks.Module(type); var name = symbol.Name; var member = symbol is not INamedTypeSymbol;
+        if (target == "Contracts" && type.Name == "PairDef" && name == "Provider" &&
+            module is "Decide" or "LocalFeed" or "RemoteFeed" or "Act" or "Loop" or "Repair")
+            yield return $"C6 {module} -> PairDef.Provider";
+        if (target == "Dropbox" && type.Name == "LoopbackReturn" && name == "StartBrowser" &&
+            (module, file) is not (("Dropbox", "SignInCallback.cs") or ("Host", "GoogleAccounts.cs")))
+            yield return "C3 browser launch outside sign-in";
         // Inactive until the Windows SDK target supplies the WinRT symbols to this compilation.
         if (type.Name == "StorageProviderSyncRootManager" && type.ContainingNamespace.ToDisplayString() == "Windows.Storage.Provider" && member && !(module == "LocalFeed" && file == "CloudFiles.cs")) yield return "C3 sync root declaration owner";
         if (target == "LocalFeed" && type.Name == "CloudFiles" && member && module == "LocalFeed" && file != "CloudFiles.cs" && !CloudAccess(module, name)) yield return $"C3 {module} -> CloudFiles.{name}";
@@ -30,7 +36,7 @@ internal static class ModuleEdges
 
     private static bool Reader(string module, string name, string file = "") => module switch
     {
-        "Act" => name is "RootIdAsync" or "ReadOneAsync" or "Clock" or "DownloadAsync" or "LastDeletionAsync" or "NewHash" or "ChildrenAsync" or "WithTransferAsync", "Repair" => name is "ListAsync" or "ReadOneAsync" or "RootIdAsync", "Host" => name is "RootIdAsync" or "ChildrenAsync" || (file, name) == ("HostProviders.cs", "ForObserver"),
+        "Act" => name is "RootIdAsync" or "ReadOneAsync" or "Clock" or "DownloadAsync" or "LastDeletionAsync" or "NewHash" or "ChildrenAsync" or "WithTransferAsync", "Repair" => name is "ListAsync" or "ReadOneAsync" or "RootIdAsync" or "ChildrenAsync", "Host" => name is "RootIdAsync" or "ChildrenAsync" || (file, name) == ("HostProviders.cs", "ForObserver"),
         "RemoteFeed" => name is "RootIdAsync" or "ContinueAsync" or "WaitForChangeAsync", "Loop" => name is "Clock" or "RootIdAsync" or "ContinueAsync", _ => module is "Dropbox" or "Contracts"
     };
     private static bool Observed(string module, string name) => name switch
@@ -54,11 +60,20 @@ internal static class ModuleEdges
 
     private static bool Allowed(string from, string to, string type, string name, bool member, string file, SyntaxNode? site = null)
     {
+        if (from == "Google") return to == "Contracts" || to == "Dropbox" && type switch {
+            "SignIn" => !member || name == "CreatePkceFlow",
+            "LoopbackReturn" => !member || name == "ReceiveAsync",
+            _ => false };
+        if (to == "Google") return from == "Host" && file == "GoogleAccounts.cs" && type switch {
+            "GoogleSignIn" => !member || name is ".ctor" or "AuthorizeAsync" or "OpenAsync",
+            "DriveApi" => !member || name is ".ctor" or "AccountAsync" or "FoldersAsync",
+            _ => false };
         if (from == "Act" && to == "LocalFeed" && file == "RecycleBin.cs")
         {
             if (type == "IdentityPaths") return !member || name == "FinalPath";
             if (type == "DirectoryIdentity") return !member || name == "VolumeSerialNumber";
         }
+        if (to == "Store" && type == "Db" && name == "CanRetryStartup") return from == "Host" && file == "Host.cs";
         if (to == "Contracts" || DriveEdge(from,to,type,name,member,file)) return true;
         if (from == "Host" && file == "HostApi.Backup.cs" && to == "Store" && type == "SettingsBackup") return !member || name is "WriteAsync" or "ReadAsync" or "Validate";
         if (from == "Host" && file == "HostApi.Backup.cs" && to == "Act" && type == "SelectedFiles") return !member || name == "Export";
@@ -133,6 +148,13 @@ internal static class ModuleEdges
     /// <summary>Answers the table must keep, at the edges a wrong row would open.</summary>
     internal static void Probe(List<string> faults)
     {
+        if (!Allowed("Host", "Store", "Db", "CanRetryStartup", true, "Host.cs") || Allowed("Host", "Store", "Db", "CanRetryStartup", true, "HostApi.cs") ||
+            Allowed("Loop", "Store", "Db", "CanRetryStartup", true, "PairLoop.cs")) faults.Add("Startup storage ownership");
+        foreach (var (type, member) in new[] { ("DriveApi", ".ctor"), ("DriveApi", "AccountAsync"), ("DriveApi", "FoldersAsync"),
+            ("GoogleSignIn", ".ctor"), ("GoogleSignIn", "AuthorizeAsync"), ("GoogleSignIn", "OpenAsync") })
+            if (!Allowed("Host", "Google", type, member, true, "GoogleAccounts.cs") ||
+                Allowed("Host", "Google", type, member, true, "Commands.cs") || Allowed("Dropbox", "Google", type, member, true, "GoogleAccounts.cs") ||
+                Allowed("Host", "Google", type, "SendAsync", true, "GoogleAccounts.cs")) faults.Add($"Google boundary: {type}.{member}");
         if (!CloudAccess("Act", "CfExecute") || CloudAccess("Host", "CfExecute") || CloudAccess("LocalFeed", "CfHydratePlaceholder") ||
             !CloudAccess("Host", "Register") || CloudAccess("Act", "Register") || !CloudAccess("Loop", "Binding") || !CloudAccess("Repair", "Binding") ||
             !Reader("Act", "ReadOneAsync") || Reader("Host", "ReadOneAsync") || !Reader("Host", "ChildrenAsync") || !Observed("Loop", "ForgetLocalCursorAsync") || Observed("Repair", "PinnedAncestorAsync") ||

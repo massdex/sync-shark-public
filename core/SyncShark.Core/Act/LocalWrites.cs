@@ -55,9 +55,8 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
     public bool MakeRoom(PairDef pair, long bytes, CancellationToken ct)
     {
         using var stage = new HeldTarget(pair, Path.GetFileName(StageNames.For(pair)));
-        return MakeRoom(stage.Parent, bytes, ct);
+        return RecycleBin.MakeRoom(stage, RecoveryRoot, bytes, FreeSpace, ct, appLog);
     }
-    private bool MakeRoom(SafeFileHandle folder, long bytes, CancellationToken ct) => RecycleBin.MakeRoom(folder, RecoveryRoot, bytes, FreeSpace, ct, appLog);
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<string>> IgnoredByDropboxAsync(PairDef pair, CancellationToken ct) => DropboxIgnored.ListAsync(pair, ct);
@@ -208,6 +207,12 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         }
     }
 
+    private static HeldTarget OpenDestination(PairDef pair, string path, LocalFacts? expected, List<HeldInfo> before)
+    {
+        try { return new HeldTarget(pair, path, expected == null, before); }
+        catch (IOException e) when (expected != null && LocalErrors.Missing(e.HResult)) { throw new ChangedUnderneathException(path, e); }
+    }
+
     /// <summary>Stages exclusively beside the pair root, then renames the stage over the checked target under its held parents.</summary>
     public async Task<(LocalFacts Facts, string? Kept)> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
         IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null, Action<long>? progress = null)
@@ -216,11 +221,13 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         var before = new List<HeldInfo>();
         string spelling;
         DownloadStage stage;
-        using (var initial = new HeldTarget(pair, path, true, before))
+        using (var initial = OpenDestination(pair, path, expected, before))
         {
             spelling = IdentityPaths.FinalPath(initial.Parent);
             // The replaced version moves to the bin on the same volume, so only the new one needs room.
-            if (!MakeRoom(initial.Parent, source.Size, ct)) throw new ItemFailedException(path, TextKey.FailLocalNoSpace, null);
+            Check(initial, expected);
+            if (!RecycleBin.MakeRoom(initial, RecoveryRoot, source.Size, FreeSpace, ct, appLog, expected, newHash))
+                throw new ItemFailedException(path, TextKey.FailLocalNoSpace, null);
             stage = new DownloadStage(StageNames.For(pair), FileAccess.Write);
         }
         using (stage)
@@ -238,7 +245,7 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         var before = new List<HeldInfo>();
         string spelling;
         FileStream? file;
-        using (var initial = new HeldTarget(pair, path, true, before))
+        using (var initial = OpenDestination(pair, path, expected, before))
         {
             spelling = IdentityPaths.FinalPath(initial.Parent);
             file = await RecycleBin.Verified(initial.Parent, RecoveryRoot, copy, source, newHash, ct);

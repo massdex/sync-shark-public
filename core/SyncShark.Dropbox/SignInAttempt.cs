@@ -7,7 +7,8 @@ public static class SignInAttempt
     // 0.3.95's default bound on one authorization attempt (DropboxOAuth.RunOperations). It bounds
     // only the app's own work after the person's step; the person's time on the Dropbox page is
     // never counted.
-    internal static readonly TimeSpan AuthorizationBound = new(0, 5, 0);
+    /// <summary>Time allowed for the app's own work after the person returns.</summary>
+    public static readonly TimeSpan AuthorizationBound = new(0, 5, 0);
 
     // One authorization flow at a time: a newer attempt replaces the person's step still in flight,
     // so an abandoned page never blocks the next sign-in and no invisible second browser flow

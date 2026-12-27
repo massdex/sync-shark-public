@@ -75,18 +75,28 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
         });
     }
 
-    /// <summary>A folder saved together with an item in it: the Save box draws the new state of each as words, without a list, and no empty line
-    /// for an item that stays as it was.</summary>
-    [Theory, InlineData("Light","both"), InlineData("Dark","both"), InlineData("Light","pc"), InlineData("Dark","pc")]
-    public async Task Save_box_renders_a_folder_with_its_items_without_lists(string theme,string item) {
-        var (host,_)=await Open();
-        await host.Call("pair.setExclusion",new SetExclusion("p",[new("Photos","pc")]));
-        var form=new FolderSave(host,"p",[new("Photos",Pc,Synced),new("Photos/Spring",Pc,State(item))]); await form.Preview(); Assert.True(form.Ready);
-        Themed(theme,screen=>{
-            var content=SaveBox(screen,form); screen.Picture(content,"Save-items-"+item,"Photos/Spring");
-            foreach(var row in form.Rows) { Assert.Contains(row.Outcome.Text,Drawn(content,row)); Assert.DoesNotContain("",Drawn(content,row)); }
-            Assert.DoesNotContain(Tree(content).OfType<ComboBox>(),list=>list.ActualWidth>0);
-        });
+    /// <summary>A mixed folder shows its plan and no selection. Picking Synced includes its children and refreshes the box.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public async Task Save_box_offers_synced_on_a_dash_and_replaces_the_nested_rows(string theme) {
+        var (host,_)=await Open(); var dialogs=new RecordingDialogService();
+        var page=Page(new RecordingHost(host) { Listing=read=>new(ApiResult.Ok,new FolderChild[]{new(read.Path.Length==0?"Photos":"Spring",true)}) },dialogs);
+        await Click(page,"remote","Photos/Spring");
+        var rendered=false;
+        dialogs.EditFolders=form=>{
+            Themed(theme,screen=>{
+                var content=SaveBox(screen,form); screen.Picture(content,"Save-items",ClientText.Get(ClientKey.FolderPartlyTicked));
+                Assert.Contains(form.Rows,row=>row.Path=="Photos/Spring");
+                var parent=form.Rows.First(); Assert.Equal("Photos",parent.Path); Assert.True(parent.PartlyTicked);
+                Assert.Contains(ClientText.Get(ClientKey.FolderPartlyTicked),Drawn(content,parent)); Assert.Contains(Synced.Text,Drawn(content,parent));
+                var picker=Tree(content).OfType<ComboBox>().Single(box=>box.DataContext==parent && box.ItemsSource==parent.Outcomes);
+                Assert.Null(picker.SelectedItem); picker.SetCurrentValue(ComboBox.SelectedItemProperty,Synced); content.UpdateLayout();
+                var whole=Assert.Single(form.Rows); Assert.Equal(Synced,whole.Selection); Assert.False(whole.PartlyTicked);
+                Assert.DoesNotContain(ClientText.Get(ClientKey.FolderPartlyTicked),Drawn(content,whole));
+                screen.Picture(content,"Save-whole",Synced.Text); rendered=true;
+            });
+            return false;
+        };
+        await page.Save.ExecuteAsync(); Assert.True(rendered,page.ErrorMessage); Assert.True(page.Edited);
     }
 
     /// <summary>A row of the Save box that is taller than its window can be scrolled to its last line.</summary>
@@ -199,18 +209,20 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
         var (host,page)=await Open();
         Themed(theme,screen=>{
             var editor=screen.Editor(page); page.Add.ExecuteAsync().GetAwaiter().GetResult(); editor.UpdateLayout();
-            AccountMenu(AccountBox(editor),"Pair-account-switcher",page.ConnectAccount,()=>page.Accounts.Ids.Count());
+            AccountMenu(AccountBox(editor),"Pair-account-switcher",page.ConnectAccount,page.Accounts.ConnectGoogle,()=>page.Accounts.Ids.Count());
             using var shell=new ShellViewModel(TestHost.CreateHost(),new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host);
             shell.Accounts.LoadAccounts().GetAwaiter().GetResult();
             var pairs=new PairsView {DataContext=page}; screen.Layout(pairs,860,620);
             var header=Tree(pairs).OfType<PageHeader>().First(); header.Account.DataContext=shell;
-            AccountMenu(header.Account,"Pairs-page-account-switcher",shell.ConnectAccount,()=>shell.Accounts.Ids.Count());
-            void AccountMenu(ComboBox box,string name,System.Windows.Input.ICommand command,Func<int> accounts) {
+            AccountMenu(header.Account,"Pairs-page-account-switcher",shell.ConnectAccount,shell.Accounts.ConnectGoogle,()=>shell.Accounts.Ids.Count());
+            void AccountMenu(ComboBox box,string name,System.Windows.Input.ICommand command,System.Windows.Input.ICommand google,Func<int> accounts) {
                 box.IsDropDownOpen=true; box.UpdateLayout();
                 try {
                     var menu=(FrameworkElement)((System.Windows.Controls.Primitives.Popup)box.Template.FindName("PART_Popup",box)).Child; screen.Natural(menu);
-                    var action=Assert.Single(Tree(menu).OfType<AccountConnectButton>());
-                    Assert.Same(command,action.Command); Assert.True(action.IsEnabled); screen.Picture(menu,name,"Add Account");
+                    var actions=Tree(menu).OfType<AccountConnectButton>().ToArray(); Assert.Equal(2,actions.Length);
+                    var action=actions.Single(b=>Equals(System.Windows.Automation.AutomationProperties.GetName(b),"Add Account"));
+                    var drive=actions.Single(b=>Equals(b.Content,"Connect Google Drive"));
+                    Assert.Same(command,action.Command); Assert.Same(google,drive.Command); Assert.True(action.IsEnabled); Assert.True(drive.IsEnabled); screen.Picture(menu,name,"Add Account");
                     var selected=box.SelectedValue; var before=accounts();
                     var peer=new System.Windows.Automation.Peers.ButtonAutomationPeer(action);
                     ((System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)!).Invoke();

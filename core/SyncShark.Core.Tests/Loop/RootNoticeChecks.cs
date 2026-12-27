@@ -16,6 +16,7 @@ internal static class RootNoticeChecks
 
     internal static async Task Run()
     {
+        await MissingRootNoticeOnFullDisk();
         await JournalResume();
         foreach (var reason in new[] { TextKey.RootLocalIdentityUnavailable, TextKey.RootLocalNetworkUnsupported,
             TextKey.RootLocalFormatUnsupported, TextKey.DriveImagesInsidePair, TextKey.LocalRootMissing, TextKey.RootLocalIdentityChanged })
@@ -38,6 +39,51 @@ internal static class RootNoticeChecks
                 await Unreadable(failure, kept, kept);
         }
     }
+
+    private static Task MissingRootNoticeOnFullDisk() => PairLoopChecks.WithClock(async (clock, pc, pair, cloud, db) =>
+    {
+        var log = PairLoopChecks.RepairLog(out var repairs);
+        await using var volume = new PairLoopChecks.JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { })
+            { WalksEveryStart = false };
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        SettingsFileChecks.Raw(db, FullDiskChecks.FillAtCommit("UPDATE OF last_error ON pair"));
+        Directory.Move(pair.LocalRoot, pc.At("away"));
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((cloud, cloud)), SettingsParser.Load(), log, clock);
+        using var stop = new CancellationTokenSource(Check.HangLimit);
+        var running = Task.CompletedTask;
+        try
+        {
+            await FullDiskChecks.WithoutGrowth(async () => {
+                running = loop.RunAsync(stop.Token);
+                await RepairChecks.Until("the missing folder notice ran out of space", volume.RunAsync(stop.Token), running, stop.Token,
+                    () => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+                Check.Require(loop.Status.Phase == PairPhase.DiskFull && db.Pairs.Find(pair.Id)!.LastError == null,
+                    "The refused folder notice was saved or the loop did not report a full disk");
+            });
+            SettingsFileChecks.Raw(db, "DROP TRIGGER fill");
+            await RetryMissing(Denied, Denied, PairPhase.DiskFull);
+            await RetryMissing(null, nameof(TextKey.LocalRootMissing), PairPhase.Observing);
+            Directory.Move(pc.At("away"), pair.LocalRoot);
+            cloud.User.Create(pair.RemoteRoot + "/arrived", [7]);
+            await PairLoopChecks.Comes(loop, clock, stop, running, "the same loop synced after the folder returned",
+                () => loop.Status is { Phase: PairPhase.Idle, ObservationAttached: true });
+            Check.Require(repairs.IsEmpty && db.Pairs.Find(pair.Id)!.LastError == null &&
+                File.ReadAllBytes(Path.Combine(pair.LocalRoot, "arrived")).SequenceEqual(new byte[] { 7 }), "Folder recovery lost the download or started Repair");
+        }
+        finally { await RepairChecks.Stopped(running, stop); }
+
+        async Task RetryMissing(string? prior, string expected, PairPhase phase)
+        {
+            await db.Pairs.SetPairErrorAsync(pair.Id, prior, default);
+            var previous = loop.Activity!.RetryAtUtc;
+            var until = RepairChecks.Until(volume.RunAsync(stop.Token), running, stop.Token);
+            await until(clock.AdvanceToNextTimer);
+            await until(() => loop.Activity?.RetryAtUtc is {} due && due != previous);
+            Check.Require(loop.Status.Phase == phase && db.Pairs.Find(pair.Id)!.LastError == expected,
+                $"Missing root after {prior}: expected {expected} and {phase}, got {loop.Status.Phase}");
+        }
+    });
 
     private sealed class UnreadableRoot(Exception failure) : PortableNames, ILocalFiles
     {

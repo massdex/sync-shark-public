@@ -88,9 +88,8 @@ public static class DropboxProtocol
     internal const string ResultHeader = "Dropbox-API-Result";
     public const string ArgHeader = "Dropbox-API-Arg";
     public const string BearerScheme = "Bearer";
-    // files.stone ReadPath and WritePathOrId: a path may start with a file ID, a revision or a
-    // namespace ID.
-    public const string RevisionPrefix = "rev:";
+    // files.stone ReadPath and WritePathOrId: a path may start with a file ID, a revision
+    // (RemoteFacts.RevisionPrefix) or a namespace ID.
     internal const string IdPrefix = "id:";
     internal const string NamespacePrefix = "ns:";
     public const string ClientModifiedFormat = "yyyy-MM-ddTHH:mm:ssZ";

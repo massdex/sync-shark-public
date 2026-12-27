@@ -223,6 +223,7 @@ internal static class HostChecks
             await RemovalAndList();
             await Topology();
             await KeepDuringTurn();
+            await OpenDuringActivityDenial();
         }
         await PauseScope();
         await FolderGoneAtStart();
@@ -517,6 +518,29 @@ internal static class HostChecks
             Check.Require(SyncRoot.Binding(a) == null && File.ReadAllBytes(file).SequenceEqual(new byte[]{4}) && !(await host.List(default)).Single(p => p.Id == a.Id).FirstSyncDone, "First-sync reset discarded a pointer before materializing it");
             await f.Call(0, "resume", "--pair", a.Id); await HostWaits.Idle(f.Host,a.Id);
             Check.Require(SyncRoot.Binding(a) == true, "Reset did not bind again");
+        } finally { await CleanRoots(f); }
+    }
+
+    private static async Task OpenDuringActivityDenial()
+    {
+        var clock = new FakeTimeProvider();
+        await using var f = new HostContractChecks.Fixture(registerShellRoots: true, clock: clock);
+        await f.Start(); var pair = await f.AddPaused("online");
+        try {
+            byte[] bytes = [1, 2]; var rev = f.Cloud.User.Create("/online/body", bytes);
+            CloudFiles.Register(pair);
+            CloudFiles.CfCreatePlaceholders(pair.LocalRoot, "body", (rev.Rev!, rev.Hash!, rev.Size), DateTimeOffset.UtcNow);
+            var path = Path.Combine(pair.LocalRoot, "body");
+            Directory.CreateDirectory(f.LogFolder);
+            var acl = TestDoubles.AclFixture.Deny(f.LogFolder, (uint)System.Security.AccessControl.FileSystemRights.CreateFiles);
+            try {
+                await f.Host.Pause(pair, false, default);
+                await HostWaits.Until("Activity is refused", () => f.Host.Loop(pair.Id)?.Activity?.WaitReason == Text.Get(TextKey.WaitActivityWrite));
+                Check.Require(f.Host.CurrentLog(pair.Id)?.LastFailure is UnauthorizedAccessException && LocalFacts.IsPointer(LocalStat.Read(path)) &&
+                    File.ReadAllBytes(path).SequenceEqual(bytes) && !LocalFacts.IsPointer(LocalStat.Read(path)) &&
+                    File.ReadAllBytes(path).SequenceEqual(bytes) && f.Host.Progress(pair.Id) is { LastRepairEnd: null },
+                    "Waiting for Activity refused a cold or warm open, or started a scan");
+            } finally { TestDoubles.AclFixture.Restore(f.LogFolder, acl); }
         } finally { await CleanRoots(f); }
     }
 

@@ -63,6 +63,7 @@ public sealed partial class HostApi
     private async Task<RestoreRow> Restored(string name,string account,Func<Task<ApiResult>> apply,PairDef? pair = null) {
         ApiResult result;
         try { result = pair != null && host.Paired(pair) is {} paired ? paired : Connected(account) ? await apply()
+            : Dropbox.Connections.IsGoogle(account) ? new(ApiResult.Absent, Refusal: TextKey.GoogleFoldersOnly)
             : new(ApiResult.Absent,Reason:Text.Get(TextKey.AccountMissing,(TextArg.Account,account))); }
         catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { result = HostDispatch.Failed(e); }
         LogFiles.Result(nameof(BackupRestore),result.Status,detail:string.Join(LogLine.FactSeparator,new[] { pair?.Id,result.Refusal?.ToString() }.OfType<string>()));

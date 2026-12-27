@@ -64,7 +64,7 @@ internal sealed class NoticeLists(Host host, string instance)
         ItemInfo Row(Notice n) {
             if (n.Error == nameof(TextKey.MutedItem)) return new(n.Path,n.Error,Render.Reason(n,pair),Actions:[NoticeOffer.Restore]);
             var version = !hidden && RecycleRefusal.BoundHash(pair,n.Item,n.Argument) != null ? n.Argument : null;
-            var actions = n.Path == null ? [] : NoticeActions.For(n.Error,hidden,version,NoticeKeys.ReplacedLocal(n.Error) && n.Argument != null);
+            var actions = n.Path == null ? [] : NoticeActions.For(n.Error,hidden,version,NoticeKeys.ReplacedLocal(n.Error) && n.Argument != null,item:true);
             var detail = n.Error == nameof(TextKey.DownloadIncomplete) ? n.Argument : null;
             return new(n.Path,n.Error,Render.Reason(pair,n.Error,n.Path,detail == null ? n.Argument : null),n.Tries,n.NextTryMs,
                 !hidden && !string.IsNullOrEmpty(n.Path) ? [..actions,NoticeOffer.Mute] : actions,version,Detail:detail,IsFolder:n.IsFolder);

@@ -104,8 +104,182 @@ internal static class RepairChecks
         }
     }
 
+    // No pending first sync: a Retry uses the same opening scope. The fake returns one name per page.
+    private static async Task TickedFolderListing()
+    {
+        using var pc = new Convergence.PcUser(); var (pair, cloud) = await Bound(pc);
+        const string top = "/Parent/Top", mid = top + "/Mid", keep = mid + "/Keep";
+        pair = pair with { Rules = new([new("top/away"), new("top/mid/away")], [new(IgnoreRule.KindName.FolderName, "ignore")]) };
+        await using var db = await Stored(pc, pair); var log = new Log();
+        await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log);
+        var away = cloud.User.CreateFolder(top + "/Away"); cloud.User.Create(top + "/Away/hidden", [1]);
+        cloud.User.Create(top + "/ignore/hidden", [2]); var file = cloud.User.Create(top + "/file", [3]);
+        RemoteFacts? Seen(string path) => db.Pairs.Find(pair.Id, PathNames.Key("Top/" + path))?.Remote;
+        List<string> requests = [];
+        async IAsyncEnumerable<RemotePage> Children(string path, bool retry, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            requests.Add(retry ? path : "one shot");
+            yield return new([], "more", true);
+            await foreach (var page in cloud.ChildrenAsync(path, ct, retry)) yield return page;
+        }
+        var reader = new PairLoopChecks.Reader(cloud) { Children = Children, Listing = (path, deleted, ct) => {
+            requests.Add((deleted ? "history " : "tree ") + path); return cloud.ListAsync(path, deleted, ct); } };
+        async Task Scan(string range, params string[] expected)
+        {
+            requests.Clear();
+            var result = await Repair.RunAsync(pair, volume, db.Observed, reader, false, range, log, default);
+            Check.Require(result.LocalComplete && result.RemoteComplete && requests.SequenceEqual(expected) &&
+                (range.Length == 0 ? result.RemoteStart == cloud.Snapshot(pair.RemoteRoot).Cursor : result.RemoteStart.Length == 0),
+                $"Wrong listing or cursor for {range}: {string.Join(", ", requests)}");
+        }
+        Directory.CreateDirectory(pc.At("pair/Top/device"));
+        await Scan("Top", top);
+        Check.Require(db.Pairs.Find(pair.Id, PathNames.Key("Top/device"))?.Local?.IsFolder == true, "An empty selection skipped the PC walk");
+        Check.Require(Seen("file") == file && Seen("Away") == away && Seen("Away/hidden") == null && Seen("ignore") == null,
+            "The file alone lost a visible sibling or read a hidden one");
+        cloud.User.CreateFolder(mid + "/Away"); var selected = cloud.User.Create(keep + "/deep/file", [4]);
+        await Scan("Top", top, mid, "tree " + keep);
+        Check.Require(Seen("Mid/Keep/deep/file") == selected, "The last page's ticked folder was not read");
+        var other = cloud.User.Create(top + "/Second/item", [5]);
+        await Scan("Top", top, "tree " + top);
+        Check.Require(Seen("Second/item") == other && Seen("Mid/Keep/deep/file") == selected, "Two ticked folders lost a subtree");
+        await Scan("Top/Away", "tree " + top + "/Away");
+        cloud.User.Move(top + "/Away", top + "/Moved");
+        await Scan("Top", top, "tree " + top);
+        Check.Require(Seen("Moved") == away && db.Pairs.Find(pair.Id)!.Rules.Exclusions.Any(e => PathNames.Same(e.Path, "Top/Moved")),
+            "The renamed sibling lost its exclusion");
+        await Scan("", "tree " + pair.RemoteRoot);
+        await Scan(RelativePaths.StoredPath(@"Top/bad\name"), "tree " + pair.RemoteRoot);
+        await Scan("Top/file");
+        await Scan("Top/missing");
+        cloud.SeedUnreadable(mid);
+        await Scan("Top/Mid");
+    }
+
+    private static async Task WithListing(Func<PairDef, FakeDropbox, Db, Log, VolumeFeed, Task> check)
+    {
+        using var pc = new Convergence.PcUser(); var (pair, cloud) = await Bound(pc);
+        pair = pair with { Rules = new([new("Top/left")], []) };
+        await using var db = await Stored(pc, pair); var log = new Log();
+        await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log);
+        await check(pair, cloud, db, log, volume);
+    }
+
+    private static Task UnaddressableFolderListing(string name, bool unread) =>
+        WithListing(async (pair, cloud, db, log, volume) =>
+    {
+        const string top = "/Parent/Top";
+        var file = cloud.User.Create(top + "/" + name + "/file", [1]);
+        if (unread) cloud.SeedUnreadable(top + "/" + name);
+        string? listed = null;
+        var reader = new PairLoopChecks.Reader(cloud) { Listing = (path, deleted, ct) => cloud.ListAsync(listed = path, deleted, ct) };
+        var result = await Repair.RunAsync(pair, volume, db.Observed, reader, false, "Top", log, default);
+        Check.Require(result.RemoteComplete && reader.Calls[nameof(reader.ChildrenAsync)] == 1 && reader.Calls[nameof(reader.ListAsync)] == 1 && listed == top &&
+            db.Pairs.Find(pair.Id, PathNames.Key("Top/" + name + "/file"))?.Remote == file, $"Did not fall back above {name}");
+    });
+
+    private static async Task RangeHistoryListing()
+    {
+        using var pc = new Convergence.PcUser(); var (pair, cloud) = await Bound(pc);
+        var range = new FirstSyncRange("Top", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, DateTimeOffset.UnixEpoch);
+        pair = pair with { Rules = new([new("Top/left")], [], FirstSyncs: [range, range with { Path = "Top/nested" }]) };
+        await using var db = await Stored(pc, pair); var log = new Log();
+        await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log);
+        var live = cloud.User.Create("/Parent/Top/live", [1]);
+        cloud.User.Create("/Parent/Top/gone/file", [2]); cloud.User.Delete("/Parent/Top/gone");
+        const string nested = "Top/nested/deleted";
+        cloud.User.Create("/Parent/" + nested, [3]); cloud.User.Delete("/Parent/" + nested);
+        await db.Pairs.BeginFirstSyncAsync(pair.Id, PathNames.Key("Top"), default);
+        var reader = new PairLoopChecks.Reader(cloud);
+        var result = await Repair.RunAsync(pair, volume, db.Observed, reader, true, "Top", log, default);
+        Check.Require(result.RemoteComplete && reader.Calls[nameof(reader.ChildrenAsync)] == 0 && reader.Calls[nameof(reader.ListAsync)] == 1 &&
+            db.Pairs.Find(pair.Id, PathNames.Key("Top/live"))?.Remote == live && await db.Observed.IsDeletedNameAsync(pair.Id, PathNames.Key("Top/gone/file"), default),
+            "A live-only listing lost history below a deleted folder");
+        Check.Require(!await db.Observed.IsDeletedNameAsync(pair.Id, PathNames.Key(nested), default), "The outer range claimed the inner deletion");
+        await db.Pairs.BeginFirstSyncAsync(pair.Id, PathNames.Key("Top/nested"), default);
+        var inner = await Repair.RunAsync(pair, volume, db.Observed, reader, true, "Top/nested", log, default);
+        Check.Require(inner.RemoteComplete && await db.Observed.IsDeletedNameAsync(pair.Id, PathNames.Key(nested), default), "The inner range lost its deletion");
+    }
+
+    private static Task IncompleteDirectListing(string fault) =>
+        WithListing(async (pair, cloud, db, log, volume) =>
+    {
+        var original = cloud.User.Create("/Parent/Top/file", [1]); cloud.User.CreateFolder("/Parent/Top/left");
+        List<RemotePage> pages = [new([new("/Parent/Top/file", original)], "more", true)];
+        if (fault != "missing end")
+        {
+            RemoteSeen invalid = fault == "deleted" ? new("/Parent/Top/gone", null) : new("/Parent/Top/other/file", original);
+            pages.Add(new([invalid], "end", false));
+        }
+        var reader = new PairLoopChecks.Reader(cloud) { Children = (_, _, _) => pages.ToAsyncEnumerable() };
+        var result = await Repair.RunAsync(pair, volume, db.Observed, reader, false, "Top", log, default);
+        Check.Require(!result.RemoteComplete && result.Dirtied == 0 && reader.Calls[nameof(reader.ChildrenAsync)] == 1 && reader.Calls[nameof(reader.ListAsync)] == 0 &&
+            db.Pairs.Find(pair.Id, PathNames.Key("Top/file")) == null, $"The direct list certified absence after {fault}");
+    });
+
+    private static Task InterruptedChildListing(string fault) =>
+        WithListing(async (pair, cloud, db, log, volume) =>
+    {
+        var saved = cloud.User.Create("/Parent/Top/Keep/file", [1]);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [new("Top/Keep/file", saved)], null, default);
+        cloud.User.Edit("/Parent/Top/Keep/file", [2]);
+        using var stop = new CancellationTokenSource();
+        async IAsyncEnumerable<RemotePage> Interrupted(string path, bool deleted, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            if (fault == "vanished") cloud.User.Delete(path);
+            await foreach (var page in cloud.ListAsync(path, deleted, ct))
+            {
+                yield return page with { HasMore = true };
+                if (fault == "stop") stop.Cancel();
+                if (fault == "full") throw new InsufficientSpaceException(new System.ComponentModel.Win32Exception(112));
+            }
+        }
+        var reader = new PairLoopChecks.Reader(cloud) { Listing = Interrupted };
+        try
+        {
+            var scan = await Repair.RunAsync(pair, volume, db.Observed, reader, false, "Top", log, stop.Token);
+            Check.Require(fault is not ("stop" or "full") && !scan.RemoteComplete && scan.Dirtied == 0, $"The child completed after {fault}");
+        }
+        catch (OperationCanceledException) when (fault == "stop" && stop.IsCancellationRequested) { }
+        catch (InsufficientSpaceException) when (fault == "full") { }
+        Check.Require(reader.Calls[nameof(reader.ChildrenAsync)] == 1 && reader.Calls[nameof(reader.ListAsync)] == 1 &&
+            db.Pairs.Find(pair.Id, PathNames.Key("Top")) == null && db.Pairs.Find(pair.Id, PathNames.Key("Top/Keep/file"))?.Remote == saved,
+            $"The partial child changed an earlier observation after {fault}");
+    });
+
+    private static Task ChangeBetweenListings(bool fallback) =>
+        WithListing(async (pair, cloud, db, log, volume) =>
+    {
+        const string top = "/Parent/Top", child = top + "/Keep", old = child + "/file", moved = top + "/moved";
+        var file = cloud.User.Create(old, [1]); cloud.User.CreateFolder(top + "/left");
+        if (fallback) { cloud.User.CreateFolder(top + "/Other"); cloud.User.Create(moved, [2]); }
+        var saved = cloud.HeadCursor(pair.RemoteRoot);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], saved, default);
+        var reader = new PairLoopChecks.Reader(cloud) { Listing = (path, deleted, ct) => {
+            if (fallback) cloud.User.Delete(moved); else cloud.User.Move(old, moved);
+            return cloud.ListAsync(path, deleted, ct); } };
+        var scan = await Repair.RunAsync(pair, volume, db.Observed, reader, false, "Top", log, default);
+        Check.Require(scan.RemoteComplete && reader.Calls[nameof(reader.ChildrenAsync)] == 1 && reader.Calls[nameof(reader.ListAsync)] == 1 &&
+            await db.Observed.RemoteCursorAsync(pair.Id, default) == saved, "The scan advanced the pair past a change between listings");
+        using var stop = new CancellationTokenSource(Check.HangLimit);
+        var feed = new RemoteFeed.RemoteFeed(pair, reader, db.Observed, new(1));
+        try { await feed.RunAsync(saved, () => { if (feed.CaughtUp) stop.Cancel(); }, stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        Check.Require(await db.Observed.RemoteCursorAsync(pair.Id, default) == cloud.HeadCursor(pair.RemoteRoot) &&
+            db.Pairs.Find(pair.Id, PathNames.Key("Top/moved"))?.Remote == (fallback ? null : file) &&
+            db.Pairs.Find(pair.Id, PathNames.Key("Top/Keep/file"))?.Remote == (fallback ? file : null),
+            "The feed missed a move out of the selected child or a deletion before fallback");
+    });
+
     public static async Task Run()
     {
+        await Check.All([new(nameof(TickedFolderListing), TickedFolderListing), new(nameof(RangeHistoryListing), RangeHistoryListing),
+            new("Move between listings", () => ChangeBetweenListings(false)), new("Delete before fallback", () => ChangeBetweenListings(true)),
+            new("Respelled folder", () => UnaddressableFolderListing(RelativePaths.StoredPath(@"bad\name"), false)),
+            new("Stage folder", () => UnaddressableFolderListing(Path.GetFileName(StageNames.ForExport("folder")), false)),
+            new("Unread folder", () => UnaddressableFolderListing("closed", true)),
+            ..from fault in new[] { "missing end", "vanished", "stop", "full" } select new Check($"Child listing: {fault}", () => InterruptedChildListing(fault)),
+            ..from fault in new[] { "missing end", "deleted", "grandchild" } select new Check($"Direct listing: {fault}", () => IncompleteDirectListing(fault))]);
         await CauseBeforeStart();
         await NamedRoots();
         var dir = Directory.CreateTempSubdirectory();
@@ -412,21 +586,46 @@ internal static class RepairChecks
 
     internal static async Task LostBinding()
     {
-        using var pc = new Convergence.PcUser();
-        var (pair, account) = await Bound(pc);
-        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
-        await db.Pairs.AddAsync(pair, default);
+        var clock = new FakeTimeProvider();
+        using var pc = new Convergence.PcUser(clock);
+        var (pair, account) = await Bound(pc, clock);
+        pair = pair with { Id = ResourceNames.NewId() };
+        await using var db = await Stored(pc, pair, clock);
         var log = new Log();
-        await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
+        var lost = false;
+        await using var volume = new PairLoopChecks.JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, range => {
+            if (range != null) return;
+            Check.Require(CloudFiles.Binding(pair.LocalRoot, pair.Id) == true, "The walk had no registration to lose");
+            CloudFiles.Unregister(pair.Id);
+            lost = true;
+        }) { Walks = 1, WalksEveryStart = false };
         const string name = "gone";
         var previous = new LocalFacts(false, 1, 1, DateTime.UnixEpoch.Ticks, FileAttributes.Offline);
-        await db.Observed.ApplyLocalAsync(pair.Id, [new(name, previous)], null, default);
-        foreach (var range in new string?[] { null, name })
+        await db.Observed.ApplyLocalAsync(pair.Id, [new(name, previous)], volume.Head(), default);
+        var walk = await Repair.RunAsync(pair, volume, db.Observed, account, false, name, log, default, stillLinked: () => false);
+        Check.Require(!walk.LocalComplete && walk.RemoteComplete && await db.Observed.LocalAsync(pair.Id, name, default) == previous,
+            "A ranged walk admitted an absence after the registration disappeared");
+
+        // The missing Dropbox cursor starts a whole scan. Lose the registration after the last local batch, before merge.
+        using var stop = new CancellationTokenSource();
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((account, account)), SettingsParser.Load(), log, clock,
+            () => { if (lost) stop.Cancel(); return (true, CloudFiles.Binding(pair.LocalRoot, pair.Id)); }, (_, _) => Task.CompletedTask);
+        CloudFiles.Register(pair);
+        var run = loop.RunAsync(stop.Token);
+        try
         {
-            var walk = await Repair.RunAsync(pair, volume, db.Observed, account, false, range, log, default, owned: true);
-            using var read = db.Connect();
-            Check.Require(!walk.LocalComplete && read.Find(pair.Id, PathNames.Key(name))?.Local == previous,
-                "A full or ranged walk admitted an absence after the registration disappeared");
+            await Until("the lost registration ended the scan", Task.CompletedTask, run, stop.Token,
+                () => loop.Activity?.Kind == PairActivityKind.WaitForRetry || loop.Status.LastRepairEnd != null);
+            var reason = Text.Get(TextKey.ReadLocalFailed, (TextArg.Path, pair.LocalRoot), (TextArg.Message, "")).TrimEnd();
+            Check.Require(lost && loop.Status.LastRepairEnd == null && loop.Activity?.WaitReason == reason &&
+                await db.Observed.LocalAsync(pair.Id, name, default) == previous, "The lost registration did not hold back the whole walk");
+            await Until("the session scheduled its retry", Task.CompletedTask, run, default, clock.AdvanceToNextTimer);
+            await Host.HostWaits.Until("the session retried the binding", () => stop.IsCancellationRequested);
+        }
+        finally
+        {
+            try { await Stopped(run, stop); }
+            finally { if (!lost) CloudFiles.Unregister(pair.Id); }
         }
     }
 

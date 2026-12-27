@@ -58,21 +58,25 @@ internal static class MovedAcrossPagesCheck
         if (unread) await f.Observe(new LocalSeen("B", LocalFacts.Unread(true, listedId: f.Row("B")!.Local!.FileId)));
         var other = await Task.WhenAll(known.Select(f.InDropbox));
         var journal = new CutJournal();
+        var replacedFile = false;
         await RenamedFolderCheck.Observed(f, () =>
         {
             told(f);
             if (later == null) return;
             journal.Cut = journal.Retained(Path.GetPathRoot(f.pair.LocalRoot)!).Tail.NextUsn;
             later(f);
+            replacedFile = !folder && before == Before.LeftOutNeverSynced && File.Exists(f.At("A"));
         }, journal: named ? new NamedJournal(f.pair, journal) : journal);
         await Retried(f);
         var sent = "Sent " + string.Join(", ", f.sent) + "; waiting " + string.Join(", ", (await f.db.Observed.DirtyKeysAsync(f.pair.Id, default).ToArrayAsync()).Select(d => d.Key + "=" + f.Row(d.Key)?.LastError));
         var taken = File.Exists(f.At("A")) || Directory.Exists(f.At("A"));
-        // Dropbox still holds what is left out under the old name, so that name stays left out there.
-        if (taken && before != Before.LeftOutSynced) Check.Require(await f.InDropbox("A") is { } now && now.IsFolder == Directory.Exists(f.At("A")), "What took the old name is not in Dropbox. " + sent);
+        var rules = f.db.Pairs.Find(f.pair.Id)!.Rules.Exclusions.Select(e => PathNames.Key(e.Path)).ToArray();
+        // A file replacing a left-out file can be a save with a backup. Both names must stay private.
+        if (replacedFile)
+            Check.Require(File.ReadAllBytes(f.At("A")) is [2] && await f.InDropbox("A") == null && rules.Contains(PathNames.Key("A")), "The replacement lost its exclusion. " + sent);
+        else if (taken && before != Before.LeftOutSynced) Check.Require(await f.InDropbox("A") is { } now && now.IsFolder == Directory.Exists(f.At("A")), "What took the old name is not in Dropbox. " + sent);
         for (var i = 0; i < known.Length; i++)
             if (File.Exists(f.At(known[i]))) Check.Require((await f.InDropbox(known[i]))?.Id == other[i]!.Id, known[i] + " lost its history in Dropbox. " + sent);
-        var rules = f.db.Pairs.Find(f.pair.Id)!.Rules.Exclusions.Select(e => PathNames.Key(e.Path)).ToArray();
         string[] Kept(IEnumerable<string> paths) => [.. paths.Where(p => !rules.Any(rule => PathNames.IsSelfOrUnderKey(PathNames.Key(p), rule))).Order(StringComparer.Ordinal)];
         var pc = Kept(Directory.EnumerateFileSystemEntries(f.pair.LocalRoot, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(f.pair.LocalRoot, p).Replace('\\', '/')));
         var dropbox = Kept(f.cloud.Snapshot(f.pair.RemoteRoot).Entries.Select(e => PathNames.RelativeUnderDropboxRoot(f.pair.RemoteRoot, e.Path)).OfType<string>().Where(p => p.Length != 0));

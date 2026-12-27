@@ -1,6 +1,7 @@
 using System.Text.Json;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Dropbox;
 
 namespace SyncShark.Host;
 
@@ -31,7 +32,7 @@ public sealed partial class HostApi
         BindBackup();
         dispatch.Bind<Empty>(HostDispatch.HostGet, (_,_) => {
             var generation = host.Changes.Generation;
-            return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, dispatch.Methods, host.StartupState, host.Refusal,generation,host.AppSettings)));
+            return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, dispatch.Methods, host.StartupState, host.Refusal ?? host.StorageReason,generation,host.AppSettings)));
         });
         dispatch.Bind<EmptyBin>(CommandKeys.BinEmpty, EmptyPrivateBin);
         dispatch.Bind<Empty>(CommandKeys.HostStop, (_,_) => {
@@ -67,11 +68,13 @@ public sealed partial class HostApi
         },ct));
         dispatch.Bind<DeleteRefusedVersion>(HostDispatch.ItemDeleteRefusedVersion, changes.Delete);
         dispatch.Bind<ItemPath>(HostDispatch.ItemUseThisVersion, changes.UseThisVersion);
+        dispatch.Bind<ItemPath>(HostDispatch.ItemChooseDevice, (p,ct) => changes.ChooseVersion(p,Side.Local,ct));
+        dispatch.Bind<ItemPath>(HostDispatch.ItemChooseDropbox, (p,ct) => changes.ChooseVersion(p,Side.Remote,ct));
         dispatch.Bind<ItemRename>(nameof(ItemRename), new NoticeRenames(host,notices).Rename);
         dispatch.Bind<HostSettings>(HostDispatch.HostSetSettings, SetAppSettings);
         dispatch.Bind<AccountList>(nameof(AccountList),(p,ct) => commands.Accounts(ct,p.Id));
-        dispatch.Bind<Empty>(HostDispatch.AccountConnect,(_,ct) => commands.Connect(host,ct));
-        dispatch.Bind<AccountId>(HostDispatch.AccountDisconnect,async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new(ApiResult.Partial,p,reason) : new(ApiResult.Ok,p));
+        dispatch.Bind<ConnectAccount>(HostDispatch.AccountConnect, Connect);
+        dispatch.Bind<AccountId>(HostDispatch.AccountDisconnect,(p,ct) => commands.Disconnect(host,p,ct));
         dispatch.Bind<RemovePair>(HostDispatch.PairRemove, changes.Remove);
         dispatch.Bind<AddPair>(HostDispatch.PairAdd,(p,ct) => PairEndpoints.Add(host,p,ct));
         dispatch.BindProgress<RepairPair>(HostDispatch.PairRepair,repairs.Run);
@@ -112,7 +115,8 @@ public sealed partial class HostApi
     {
         var folders = new FolderEdits(host,browser);
         var files = new AccountFileActions(host,browser);
-        dispatch.BindProgress<FolderChildren>(nameof(FolderChildren), new FolderListing(host,browser).Children);
+        var listing = new FolderListing(host,browser);
+        dispatch.BindProgress<FolderChildren>(nameof(FolderChildren), (p,send,ct) => listing.Children(commands,p,send,ct));
         dispatch.BindProgress<CreateFolder>(nameof(CreateFolder),(p,_,ct) => folders.Create(p,ct),body => folders.CreateLocal(ApiWire.Input<CreateLocalFolder>(body)));
         dispatch.BindProgress<ItemMove>(nameof(ItemMove), files.Move,body => folders.RenameLocal(ApiWire.Input<RenameLocalFolder>(body)));
         dispatch.BindProgress<ItemDelete>(nameof(ItemDelete), files.Delete);
@@ -129,6 +133,28 @@ public sealed partial class HostApi
         dispatch.Bind<DriveSet>(nameof(DriveSet),(p,ct) => SetDrive(p.Account,p.Preference,ct));
         dispatch.Bind<Empty>(nameof(FailedSaves),FailedSaves);
     }
+    private Task<ApiResult> Connect(ConnectAccount request, CancellationToken ct) => request switch
+    {
+        (null or "" or OptionKeys.DropboxValue, null, null) => commands.Connect(host, ct),
+        (Connections.GoogleService, var file, var id) when (file == null ? Connections.IsGoogle(id) : id == null && ClientPath(file))
+#if WINDOWS
+            => commands.Google.Connect(commands, host, file, id, ct),
+#else
+            => Task.FromResult(new ApiResult(ApiResult.Unsupported)),
+#endif
+        _ => Task.FromResult(new ApiResult(ApiResult.Invalid))
+    };
+
+    // Validate the request without opening the file. Only the Windows sign-in reads it.
+    private static bool ClientPath(string file) =>
+#if WINDOWS
+        Path.IsPathFullyQualified(file) && char.IsAsciiLetter(file[0]) &&
+        file[Path.GetPathRoot(file)!.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar])
+            .All(WindowsNames.IsWindowsName);
+#else
+        !string.IsNullOrWhiteSpace(file);
+#endif
+
     private async Task<ApiResult> EmptyPrivateBin(EmptyBin request,CancellationToken ct)
     {
         if (host.LocalFiles.EmptyBin is not {} empty) return new(ApiResult.Unsupported);

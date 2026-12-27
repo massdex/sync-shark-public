@@ -36,12 +36,15 @@ internal static class StoreChecks
                 await ObservationChecks.FolderReplacement(db, pair.Id);
                 await TombstoneChecks.Run(db, pair);
                 await ObservationChecks.FolderBecameFile(db, pair.Id);
+                await ObservationChecks.ClashOfKinds(db, pair.Id);
                 await StoreLookupChecks.PathsById(db, pair.Id, path);
             }
+            await MissedMigration(path);
             await CloudStoreChecks.CloudStore(temp.FullName);
             await StoreMoveChecks.FolderMoveStatements(temp.FullName);
             await StoreMoveChecks.ConfirmedMoveNotesDropbox(temp.FullName);
             await StoreMoveChecks.MoveOnPcNotesNoDropbox(temp.FullName);
+            await StoreMoveChecks.AnswerForAnotherFolder(temp.FullName);
             await FullDiskChecks.FullDisk(temp.FullName);
             Check.Require(!File.Exists(path + "-wal") && !File.Exists(path + "-shm"), "Store disposal left WAL sidecars open");
         }
@@ -49,6 +52,24 @@ internal static class StoreChecks
         {
             temp.Delete(true);
         }
+    }
+
+    // The previous store already has notices and agreements, but no record of which files a scan missed.
+    private static async Task MissedMigration(string path)
+    {
+        const string pair = "pair", file = "previous";
+        await using (var old = await Db.OpenAsync(path, default))
+        {
+            await Local(old, pair, file, new(false, 1, 2, 3));
+            await Remote(old, pair, file, new(false, "file", "rev", "hash", 2, 1));
+            var row = (await Row(old, pair, file))!;
+            await old.Base.RecordAsync(pair, [new(row, RecordKind.Synced, row.Local, row.Remote, null, null, 0)], default);
+            SettingsFileChecks.Raw(old, "ALTER TABLE item DROP COLUMN base_missed; PRAGMA user_version=7");
+        }
+        await using var upgraded = await Db.OpenAsync(path, default);
+        using var c = upgraded.Connect();
+        Check.Require((long)c.Scalar(SqlKey.Version)! == Db.CurrentVersion &&
+            (await Row(upgraded, pair, file))?.Base is { Missed: false, RemoteHash: "hash", LocalSize: 2 }, "Upgrade changed an existing agreement");
     }
 
     // Pausing several pairs is one write: all of them or none.

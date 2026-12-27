@@ -14,6 +14,7 @@ using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Android.Screens;
 using SyncShark.Host.Presentation;
+using static SyncShark.Android.Tests.StageLimit;
 
 namespace SyncShark.Android.Tests;
 
@@ -224,6 +225,7 @@ internal static class ServiceTests
             await Runs("pair on mobile data");
             Check.Require(Held(await Restore(false)), "the restore began while the pair could still use mobile data");
             Check.Require(Held(await Pair()) && host.Store.AppSettings.MobileData == false, "the pair runs although the restored choice forbids mobile data");
+            if (connected) await ReleaseWaits();
             await Restore(true);
             await Runs("pair let go by the restored choice");
         } finally {
@@ -233,6 +235,53 @@ internal static class ServiceTests
                 if (connected) await Reached(global::Android.Net.TransportType.Wifi);
             }
         }
+
+        // Wi-Fi lets the held pair go while the store cannot be opened. The first wait ends with the network, and the next Wi-Fi finds the store open; the second ends with the store.
+        async Task ReleaseWaits() {
+            Task Known(string step) => Until(step, () => SyncService.StorageReason == null && SyncService.Status.Items?.Count == 1);
+            async Task Waits() {
+                await Known("the pair before the store is closed");
+                Full(true);
+                await Wifi(true);
+                await Until("a release that waits for storage", () => SyncService.StorageReason != null);
+                await Until("the status of a start in the wait", () => SyncService.Status is { Items: null, State: TrayState.Starting });
+            }
+            async Task Lost() {
+                await Wifi(false);
+                await Reached(global::Android.Net.TransportType.Cellular);
+                await HeldAgain();
+            }
+            Task HeldAgain() => StageLimit.Run("pair held for Wi-Fi", async token => {
+                while (!Held(await Pair(token))) { token.ThrowIfCancellationRequested(); await Task.Yield(); }
+            });
+            try {
+                await Waits();
+                await Wifi(false);
+                await Until("the wait ended by the network", () => SyncService.StorageReason == null);
+                await Until("the status that could not be read", () => SyncService.Status.Failed);
+                Full(false);
+                await Wifi(true);
+                await Runs("pair let go by an ordinary reconnect");
+                await Known("the pair after an ordinary reconnect");
+                await Lost();
+                await Waits();
+                Full(false);
+                await Runs("pair let go once the store opens");
+                await Known("the pair after the wait");
+                await Lost();
+            } finally { Full(false); }
+        }
+    }
+
+    // As in the shared checks of a start without storage: SQLite answers each new connection that the disk is full.
+    private delegate int OpenHook(nint db, nint error, nint api);
+    [System.Runtime.InteropServices.DllImport("e_sqlite3")] private static extern int sqlite3_auto_extension(OpenHook hook);
+    [System.Runtime.InteropServices.DllImport("e_sqlite3")] private static extern int sqlite3_cancel_auto_extension(OpenHook hook);
+    private static readonly OpenHook NoSpace = (_, _, _) => SQLitePCL.raw.SQLITE_FULL;
+    private static void Full(bool full)
+    {
+        if (full) Check.Require(sqlite3_auto_extension(NoSpace) == 0, "could not block the store");
+        else sqlite3_cancel_auto_extension(NoSpace);
     }
 
     // Starts with the choice on and leaves it off; holds tells whether the host and its readers have a choice.
@@ -556,11 +605,10 @@ internal static class ServiceTests
     private static async Task StopServiceAndDrain(Context context)
     {
         using var service = new Intent(context, typeof(SyncService));
-        var endpoint = SyncService.Api;
         if (!context.StopService(service)) return;
+        // A stop during the start ends the endpoint that the start still owes; a later one ends a new endpoint.
         await StageLimit.Run("drain test service", async token => {
-            while (SyncService.Api == endpoint) { token.ThrowIfCancellationRequested(); await Task.Yield(); }
-            Check.Require(await SyncService.Api.WaitAsync(token) == null, "service endpoint still live");
+            while (await SyncService.Api.WaitAsync(token) != null) { token.ThrowIfCancellationRequested(); await Task.Yield(); }
         });
     }
 
@@ -916,6 +964,88 @@ internal static class ServiceTests
         } finally {
             runner.RunOnMainSync(main.Finish);
             await StopServiceAndDrain(context);
+        }
+        if (refusal == null) foreach (var end in Enum.GetValues<WaitEnd>()) await StorageStart(runner, context, end);
+    }
+
+    private enum WaitEnd { Recovered, Stopped, Refused }
+
+    // The host finds its store closed before the service listens. Home and Pairs say so until the wait ends, and the same host goes on.
+    // In the case that recovers, Main is in the background when the wait begins and comes back to Pairs.
+    private static async Task StorageStart(Instrumentation runner, Context context, WaitEnd end)
+    {
+        const string reason = "Storage unavailable. Check free space. Retrying.";
+        await using var host = new TestHost(context);
+        await host.Open();
+        await host.Add("pair");
+        // The same pair in a database where the app keeps it, so that the host opens it itself.
+        var database = ResourceNames.DatabasePath(host.Disk.State);
+        var folder = Path.GetDirectoryName(database)!;
+        Directory.CreateDirectory(folder);
+        await using (var store = await StageLimit.Run("the app's store opens", token => global::SyncShark.Core.Store.Db.OpenAsync(database, host.Disk.Files, token)))
+            await StageLimit.Run("the app's store takes the pair", token => store.Pairs.AddAsync(host.Definition("pair"), token));
+        await host.Store.DisposeAsync();
+        var starts = 0;
+        var attach = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Tell(Exception? _) { if (SyncService.StorageReason != null) told.TrySetResult(); }
+        SyncService.CreateHost = async (stop, token) => {
+            Interlocked.Increment(ref starts);
+            await attach.Task.WaitAsync(token);
+            await host.ServiceEndpoint.Host.AttachAsync(host.Disk.State, stop, token);
+            return host.ServiceEndpoint;
+        };
+        using var launch = new Intent(context, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
+        using var service = new Intent(context, typeof(SyncService));
+        Main? main = null;
+        bool Says(string text) => main?.Page is {} page && UiWait.Tree(page).OfType<TextView>().Any(view => view.IsShown && view.Text == text);
+        bool Retry() => main?.Page?.FindViewById(Resource.Id.retry_pairs)?.IsShown == true;
+        try {
+            Full(true);
+            main = UiWait.Start<Main>(runner, launch);
+            if (end == WaitEnd.Recovered) {
+                await UiWait.Rendered(runner, main, () => main.Page.IsShown, "Main before it goes to the background");
+                runner.RunOnMainSync(() => {
+                    SyncService.Status.Changed += Tell;
+                    main.Navigation.SelectedItemId = Resource.Id.tab_pairs;
+                    Check.Require(main.MoveTaskToBack(true), "background Main");
+                });
+                await UiWait.Rendered(runner, main, () => !main.Page.IsShown, "Main in the background");
+                attach.SetResult();
+                await StageLimit.Run("the wait that Main does not hear of", token => told.Task.WaitAsync(token));
+                context.StartActivity(launch);
+            } else {
+                attach.SetResult();
+                await UiWait.Rendered(runner, main, () => Says(reason), "the wait on an open Home");
+                runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_pairs);
+            }
+            await UiWait.Rendered(runner, main, () => main.IsPairs && Says(reason) && !Retry(), "the wait on the Pairs page");
+            await Shade(context, TrayState.Starting, null);
+            runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_home);
+            await UiWait.Rendered(runner, main, () => Says(reason) && !Says(main.GetString(Resource.String.loading_pairs)), "the wait on a Home opened meanwhile");
+            var pending = SyncService.Api;
+            Check.Require(!pending.IsCompleted, "a host that waits for storage was published");
+            if (end == WaitEnd.Stopped) {
+                Check.Require(context.StopService(service), "stop during the wait");
+                Check.Require(await StageLimit.Run("the stopped wait", token => pending.WaitAsync(token)) == null, "a stopped wait published its host");
+                await UiWait.Rendered(runner, main, () => Says(ClientText.Get(ClientKey.Unavailable)) && Says(ClientText.Get(ClientKey.Refresh)) && !Says(reason), "Home after the stop");
+                Check.Require(SyncService.StorageReason == null, "a stopped service still waits");
+            } else if (end == WaitEnd.Refused) {
+                File.Delete(Path.Combine(folder, ResourceNames.SettingsFile));
+                Full(false);
+                await Shade(context, TrayState.Refused, null);
+                await UiWait.Rendered(runner, main, () => Says(ClientText.Get(ClientKey.Unavailable)) && !Says(reason), "the refusal in place of the wait");
+            } else {
+                Full(false);
+                await UiWait.Rendered(runner, main, () => main.Pairs.Count == 1 && !Says(reason) && main.Page.FindViewById(Resource.Id.home_headline)?.IsShown == true, "the pairs in place of the wait");
+            }
+            runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_pairs);
+            await UiWait.Rendered(runner, main, () => main.IsPairs && !Says(reason) && Says("pair") == (end == WaitEnd.Recovered) && Retry() != Says("pair"), "Pairs after the wait");
+            Check.Require(starts == 1, "the wait made a second host");
+        } finally {
+            Full(false);
+            try { runner.RunOnMainSync(() => { SyncService.Status.Changed -= Tell; if ((Main.Shown ?? main) is { IsFinishing: false } last) last.Finish(); }); }
+            finally { await StopServiceAndDrain(context); }
         }
     }
 

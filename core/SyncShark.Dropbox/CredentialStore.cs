@@ -5,7 +5,7 @@ using System.Text;
 
 namespace SyncShark.Dropbox;
 
-/// <summary>Stores each Dropbox connection's refresh token in Windows Credential Manager, keyed by
+/// <summary>Stores each connection's protected access in Windows Credential Manager, keyed by
 /// its connection id. <see cref="Save"/> writes the connection's own <c>AccountTarget</c>;
 /// <see cref="Read"/> tries that target first, then the fixed target 0.3.95 used for its first
 /// connection (the only legacy target that can exist). Callers that open an account must prove the
@@ -17,7 +17,9 @@ public sealed class CredentialStore
     public const string RegisteredTarget =
         "massdex/account-access/v1/dropbox/sync-shark/production/refresh-token";
     private static readonly object MutationGate = new();
-    private const string AccountPrefix = "massdex/account-access/v1/dropbox/sync-shark-";
+    private const string AccountRoot = "massdex/account-access/v1/";
+    private const string GoogleTargetPrefix = AccountRoot + Connections.GoogleService + "/sync-shark-";
+    private const string AccountPrefix = AccountRoot + DropboxProtocol.ProviderId + "/sync-shark-";
     private const string AccountSuffix = "/production/refresh-token";
     // Windows CRED_MAX_CREDENTIAL_BLOB_SIZE = 5 * 512 bytes (wincred.h).
     private const int MaximumTokenBytes = 2560;
@@ -47,9 +49,24 @@ public sealed class CredentialStore
     }
 
     /// <summary>Writes the connection's refresh token to its own protected target.</summary>
-    public void Save(string connectionId, string token)
+    public void Save(string connectionId, string token) => SaveEntry(AccountTarget(connectionId), token);
+
+    private static string GoogleTarget(string id) => Connections.IsGoogle(id)
+        ? GoogleTargetPrefix + id[Connections.GooglePrefix.Length..] + AccountSuffix
+        : throw ConnectionListFormat.InvalidList();
+
+    /// <summary>Protects the complete Google client and refresh bundle for one account.</summary>
+    public void SaveGoogle(string id, string bundle) => SaveEntry(GoogleTarget(id), bundle);
+
+    /// <summary>Reads that Google account only, including the entry's change stamp.</summary>
+    public (string Value, long Stamp)? ObserveGoogle(string id) => Observe(GoogleTarget(id));
+
+    /// <summary>Removes only the Google entry observed before the membership change.</summary>
+    public void RemoveGoogleObserved(string id, (string Value, long Stamp) observed) =>
+        RemoveObserved(GoogleTarget(id), observed);
+
+    private void SaveEntry(string target, string token)
     {
-        var target = AccountTarget(connectionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(token, nameof(token));
         if (Encoding.UTF8.GetByteCount(token) > MaximumTokenBytes)
             throw new ArgumentOutOfRangeException(nameof(token));
@@ -80,7 +97,8 @@ public sealed class CredentialStore
                 CredentialBlobSize = (uint)bytes.Length,
                 CredentialBlob = blob,
                 Persist = PersistLocalMachine,
-                UserName = Text.Get(TextKey.CredentialUserName)
+                UserName = Text.Get(target.StartsWith(GoogleTargetPrefix, StringComparison.Ordinal)
+                    ? TextKey.GoogleCredentialUserName : TextKey.CredentialUserName)
             };
             if (!CredWrite(ref credential, 0)) throw new Win32Exception(
                 Marshal.GetLastWin32Error());

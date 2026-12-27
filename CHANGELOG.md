@@ -12,6 +12,49 @@ numbers do not always descend: a few versions were tagged after later numbers
 had already shipped, and their position here follows when their code actually
 landed.
 
+## 0.4.114
+
+### Syncing
+
+- When a file in Dropbox takes the name of a folder on this device with something left out in it, unchanged files deleted in Dropbox can now go to Sync Shark's bin without waiting for the folder to go.
+- New files and edits in that folder stay on this device while the Dropbox file waits, even during a first sync.
+- The notice about a file and a folder sharing a name clears when either name goes away.
+- Before following a folder deletion from Dropbox, Sync Shark checks the latest saved rules for files left out on this device.
+- A renamed file takes only its own sync rule with it. A renamed folder still takes the rules for its contents. This does not undo rules moved by older versions.
+- If a folder is deleted in Dropbox and Sync Shark cannot read something in it that Dropbox had, it waits before putting the folder back in Dropbox. A skipped link and old records beneath it do not make Sync Shark wait.
+- When you rename a folder on this device, Sync Shark can now move it as a whole in Dropbox even if files were added or edited there. If edited files go along, a notice can tell you.
+- After Dropbox asks it to slow down, Sync Shark waits for several successful transfers before allowing one more at a time.
+- On Windows and Android, replacing a file no longer recreates its old folder if you renamed the folder before the replacement started.
+- If a file that synced before could not be compared when you turned its folder back on with Respect deletes, and its two versions differ, Sync Shark keeps both until you choose one. Editing a copy does not settle the choice. Deleting one can delete both.
+- When you move a folder, items left out of sync keep their exclusions at the old location too. A different item with the same name there can also be left out.
+- When only one subfolder is included at each level, Sync Shark can skip listing the contents of the other folders in Dropbox during a partial scan.
+- Folders named “Sync Shark Activity” are always left out of sync. That name alone does not stop a file from syncing.
+- On Windows, while Sync Shark is running, it tries to download one of its online-only files before the file is moved to an excluded folder or an ignored name. If that download fails, the move is refused. If you move a whole folder there, the online-only files in it are not downloaded first.
+- On Windows and Android, Sync Shark checks the download destination before clearing space in the recovery bin.
+- On Windows, a missing pair folder is checked again even if there was no room to save its notice.
+- When you save a file left out of sync, its replacement and the backup made by the editor can both stay out of sync.
+- Editing a file at its new location no longer brings back its old folder choice.
+- On Windows, if the record of changes on the PC is lost but the place in Dropbox is still known, Sync Shark can check the PC again and ask Dropbox only for changes.
+- On Windows, Sync Shark no longer opens an online-only file for reading before it checks the version and the available space.
+- If Sync Shark cannot write Activity, the pair waits and tries again before syncing more changes.
+- If Sync Shark temporarily cannot open its database at startup, it retries instead of making you restart the app.
+- On Android, Home and Pairs say when Sync Shark is waiting for storage.
+- If a timed pause cannot end because the device is full, the pair shows that it is waiting for space.
+- On Android, when a notice asks which version to keep, you can choose this device's version or Dropbox's.
+
+### Folder choices and settings
+
+- On Android, you can change folder choices in the Save window. If the folders changed in the meantime, nothing is saved and the page asks you to review your selections.
+- When you choose Match exactly to sync again, the Save window warns that files added before it finishes can go to the recovery bin.
+- On Windows, you can change folder choices in the Save window and see the list update before you confirm.
+- Save now shows how many files are waiting to sync only when you choose Not synced. If a file cannot sync before a copy is removed, the message explains that existing copies stay in place.
+- If saving settings and recovering them both fail, the log now keeps the original save error.
+- On Android, Home can open storage settings even while a pair is waiting for space to end a timed pause.
+
+### Accounts
+
+- On Windows, you can connect a Google Drive account and browse its folders. Nothing in Google Drive syncs yet.
+
 ## 0.4.113
 
 ### Syncing

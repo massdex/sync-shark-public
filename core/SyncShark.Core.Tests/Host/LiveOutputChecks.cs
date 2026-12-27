@@ -24,7 +24,7 @@ internal static class LiveOutputChecks
             Write(value); Flush(); BaseStream.WriteByte(System.Text.Encoding.UTF8.GetBytes("é")[0]); throw new IOException(); }
     }
     private sealed class BrokenWriter : StringWriter { public override void Flush() => throw new IOException(); }
-    private sealed class BrokenFiles(Func<string, int, TextWriter> open) : ILogFiles
+    internal sealed class BrokenFiles(Func<string, int, TextWriter> open) : ILogFiles
     {
         public TextWriter Open(string path, int buffer) => open(path, buffer);
         public async IAsyncEnumerable<(string? Text, bool WellFormed)> ReadAsync(string path, long from, long end, int buffer,

@@ -146,6 +146,9 @@ internal static class UntickChecks
         await c.Start("one.txt", "F/edit.txt", "F/same.txt");
         await c.ChangeUnsent("one.txt", "F/edit.txt", "F/new.txt");
         await c.Save("one.txt", "F");
+        var repeated = (await new FolderStatesSave(c.F.Host).SaveFolders(Pair(c.F, c.Id), [new("F", c.State)], true, default)).Rows.Single();
+        Check.Require(repeated.Stored == c.State && repeated.ToPc + repeated.ToDropbox == 2 && FolderChangeText.Nested(repeated) == "",
+            $"{c.State}: choosing the waiting removal again: {repeated}");
         Check.Require(Pair(c.F, c.Id).Rules is { Exclusions.Count: 0 } rules && rules.Removals.All(r => !r.Started) && rules.Removals.Count == 2, c.State + ": a copy goes before its change is sent");
         c.Release();
         await c.Removed();

@@ -25,8 +25,10 @@ internal static class DropboxProviderChecks
     /// <summary>Binds a token that the public sign-in gives, within the same authorization. The
     /// sign-in has a wire of its own, so the wire under test sees only the calls of the
     /// check.</summary>
-    internal static DropboxApi WithFixedToken(this DropboxApi api, string accessToken, string ns)
+    internal static DropboxApi WithFixedToken(this DropboxApi api, string accessToken, string ns,
+        string? home = null)
     {
+        home ??= ns;
         const string account = "fixture";
         var id = Connections.CreateConnectionId(account);
         var store = new CredentialStoreChecks.Vault().Store();
@@ -37,9 +39,9 @@ internal static class DropboxProviderChecks
                 : JsonSerializer.Serialize(new
                 {
                     account_id = account,
-                    root_info = new { root_namespace_id = ns, home_namespace_id = ns }
+                    root_info = new { root_namespace_id = ns, home_namespace_id = home }
                 })))), TimeProvider.System);
-        return api.WithBearer(SignIn.AccessTokenSource(signIn, store, id, account, ns, ns), ns);
+        return api.WithBearer(SignIn.AccessTokenSource(signIn, store, id, account, ns, home), ns);
     }
     /// <summary>One reply that reads as the folder /File for a lookup, a new folder and a
     /// delete.</summary>
@@ -76,6 +78,48 @@ internal static class DropboxProviderChecks
                 && auth.Parameter == bearer &&
             !request.Headers.Contains(DropboxProtocol.PathRootHeader),
                 "Incorrect account request or token scope");
+    // Calls to the home space name no space. On a personal account its writes wait for the pair's
+    // writes, because both go to one space; beside a separate team space they do not.
+    private static async Task HomeSpace()
+    {
+        foreach (var root in new[] { "home", "team" })
+        {
+            var first = new TaskCompletionSource<HttpResponseMessage>();
+            var sent = new TaskCompletionSource<bool>();
+            var spaces = new List<string?>();
+            using var wire = new HttpClient(new ReplyWire((request, _) =>
+            {
+                Check.Require(request.Headers.Authorization?.Parameter == "fixture",
+                    "The home space used another sign-in");
+                spaces.Add(request.Headers.TryGetValues(DropboxProtocol.PathRootHeader,
+                    out var named) ? named.Single() : null);
+                if (spaces.Count > 1)
+                    return Json(FolderReply);
+                sent.SetResult(true);
+                return first.Task;
+            }));
+            var pair = Provider(BoundApi(wire, TimeProvider.System)
+                .WithFixedToken("fixture", root, "home"));
+            var home = pair.ForHome();
+            var held = pair.CreateFoldersAsync(["/File"], default);
+            await Arrived("the pair's write", sent.Task);
+            var write = home.Writer.CreateFoldersAsync(["/File"], default);
+            if (root == "home")
+                Check.Require(!write.IsCompleted && spaces.Count == 1,
+                    "A home write did not wait for the pair's write to the same space");
+            else
+                await Arrived("the home write beside a team write", write);
+            first.SetResult(await Json(FolderReply));
+            Check.Require((await Arrived("the end of the pair's write", held)).Single().Outcome
+                == Outcome.Done && (await Arrived("the home write", write)).Single().Outcome
+                == Outcome.Done, "A write failed");
+            Check.Require((await home.Reader.ReadOneAsync("/File", default)).Facts is
+                { IsFolder: true }, "The home space was not read");
+            Check.Require(spaces.Count == 3 && spaces[0]!.Contains($"\"{root}\"")
+                && spaces[1] == null && spaces[2] == null,
+                "Named spaces: " + string.Join(", ", spaces));
+        }
+    }
     // An item without a link gets a new one; Dropbox's refusal comes back with its reason, and a
     // link that is not https is no link.
     private static async Task CreatedLink()
@@ -187,6 +231,7 @@ internal static class DropboxProviderChecks
             Check.Require((await Provider(metadata).ReadOneAsync("id:selected", default)).Facts == null,
                 "An item that Dropbox answers as deleted does not read as gone by its ID");
         await CreatedLink();
+        await HomeSpace();
         var calls = new List<string>();
         using var http = new HttpClient(new ReplyWire((r, _) =>
         {

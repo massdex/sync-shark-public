@@ -26,7 +26,7 @@ public sealed partial class Host
         }
         var run = ResourceNames.NewId();
         var path = files.Resolve(Logs, pair.Id, run) ?? throw new InvalidDataException(pair.Id);
-        var log = new RunLog(files, path, Settings.LogBufferCharacters,run,Changes.Changed);
+        var log = new RunLog(files, path, Settings.LogBufferCharacters,run,Changes.Changed,pair.ConnectionId);
         PairLoop loop;
         try {
             loop = Entry(pair);
@@ -83,15 +83,15 @@ public sealed partial class Host
             member.Stop.Dispose();
         }
     }
-    private void ActionStage(string id, TextKey key, string? priorRun = null)
+    private void ActionStage(PairDef pair, TextKey key, string? priorRun = null)
     {
         var line = LogLine.Of(nameof(RunEventKind.Stage), key.ToString(), "", "", LogLine.EndedOutcome);
-        if (members.TryGetValue(id, out var member)) {
+        if (members.TryGetValue(pair.Id, out var member)) {
             member.Log.Line(line);
             return;
         }
         var run = priorRun ?? ResourceNames.NewId();
-        using var log = new RunLog(files, files.Resolve(Logs, id, run)!, Settings.LogBufferCharacters, run, Changes.Changed);
+        using var log = new RunLog(files, files.Resolve(Logs, pair.Id, run)!, Settings.LogBufferCharacters, run, Changes.Changed, pair.ConnectionId);
         log.Line(line);
     }
     internal IEnumerable<(PairDef Pair,string Log,PairActivitySlot.WorkingFile[] Files)> WorkingFiles(ActivityRequest request) {

@@ -1,9 +1,6 @@
 using static System.Globalization.CultureInfo;
 using System.Diagnostics;
 using SyncShark.Core.Store;
-#if WINDOWS
-using SyncShark.Core.LocalFeed;
-#endif
 
 namespace SyncShark.Core.Loop;
 
@@ -20,7 +17,7 @@ public sealed class Repair
     // Without listRemote only the local side is walked and merged; the Dropbox cursor continues.
     /// <summary>Runs one repair by the pair's saved rules and returns the completeness flags and dirty-row count.</summary>
     public static async Task<RepairResult> RunAsync(PairDef pair, ILocalObserver volume, IObservedStore store,
-        IRemoteReader reader, bool firstSync, string? rangePath, ILog log, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null, bool requested = false, bool listRemote = true, Func<bool>? retire = null)
+        IRemoteReader reader, bool firstSync, string? rangePath, ILog log, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null, bool requested = false, bool listRemote = true, Func<bool>? retire = null, Func<bool>? stillLinked = null)
     {
         var scan = new Repair();
         var range = PathNames.Composed(rangePath ?? "");
@@ -40,10 +37,7 @@ public sealed class Repair
             await Task.WhenAll(localScan, remoteScan);
             local = await localScan;
             remote = await remoteScan;
-            var bound = true;
-#if WINDOWS
-            if (owned && (local || range.Length != 0)) bound = CloudFiles.Binding(pair.LocalRoot, pair.Id) == true;
-#endif
+            var bound = !local && range.Length == 0 || stillLinked?.Invoke() != false;
             var unread = !local && bound && range.Length != 0 && scan.start != null;
             if (unread) await scan.StoreUnread(pair, session.Scope, volume, store, range, owned, ct);
             local &= bound;
@@ -150,7 +144,7 @@ public sealed class Repair
                 remoteRows += await Stage([root], pair, scope, session, firstSync, ct);
                 if (root.Facts is not {IsFolder:true, Size:>=0}) return true;
             }
-            return await ListPages(path,range,pair,scope,reader,firstSync,session,log,slot,ct);
+            return await ListPages(path, listed, range, pair, scope, reader, firstSync, session, log, slot, ct);
         }
         catch (InsufficientSpaceException) { scans.Cancel(); throw; }
         catch (Exception e) when (!ct.IsCancellationRequested)
@@ -162,34 +156,68 @@ public sealed class Repair
         finally { list.Stop(); if(slot!=null) lock(slot) slot.RemoteReadToken--; }
     }
 
-    private async Task<bool> ListPages(string path,string range,PairDef pair,PathScope scope,IRemoteReader reader,bool firstSync,
+    // One Dropbox listing: the direct steps only choose the folder where the same page reader starts its recursive listing.
+    private async Task<bool> ListPages(string path, string listed, string range, PairDef pair, PathScope scope, IRemoteReader reader, bool firstSync,
         IRepairSession session,ILog log,PairActivitySlot? slot,CancellationToken ct)
     {
-        bool terminal = false;
-        var stamp = Stopwatch.GetTimestamp();
-        await foreach (var page in reader.ListAsync(path, firstSync, ct))
+        // History needs deleted names even below folders that no longer exist. Only a whole listing gives a feed cursor.
+        var key = PathNames.Fold(listed);
+        var direct = !firstSync && key.Length != 0 && !scope.CoversKey(Side.Remote, key);
+        while (direct && scope.HasRuleAtOrUnder(Side.Remote, key))
         {
-            remoteRows += await Stage(page.Entries, pair, scope, session, firstSync, ct);
-            log.Line(LogLine.Of(LogLine.StageKind, nameof(TextKey.StageDropboxPages), range, Text.Get(TextKey.DropboxPageStageDetail,
-                (TextArg.Elapsed, Stopwatch.GetElapsedTime(stamp).TotalMilliseconds.ToString("F0", InvariantCulture)),
-                (TextArg.Count, page.Entries.Count.ToString(InvariantCulture))), LogLine.EndedOutcome));
-            terminal = !page.HasMore;
-            if (terminal) cursor = page.Cursor;
-            else if(slot!=null) lock(slot) slot.ListingOrdinal++;
-            stamp = Stopwatch.GetTimestamp();
+            string? child = null;
+            bool recursive = false;
+            void Inspect(RemoteSeen entry, RemoteSeen? row)
+            {
+                if (entry.Facts == null || !PathNames.Same(PathNames.Parent(entry.Path), path)) throw new InvalidDataException();
+                if (!entry.Facts.IsFolder || recursive) return;
+                var name = PathNames.Name(entry.Path);
+                recursive = entry.Facts.Size < 0 || RelativePaths.IsRespelled(name) || StageNames.IsStage(name);
+                if (recursive || row == null) return;
+                var childKey = PathNames.Fold(row.Path);
+                if (scope.CoversKey(Side.Remote, childKey)) return;
+                recursive = child != null;
+                child = entry.Path;
+                key = childKey;
+            }
+            if (!await Read(reader.ChildrenAsync(path, ct), Inspect)) return false;
+            if (child == null && !recursive) return true;
+            if (slot != null) lock (slot) slot.ListingOrdinal++;
+            if (recursive) break;
+            path = child!;
         }
-        return terminal;
+        return await Read(reader.ListAsync(path, firstSync, ct), null);
+
+        async Task<bool> Read(IAsyncEnumerable<RemotePage> pages, Action<RemoteSeen, RemoteSeen?>? inspect)
+        {
+            bool terminal = false;
+            var stamp = Stopwatch.GetTimestamp();
+            await foreach (var page in pages)
+            {
+                remoteRows += await Stage(page.Entries, pair, scope, session, firstSync, ct, inspect);
+                log.Line(LogLine.Of(LogLine.StageKind, nameof(TextKey.StageDropboxPages), range, Text.Get(TextKey.DropboxPageStageDetail,
+                    (TextArg.Elapsed, Stopwatch.GetElapsedTime(stamp).TotalMilliseconds.ToString("F0", InvariantCulture)),
+                    (TextArg.Count, page.Entries.Count.ToString(InvariantCulture))), LogLine.EndedOutcome));
+                terminal = !page.HasMore;
+                if (!terminal && slot != null) lock (slot) slot.ListingOrdinal++;
+                if (terminal && range.Length == 0) cursor = page.Cursor;
+                stamp = Stopwatch.GetTimestamp();
+            }
+            return terminal;
+        }
     }
 
     private static async Task<int> Stage(IReadOnlyList<RemoteSeen> entries, PairDef pair, PathScope scope,
-        IRepairSession session, bool firstSync, CancellationToken ct)
+        IRepairSession session, bool firstSync, CancellationToken ct, Action<RemoteSeen, RemoteSeen?>? inspect = null)
     {
         var root = PathNames.TrimDropboxRoot(pair.RemoteRoot);
         var rows = new List<RemoteSeen>(entries.Count);
         foreach (var entry in entries)
         {
             using var reading=PairActivitySlot.Current.Value?.At(PairActivityKind.CheckRemote,entry.Path);
-            if (scope.InPair(root, entry) is {} row) rows.Add(row);
+            var row = scope.InPair(root, entry);
+            inspect?.Invoke(entry, row);
+            if (row != null) rows.Add(row);
         }
         await session.AddRemoteAsync(rows, ct);
         if (firstSync) await session.AddDeletedNamesAsync(rows.Where(e => e.Facts == null).Select(e => PathNames.Key(e.Path)).ToArray(), ct);

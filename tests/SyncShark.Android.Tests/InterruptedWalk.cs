@@ -6,10 +6,10 @@ internal sealed class InterruptedWalk(ILocalObserver inner, Func<WalkBatch, Canc
     internal Action<string, int?>? Lose { get; private set; }
     /// <summary>Runs after the watcher has read a batch of changes and before it records them.</summary>
     internal Action? BeforeRecording { private get; set; }
-    public override Task<Func<bool>> AttachAsync(PairDef p, Func<PathScope> s, JournalPosition j, Action changed, Action<string, int?> repair, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
+    public override Task<Func<bool>> AttachAsync(PairDef p, Func<PathScope> s, JournalPosition j, Action changed, Action<string, int?> repair, CancellationToken ct, Func<bool>? stillLinked = null, Action<string,long,bool>? reconcile = null)
     {
         Lose = repair;
-        return base.AttachAsync(p, () => { BeforeRecording?.Invoke(); return s(); }, j, changed, repair, ct, owned, reconcile);
+        return base.AttachAsync(p, () => { BeforeRecording?.Invoke(); return s(); }, j, changed, repair, ct, stillLinked, reconcile);
     }
     public override async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef p, PathScope s, LocalSeen? rangeRoot, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
     {

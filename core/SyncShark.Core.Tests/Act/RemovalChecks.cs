@@ -50,8 +50,8 @@ internal static class RemovalChecks
         public override bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => throw new UnauthorizedAccessException(path);
     }
 
-    private static Actor Engine(Db db, PairDef pair, IRemoteReader reader, IRemoteWriter writer, ILocalFiles? files = null, ILog? log = null, ILog? appLog = null) =>
-        new(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base, files ?? Convergence.PcUser.Device(), reader, writer, SettingsParser.Load(), log ?? new Sink(), TimeProvider.System, () => { }, appLog);
+    private static Actor Engine(Db db, PairDef pair, IRemoteReader reader, IRemoteWriter writer, ILocalFiles? files = null, ILog? log = null, ILog? appLog = null, IObservedStore? observed = null) =>
+        new(pair, () => new(pair, DriveType.Fixed), observed ?? db.Observed, db.Base, files ?? Convergence.PcUser.Device(), reader, writer, SettingsParser.Load(), log ?? new Sink(), TimeProvider.System, () => { }, appLog);
 
     // The removal of this item as the user confirmed it: bound to the item the store knows on that side.
     private static PendingRemoval Confirmed(Db db, PairDef pair, string name, Side side)
@@ -373,6 +373,26 @@ internal static class RemovalChecks
             "A confirmed removal of a clean two-sided folder did not take it whole, ignored content included");
     }
 
+    // A bin in other storage takes each file by itself, so the look whether the folder may go whole ends at its first file, however many follow.
+    private static async Task FirstFileEndsTheLook(Db db, PairDef pair)
+    {
+        var rows = new List<int>();
+        foreach (var files in new[] { 4, 8 })
+        {
+            var name = "apart-" + files; string Full(string p) => Path.Combine(pair.LocalRoot, p);
+            string[] inside = [.. Enumerable.Range(0, files).Select(n => $"{name}/{n}.txt")];
+            Directory.CreateDirectory(Full(name)); foreach (var file in inside) File.WriteAllText(Full(file), file);
+            await Mirrored(db, pair, true, [name, .. inside]);
+            var observed = System.Reflection.DispatchProxy.Create<IObservedStore, DeletionReadChecks.CountedRows>();
+            var counted = (DeletionReadChecks.CountedRows)(object)observed; counted.Inner = db.Observed;
+            var mirror = Mirror(); var actor = Engine(db, pair, mirror, mirror, new TestDoubles.BinInOtherStorage(Convergence.PcUser.Device()), observed: observed);
+            var left = await actor.RemoveAsync(Confirmed(db, pair, name, Side.Local), true, () => true, default);
+            Check.Require(left == 0 && !Directory.Exists(Full(name)), $"The folder of {files} files did not go item by item: left {left}");
+            rows.Add(counted.Rows);
+        }
+        Check.Require(rows[0] == rows[1], $"The look read {rows[0]} rows of a folder with 4 files and {rows[1]} of one with 8");
+    }
+
     // A folder with no record (something reappeared after the first removal) is not removed whole; it stays with the notice.
     private static async Task ReappearedFolder(Db db, PairDef pair)
     {
@@ -415,7 +435,7 @@ internal static class RemovalChecks
     {
         // Each check has a pair and a store of its own.
         static Check On(Func<Db, PairDef, Task> check) => new(check.Method.Name, () => ActorChecks.WithPair((pair, _, db, _, _, _) => check(db, pair)));
-        return Check.All(On(CancelledRecycle), On(ReplacedRoot), On(ItemByItem), On(CleanFolderGoesWhole), On(ReappearedFolder), On(UnreadableItem), On(ListedToTheEnd),
+        return Check.All(On(CancelledRecycle), On(ReplacedRoot), On(ItemByItem), On(CleanFolderGoesWhole), On(FirstFileEndsTheLook), On(ReappearedFolder), On(UnreadableItem), On(ListedToTheEnd),
             On(KeptSideDecides), On(WholeIsRefused), On(AskedAfterWaiting), On(ChangedWhileWaiting), On(FilledWhileWaiting), On(FilledAfterTheLook), On(LostFolderReply), On(BusyAndUnread));
     }
 }

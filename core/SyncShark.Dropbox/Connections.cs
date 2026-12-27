@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace SyncShark.Dropbox;
 
-/// <summary>The Dropbox connection list at
+/// <summary>The connection list at
 /// <c>&lt;ProductRoot&gt;/state/dropbox-connection.jsonl</c>, as in 0.3.95. It holds connection ids
 /// and optional display names; the account's saved root identity lives with each pair, so no
 /// credential reference is stored or returned here. One canonical representation covers the whole
@@ -24,24 +24,35 @@ public sealed class Connections
     internal const string ConnectionPrefix = "connection-";
     internal const int ConnectionHashLength = 24;
 
-    internal static string ValidatedConnectionId(string connectionId)
-    {
-        if (connectionId is null || !connectionId.StartsWith(ConnectionPrefix,
-            StringComparison.Ordinal) ||
-            connectionId.Length != ConnectionPrefix.Length + ConnectionHashLength ||
-            connectionId.AsSpan(ConnectionPrefix.Length).ContainsAnyExcept("0123456789abcdef"))
-            throw ConnectionListFormat.InvalidList();
-        return connectionId;
-    }
+    /// <summary>The Google Drive service key used by the host and the account registry.</summary>
+    public const string GoogleService = "google-drive";
+    internal const string GooglePrefix = GoogleService + "-";
 
-    /// <summary>The stable connection id of a Dropbox account: <c>connection-</c> and 24 lowercase
-    /// hex digits of its domain-separated account hash, as 0.3.95 created it.</summary>
-    public static string CreateConnectionId(string accountId)
+    private static bool Matches(string? id, string prefix) => id != null &&
+        id.Length == prefix.Length + ConnectionHashLength && id.StartsWith(prefix, StringComparison.Ordinal) &&
+        !id.AsSpan(prefix.Length).ContainsAnyExcept("0123456789abcdef");
+
+    /// <summary>Whether this is a complete Google account ID, not just a service prefix.</summary>
+    public static bool IsGoogle(string? id) => Matches(id, GooglePrefix);
+
+    // Released slots, append records and Dropbox vault targets accept Dropbox IDs only.
+    internal static string ValidatedConnectionId(string connectionId) =>
+        Matches(connectionId, ConnectionPrefix) ? connectionId : throw ConnectionListFormat.InvalidList();
+
+    private static string AccountId(string id) => IsGoogle(id) ? id : ValidatedConnectionId(id);
+
+    /// <summary>The stable Dropbox ID: connection- and 24 lowercase hex digits, unchanged since 0.3.95.</summary>
+    public static string CreateConnectionId(string accountId) =>
+        CreateId(DropboxProtocol.ProviderId, ConnectionPrefix, accountId);
+
+    /// <summary>The stable Google Drive ID derived from the exact authenticated subject.</summary>
+    public static string CreateGoogleId(string subject) => CreateId(GoogleService, GooglePrefix, subject);
+
+    private static string CreateId(string service, string prefix, string accountId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accountId, nameof(accountId));
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes("dropbox\n" + accountId));
-        return ConnectionPrefix + Convert.ToHexString(
-            hash).ToLowerInvariant()[..ConnectionHashLength];
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(service + "\n" + accountId));
+        return prefix + Convert.ToHexString(hash).ToLowerInvariant()[..ConnectionHashLength];
     }
 
     /// <summary>The product's present connection ids: the canonical array line when present,
@@ -50,7 +61,7 @@ public sealed class Connections
     public IReadOnlyList<string> Read(string productRoot) =>
         ReadAccounts(productRoot).Keys.ToArray();
 
-    /// <summary>Reads the connected IDs and their saved Dropbox display names, if known.</summary>
+    /// <summary>Reads the connected IDs and their saved display names, if known.</summary>
     public IReadOnlyDictionary<string, string?> ReadAccounts(string productRoot)
     {
         lock (membership)
@@ -78,7 +89,7 @@ public sealed class Connections
     public void SetConnected(string productRoot, ref string readRoot, string connectionId,
         bool connected, string? displayName = null)
     {
-        _ = CredentialStore.AccountTarget(connectionId);
+        _ = AccountId(connectionId);
         lock (membership)
         {
             var accounts = Resolve(readRoot);
@@ -207,14 +218,14 @@ public sealed class Connections
                 foreach (var item in document.RootElement.EnumerateArray())
                 {
                     if (item.ValueKind == JsonValueKind.String)
-                        accounts.TryAdd(ValidatedConnectionId(item.GetString()!), null);
+                        accounts.TryAdd(AccountId(item.GetString()!), null);
                     else if (item.ValueKind == JsonValueKind.Object
                         && item.TryGetProperty(nameof(NamedAccount.id), out var id)
                         && id.ValueKind == JsonValueKind.String &&
                         item.TryGetProperty(nameof(NamedAccount.displayName), out var name)
                             && name.ValueKind == JsonValueKind.String
                             && name.GetString() is { } label && !string.IsNullOrWhiteSpace(label))
-                        accounts[ValidatedConnectionId(id.GetString()!)] = label;
+                        accounts[AccountId(id.GetString()!)] = label;
                     else
                         throw ConnectionListFormat.InvalidList();
                 }

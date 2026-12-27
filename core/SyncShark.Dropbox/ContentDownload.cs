@@ -15,7 +15,7 @@ internal static class ContentDownload
     {
         var argument = JsonSerializer.Serialize(new
         {
-            path = rev == null ? path : DropboxProtocol.RevisionPrefix + rev
+            path = rev == null ? path : RemoteFacts.RevisionPrefix + rev
         });
         var opened = await OpenAsync(api, route, argument, path, rev, ct, null);
         return (opened.Body, opened.Size);

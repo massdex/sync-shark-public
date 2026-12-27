@@ -15,7 +15,7 @@ namespace SyncShark.Android.Screens;
 internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
 {
     // The order of the menu.
-    private static readonly NoticeAction[] Choices = [NoticeAction.UseThisVersion, NoticeAction.Retry, NoticeAction.Ignore, NoticeAction.MuteFile, NoticeAction.Restore, NoticeAction.Delete,
+    private static readonly NoticeAction[] Choices = [NoticeAction.UseThisVersion, NoticeAction.ChooseDevice, NoticeAction.ChooseDropbox, NoticeAction.Retry, NoticeAction.Ignore, NoticeAction.MuteFile, NoticeAction.Restore, NoticeAction.Delete,
         NoticeAction.Rename, NoticeAction.Exclude, NoticeAction.KeepNotSynced, NoticeAction.KeepDropboxOnly, NoticeAction.SyncAgain];
     private static readonly NoticeAction[] Roots=[new(OptionKeys.KeepValue,ClientKey.ConfirmKeepRoots),new(OptionKeys.FirstSyncValue,ClientKey.ConfirmResetRoots)];
     internal NoticeAction[] Offered(Target? target)
@@ -104,9 +104,11 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         } else if (c.Word == NoticeOffer.DeleteRefusedVersion) {
             Confirm(title,ClientText.Format(ClientKey.DeleteConfirmation,owner.Definition.Name,ActivityView.DevicePlace(ui,owner.Definition,path),DeviceWords.Device),danger:true,send:async () => {
                 var reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.DeleteNotice),new DeleteRefusedVersion(id,path,item.Version ?? string.Empty)); await notices.Load(result:reply.IsOk() ? null : ScreenHost.Failure(reply)); });
-        } else if (c.Word == NoticeOffer.UseThisVersion) {
-            var reply=await ui.Host.Request(ScreenHost.Method(CommandKeys.UseThisVersion),new ItemPath(id,path,item.Code));
-            await notices.Load(result:reply.IsOk() ? ClientText.Format(ClientKey.ThisVersionUsed,DeviceWords.Device,DeviceWords.Bin) : ScreenHost.Failure(reply));
+        } else if (c.Word == NoticeOffer.UseThisVersion || c.Word == NoticeOffer.ChooseDevice || c.Word == NoticeOffer.ChooseDropbox) {
+            bool useThisVersion=c.Word==NoticeOffer.UseThisVersion;
+            var reply=await ui.Host.Request(ScreenHost.Method(useThisVersion ? CommandKeys.UseThisVersion : c.Word==NoticeOffer.ChooseDevice ? CommandKeys.ChooseDevice : CommandKeys.ChooseDropbox),new ItemPath(id,path,item.Code));
+            // After a choice between two versions only the notice goes, as on Windows.
+            await notices.Load(result:!reply.IsOk() ? ScreenHost.Failure(reply) : useThisVersion ? ClientText.Format(ClientKey.ThisVersionUsed,DeviceWords.Device,DeviceWords.Bin) : null);
         } else if (c.Word == NoticeOffer.Retry || c.Word == NoticeOffer.Ignore || c.Word == NoticeOffer.Restore || c.Word == NoticeOffer.Mute) {
             var method=ScreenHost.Method(c.Word==NoticeOffer.Retry?CommandKeys.Retry:CommandKeys.Ignore);
             if(set) {

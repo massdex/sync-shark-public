@@ -18,6 +18,7 @@ internal static class CredentialStoreChecks
 
     public static async Task Run()
     {
+        ServiceIsolation();
         var vault = new Vault();
         var store = vault.Store();
         var first = Connections.CreateConnectionId("fixture-one");
@@ -41,6 +42,36 @@ internal static class CredentialStoreChecks
             Task.FromResult(("fixture-two", "root", "home")), store, second)(default);
         Check.Require(store.ReadOwn(second) == null && store.ReadLegacy() == null
             && store.ReadOwn(first) == "updated-fixture", "removed unrelated credential");
+    }
+
+    private static void ServiceIsolation()
+    {
+        var vault = new Vault();
+        var store = vault.Store();
+        var digits = new string('a', 24);
+        var google = Connections.GoogleService + "-" + digits;
+        var dropbox = "connection-" + digits;
+        vault.Put(CredentialStore.RegisteredTarget, "legacy");
+        store.Save(dropbox, "first");
+        Check.Require(store.ObserveGoogle(google) == null, "Google fell back to Dropbox");
+        vault.Put("massdex/account-access/v1/google-drive/sync-shark-" + digits + "/production/refresh-token", "second");
+        var observed = store.ObserveGoogle(google)!.Value;
+        Check.Require(observed.Value == "second", "wrong Google target");
+        store.SaveGoogle(google, observed.Value);
+        store.RemoveGoogleObserved(google, observed);
+        Check.Require(store.ObserveGoogle(google) is { } current && current.Stamp != observed.Stamp,
+            "stale detach deleted a renewed entry");
+        store.RemoveGoogleObserved(google, store.ObserveGoogle(google)!.Value);
+        Check.Require(store.ObserveGoogle(google) == null && store.ReadOwn(dropbox) == "first" &&
+            store.ReadLegacy() == "legacy", "Google detach crossed vaults");
+        store.SaveGoogle(google, "third");
+        store.Remove(dropbox);
+        Check.Require(store.ObserveGoogle(google)?.Value == "third", "Dropbox detach crossed vaults");
+        Throws<InvalidDataException>(() => store.ReadOwn(google));
+        Throws<InvalidDataException>(() => store.SaveGoogle(dropbox, "other"));
+        Throws<InvalidDataException>(() => store.ObserveGoogle(google[..^1]));
+        Throws<InvalidDataException>(() => store.RemoveGoogleObserved(dropbox, observed));
+        Throws<ArgumentOutOfRangeException>(() => store.SaveGoogle(google, new string('x', 2561)));
     }
 
     // The credential a sign-in of this connection presents.

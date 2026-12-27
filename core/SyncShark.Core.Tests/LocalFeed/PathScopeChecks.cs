@@ -82,6 +82,39 @@ internal static class PathScopeChecks
                 "Only the rules in the pair's own list may leave a file out, on both sides");
         }
         finally { dir.Delete(); }
+        ReservedFolder();
         return Task.CompletedTask;
+    }
+
+    // The folder that no pair syncs: below the pair's own folders, and as or above one of them, with and without rules of the user, for each account.
+    private static void ReservedFolder()
+    {
+        string name = IgnoreRule.Reserved.Value;
+        var root = Path.GetTempPath();
+        foreach (var account in new[] { "account", "second account" })
+        foreach (var rules in new IReadOnlyList<IgnoreRule>[] { [], IgnoreRule.Parse("FolderName:cache") })
+        {
+            PathScope Scope(string local, string remote) => new(new("pair", "Pair", local, remote, "provider", account, new([], rules), null, null), DriveType.Fixed);
+            var scope = Scope(Path.Combine(root, "pair"), "/Parent");
+            foreach (var path in new[] { name, "docs/deeper/" + name, name.ToUpperInvariant(), name + "/device/piece" })
+                Check.Require(scope.Excludes(path, null, true) && scope.Excludes(null, path, true) && scope.Hides(path, null, true) && scope.Hides(null, path, true),
+                    "The reserved folder takes part in sync: " + path);
+            Check.Require(scope.Excludes(name + "/piece", null, false) && scope.Excludes(null, name + "/piece", null), "A file in the reserved folder takes part in sync");
+            Check.Require(!scope.Excludes(name, name, false) && !scope.Excludes(null, name, null), "A file of the reserved name, or the deletion of one, does not sync");
+            Check.Require(!scope.Excludes(name + " 2", name + " 2", true) && !scope.Excludes("My " + name + "/item", null, false), "A folder whose name only holds the reserved one does not sync");
+            foreach (var (local, remote) in new[] {
+                (Path.Combine(root, "pair"), "/" + name), (Path.Combine(root, "pair"), "/Docs/" + name.ToUpperInvariant() + "/device/"),
+                (Path.Combine(root, name), "/Parent"), (Path.Combine(root, name.ToLowerInvariant(), "device"), "/"),
+                (@"\\server\" + name, "/Parent"), (@"\\server\" + name + @"\device", "/Parent") })
+            {
+                var inside = Scope(local, remote);
+                Check.Require(inside.Excludes("item", null, false) && inside.Excludes(null, "item", false) && inside.Hides("docs", null, true) && inside.Hides(null, "docs", null) &&
+                    !inside.Ignores("", true), $"A pair of {local} and {remote} must sync nothing, and its own folder is not an item");
+            }
+            // A pair around the folder of another pair hides the same items as that pair does.
+            Check.Require(Scope(Path.Combine(root, "pair"), "/").Excludes(null, "Parent/" + name + "/piece", false), "An overlapping pair syncs the reserved folder");
+            foreach (var (local, remote) in new[] { (Path.Combine(root, "cache"), "/cache"), (Path.Combine(root, name + " 2"), "/" + name + " 2"), (root, "/") })
+                Check.Require(!Scope(local, remote).Excludes("item", "item", false), $"A pair of {local} and {remote} must sync: only the reserved name counts for its own folders");
+        }
     }
 }

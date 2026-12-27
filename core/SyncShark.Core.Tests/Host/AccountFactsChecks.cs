@@ -3,13 +3,62 @@ using System.Text.Json;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Tests.Dropbox;
 using SyncShark.Dropbox;
+using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Host;
 
 internal static class AccountFactsChecks
 {
+    private static async Task GoogleFacts()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var store = new CredentialStoreChecks.Vault().Store(); var root = f.Folder.FullName;
+        var id = Connections.CreateGoogleId("first"); var other = Connections.CreateConnectionId(ResourceNames.NewId());
+        var outcome = "ok"; int calls = 0;
+        using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => {
+            calls++;
+            if (outcome == "offline") throw new HttpRequestException();
+            if (outcome == "revoked") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest) {
+                Content = new StringContent("""{"error":"invalid_grant"}""") });
+            if (outcome == "race" && request.Method == HttpMethod.Post) store.SaveGoogle(id, HostContractChecks.GoogleBundle);
+            return DropboxProviderChecks.Json(request.RequestUri!.AbsolutePath switch {
+                "/token" => HostContractChecks.GoogleGrant,
+                "/v1/userinfo" => outcome == "wrong" ? """{"sub":"other"}""" : """{"sub":"first"}""",
+                "/drive/v3/about" => """{"user":{"displayName":"Current"},"storageQuota":{"usage":"0","limit":"100"}}""",
+                _ => throw new InvalidOperationException() });
+        }));
+        var commands = HostContractChecks.GoogleCommands(f, store, http); var api = new HostApi(f.Host, commands);
+        commands.Connections.SetConnected(root, ref root, other, true); store.Save(other, "fixture-other");
+        var path = Path.Combine(root, "state", "dropbox-connection.jsonl"); var original = File.ReadAllBytes(path);
+        commands.Connections.SetConnected(root, ref root, id, true, "Saved"); store.SaveGoogle(id, HostContractChecks.GoogleBundle);
+        var before = store.ObserveGoogle(id);
+        Task<ApiResult> Read() => api.Call("account.list", new AccountList(id));
+        Check.Require(ApiExchange.Required<AccountInfo[]>(await Read()).Single() == new AccountInfo(id, "Current", 0, 100,
+            Provider: Connections.GoogleService, Verified: true) && calls == 3, "Wrong account, quota or verification");
+        foreach (var (failure, verified) in new (string, bool?)[] { ("revoked", false), ("offline", null), ("wrong", false) }) {
+            outcome = failure;
+            Check.Require(ApiExchange.Required<AccountInfo[]>(await Read()).Single() == new AccountInfo(id, "Saved", Provider: Connections.GoogleService,
+                Verified: verified) && store.ObserveGoogle(id) == before, "A failed read changed the account or lost its cause");
+        }
+        outcome = "race"; Check.Require((await Read()).Status == ApiResult.Stale, "A stale account refresh was published");
+        Check.Require(ApiExchange.Required<AccountId>(await api.Call("account.disconnect", new AccountId(id))).Id == id &&
+            store.ObserveGoogle(id) == null && store.ReadOwn(other) == "fixture-other" && original.SequenceEqual(File.ReadAllBytes(path)),
+            "Google detach changed Dropbox membership or access");
+        commands.Connections.SetConnected(root, ref root, id, true);
+        Check.Require(await api.Call("account.connect", new ConnectAccount(Connections.GoogleService, Account: id)) is
+            { Status: ApiResult.Failed, Refusal: TextKey.GoogleConnectAgain }, "A missing bundle asked for another refresh");
+        store.SaveGoogle(id, HostContractChecks.GoogleBundle); before = store.ObserveGoogle(id);
+        Check.Require((await api.Call("account.disconnect", new AccountId(other))).IsOk() && commands.Connections.Read(root).Single() == id &&
+            store.ReadOwn(other) == null && store.ObserveGoogle(id) == before, "Dropbox detach changed Google membership or access");
+        var retained = new CredentialStore(_ => before, (_, _) => throw new InvalidOperationException(), _ => throw new IOException());
+        var broken = new HostApi(f.Host, HostContractChecks.GoogleCommands(f, retained, http));
+        Check.Require((await broken.Call("account.disconnect", new AccountId(id))).Status == ApiResult.Partial && commands.Connections.Read(root).Count == 0,
+            "Cleanup failure hid the removal or retained membership");
+    }
+
     public static async Task Run()
     {
+        await GoogleFacts();
         await using var fixture = new HostContractChecks.Fixture();
         const string account = "fixture-account", name = "Pair A account";
         var id = Connections.CreateConnectionId(account);

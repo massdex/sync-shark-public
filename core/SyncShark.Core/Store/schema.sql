@@ -65,6 +65,7 @@ CREATE TABLE item (
   base_remote_hash     TEXT,
   base_remote_size     INTEGER,
   base_remote_modified INTEGER,
+  base_missed          INTEGER,              -- 1 when the first scan missed this file; NULL otherwise
 
   dirty                INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
   tries                INTEGER NOT NULL DEFAULT 0,
@@ -98,4 +99,4 @@ CREATE VIEW notice AS
 -- and a settling range deletes the names it owns, then runs DROP TABLE first_sync_deleted
 -- when no pair has a pending first sync (state_json $.firstSyncs).
 
-PRAGMA user_version = 7;
+PRAGMA user_version = 8;

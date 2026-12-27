@@ -12,6 +12,7 @@ internal sealed class HostDispatch(Host host)
     internal const string HostGet = nameof(HostGet), PairList = nameof(PairList),
         PairGet = nameof(PairGet), PairSetPaused = nameof(PairSetPaused),
         PairSetExclusion = nameof(PairSetExclusion), PairAcceptRoots = nameof(PairAcceptRoots),
+        ItemChooseDevice = nameof(ItemChooseDevice), ItemChooseDropbox = nameof(ItemChooseDropbox),
         ItemRetry = nameof(ItemRetry), ItemSetIgnored = nameof(ItemSetIgnored),
         ItemPin = nameof(ItemPin), ItemDeleteRefusedVersion = nameof(ItemDeleteRefusedVersion), ItemUseThisVersion = nameof(ItemUseThisVersion),
         HostSetSettings = nameof(HostSetSettings), AccountConnect = nameof(AccountConnect),
@@ -134,8 +135,16 @@ internal sealed class HostDispatch(Host host)
         _ => new(ApiResult.Failed,Reason:RunLog.FailureTag(error),Refusal:Sentence(error) ?? TextKey.RequestFailed)
     };
     // Our own sentence goes to the client; any other text stays in the log.
-    private static ApiResult Worded(string status,Exception error) => LogFiles.Ours(error) ? new(status,Reason:error.Message,Refusal:Sentence(error))
-        : new(status,Reason:LogFiles.Report(nameof(HostDispatch),error),Refusal:TextKey.RequestFailed);
+    private static ApiResult Worded(string status,Exception error) {
+        var ours = LogFiles.Ours(error);
+        var key = ours ? Sentence(error) : null;
+        // Only whole catalogue sentences from argument checks are safe to show.
+        if (!ours || error is ArgumentException && key == null)
+            key = TextKey.RequestFailed;
+        if (key == TextKey.RequestFailed || error.InnerException != null)
+            LogLine.Result(LogFiles.App, nameof(HostDispatch), error.GetType().Name, error:error);
+        return new(status,Reason:key == TextKey.RequestFailed ? Text.Get(TextKey.RequestFailed) : error.Message,Refusal:key);
+    }
     /// <summary>The key of a failure whose text is one whole sentence of ours, so that every client can show it.</summary>
     internal static TextKey? Sentence(Exception error) => Text.All.Where(t => t.Value == error.Message).Select(t => (TextKey?)t.Key).FirstOrDefault();
     private static void Terminal(string key,object? input,ApiResult reply) {

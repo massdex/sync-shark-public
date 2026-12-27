@@ -11,15 +11,15 @@ internal sealed class PairReads(Host host)
         await TryInfo(pair,definitionOnly,ct) ?? throw new KeyNotFoundException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,pair.Id)));
     private async Task<PairInfo?> TryInfo(PairDef pair,bool definitionOnly,CancellationToken ct) {
         var (status,log,activity)=host.LivePair(pair.Id);
-        var phase=status?.Phase.ToString();
+        var phase=status?.Phase.ToString() ?? (pair.Rules.Paused && host.resumes.DiskFull(pair.Id) ? nameof(PairPhase.DiskFull) : null);
         var attached=status?.ObservationAttached ?? false;
         var canCancel = status?.CanCancelRepair == true;
-        if (definitionOnly) return Fit(new(pair,phase != null,phase,null,null,CurrentLog:log?.Id,Activity:activity,HoldReason:host.HoldReason,ObservationAttached:attached,CanCancelRepair:canCancel));
+        if (definitionOnly) return Fit(new(pair,status != null,phase,null,null,CurrentLog:log?.Id,Activity:activity,HoldReason:host.HoldReason,ObservationAttached:attached,CanCancelRepair:canCancel));
         // The store groups item and derived notices; a pair-level error has no item key.
         if (await host.Store!.Notices.NoticeCountsAsync(pair.Id,false,ct) is not {} counts) return null;
         var notices = counts.Values.Sum() + (pair.LastError == null ? 0 : 1);
         var history = await host.RunReader.History(pair.Id,ct);
-        return Fit(new(pair,phase != null,phase,notices,history.Success,log?.Snapshot.Full,history.Latest,history.Complete,
+        return Fit(new(pair,status != null,phase,notices,history.Success,log?.Snapshot.Full,history.Latest,history.Complete,
             pair.LastError is {} error ? Render.Reason(pair,error) : null,log?.Id,activity,host.HoldReason,attached,canCancel));
     }
     private static PairInfo Fit(PairInfo row) {

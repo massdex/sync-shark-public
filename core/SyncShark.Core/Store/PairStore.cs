@@ -83,11 +83,11 @@ internal sealed class PairStore(Db db) : IPairStore
             c.Exec(SqlKey.DropNames);
     }
 
-    internal static void MoveExclusions(StoreConnection c, string p, string from, string to, bool copy = false) => MoveExclusions(c, p, [(from, to, copy)]);
-    /// <summary>Lets the rules follow these moves; false when none of them did.</summary>
-    internal static bool MoveExclusions(StoreConnection c, string p, IEnumerable<(string From, string To, bool Copy)> renames)
+    internal static void MoveExclusions(StoreConnection c, string p, string from, string to, bool tree, bool copy = false) => MoveExclusions(c, p, [(from, to, copy, tree)]);
+    /// <summary>Lets the rules follow these moves; false when none of them did. A move with Tree takes what is below its old name along.</summary>
+    internal static bool MoveExclusions(StoreConnection c, string p, IEnumerable<(string From, string To, bool Copy, bool Tree)> renames)
     {
-        var places = renames.Select(m => (Key: PathNames.Key(m.From), From: PathNames.Composed(m.From), To: PathNames.Composed(m.To), m.Copy)).ToArray();
+        var places = renames.Select(m => (Key: PathNames.Key(m.From), From: PathNames.Composed(m.From), To: PathNames.Composed(m.To), m.Copy, m.Tree)).ToArray();
         var pair = One(c, p);
         if (pair.Rules.FollowMoves(places, DateTimeOffset.FromUnixTimeMilliseconds(c.DueAt!.Value)) is not {} next) return false;
         var moves = places.Where(m => m.Key != PathNames.Key(m.To)).ToArray();
@@ -177,19 +177,31 @@ internal sealed class PairStore(Db db) : IPairStore
         if (rules.FirstSyncs.FirstOrDefault(range.SameAction) is not { } saved) return 0;
         Save(c, pair with { Rules = rules with { FirstSyncs = rules.FirstSyncs.Select(r => r.SameAction(range) ? r with { Scanned = true } : r).ToArray() } });
         ObservedStore.Scope(c, pair);
-        BaseStore.ScannedBase(c, pairId, PathNames.Key(range.Path), first: !saved.Scanned);
+        BaseStore.ScannedBase(c, pairId, PathNames.Key(range.Path), first: !saved.Scanned, respectDeletes: saved.OneSide == OneSidePolicy.RespectDeletes);
         return 1;
     }, ct);
-    /// <summary>Counts a skipped scan on the row of a range's unread folder, unless a later Save replaced the range. The row has no next try: it
-    /// waits for a change or a Retry.</summary>
+    /// <summary>Marks files missed by the scan and parks the unread folder until a change or Retry.</summary>
     public Task MarkSkippedAsync(string pairId, FirstSyncRange range, CancellationToken ct) => db.Write(c =>
-        One(c, pairId).Rules.FirstSyncs.Any(range.SameAction) ? c.Exec(SqlKey.SkippedRange, ("p", pairId), ("k", PathNames.Key(range.Path))) : 0, ct);
+    {
+        var pair = One(c, pairId);
+        if (!pair.Rules.FirstSyncs.Any(r => !r.Scanned && range.SameAction(r))) return 0;
+        var key = PathNames.Key(range.Path);
+        ObservedStore.Scope(c, pair);
+        // The feed may already have made the folder readable again, but this scan missed its files.
+        BaseStore.MarkMissed(c, pairId, key, skipped: true);
+        return c.Exec(SqlKey.SkippedRange, ("p", pairId), ("k", key));
+    }, ct);
     private static void ClearNames(StoreConnection c, string p, string key)
     {
         if ((long)c.Scalar(SqlKey.DeletedTable)! != 0)
             c.Exec(SqlKey.ClearNames, ("p", p), ("k", key));
     }
 
+    public Task<bool> ChooseVersionAsync(string pairId, string path, Side side, string? notice, CancellationToken ct) => db.Write(c =>
+    {
+        ObservedStore.Scope(c, pairId);
+        return BaseStore.ChooseVersion(c, pairId, PathNames.Key(path), side, notice);
+    }, ct);
     public Task<(bool Found, ItemRow? Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null) =>
         db.Write(c => { PathScope? scope = null; return Retry(c, pairId, PathNames.Key(path), notice, ref scope); }, ct);
     private static (bool Found, ItemRow? Unread) Retry(StoreConnection c, string pairId, string key, string? notice, ref PathScope? scope)

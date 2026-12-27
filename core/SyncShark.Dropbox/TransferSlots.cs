@@ -4,8 +4,8 @@ namespace SyncShark.Dropbox;
 /// with each busy period.</summary>
 internal sealed class TransferSlots(int initialLevel)
 {
-    /// <summary>Growth until the first slow-down of the run doubles a full round, then one per
-    /// finished transfer.</summary>
+    /// <summary>A full round of finished transfers doubles the level until the first slow-down of
+    /// the run, then adds one.</summary>
     private const int GrowthFactor = 2;
     /// <summary>One busy period halves the admission level, never below one.</summary>
     private const int ShrinkDivisor = 2;
@@ -84,23 +84,21 @@ internal sealed class TransferSlots(int initialLevel)
         {
             _level = Math.Max(MinimumLevel, _level / ShrinkDivisor);
             _slowedThisRun = true;
+            _roundSuccesses = 0;
         }
     }
 
     // Callers hold _gate.
     private void Grow()
     {
-        if (_slowedThisRun)
-        {
-            if (_level < int.MaxValue)
-                _level += 1;
-            return;
-        }
         _roundSuccesses = _roundSuccesses == int.MaxValue ? int.MaxValue : _roundSuccesses + 1;
         if (_roundSuccesses < _level)
             return;
         _roundSuccesses = 0;
-        _level = _level >= int.MaxValue / GrowthFactor ? int.MaxValue : _level * GrowthFactor;
+        if (_slowedThisRun)
+            _level = _level == int.MaxValue ? int.MaxValue : _level + 1;
+        else
+            _level = _level >= int.MaxValue / GrowthFactor ? int.MaxValue : _level * GrowthFactor;
     }
 
     // Callers hold _gate; asynchronous continuations never run inside the state transition.

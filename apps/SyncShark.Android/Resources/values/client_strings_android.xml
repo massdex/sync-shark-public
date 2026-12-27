@@ -57,7 +57,6 @@
   <string name="editor_moving">Save or discard the folder change before editing exclusions.</string>
   <string name="editor_pending">Pending change</string>
   <string name="editor_saved_rule">Saved folder rule</string>
-  <string name="editor_mixed_folders">Partly ticked</string>
   <string name="editor_edit_pair">Edit Pair</string>
   <string name="editor_preview_changed">The folder contents no longer match the preview. Review your selections and save again for a new preview.</string>
   <string name="editor_empty">No folders in here.</string>

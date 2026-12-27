@@ -62,6 +62,7 @@ public static class CommandKeys
     public const string MuteNotice = nameof(MuteNotice);
     public const string RestoreNotice = nameof(RestoreNotice);
     public const string DeleteNotice = nameof(DeleteNotice);
+    public const string ChooseDevice = nameof(ChooseDevice), ChooseDropbox = nameof(ChooseDropbox);
     public const string UseThisVersion = nameof(UseThisVersion);
     public const string NoticesRename = nameof(NoticesRename);
     public const string NoticesRenameAll = nameof(NoticesRenameAll);

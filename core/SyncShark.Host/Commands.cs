@@ -24,6 +24,7 @@ public sealed class Commands
     private readonly SignIn signIn;
 
 #if WINDOWS
+    internal GoogleAccounts Google { get; init; } = new();
     public Commands() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ResourceNames.ProductFolder), DefaultApi.Value, new CredentialStore()) { }
     internal Commands(string root, DropboxApi api, CredentialStore credentials) : this(root, api, credentials, new SignInCallback()) { }
 #endif
@@ -37,6 +38,7 @@ public sealed class Commands
     /// <summary>The Dropbox reader, writer and file actions for one connected account: the provider factory an attached <see cref="Host"/> takes.</summary>
     public async Task<(IRemoteReader Reader, IRemoteWriter Writer, IAccountFiles? Files)> ProviderFor(string connectionId, CancellationToken ct)
     {
+        if (Dropbox.Connections.IsGoogle(connectionId)) throw new InvalidDataException(Text.Get(TextKey.GoogleFoldersOnly));
         if (!Connections.Read(ProductRoot).Contains(connectionId, StringComparer.Ordinal))
             throw new DropboxCredentialUnavailableException(connectionId);
         // The host's provider factory runs once per connection, not once per pair or request.
@@ -65,7 +67,7 @@ public sealed class Commands
 
     // The add-account boundary explains its own failure: the display-safe reason key, logged once with the failure tag
     // (type, HResult and frames; never a message, payload, account id or credential).
-    private static ApiResult Failed(string status,object? value,string tag,TextKey reason) {
+    internal static ApiResult Failed(string status,object? value,string tag,TextKey reason) {
         var line = reason + "; " + tag;
         new Host.DiagnosticLog().Line(line);
         return new(status,value,line,reason);
@@ -97,8 +99,16 @@ public sealed class Commands
     // Account reads never hold the engine's mutation gate while contacting Dropbox.
     internal async Task<ApiResult> Accounts(CancellationToken ct, string? id = null) {
         ct.ThrowIfCancellationRequested();
-        var accounts = Connections.ReadAccounts(ProductRoot);
+        IEnumerable<KeyValuePair<string, string?>> accounts = Connections.ReadAccounts(ProductRoot);
+#if WINDOWS
+        var stamps = new Dictionary<string, long?>();
+#else
+        accounts = accounts.Where(a => !Dropbox.Connections.IsGoogle(a.Key));
+#endif
         var rows = await Task.WhenAll(accounts.Where(a => id == null || a.Key == id).Select(async a => {
+#if WINDOWS
+            if (Dropbox.Connections.IsGoogle(a.Key)) return await Google.Facts(this, a.Key, a.Value, stamps, ct);
+#endif
             try {
                 var facts = await SignIn.AccountFactsAsync(Linked(a.Key), new Host.DiagnosticLog(), Credentials, a.Key, ct);
                 if (a.Value == null && facts.DisplayName is {} name) RememberName(a.Key, name);
@@ -109,16 +119,25 @@ public sealed class Commands
                     Verified: e.GetBaseException() is DropboxCredentialUnavailableException or DropboxIdentityRejectedException ? false : null);
             }
         }));
+#if WINDOWS
+        ct.ThrowIfCancellationRequested();
+        if (stamps.Count != 0 && !GoogleAccounts.Current(this, stamps)) return GoogleAccounts.Stale;
+#endif
         return new(ApiResult.Ok, rows);
     }
 
-    internal async Task<string?> Disconnect(Host host,string id,CancellationToken ct) {
+    internal async Task<ApiResult> Disconnect(Host host,AccountId account,CancellationToken ct) {
+        var id = account.Id;
+#if WINDOWS
+        if (Dropbox.Connections.IsGoogle(id)) return await host.Mutate(() => Task.FromResult(GoogleAccounts.Publish(this, id, null)), ct);
+#endif
         _ = CredentialStore.AccountTarget(id);
 #if WINDOWS
-        return await host.Drives.DisconnectDrive(id,Revoke,ct);
+        var reason = await host.Drives.DisconnectDrive(id,Revoke,ct);
 #else
-        return await Revoke();
+        var reason = await Revoke();
 #endif
+        return reason == null ? new(ApiResult.Ok,account) : new(ApiResult.Partial,account,reason);
         async Task<string?> Revoke() {
             Func<CancellationToken,Task>? cleanup = null;
             var detached = await host.Mutate(async () => {

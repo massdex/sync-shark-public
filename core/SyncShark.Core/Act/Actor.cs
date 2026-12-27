@@ -7,8 +7,14 @@ namespace SyncShark.Core.Act;
 
 /// <summary>Applies one pair’s planned operations, recording effects in the run log and optional application log.</summary>
 public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObservedStore observed, IBaseStore store, ILocalFiles files,
-    IRemoteReader reader, IRemoteWriter writer, EngineSettings settings, ILog log, TimeProvider clock, Action relist, ILog? appLog = null)
+    IRemoteReader reader, IRemoteWriter writer, EngineSettings settings, ILog sink, TimeProvider clock, Action relist, ILog? appLog = null, Func<PathScope>? savedScope = null,
+    Action<Exception>? activityFailed = null) : ILog
 {
+    private ILog log => this;
+    void ILog.Line(string text) {
+        sink.Line(text);
+        if (activityFailed != null && sink.LastFailure is {} error) activityFailed(error);
+    }
     private static string On(ItemRow row, Side side)
     {
         var leaf = (side == Side.Local ? row.LocalName ?? row.RemoteName : row.RemoteName ?? row.LocalName) ?? PathNames.Name(row.Path);
@@ -21,7 +27,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
     private Recorded Status(Step s, RecordKind kind, string? note = null, TimeSpan? wait = null)
     {
         var next = kind switch {
-            RecordKind.Failed when SavedNotice.Read(note).Reason == nameof(TextKey.FailNameForbidden) || LocalFacts.IsSkipped(note) => long.MaxValue,
+            RecordKind.Failed when SavedNotice.Read(note).Reason is nameof(TextKey.FailNameForbidden) or nameof(TextKey.FailChooseVersion) || LocalFacts.IsSkipped(note) => long.MaxValue,
             RecordKind.Waiting or RecordKind.Failed or RecordKind.Refused => (clock.GetUtcNow() + (wait ?? settings.Backoff.RetryDelay(kind == RecordKind.Waiting ? 1 : s.Row.Tries + 1))).ToUnixTimeMilliseconds(),
             _ => 0 };
         // For these four kinds the note is the operation name, used as a log label rather than a stored notice.
@@ -76,13 +82,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 side=Side.Local;
                 using var reading=Show(new(PairActivityKind.ReadFile,side,ReadPath:On(s.Row,side)) {Reason=Text.Get(TextKey.ReasonHash)});
 #if WINDOWS
-                if(LocalFacts.IsPointer(s.Row.Local))
-                {
-                    using var t=new HeldTarget(pair,On(s.Row,side));
-                    using var h=LocalWrites.Hold(t.Open(LocalNative.ReadAttributes,FileShare.Read),t.Full,s.Row.Local);
-                    var version=CloudFiles.CfGetPlaceholderInfo(h).Version ?? throw new ChangedUnderneathException(t.Full);
-                    ready.Add(new(s.Row,version.Hash,history)); continue;
-                }
+                if(LocalFacts.IsPointer(s.Row.Local)) {ready.Add(new(s.Row,Label(On(s.Row,side),s.Row.Local).Hash,history)); continue;}
 #endif
                 using var source=files.Source(pair,On(s.Row,side),s.Row.Local);
                 using var hash=reader.NewHash(); var digest=await ContentDigest.Digest(source,hash,null,ct);
@@ -116,9 +116,10 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             case Op.DeleteRemote: case Op.DeleteLocal:
                 var side=Destination(s.Op);
                 if((side==Side.Local && l==null) || !(childOfRemoval || MayDelete(r,side))) return Status(s,RecordKind.Refused);
-                // A staged parent download owns its descendants even when the child is due in a different batch.
+                // A staged parent download owns its descendants even when the child is due in a different batch. A folder with something left out
+                // below it cannot go for that file, so what was synced and has nothing left out at or below it goes by its own deletion.
                 if(!childOfRemoval && side==Side.Local && remote==null) foreach(var ancestor in PathNames.Ancestors(r.Key))
-                    if(await Staged(ancestor,staged ??= new(),ct)) return Status(s,RecordKind.Waiting);
+                    if(await Staged(ancestor,staged ??= new(),ct)) { if(r.Base!=null && !scope().HasRuleAtOrUnder(Side.Remote,r.Key) && scope().HasRuleAtOrUnder(Side.Remote,ancestor)) break; return Status(s,RecordKind.Waiting); }
                 if((side==Side.Local?l?.IsFolder:remote?.IsFolder)==true) return await FolderDelete(s,side,caught,ct,diskFull,loser,replacement);
                 file.Start(s.Op,path);
                 using(Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:path) {IsFolder=l?.IsFolder}))

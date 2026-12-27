@@ -32,9 +32,10 @@ public interface ILocalObserver : IAsyncDisposable
     /// pair last recorded, so a change already seen but not yet recorded is never skipped. <paramref name="changed"/> wakes the pair;
     /// <paramref name="repair"/> reports lost observation, including changes after <paramref name="start"/> the observer did not keep,
     /// with its cause and the native error code where there is one.
+    /// When supplied, <paramref name="stillLinked"/> must confirm the link before an absence is recorded.
     /// The result reads whether recording stopped on a full volume.</summary>
     Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action<string, int?> repair,
-        CancellationToken ct, bool owned = false, Action<string, long, bool>? reconcile = null);
+        CancellationToken ct, Func<bool>? stillLinked = null, Action<string, long, bool>? reconcile = null);
 
     /// <summary>Stops recording the pair's changes.</summary>
     void Detach(string pairId);

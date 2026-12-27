@@ -58,10 +58,10 @@ internal sealed class NoticeRows(ScreenActivity ui,Notices notices,NoticeActions
         if(target.Informs && !item.Appeared())ActivityView.Paragraph(body,ClientText.Get(ClientKey.NoticeNoAction),true);
 
         // The other actions stay in the menu of the row.
-        NoticeAction[] shown=refused ? [NoticeAction.Retry,NoticeAction.Delete] : [NoticeAction.UseThisVersion,NoticeAction.Ignore,NoticeAction.Retry];
+        NoticeAction[] shown=refused ? [NoticeAction.Retry,NoticeAction.Delete] : [NoticeAction.UseThisVersion,NoticeAction.ChooseDevice,NoticeAction.ChooseDropbox,NoticeAction.Ignore,NoticeAction.Retry];
         var offered=actions.Offered(target);
         shown=shown.Where(choice=>offered.Contains(choice)).ToArray();
-        bool stacked=refused || shown.Contains(NoticeAction.UseThisVersion);
+        bool stacked=refused || shown.Any(choice=>choice.Label==ClientKey.UseThisVersion);
         if(stacked)buttons.Orientation=Orientation.Vertical;
         foreach(var choice in shown) {
             var button=Button(choice);

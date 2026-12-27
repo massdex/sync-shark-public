@@ -11,6 +11,13 @@ public sealed class DropboxProvider(DropboxApi scope, Dispatcher dispatcher) : I
     private (long Received, TimeSpan Duration) pollFloor;
     /// <summary>A reader for one feed; only the longpoll wait is private to it.</summary>
     public IRemoteReader ForObserver() => new DropboxProvider(scope, dispatcher);
+    /// <summary>A reader and writer for the user's home space, with the same sign-in.</summary>
+    public (IRemoteReader Reader, IRemoteWriter Writer) ForHome()
+    {
+        var home = scope.ForHome();
+        var provider = new DropboxProvider(home, new Dispatcher(home));
+        return (provider, provider);
+    }
     /// <summary>Number of uploads one commit accepts.</summary>
     public int UploadBatchMaximum => Routes.MaxEntries(UploadSessionFinishBatch);
     /// <summary>The provider's stored name.</summary>
@@ -52,8 +59,9 @@ public sealed class DropboxProvider(DropboxApi scope, Dispatcher dispatcher) : I
             // Dropbox names no ID for a deleted item: asked by its ID, the item itself is gone.
             bool matches = remotePath.StartsWith(IdPrefix, StringComparison.Ordinal)
                 ? seen.Facts is null || seen.Facts.Id == remotePath
-                : remotePath.StartsWith(RevisionPrefix, StringComparison.Ordinal)
-                    ? seen.Facts?.Rev == remotePath[RevisionPrefix.Length..]
+                : remotePath.StartsWith(RemoteFacts.RevisionPrefix,
+                    StringComparison.Ordinal)
+                    ? seen.Facts?.Rev == remotePath[RemoteFacts.RevisionPrefix.Length..]
                     : PathNames.Same(seen.Path, remotePath);
             DropboxPaths.RequireUnder("", seen.Path);
             return matches ? seen : throw new InvalidDataException();
@@ -148,7 +156,8 @@ public sealed class DropboxProvider(DropboxApi scope, Dispatcher dispatcher) : I
         path.Length == 0 && scope.Namespace.Length > 0 && id == scope.RootId ? id : null;
     /// <summary>Submits a Dropbox move or copy batch.</summary>
     public Task<IReadOnlyList<WriteResult>> Relocate(IReadOnlyList<MoveItem> moves, bool copy,
-        CancellationToken ct) => dispatcher.Moves(moves, ct, copy);
+        CancellationToken ct, Func<CancellationToken, Task<bool>>? confirm = null) =>
+        dispatcher.Moves(moves, ct, copy, confirm);
     /// <summary>Reads available revisions and deletion state for a Dropbox path.</summary>
     public Task<RevisionList> Revisions(string path, CancellationToken ct) =>
         DeletedHistory.List(scope, path, ct);

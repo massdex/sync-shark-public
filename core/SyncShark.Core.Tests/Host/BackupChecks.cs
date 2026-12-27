@@ -24,6 +24,7 @@ internal static class BackupChecks
         await KeepsWhatEachSideHas();
         await MissingFolders();
         await UnusableFiles();
+        await MixedAccountRestore();
         await PairsAndDrivesFailAlone();
         await FailedSettingsStop();
         await PhoneChoicesComeBack();
@@ -33,7 +34,7 @@ internal static class BackupChecks
         await RefusedPreviewsAreLogged();
     }
 
-    // A command that its first call refuses is one line in the log of the command line, and none in the host's. A restore that is carried out is logged by the host alone.
+    // A command that its first call refuses is one line in the log of the command line, and in the host's only the cause of an unusable file. A restore that is carried out is logged by the host alone.
     private static async Task RefusedPreviewsAreLogged()
     {
         var cloud = new FakeDropbox(TimeProvider.System);
@@ -151,6 +152,8 @@ internal static class BackupChecks
         var path = await Save(old);
         var bytes = File.ReadAllBytes(path);
         Check.Require(bytes.SequenceEqual(File.ReadAllBytes(Live(old))), "The copy differs from the committed settings");
+        bool Reserved(byte[] file) => System.Text.Encoding.UTF8.GetString(file).Contains(IgnoreRule.Reserved.Value, StringComparison.OrdinalIgnoreCase);
+        Check.Require(!Reserved(bytes), "The settings or their backup store the entry of the reserved folder");
         await old.Call(0, "settings", "theme", "--choice", "light");
         var numbered = (await old.Call(0, "settings", "save", "--path", path)).Trim();
         Check.Require(Path.GetFileName(numbered) == "settings (2).json" && File.ReadAllBytes(path).SequenceEqual(bytes) && !File.ReadAllBytes(numbered).SequenceEqual(bytes),
@@ -181,6 +184,8 @@ internal static class BackupChecks
         Check.Require(await PairLists(async () => output = await fresh.Call(0, "settings", "restore", "--path", path)) == 0 &&
             Lines(output).ToHashSet().SetEquals(saved.Select(p => $"{p.Id} {p.Name}: Already paired")),
             "Restoring again read the pair list or did not report the pairs as already here");
+        Check.Require(!Reserved(File.ReadAllBytes(Live(fresh))) && !restored.Any(p => p.Rules.Ignores.Any(rule => PathNames.Same(rule.Value, IgnoreRule.Reserved.Value))),
+            "A restore stored the entry of the reserved folder");
         var again = await fresh.Host.List(default);
         Check.Require(again.Count == restored.Count && again.All(p => PairDef.SameValues(p, restored.Single(r => r.Id == p.Id))), "Restoring again changed an existing pair");
         // An ordinary Add of the same folders is answered as a restore is; a folder inside is another pair.
@@ -288,14 +293,17 @@ internal static class BackupChecks
         var path = Path.Combine(fresh.Folder.FullName, "chosen.json");
         async Task Refused(string reason) {
             var reply = await Restore(fresh, path);
-            Check.Require(reply.Status == ApiResult.Refused && reply.ShownReason()?.Contains(reason, StringComparison.Ordinal) == true &&
+            Check.Require(reply.Status == ApiResult.Refused && reply.ShownReason() == reason &&
                 fresh.Host.Store == null, $"An unusable file was applied, or its reason was lost: {reply.Status} {reply.ShownReason()}");
         }
-        var unreadable = Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, path), (TextArg.Reason, ""));
+        using var log = LogFiles.OpenApp(fresh.Folder.FullName);
+        var unreadable = $"The settings file {path} cannot be read.";
+        var newer = Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, path), (TextArg.Value, "3"));
         await Refused(unreadable);
         File.WriteAllText(path, "{ not json"); await Refused(unreadable);
-        File.WriteAllText(path, text); Check.Edit(path, root => root["version"] = 3); await Refused("newer version");
-        File.WriteAllText(path, text); Check.Edit(path, root => { root["version"] = 3; root["later"] = true; }); await Refused("newer version");
+        Check.Require(RunLogChecks.ProcessLines(fresh.Folder.FullName).Any(line => line.Contains("JsonException: ", StringComparison.Ordinal)), "The log lost the reader's reason");
+        File.WriteAllText(path, text); Check.Edit(path, root => root["version"] = 3); await Refused(newer);
+        File.WriteAllText(path, text); Check.Edit(path, root => { root["version"] = 3; root["later"] = true; }); await Refused(newer);
         File.WriteAllText(path, text); Check.Edit(path, root => root["later"] = true); await Refused(unreadable);
         foreach (var drive in new JsonNode?[] { null, new JsonObject { ["letter"] = "X", ["title"] = "" } })
         {
@@ -315,6 +323,45 @@ internal static class BackupChecks
         await fresh.Call(CliSyntax.UsageExitCode, "settings", "restore", "--path", "chosen.json");
         await fresh.Call(CliSyntax.UsageExitCode, "settings", "save", "--path", "chosen.json");
         Check.Require(fresh.Host.Store == null, "A refused command changed the settings");
+    }
+
+    internal static async Task GooglePrivacy(HostContractChecks.Fixture f, Commands commands, CancellationToken ct)
+    {
+        var root = f.Folder.FullName;
+        f.Commands = commands;
+        var api = new HostApi(f.Host, commands);
+        Check.Require((await api.Call("host.setSettings", new HostSettings(FixWindowsNames: true), ct)).IsOk(), "No settings saved");
+        var backup = await Save(f);
+        var lines = RunLogChecks.ProcessLines(root);
+        Check.Require(lines.Any(line => line.Contains(HostDispatch.AccountConnect) && line.Contains(nameof(TextKey.GoogleSignInFailed)) &&
+            line.EndsWith(LogLine.FieldSeparator + ApiResult.Failed, StringComparison.Ordinal)), "Failed sign-in not logged");
+        var registry = File.ReadAllText(Path.Combine(root, "state", "dropbox-connection.jsonl"));
+        Check.Require(registry.Contains(Connections.CreateGoogleId("first")) && lines.Append(registry).Append(File.ReadAllText(Live(f)))
+            .Append(File.ReadAllText(backup)).All(text => !text.Contains("marker-") && !text.Contains("accounts.google.com")),
+            "Private Google material escaped into diagnostics, membership, settings or the backup");
+    }
+
+    private static async Task MixedAccountRestore()
+    {
+        var google = Connections.CreateGoogleId("fixture-one");
+        var cloud = new FakeDropbox(TimeProvider.System);
+        await using var old = await App(cloud);
+        var skipped = await old.AddPaused("One", google);
+        var good = await old.AddPaused("Two", Account);
+        await old.Host.Store!.SetDriveAsync(google, new('X', "Saved"), default);
+        var path = await Save(old);
+        await using var fresh = await App(cloud);
+        var root = fresh.Folder.FullName;
+        fresh.Commands.Connections.SetConnected(root, ref root, google, true);
+        var reply = await Restore(fresh, path);
+        var rows = Rows(reply).Items;
+        Check.Require(rows.Where(r => r.Pair != good.Id).All(r => r.Text.EndsWith(Text.Get(TextKey.GoogleFoldersOnly), StringComparison.Ordinal)),
+            "A connected Google account was described as missing during restore");
+        Check.Require(reply.Status == ApiResult.Partial && rows.Single(r => r.Pair == skipped.Id).Status == ApiResult.Absent &&
+            rows.Single(r => r.Pair == null).Status == ApiResult.Absent && rows.Single(r => r.Pair == good.Id).Status == ApiResult.Ok &&
+            (await fresh.Host.List(default)) is [{ ConnectionId: var account, Name: "Two" }] && account == Account &&
+            fresh.Providers == 1 && fresh.Host.AppSettings!.Drives == null && !File.ReadAllText(Live(fresh)).Contains(google),
+            "A Google pair or drive entered the restored settings or prevented the Dropbox pair from being restored");
     }
 
     // Cases 8, 11 (drives) and 12 (the log).
@@ -377,6 +424,24 @@ internal static class BackupChecks
         Check.Require(await Restore(fresh, path) is { Status: ApiResult.Failed, Refusal: TextKey.SettingsSaveFailed } && fresh.Providers == 0 && (await fresh.Host.List(default)).Count == 0,
             "Pairs were tried after the app settings could not be saved");
         blocked.Delete();
+
+        // Reject the save after file replacement, with a database stamp that cannot match the backup.
+        var db = fresh.Host.Store!;
+        Store.SettingsFileChecks.Raw(db, "UPDATE settings_save SET save_timestamp='unmatched';" +
+            "CREATE TRIGGER refuse BEFORE UPDATE ON settings_save BEGIN SELECT RAISE(ABORT,'save refused'); END");
+        using var log = LogFiles.OpenApp(fresh.Folder.FullName);
+        try
+        {
+            await db.SetAppSettingsAsync(db.FixWindowsNames, ThemeMode.Dark, null, null, default);
+            throw new InvalidOperationException("The settings save should have failed");
+        }
+        catch (ItemFailedException e) when (e.Cause == TextKey.RequestFailed)
+        {
+            Check.Require(e.InnerException is AggregateException { InnerExceptions: [Microsoft.Data.Sqlite.SqliteException save, InvalidDataException recovery] }
+                && save.Message.Contains("save refused") && recovery.Message == Text.Get(TextKey.SettingsSaveMismatch, (TextArg.Path, Live(fresh)))
+                && RunLogChecks.ProcessLines(fresh.Folder.FullName).Any(line => line.Contains("save refused")),
+                "Failed settings recovery lost the original save error or the recovery failure");
+        }
     }
 
     // The choices of the phone app are saved as they stand, named before a restore and come back with it; one missing from the file is not

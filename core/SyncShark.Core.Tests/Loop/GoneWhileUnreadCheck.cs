@@ -107,7 +107,7 @@ internal static class GoneWhileUnreadCheck
         foreach (var key in new[] { SqlKey.Due, SqlKey.NextDue, SqlKey.MissingLocal })
         {
             using var plan = c.Cmd(key, ("p", f.pair.Id), ("k", PathNames.Key("A")), ("now", 0), ("limit", 1), ("after", 0));
-            ObservedStore.BindUnreadKeys(plan, Side.Local);
+            ObservedStore.BindUnreadKeys(plan, Side.Local, gone: true);
             var steps = Harness.SqlTrace.Plan(plan);
             Check.Require(steps.Any(s => s.StartsWith("SEARCH item USING", StringComparison.Ordinal)) && !steps.Any(s => s.StartsWith("SCAN item", StringComparison.Ordinal)), key + " reads the whole table: " + string.Join("; ", steps));
         }

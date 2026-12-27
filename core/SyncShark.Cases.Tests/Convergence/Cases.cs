@@ -76,11 +76,12 @@ public static class Cases
             yield return Folder("Folder.RenameThenReuse" + tag, tree, [Change(side, Move, Old, New), Put(side, CreateFolder, Dir(Old)), Put(side, CreateFile, w)], [.. atNew, Dir(Old), w], [moved("old/a", "new/a"), moved("old/b", "new/b"), moved("old/sub", "new/sub")]);
         }
         TreeEntry newEdit = File("new/a", 7, 7) with { Modified = Late };
-        // The edited file stays at its old path, so the rest of the folder moves item by item.
-        ExpectedEffect[] split = [Effect(Remote, MoveRemote, "old/b", "new/b"), Effect(Remote, MoveRemote, "old/sub", "new/sub")];
-        yield return Folder("Download.ParentRenamed", tree, [new DuringDownload(Change(Local, Move, Old, New)), Put(Remote, Edit, edited)], [..atNew, Dir(Old), edited], split) with { CheckNotices = false };
+        // The edit in Dropbox goes along with the folder and comes down at the new name.
+        TreeEntry[] editedAtNew = [Dir(New), newEdit, File("new/b", 2), Dir("new/sub"), File("new/sub/c", 3), File("keep", 9)];
+        ExpectedEffect[] whole = [Effect(Remote, MoveRemote, Old, New)];
+        yield return Folder("Download.ParentRenamed", tree, [new DuringDownload(Change(Local, Move, Old, New)), Put(Remote, Edit, edited)], editedAtNew, whole, [Note(InfoFolderMovedEdited, New)]);
         yield return Folder("Download.ParentDeleted", tree, [new DuringDownload(Change(Local, Delete, Old)), Put(Remote, Edit, edited)], [Dir(Old), edited, File("keep", 9)], []) with { CheckNotices = false };
-        yield return Folder("Folder.RenamePcEditCloud", tree, [Put(Remote, Edit, edited), Change(Local, Move, Old, New)], [..atNew, Dir(Old), edited], split) with { CheckNotices = false };
+        yield return Folder("Folder.RenamePcEditCloud", tree, [Put(Remote, Edit, edited), Change(Local, Move, Old, New)], editedAtNew, whole, [Note(InfoFolderMovedEdited, New)]);
         yield return Folder("Folder.RenamePcThenEditPc", tree, [Change(Local, Move, Old, New), Put(Local, Edit, newEdit)], [Dir(New), newEdit, File("new/b", 2), Dir("new/sub"), File("new/sub/c", 3), File("keep", 9)], [Effect(Remote, MoveRemote, Old, New)]);
         yield return Folder("Folder.RenamePcThenDeleteChildPc", tree, [Change(Local, Move, Old, New), Change(Local, Delete, "new/b")], [Dir(New), File("new/a", 1), Dir("new/sub"), File("new/sub/c", 3), File("keep", 9)], [Effect(Remote, MoveRemote, Old, New)]);
         yield return Folder("Folder.RenamePcThenAddPc", tree, [Change(Local, Move, Old, New), Put(Local, CreateFile, File("new/extra", 8))], [.. atNew, File("new/extra", 8)], [Effect(Remote, MoveRemote, Old, New)]);

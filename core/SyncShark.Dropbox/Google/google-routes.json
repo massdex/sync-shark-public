@@ -1,0 +1,12 @@
+{
+  "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
+  "redirect": "http://127.0.0.1:0/",
+  "scope": "openid https://www.googleapis.com/auth/drive.readonly",
+  "token": "https://oauth2.googleapis.com/token",
+  "userInfo": "https://openidconnect.googleapis.com/v1/userinfo",
+  "about": "https://www.googleapis.com/drive/v3/about?fields=user(displayName),storageQuota(usage,limit)",
+  "files": "https://www.googleapis.com/drive/v3/files",
+  "folderType": "application/vnd.google-apps.folder",
+  "folderFields": "id,mimeType,trashed,driveId,capabilities(canListChildren)",
+  "listFields": "nextPageToken,incompleteSearch,files(id,name,parents,mimeType,trashed,driveId)"
+}

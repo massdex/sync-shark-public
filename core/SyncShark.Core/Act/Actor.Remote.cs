@@ -1,5 +1,6 @@
 using static SyncShark.Core.Contracts.PairActivitySlot;
 using SyncShark.Core.Store;
+using FileVersion = (string Rev, string Hash, long Size);
 
 namespace SyncShark.Core.Act;
 
@@ -147,7 +148,7 @@ public sealed partial class Actor
                 IsFolder=sent.Count==1 && kind is PairActivityKind.Move or PairActivityKind.Delete ? sent[0].Row.Remote?.IsFolder : null,
                 Reason=sent.Count==1 && op is Op.MoveRemote or Op.RenameCaseRemote ? Text.Get(TextKey.ReasonChangedLocal) : null });
     }
-    private async Task Submit(List<Step> sent,List<WorkingFile?> working,List<UploadItem> uploads,List<string> paths,List<MoveItem> moves,List<DeleteItem> deletes,List<Recorded> results,CancellationToken ct,bool ownedRoot,Dictionary<Step,WriteResult?>? received)
+    private async Task Submit(List<Step> sent,List<WorkingFile?> working,List<UploadItem> uploads,List<string> paths,List<MoveItem> moves,List<DeleteItem> deletes,List<Recorded> results,CancellationToken ct,bool ownedRoot,Dictionary<Step,WriteResult?>? received,List<FileVersion>? copied=null)
     {
         var op=sent[0].Op;
         IReadOnlyList<WriteResult> replies;
@@ -162,7 +163,11 @@ public sealed partial class Actor
                         var path=On(sent[i].Row,Side.Remote);
                         file.Start(op,sent[i].Target ?? path,op.IsMove()?path:null);
                     }
-            replies=op switch {Op.Upload=>await writer.UploadAsync(uploads,ct),Op.DeleteRemote=>await writer.DeleteAsync(deletes,ct),Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote=>await writer.MoveAsync(moves,ct),_=>await writer.CreateFoldersAsync(paths,ct)};
+            replies=op switch {
+#if WINDOWS
+                Op.Upload when copied!=null=>await SendCopies(sent,moves,copied,ct),
+#endif
+                Op.Upload=>await writer.UploadAsync(uploads,ct),Op.DeleteRemote=>await writer.DeleteAsync(deletes,ct),Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote=>await writer.MoveAsync(moves,ct),_=>await writer.CreateFoldersAsync(paths,ct)};
             if(ct.IsCancellationRequested && replies.Any(r => r.Outcome==Outcome.Lost)) Relist();
             if(replies.Count!=sent.Count) {
                 ct.ThrowIfCancellationRequested();
@@ -171,14 +176,14 @@ public sealed partial class Actor
         }
         catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.IsAccountMoved(e)) { replies=[]; }
         var before=results.Count;
-        RecordReplies(op,sent,working,uploads,results,replies,ownedRoot,received);
+        RecordReplies(op,sent,working,uploads,results,replies,ownedRoot,received,copied);
         if(!ct.IsCancellationRequested) return;
         // The pair stops here, and nobody records the group any more: what Dropbox has confirmed is recorded now.
-        await RecordGroup(results.Skip(before).Where(r=>r.Kind is RecordKind.Synced or RecordKind.Unbase).ToList(),ownedRoot,CancellationToken.None);
+        await RecordGroup(results.Skip(before).Where(Confirmed).ToList(),ownedRoot,CancellationToken.None);
         ct.ThrowIfCancellationRequested();
     }
     private void RecordReplies(Op op,List<Step> sent,List<WorkingFile?> working,List<UploadItem> uploads,List<Recorded> results,
-        IReadOnlyList<WriteResult> replies,bool ownedRoot,Dictionary<Step,WriteResult?>? received)
+        IReadOnlyList<WriteResult> replies,bool ownedRoot,Dictionary<Step,WriteResult?>? received,List<FileVersion>? copied)
     {
         for(int i=0;i<sent.Count;i++)
         {
@@ -189,17 +194,23 @@ public sealed partial class Actor
                 if(replies.Count!=0 && replies[i].Outcome==Outcome.Done) results.Add(Status(s,RecordKind.Refused));
                 continue;
             }
-            var failure=op==Op.Upload ? ((LocalReadStream)uploads[i].Content).Failure : null;
+            var failure=op==Op.Upload && copied==null ? ((LocalReadStream)uploads[i].Content).Failure : null;
             if(failure!=null) results.Add(Error(s,failure,Side.Local));
             else if(replies.Count==0) results.Add(Status(s,RecordKind.Lost));
             else if(replies[i].Outcome!=Outcome.Done) results.Add(RemoteError(s,replies[i]));
             else if(op==Op.DeleteRemote) results.Add(Deleted(s,Side.Remote));
             else if(replies[i].Facts==null) results.Add(Status(s,RecordKind.Lost));
-            else if(op is Op.Upload or Op.CreateRemoteFolder) results.Add(Settle(s,ownedRoot,On(s.Row,Side.Local),op==Op.Upload ? uploads[i].Source : s.Row.Local,replies[i].Facts));
+            // With another hash the file changed in Dropbox on the way there: the copy stays, and the next turn compares it like any other file.
+            else if(copied!=null && !Holds(replies[i].Facts,copied[i])) results.Add(Status(s,replies[i].Facts is {IsFolder:false,Hash:{} hash} && !hash.Equals(copied[i].Hash,StringComparison.OrdinalIgnoreCase) ? RecordKind.Refused : RecordKind.Lost));
+            else if(op is Op.Upload or Op.CreateRemoteFolder) results.Add(Settle(s,ownedRoot,On(s.Row,Side.Local),op==Op.Upload && copied==null ? uploads[i].Source : s.Row.Local,replies[i].Facts));
             else results.Add(Done(s,s.Other?.Local ?? s.Row.Local,replies[i].Facts,s.Target));
-            Report(s,Side.Remote,results[^1],failure);
+            Report(s,Side.Remote,results[^1],failure,copied!=null);
+            // The feed must show the replacement before the old agreement can change: a deletion may still arrive first.
+            if(copied!=null && s.Row.Remote!=null && results[^1].Kind==RecordKind.Synced)
+                results[^1]=Status(s,RecordKind.Refused) with {Remote=replies[i].Facts,Note=s.Note};
             working[i]?.Dispose();
             working[i]=null;
         }
     }
+    private static bool Holds(RemoteFacts? remote,FileVersion version) => remote is {IsFolder:false,Rev.Length:>0} && (remote.Hash,remote.Size)==(version.Hash,version.Size);
 }

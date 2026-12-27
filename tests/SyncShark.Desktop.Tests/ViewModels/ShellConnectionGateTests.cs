@@ -90,17 +90,19 @@ public sealed class ShellConnectionGateTests
 
     /// <summary>A host that starts or stops offers no Start; the next status read that finds it ready opens the window.</summary>
     [Theory]
-    [InlineData("starting")]
-    [InlineData("stopping")]
-    public async Task A_transient_host_opens_the_window_once_it_is_ready(string state)
+    [InlineData("starting", null)]
+    [InlineData("starting", "Waiting for storage")]
+    [InlineData("stopping", null)]
+    public async Task A_transient_host_opens_the_window_once_it_is_ready(string state, string? reason)
     {
         var proxy = new TestHostProxy(TestHost.CreateHost());
-        proxy.StatusHook = _ => Task.FromResult<StatusRead>(new(new("ok"), new("fixture", ApiWire.Version, [], state, null, 0), []));
+        proxy.StatusHook = _ => Task.FromResult<StatusRead>(new(new("ok"), new("fixture", ApiWire.Version, [], state, reason, 0), []));
         using var shell = Create(proxy);
         await shell.LoadAsync();
         Assert.False(shell.IsInteractionEnabled);
         Assert.True(shell.ShowConnectionPanel);
         Assert.False(shell.ShowStartButton);
+        if (reason != null) Assert.Equal(reason, shell.ConnectionDetail);
         proxy.StatusHook = null;
         await shell.RefreshAsync();
         Assert.False(shell.ShowConnectionPanel);

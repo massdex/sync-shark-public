@@ -77,6 +77,14 @@ public static class CasesB
                 [Write(pc ? Remote : Local, ReplaceFolderWithFile, Replacement, true)], End(pc ? [Folder, Child] : [Replacement],
                     pc ? [Replacement] : [Folder, Child], [N(D, FailKindDiffers)], EndState.Failing));
         }
+        // Only what is left out, its folder and the file from Dropbox wait; what was synced beside it goes to the bin.
+        var replaced = Write(Remote, ReplaceFolderWithFile, Replacement, true); var gone = S(Local, Delete, C);
+        foreach (var (id, beside) in new[] { ("CleanFile", new[] { Free }), ("CleanSubfolder", new[] { sub, other }) })
+            yield return Row("FolderReplacedByFile.BesideExcluded." + id, Start([Folder, Child, .. beside], rules: Exclude(Local, C)), [replaced],
+                End([Folder, Child], [Replacement], [N(D, FailKindDiffers)], EndState.Failing));
+        yield return Row("FolderReplacedByFile.BesideExcluded.ExcludedGone", Start(Tree, rules: Exclude(Local, C)), [gone, replaced], End([Replacement]));
+        yield return Row("FolderReplacedByFile.BesideExcluded.BinRefusedOnce", Start(Tree, rules: Exclude(Local, C)),
+            [gone, Fault("Recycle", FaultKind.AccessDenied), S(Remote, Delete, F), replaced], End([Replacement]));
         yield return Row("FileAgainstFolder.NoRecord", Start([Folder], [Replacement]), [S(Local, Repair, settle: true)],
             End([Replacement], notes: [N(D, InfoTieRemoteWon)]));
         yield return Row("FolderWithFilesAgainstFile.NoRecord", Start([.. Tree, Dir("folder/sub"), File("folder/sub/inner", "nested file")], [Replacement]), [S(Local, Repair, settle: true)],

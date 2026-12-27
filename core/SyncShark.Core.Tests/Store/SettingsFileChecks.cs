@@ -9,7 +9,7 @@ internal static class SettingsFileChecks
 
     public static async Task Run()
     {
-        foreach (var check in new Func<string, Task>[] { SurvivesRestart, PreservesMobileData, KeepsOtherPlatforms, RepairState, Migration, DriveTypeMigration, NoticeMigration, UnstampedPairs, Refusals, EngineMove, Remove, FailedSave, FailedCommit, InterruptedSave, StampCollision, LaunchAppearanceSaved, DefaultRulesOnce })
+        foreach (var check in new Func<string, Task>[] { SurvivesRestart, PreservesMobileData, KeepsOtherPlatforms, RepairState, Migration, DriveTypeMigration, NoticeMigration, UnstampedPairs, Refusals, EngineMove, FileMove, Remove, FailedSave, FailedCommit, InterruptedSave, StampCollision, LaunchAppearanceSaved, DefaultRulesOnce })
         {
             var temp = Directory.CreateTempSubdirectory();
             try { await check(temp.FullName); }
@@ -17,7 +17,7 @@ internal static class SettingsFileChecks
         }
     }
 
-    private const string Version6 = "DROP INDEX item_notices_muted; DROP VIEW notice; ALTER TABLE item DROP COLUMN notices_muted; " +
+    private const string Version6 = "ALTER TABLE item DROP COLUMN base_missed; DROP INDEX item_notices_muted; DROP VIEW notice; ALTER TABLE item DROP COLUMN notices_muted; " +
         "CREATE VIEW notice AS SELECT pair_id,key,path,last_error,tries,next_try FROM item WHERE last_error IS NOT NULL AND ignored=0 " +
         "UNION ALL SELECT id,NULL,NULL,last_error,0,0 FROM pair WHERE last_error IS NOT NULL; PRAGMA user_version=6;";
 
@@ -315,7 +315,7 @@ internal static class SettingsFileChecks
         var settings = SettingsPath(root);
         var original = System.IO.File.ReadAllText(settings);
         var newer = Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, settings), (TextArg.Value, "3"));
-        var unreadable = Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, settings), (TextArg.Reason, ""));
+        var unreadable = Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, settings));
         foreach (var (text, refusal) in new[] {
             ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"saveTimestamp\":null}", settings),
             ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"saveTimestamp\":\"bad\"}", settings),
@@ -383,6 +383,121 @@ internal static class SettingsFileChecks
         await using (var db = await Db.OpenAsync(path, default))
             Check.Require(db.Pairs.Find("m")!.Rules.Exclusions is [{ Path: "New/Held", Kept: Kept.Both, Since: { } moved }] && moved > Since, "The moved exclusion lost its path or the time of its move after a restart");
     }
+
+    // The same for a file, whose new name takes no rule along but its own: what is left out in a folder of its old name stays left out there.
+    private static readonly Exclusion Inside = new("A/private.txt", Kept.Both, Since);
+    private static Task FileMove(string root)
+    {
+        Side[] sides = [Side.Local, Side.Remote]; bool[] either = [true, false];
+        Check Case(string name, Func<string, Task> run) => new(name, () => run(Directory.CreateDirectory(Path.Combine(root, name)).FullName));
+        return Check.All([
+            .. from side in sides from child in either from listed in either
+               select Case($"{side} file, child recorded {child}, listed {listed}", folder => FileBesideFolder(folder, side, child, listed)),
+            .. from side in sides from tree in either select Case($"{side} in two writes, folder {tree}", folder => InTwoWrites(folder, side, tree)),
+            .. from side in sides from tree in either select Case($"{side} result, folder {tree}", folder => RecordedMove(folder, side, tree)),
+            .. from side in sides select Case($"{side} file with a rule of its own", folder => OwnRule(folder, side))]);
+    }
+
+    private static LocalFacts OnPc(bool folder, long id) => new(folder, id, folder ? 0 : 2, 1);
+    private static RemoteFacts InDropbox(bool folder, long id) => new(folder, "id" + id, folder ? null : "r", folder ? null : "h", folder ? 0 : 2, 1);
+    private static Side Other(Side side) => side == Side.Local ? Side.Remote : Side.Local;
+
+    // The number 0 says that nothing has the name any more.
+    private static Task See(Db db, Side side, params (string Path, bool Folder, long Id)[] items) => side == Side.Local
+        ? db.Observed.ApplyLocalAsync("m", [.. items.Select(i => new LocalSeen(i.Path, i.Id == 0 ? null : OnPc(i.Folder, i.Id)))], null, default)
+        : db.Observed.ApplyRemoteAsync("m", [.. items.Select(i => new RemoteSeen(i.Path, i.Id == 0 ? null : InDropbox(i.Folder, i.Id)))], null, default);
+    private static ItemRow? Row(Db db, string path) => db.Pairs.Find("m", PathNames.Key(path));
+    private static bool Has(Db db, Side side, string path, bool folder, long id) =>
+        side == Side.Local ? Row(db, path)?.Local == OnPc(folder, id) : Row(db, path)?.Remote == InDropbox(folder, id);
+    private static bool Gone(Db db, Side side, string path) => (side == Side.Local ? Row(db, path)?.Local : (object?)Row(db, path)?.Remote) == null;
+
+    // Runs on a pair with these rules, and gives the rules a restart finds.
+    private static async Task<IReadOnlyList<Exclusion>> Rules(string root, Exclusion[] rules, Func<Db, Task> run)
+    {
+        var path = Path.Combine(root, "store.db");
+        await using (var db = await Db.OpenAsync(path, default))
+        {
+            await db.Pairs.AddAsync(new("m", "Pair A", root, "", "dropbox", "account", new(rules, []), null, null), default);
+            await run(db);
+        }
+        await using var again = await Db.OpenAsync(path, default);
+        return again.Pairs.Find("m")!.Rules.Exclusions;
+    }
+    private static void Stayed(IReadOnlyList<Exclusion> rules) =>
+        Check.Require(rules.SequenceEqual([Inside]), "The rule in the folder did not stay as it was: " + string.Join(", ", rules));
+    private static void Followed(IReadOnlyList<Exclusion> rules, string path) =>
+        Check.Require(rules is [{ Kept: Kept.Both, Since: { } moved } rule] && rule.Path == path && moved > Since, $"The rule did not follow to {path} with the time of the move: {string.Join(", ", rules)}");
+
+    // The file is on one side, a folder of its name with the left-out item on the other.
+    private static async Task FileBesideFolder(string root, Side side, bool child, bool listed) => Stayed(await Rules(root, [Inside], async db =>
+    {
+        await See(db, Other(side), ("A", true, 40));
+        if (child) await See(db, Other(side), (Inside.Path, false, 42));
+        await See(db, side, ("A", false, 41));
+        var rows = await db.Observed.SubtreeAsync("m", "", default).ToListAsync(); var before = Row(db, Inside.Path);
+        Check.Require(Has(db, side, "A", false, 41) && Has(db, Other(side), "A", true, 40) && (before != null) == child && (!child || Has(db, Other(side), Inside.Path, false, 42)) &&
+            rows.Count(r => side == Side.Local ? r.Local?.FileId == 41 : r.Remote?.Id == "id41") == 1, "Setup: the file, the folder or the item in it is not as meant");
+        if (!listed) await See(db, side, ("A", false, 0), ("B", false, 41));
+        else
+        {
+            await using var repair = await db.Observed.OpenRepairAsync("m", false, null, default);
+            if (side == Side.Local) await repair.AddLocalAsync([new("B", OnPc(false, 41))], default); else await repair.AddRemoteAsync([new("B", InDropbox(false, 41))], default);
+            await repair.MergeAsync(side == Side.Local, side == Side.Remote, default);
+        }
+        var after = Row(db, Inside.Path);
+        Check.Require(Has(db, side, "B", false, 41) && Gone(db, side, "A") && (after?.Local, after?.Remote) == (before?.Local, before?.Remote), "The file did not arrive at its new name, or the item in the folder changed");
+    }));
+
+    private static async Task<ItemRow> SyncedBeforeMove(Db db, Side side, bool folder)
+    {
+        await See(db, Other(side), ("A", folder, 40));
+        await See(db, side, ("A", folder, 41));
+        var synced = Row(db, "A")!;
+        await db.Base.RecordAsync("m", [new(synced, RecordKind.Synced, synced.Local, synced.Remote, null, null, 0)], default);
+        return synced;
+    }
+
+    // The old name goes in one write and the new one comes in the next: only the last sync still tells whether a file or a folder moved.
+    private static async Task InTwoWrites(string root, Side side, bool folder)
+    {
+        var rules = await Rules(root, [Inside], async db =>
+        {
+            await SyncedBeforeMove(db, side, folder);
+            if (!folder) await See(db, Other(side), ("A", true, 43)); // After the record, which else would call the synced item a folder.
+            await See(db, side, ("A", folder, 0));
+            Check.Require(Gone(db, side, "A") && Row(db, "A")!.Base is { } last && last.IsFolder == folder && (side == Side.Local ? last.LocalFileId == 41 : last.RemoteId == "id41") &&
+                Row(db, Inside.Path) == null && db.Pairs.Find("m")!.Rules.Exclusions.SequenceEqual([Inside]), "The old name alone changed the rule or the last sync");
+            await See(db, side, ("B", folder, 41));
+            Check.Require(Has(db, side, "B", folder, 41), "The new name did not arrive");
+        });
+        if (folder) Followed(rules, "B/private.txt"); else Stayed(rules);
+    }
+
+    // The other side has made the move too; the rule came after both names were seen, so only the recorded result can move it.
+    private static async Task RecordedMove(string root, Side side, bool folder)
+    {
+        var rules = await Rules(root, [], async db =>
+        {
+            var synced = await SyncedBeforeMove(db, side, folder);
+            await See(db, side, ("A", folder, 0), ("B", folder, 41));
+            await db.Pairs.SetRulesAsync("m", r => r with { Exclusions = [Inside] }, default);
+            await db.Base.RecordAsync("m", [new(Row(db, "A")!, RecordKind.Synced, synced.Local, synced.Remote, "B", null, 0, Row(db, "B"))], default);
+            Check.Require(Has(db, Side.Local, "B", folder, side == Side.Local ? 41 : 40) && Has(db, Side.Remote, "B", folder, side == Side.Local ? 40 : 41) && Row(db, "B")!.Base?.IsFolder == folder, "The move was not recorded");
+        });
+        if (folder) Followed(rules, "B/private.txt"); else Stayed(rules);
+    }
+
+    // A left-out file takes its own rule along, also when the first save of the move fails.
+    private static async Task OwnRule(string root, Side side) => Followed(await Rules(root, [new("A", Kept.Both, Since)], async db =>
+    {
+        await See(db, side, ("A", false, 41));
+        var blocked = Directory.CreateDirectory(SettingsPath(root) + ".new");
+        Task Move() => See(db, side, ("A", false, 0), ("B", false, 41));
+        await Refused(Move);
+        Check.Require(db.Pairs.Find("m")!.Rules.Exclusions is [{ Path: "A" }] && Has(db, side, "A", false, 41), "A failed save kept a part of the move");
+        blocked.Delete();
+        await Move();
+    }), "B");
 
     // Removing a pair removes its entry from the file and leaves the others.
     private static async Task Remove(string root)
@@ -461,7 +576,7 @@ internal static class SettingsFileChecks
         await using (var db = await Db.OpenAsync(path, default)) Check.Require(db.FixWindowsNames && File.Exists(previous), "Equal stamps read stale backup");
         File.WriteAllText(file, torn);
         try { await using var db = await Db.OpenAsync(path, default); throw new InvalidOperationException("Wrong-stamped backup was trusted"); }
-        catch (InvalidDataException) { Check.Require(File.ReadAllText(file) == torn && File.ReadAllText(previous) == torn, "Refusal lost evidence"); }
+        catch (InvalidDataException e) { Check.Require(e.Message == $"The settings file {file} cannot be read: The previous settings could not be matched to the database." && File.ReadAllText(file) == torn && File.ReadAllText(previous) == torn, "Refusal lost evidence"); }
         File.WriteAllText(previous, original);
         await using (var db = await Db.OpenAsync(path, default)) Check.Require(db.FixWindowsNames && File.ReadAllText(file) == original && !File.Exists(previous), "Startup did not restore the exact committed file");
         // A first start stopped before it made the tables leaves an empty file, which is as good as none.

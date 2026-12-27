@@ -14,6 +14,8 @@ public static class LogText
     {
         if (value.Kind == RunEventKind.Effect) return EffectText(value, recordedAt);
         if (value.Kind == RunEventKind.ProviderRequest && value.Outcome.Length != 0) return string.Empty;
+        // Says which account the log belongs to; Sync Shark needs it, a reader does not.
+        if (value.Kind == RunEventKind.Stage && value.What == LogLine.LogAccount) return string.Empty;
         var clock = DisplayClock(recordedAt);
         switch (value.Kind)
         {
@@ -104,7 +106,7 @@ public static class LogText
             AppendLine(builder, TextKey.HumanCardFile, TextArg.Path, item.Path);
             AppendLine(builder, TextKey.HumanAttentionReason, TextArg.Message, item.Detail);
         }
-        if (item.What is nameof(Op.Upload) or nameof(Op.Download))
+        if (item.What is nameof(Op.Upload) or nameof(Op.Download) && item.Detail != LogLine.CopiedInDropbox)
             AppendLine(builder, TextKey.HumanCardDirection, TextArg.Message, Text.Get(item.What == nameof(Op.Upload) ? TextKey.HumanDirectionUpload : TextKey.HumanDirectionDownload));
         if (committed) AppendLine(builder, TextKey.HumanCardSide, TextArg.Side, Text.Get(item.Outcome == nameof(Side.Local) ? TextKey.HumanSideLocal : TextKey.HumanSideDropbox));
         if (card is { } result) AppendLine(builder, TextKey.HumanCardResult, TextArg.Message, Text.Get(result.Result));

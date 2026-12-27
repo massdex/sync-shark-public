@@ -104,8 +104,10 @@ internal static class LeftOutNoticeChecks
     {
         await Observe(db, scan, new LocalSeen(A, There(folder)));
         await Observe(db, scan, new(A, Unread(folder, true, Other)), new(B, Unread(folder, false)));
-        Check.Require(db.Pairs.Find(Pair)!.Rules.Exclusions.Select(e => e.Path).SequenceEqual([B]), "The exclusion did not go with the item");
-        await Shows(db, "The old name is no longer left out", (A, Skipped));
+        var rules = db.Pairs.Find(Pair)!.Rules.Exclusions.Select(e => e.Path).Order().ToArray();
+        Check.Require(folder ? rules is [B] : rules is [A, B], "Left out: " + string.Join(", ", rules));
+        if (folder) await Shows(db, "The old name is no longer left out", (A, Skipped));
+        else await Shows(db, "Both files stay left out");
     });
 
     // The new name was stored with its notice while the item still had the old one too.

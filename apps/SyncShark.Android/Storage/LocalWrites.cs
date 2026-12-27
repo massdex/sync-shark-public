@@ -164,6 +164,7 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
         throw new IOException(error.Message, error);
     }
 
+    bool ILocalFiles.IsDiskFull(Exception error) => FullVolume(error);
     internal static bool FullVolume(Exception e) => e is ErrnoException native ? native.Errno == OsConstants.Enospc :
         e is IOException io && (io.HResult == OsConstants.Enospc || io.InnerException is Win32Exception cause && cause.NativeErrorCode == OsConstants.Enospc);
 
@@ -244,7 +245,9 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
     private async Task<(LocalFacts Facts, string? Kept)> Place(PairDef pair, string path, long size, LocalFacts? expected, Func<FileStream, Task> write,
         Func<Task<bool>> replacing, string? reading, CancellationToken ct, Func<IContentHash>? newHash)
     {
-        var selected = Target(pair, path, parents: true).Path;
+        var chosen = Target(pair, path, parents: expected is null);
+        Check(chosen, chosen.Path, expected);
+        var selected = chosen.Path;
         string target = Path.Combine(pair.LocalRoot, selected), stage = StageNames.For(pair);
         var parent = Path.GetDirectoryName(target)!;
         var initial = StatxMetadata.Identity(parent);

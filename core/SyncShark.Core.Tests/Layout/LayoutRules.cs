@@ -10,6 +10,14 @@ internal static class LayoutRules
     {
         foreach (var node in model.SyntaxTree.GetRoot().DescendantNodes())
         {
+            if (node is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax && model.GetDeclaredSymbol(node) is INamedTypeSymbol declared)
+            {
+                var google = CoreLayoutChecks.GoogleNamespace(declared.ContainingNamespace.ToDisplayString());
+                if (google != (module == "Google")) yield return "C1 Google path and namespace disagree";
+                if (google && declared.DeclaredAccessibility == Accessibility.Public &&
+                    (declared.ContainingNamespace.ToDisplayString() != "SyncShark.Google" || declared.ContainingType != null ||
+                     declared.Name is not ("GoogleSignIn" or "DriveApi"))) yield return "C1 public Google wire type";
+            }
             foreach (var fault in NativeCalls.Faults(model, node, module, file, installer)) yield return fault;
             if (node is not (SimpleNameSyntax or BaseObjectCreationExpressionSyntax) || model.GetSymbolInfo(node).Symbol is not { } symbol) continue;
             var ns = (symbol as INamespaceSymbol ?? symbol.ContainingNamespace)?.ToDisplayString() ?? "";

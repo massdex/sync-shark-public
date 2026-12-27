@@ -120,7 +120,7 @@ internal sealed partial class ObservedStore
                 !scope.Hides(local ? path : null, local ? null : path, folder) && !before.Hides(local ? path : null, local ? null : path, folder), isDeterministic: true);
             using (var gone = x.Cmd(local ? SqlKey.MissingLocal : SqlKey.MissingRemote, ("p", p), ("k", range)))
             {
-                BindUnreadKeys(gone, side);
+                BindUnreadKeys(gone, side, gone: true);
                 n += gone.ExecuteNonQuery();
             }
             if (!local && localComplete)

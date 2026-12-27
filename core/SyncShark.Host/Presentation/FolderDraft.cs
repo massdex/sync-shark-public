@@ -106,6 +106,14 @@ public sealed class FolderDraft
     /// <summary>Puts back an exact copy of <see cref="Staged"/> taken earlier; bypasses Stage so its normalising never rewrites a captured state.</summary>
     public void RestoreStaged(IReadOnlyDictionary<string, string> snapshot) { Clear(); foreach (var (path, state) in snapshot) staged[path] = state; }
 
+    /// <summary>Copies just the ticks for editing or expanding into rows. Load replaces the shared rule indexes, never edits them.</summary>
+    public FolderDraft Copy()
+    {
+        var copy = new FolderDraft { stored = stored, below = below, removing = removing };
+        copy.RestoreStaged(staged);
+        return copy;
+    }
+
     /// <summary>Drops one staged outcome, once Save has stored it.</summary>
     public void Unstage(string path) { if (staged.Remove(path)) stagedBelow = null; }
 
@@ -157,6 +165,21 @@ public sealed class FolderDraft
         var ruled = below.ContainsKey(path) ? stored.Keys : Enumerable.Empty<string>();
         Stage([(path, state), .. Under(path, ruled.Concat(staged.Keys)).Select(inside => (inside, state))], observedBoth ? path : null);
     }
+
+    /// <summary>Chooses a state through the same clicks as the trees, including the first click that ticks a dash.</summary>
+    public void Choose(string path, string state, bool appeared)
+    {
+        if (Tick(path, OptionKeys.LocalValue, appeared) == null) {
+            SetIncluded(OptionKeys.LocalValue, path, true, appeared);
+            SetIncluded(SetExclusion.Remote, path, true, appeared);
+        }
+        SetIncluded(OptionKeys.LocalValue, path, SideIncluded(state, OptionKeys.LocalValue), appeared);
+        SetIncluded(SetExclusion.Remote, path, SideIncluded(state, SetExclusion.Remote), appeared);
+    }
+
+    /// <summary>Offers only states the item's own known copies can hold, not those of a folder above it.</summary>
+    public static IEnumerable<string> Choices(FolderStateOutcome row, PairDef pair, FolderListings listings) =>
+        row.Reachable.Where(state => Held(state, row.Path, pair, listings, _ => false) == state);
 
     /// <summary>Stages one folder's outcome; staging the state it already has unstages it, and a one-side state replaces the outcomes staged below.</summary>
     public void Stage(string path, string state, bool observedBoth = false) =>

@@ -5,19 +5,24 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
 {
     /// <summary>When nothing is due: the file of the next try, unless another item has a next try too.</summary>
     internal string? WaitingFile { get; private init; }
-    internal static bool Covered(Db db, PairDef pair, MoveMatch move, CancellationToken ct)
+    internal static bool Covered(Db db, PairDef pair, MoveMatch move, CancellationToken ct) => Proof(db, pair, move, ct, (c, args) => c.Scalar(SqlKey.MoveGap, args) == null);
+    /// <summary>Whether a folder renamed on this device takes along what Dropbox added or edited in it, and then whether a file with visible
+    /// notices was edited. Null when something there would be hidden or taken for deleted, or the look failed.</summary>
+    internal static bool? Carries(Db db, PairDef pair, MoveMatch move, CancellationToken ct) => Proof(db, pair, move, ct, (c, args) =>
+        c.Rows(SqlKey.MoveChanges, r => StoreConnection.Num(r, "hidden") is 0L ? StoreConnection.Num(r, "edited") is 1L : (bool?)null, [.. args, ("export", RemoteFacts.NonDownloadable)]).Single());
+    private static T? Proof<T>(Db db, PairDef pair, MoveMatch move, CancellationToken ct, Func<StoreConnection, (string, object?)[], T> ask, [System.Runtime.CompilerServices.CallerMemberName] string asked = "")
     {
         ct.ThrowIfCancellationRequested();
         try
         {
             using var c = db.Connect();
             ObservedStore.Scope(c, pair);
-            return c.Scalar(SqlKey.MoveGap, ("p", pair.Id), ("k", move.From.Key), ("to", move.To.Key)) == null;
+            return ask(c, [("p", pair.Id), ("k", move.From.Key), ("to", move.To.Key)]);
         }
         catch (Exception e) when (!ct.IsCancellationRequested && (e is Microsoft.Data.Sqlite.SqliteException or InsufficientSpaceException || LocalErrors.IsFileFailure(e)))
         {
-            db.Log.Result(nameof(Covered), e.GetType().Name, move.From.Path, pair.Id, e);
-            return false;
+            db.Log.Result(asked, e.GetType().Name, move.From.Path, pair.Id, e);
+            return default;
         } // Unproven coverage leaves ordinary sync in charge.
     }
 

@@ -51,6 +51,8 @@
 | `notices mute` | `notices mute --pair <id> --rel <path>` | Hide all notices for this item until restored, without stopping sync. |
 | `notices restore` | `notices restore --pair <id> --rel <path>` | Show a hidden notice again. |
 | `notices delete` | `notices delete --pair <id> --rel <path> --version <version>` | Permanently delete only the PC file named by this recycle refusal. |
+| `notices choose-device` | `notices choose-device --pair <id> --rel <path>` | Queue this PC's version for sync. The previous Dropbox version stays in Dropbox history. |
+| `notices choose-dropbox` | `notices choose-dropbox --pair <id> --rel <path>` | Queue Dropbox's version for sync. The previous PC file goes to the recovery bin unless it was online-only. |
 | `notices use-this-version` | `notices use-this-version --pair <id> --rel <path>` | After a conflict that Dropbox's version won, use this PC's version again. The Dropbox version goes to the recovery bin, unless it was online-only; then it stays in Dropbox's version history. |
 | `notices rename` | `notices rename --pair <id> --rel <path> [--name <new name>] [--character <character>] [--swap <replacement>]` | Rename the item in Dropbox so Windows can use its name, with the suggested name unless --name gives one; --swap replaces the refused characters, or only --character, with your own text. Says why when it cannot. |
 | `notices restore-all` | `notices restore-all --pair <id> [--search <text>] [--confirm]` | Preview showing again every hidden notice matching the search. With --confirm, show them again. |
@@ -61,7 +63,7 @@
 | `logs` | `logs --pair <id> --run <id> [--show-files]` | Read run logs, optionally including individual file operations. |
 | `diagnostics export` | `diagnostics export` | Save the retained logs to a new text file in Downloads and print its path, without contacting the host. If it fails, a partial file may remain there. |
 | `setup approve` | `setup approve` | Ask Windows again for the administrator approval of setup, when something of it is missing, without contacting the host. It lets Windows trust Sync Shark's certificate and keep a longer list of file changes. Fails while something is still missing. |
-| `accounts connect` | `accounts connect` | Connect a Dropbox account through browser sign-in. |
+| `accounts connect` | `accounts connect [--service google-drive\|dropbox] [--client-file <file>] [--account <id>]` | Connect Dropbox or Google Drive. For Google Drive, choose a client file once or reconnect by account ID. |
 | `accounts disconnect` | `accounts disconnect --account <id>` | Disconnect the account and pause affected pairs without deleting files. |
 | `pairs account` | `pairs account --pair <id> --account <id> --path <folder> [--local <folder>] [--differs newest\|pc\|dropbox] [--one-side keep\|respect\|match] [--download]` | Change the pair endpoints and start a new first sync with these choices; the move starts with no folder states. With online-only files that the change needs, omit --download to see how many there are and their size. |
 | `pairs root` | `pairs root --pair <id> --choice keep\|first-sync [--differs newest\|pc\|dropbox] [--one-side keep\|respect\|match] [--download]` | Accept the observed roots and choose how to resume. With online-only files that the change needs, omit --download to see how many there are and their size. |

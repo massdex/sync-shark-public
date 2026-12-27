@@ -6,7 +6,7 @@ namespace SyncShark.Core.Store;
 public sealed class Db : IAsyncDisposable, IDrivePreferences
 {
     /// <summary>The store version this program writes; schema.sql and the last upgrade step set the same one.</summary>
-    internal const int CurrentVersion = 7;
+    internal const int CurrentVersion = 8;
     // Older stores hold the pair definitions themselves; no supported app wrote one.
     private const int OldestVersion = 5;
     internal const string SchemaResource = "SyncShark.Store.schema.sql";
@@ -85,6 +85,12 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
     public static Task<Db> OpenAsync(string filePath, CancellationToken ct) => OpenAsync(filePath, ct, TimeProvider.System);
     /// <summary>Opens the store with the device's local name rules and reports any interrupted save.</summary>
     public static Task<Db> OpenAsync(string filePath, ILocalFiles localFiles, CancellationToken ct, ILog? log = null) => OpenAsync(filePath, ct, TimeProvider.System, localFiles, log);
+    /// <summary>True when a startup read could not open or grow the database or its side files, not necessarily for lack of space.</summary>
+    public static bool CanRetryStartup(Exception error) => error is
+        InsufficientSpaceException { InnerException: SqliteException { SqliteErrorCode: SQLitePCL.raw.SQLITE_FULL } } or
+        SqliteException { SqliteErrorCode: SQLitePCL.raw.SQLITE_FULL or SQLitePCL.raw.SQLITE_CANTOPEN } or
+        SqliteException { SqliteExtendedErrorCode: SQLitePCL.raw.SQLITE_IOERR_TRUNCATE or SQLitePCL.raw.SQLITE_IOERR_SHMOPEN or SQLitePCL.raw.SQLITE_IOERR_SHMSIZE };
+
     /// <summary>Opens existing state or settings; neither being present leaves the host without a store.</summary>
     public static Task<Db?> OpenExistingAsync(string filePath, ILocalFiles localFiles, CancellationToken ct, ILog log) =>
         Task.FromResult(Open(filePath, ct, TimeProvider.System, localFiles, log, existingOnly: true));
@@ -149,7 +155,8 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         c.Transaction = tx;
         var version = (long)c.Scalar(SqlKey.Version)!;
         if (version == 5) { c.Exec(SqlKey.AddDriveTypeColumn); version = 6; }
-        if (version == 6) c.Exec(SqlKey.AddNoticeMute);
+        if (version == 6) { c.Exec(SqlKey.AddNoticeMute); version = 7; }
+        if (version == 7) c.Exec(SqlKey.AddMissed);
         Commit(c, tx);
         c.Transaction = null;
     }
@@ -231,7 +238,10 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
             if (live != null) settings = SettingsFile.Recover(settingsPath, live, (string?)c.Scalar(SqlKey.SettingsSaveTimestamp), null);
         }
         catch (Exception rollback) when (rollback is not OutOfMemoryException)
-        { return new ItemFailedException(settingsPath, TextKey.RequestFailed, rollback); }
+        {
+            Log.Result(nameof(CommitSettings), error.GetType().Name, error: error);
+            return new ItemFailedException(settingsPath, TextKey.RequestFailed, new AggregateException(error, rollback));
+        }
         Log.Result(nameof(CommitSettings), error.GetType().Name);
         if (SqliteFull.Normalize(error) is { } full) return full;
         // The unacknowledged feed page or unrecorded action owns retry, not the settings file.

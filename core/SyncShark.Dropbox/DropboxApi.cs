@@ -15,6 +15,7 @@ public sealed class DropboxApi
     internal EngineSettings Settings { get; }
     private readonly ILog log;
     private readonly string ns;
+    private readonly bool home;
     internal string Namespace => ns;
     internal string RootId => DropboxProtocol.NamespacePrefix + ns;
     // A signed-in connection renews its token through the source; a verified account's one lookup
@@ -30,10 +31,10 @@ public sealed class DropboxApi
             string.Empty) { }
     private DropboxApi(HttpClient http, TimeProvider clock, EngineSettings settings, ILog log,
         RateLimit limiter,
-        RefreshingAccessTokenSource? source, string? fixedToken, string ns) =>
+        RefreshingAccessTokenSource? source, string? fixedToken, string ns, bool home = false) =>
         (this.http, Clock, Settings, this.log, Limiter, ServerClock, this.source, this.fixedToken,
-            this.ns) =
-        (http, clock, settings, log, limiter, new ServerClock(clock), source, fixedToken, ns);
+            this.ns, this.home) =
+        (http, clock, settings, log, limiter, new ServerClock(clock), source, fixedToken, ns, home);
     /// <summary>Create once per linked authorization, not once per pair or token refresh.</summary>
     public DropboxApi CreateAccountScope(ILog log, RefreshingAccessTokenSource? accessToken,
         string pathRootNamespaceId) =>
@@ -43,6 +44,11 @@ public sealed class DropboxApi
     /// prepared request.</summary>
     public DropboxApi WithBearer(RefreshingAccessTokenSource accessToken, string namespaceId) =>
         new(http, Clock, Settings, log, Limiter, accessToken, null, namespaceId);
+    /// <summary>The same sign-in in the user's home space: its calls name no space, for which Dropbox
+    /// uses the home space, and its writes take turns under the home space's ID.</summary>
+    internal DropboxApi ForHome() =>
+        source == null ? throw new InvalidOperationException(nameof(source))
+            : new(http, Clock, Settings, log, Limiter, source, null, source.HomeNamespaceId, true);
     /// <summary>Binds one already verified token, which is never renewed, within the same
     /// authorization.</summary>
     internal DropboxApi WithFixedToken(string accessToken, string namespaceId) =>
@@ -229,7 +235,7 @@ public sealed class DropboxApi
         {
             var bearer = Routes.IsNoAuth(route) ? null : source == null ? fixedToken
                 : await source.GetAccessTokenAsync(ct).ConfigureAwait(false);
-            DropboxHttp.Bind(request, route, ns, bearer);
+            DropboxHttp.Bind(request, route, home ? string.Empty : ns, bearer);
             await Limiter.WaitAsync(ns, write, ct, itemPath).ConfigureAwait(false);
             if (confirm != null && !await confirm(ct).ConfigureAwait(false))
                 return (null, DropboxErrors.Failure(Outcome.Changed, TextKey.FailChanged));

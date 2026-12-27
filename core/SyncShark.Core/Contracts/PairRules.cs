@@ -51,26 +51,34 @@ public sealed record PairRules(IReadOnlyList<Exclusion> Exclusions, IReadOnlyLis
     /// <summary>Whether this pair renames names Windows cannot use in Dropbox by itself: its own choice, otherwise the app setting.</summary>
     public bool FixesNames(bool app) => FixWindowsNames ?? app;
 
-    // Rules, pending ranges and pending removals follow the moves of one write together, each by the deepest old name above it. A move to
+    // Rules, pending ranges and pending removals follow the moves of one write together, each by its own old name or its deepest moved folder. A move to
     // the same name says that the item stayed there. A copy keeps the old rules too, whatever moves above them: the other side still holds
     // the old path. To the same name it says only that. A destination whose own record stays keeps it; one whose record moves away in the
-    // same write is free.
+    // same write is free. A nested exclusion also stays at its old name in case the item comes back under a replacement folder.
     // A record that has a time gets the time of its move: an earlier deletion of its new name was not a deletion of its item.
-    internal PairRules? FollowMoves(IReadOnlyList<(string Key, string From, string To, bool Copy)> moves, DateTimeOffset now)
+    internal PairRules? FollowMoves(IReadOnlyList<(string Key, string From, string To, bool Copy, bool Tree)> moves, DateTimeOffset now)
     {
         var byOldName = moves.ToLookup(m => m.Key);
+        var excluded = ExcludedPaths();
         IReadOnlyList<T> Follow<T>(IReadOnlyList<T> list, Func<T, string> path, Func<T, string, T> with, bool copies)
         {
+            var carried = new HashSet<string>(StringComparer.Ordinal);
             IEnumerable<(T Record, string Key, bool Moved, bool Copied)> Places(T e)
             {
                 var own = PathNames.Composed(path(e)); var key = PathNames.Fold(own); var held = false;
                 foreach (var m in PathNames.Ancestors(key).Prepend(key).SelectMany(old => byOldName[old]))
                 {
-                    if (m.Copy && !copies) continue;
+                    if (!m.Tree && m.Key != key || m.Copy && !copies) continue;
                     held |= m.Copy;
                     if (PathNames.Key(m.To) == m.Key) { if (m.Copy) continue; break; }
                     var to = m.To + own[m.From.Length..];
-                    yield return (with(e, to), PathNames.Key(to), true, m.Copy);
+                    var destination = PathNames.Key(to);
+                    yield return (with(e, to), destination, true, m.Copy);
+                    if (copies && m.Key != key && excluded.CoversAbove(key))
+                    {
+                        carried.Add(destination);
+                        held = true;
+                    }
                     if (m.Copy) continue;
                     if (held) break;
                     yield break;
@@ -79,9 +87,11 @@ public sealed record PairRules(IReadOnlyList<Exclusion> Exclusions, IReadOnlyLis
             }
             var places = list.SelectMany(Places).ToArray();
             if (!places.Any(x => x.Moved)) return list;
-            var taken = places.Where(x => !x.Moved).Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
+            // A returning item brings its current choice. Only a confirmed occupant can reserve that name against it.
+            carried.RemoveWhere(key => byOldName[key].Any(m => PathNames.Key(m.To) == key));
+            var taken = places.Where(x => !x.Moved && !carried.Contains(x.Key)).Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
             // In place for a move, appended for a copy; one record per key.
-            return [.. places.Where(x => !x.Moved || taken.Add(x.Key)).OrderBy(x => x.Copied).Select(x => x.Record)];
+            return [.. places.Where(x => x.Moved ? taken.Add(x.Key) : !carried.Contains(x.Key)).OrderBy(x => x.Copied).Select(x => x.Record)];
         }
         var next = this with
         {

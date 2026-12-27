@@ -86,15 +86,18 @@ public static class CloudFiles
     /// <summary>Unregisters this pair's per-user shell identity after materialization and disconnect.</summary>
     public static void Unregister(string pairId) => ExplorerRegistration.Unregister(ShellId(pairId));
 
-    // One pair of delegates per connected root; Windows owns the function pointers until disconnect returns.
-    private static readonly ConcurrentDictionary<long, (Callback Fetch, Callback Cancel)> Connections = new();
-    /// <summary>Dispatches fetch and cancel requests; callbacks must return promptly and retain no native pointers.</summary>
-    public static long CfConnectSyncRoot(string root, Action<Request, string, FileVersion?, long, long> fetch, Action<Request> cancel, ILog log)
+    // The delegates of each connected root; Windows owns the function pointers until disconnect returns.
+    private static readonly ConcurrentDictionary<long, (Callback Fetch, Callback Cancel, Callback? Rename)> Connections = new();
+    /// <summary>Dispatches fetch and cancel requests; callbacks must return promptly and retain no native pointers. With <paramref name="rename"/> Windows also
+    /// asks before another program moves an item: it gets both full names and gives its answer once, before it returns. The file's number is null when there is
+    /// nothing to look up and the answer is yes: a folder, or one end outside the root.</summary>
+    public static long CfConnectSyncRoot(string root, Action<Request, string, FileVersion?, long, long> fetch, Action<Request> cancel, ILog log,
+        Action<Request, string, string, long?, Action<bool>>? rename = null)
     {
         ArgumentNullException.ThrowIfNull(fetch); ArgumentNullException.ThrowIfNull(cancel); ArgumentNullException.ThrowIfNull(log);
-        void LogError(Exception error)
+        void LogError(Exception error, string operation = nameof(CfConnectSyncRoot))
         {
-            try { log.Result(nameof(CfConnectSyncRoot), error.GetType().Name); }
+            try { log.Result(operation, error.GetType().Name); }
             catch (Exception) { /* A broken sink cannot unwind into Windows or prevent fetch failure completion. */ }
         }
         void Fetch(in CallbackInfo i, nint parameters)
@@ -108,8 +111,7 @@ public static class CloudFiles
                     byte[] blob = new byte[i.Length]; Marshal.Copy(i.Identity, blob, 0, blob.Length);
                     if (PlaceholderIdentity.TryParse(blob, out var parsed)) version = parsed;
                 }
-                string path = Marshal.PtrToStringUni(i.VolumeDos) + Marshal.PtrToStringUni(i.Path);
-                fetch(i.Request, path, version, range.Offset, range.Length);
+                fetch(i.Request, Full(i, i.Path), version, range.Offset, range.Length);
             }
             catch (Exception ex)
             {
@@ -119,13 +121,29 @@ public static class CloudFiles
             }
         }
         void Cancel(in CallbackInfo i, nint _) { try { cancel(i.Request); } catch (Exception ex) { LogError(ex); } }
-        Callback onFetch = Fetch, onCancel = Cancel;
-        const int FetchData = 0, CancelFetchData = 2, End = -1, RequireFullPath = 4;
+        void Rename(in CallbackInfo i, nint parameters)
+        {
+            const int IsDirectory = 1, InsideRoot = 2 | 4; // cfapi.h CF_CALLBACK_RENAME_FLAGS: IS_DIRECTORY, SOURCE_IN_SCOPE | TARGET_IN_SCOPE
+            var request = i.Request; string from = "", to = ""; long? file = null;
+            try
+            {
+                var move = Marshal.PtrToStructure<RenameTarget>(parameters);
+                (from, to) = (Full(i, i.Path), Full(i, move.Path));
+                if ((move.Flags & (IsDirectory | InsideRoot)) == InsideRoot) file = i.FileId;
+            }
+            catch (Exception ex) { LogError(ex, nameof(Rename)); }
+            try { rename!(request, from, to, file, allow => CfExecute(request, allow)); }
+            catch (Exception ex) { LogError(ex, nameof(Rename)); }
+        }
+        Callback onFetch = Fetch, onCancel = Cancel; Callback? onRename = rename is null ? null : new Callback(Rename);
+        const int FetchData = 0, CancelFetchData = 2, NotifyRename = 11, End = -1, RequireFullPath = 4;
         Registration[] table = [new() { Type = FetchData, Function = Marshal.GetFunctionPointerForDelegate(onFetch) },
-            new() { Type = CancelFetchData, Function = Marshal.GetFunctionPointerForDelegate(onCancel) }, new() { Type = End }];
+            new() { Type = CancelFetchData, Function = Marshal.GetFunctionPointerForDelegate(onCancel) },
+            new() { Type = onRename is null ? End : NotifyRename, Function = onRename is null ? 0 : Marshal.GetFunctionPointerForDelegate(onRename) }, new() { Type = End }];
         Check(Connect(root, table, 0, RequireFullPath, out long key));
-        Connections[key] = (onFetch, onCancel); return key;
+        Connections[key] = (onFetch, onCancel, onRename); return key;
     }
+    private static string Full(in CallbackInfo i, nint path) => Marshal.PtrToStringUni(i.VolumeDos) + Marshal.PtrToStringUni(path);
     /// <summary>Disconnects the provider and releases the callbacks once Windows has drained them.</summary>
     public static void CfDisconnectSyncRoot(long connection) { Check(Disconnect(connection)); Connections.TryRemove(connection, out _); }
 
@@ -138,17 +156,28 @@ public static class CloudFiles
     {
         ArgumentOutOfRangeException.ThrowIfNegative(offset); ArgumentOutOfRangeException.ThrowIfNegative(length);
         if (bytes is not null && length > bytes.LongLength) throw new ArgumentOutOfRangeException(nameof(length));
-        const int Transfer = 0, CloudFileUnsuccessful = unchecked((int)0xC000CF12), CloudFileInsufficientResources = unchecked((int)0xC000CF10); // ntstatus.h
-        var op = new Operation { Size = Marshal.SizeOf<Operation>(), Type = Transfer, Connection = request.Connection, Transfer = request.Transfer, Request = request.RequestKey };
+        const int Transfer = 0, CloudFileInsufficientResources = unchecked((int)0xC000CF10); // ntstatus.h
+        var op = Respond(request, Transfer);
         var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
         try
         {
             var data = new TransferData { Size = Marshal.SizeOf<TransferData>(), Buffer = pin.AddrOfPinnedObject(), Offset = offset, Length = length,
-                Status = bytes is not null ? 0 : error != null && InsufficientSpaceException.IsDiskFull(error) ? CloudFileInsufficientResources : CloudFileUnsuccessful };
+                Status = bytes is not null ? Success : error != null && InsufficientSpaceException.IsDiskFull(error) ? CloudFileInsufficientResources : CloudFileUnsuccessful };
             Check(Execute(in op, in data));
         }
         finally { pin.Free(); }
     }
+    // Answers a rename question once. Success says that Windows took the answer, not that the file has moved.
+    private static void CfExecute(Request request, bool allow)
+    {
+        const int AckRename = 7;
+        var op = Respond(request, AckRename);
+        var answer = new RenameAnswer { Size = Marshal.SizeOf<RenameAnswer>(), Status = allow ? Success : CloudFileUnsuccessful };
+        Check(Execute(in op, in answer));
+    }
+    private const int Success = 0, CloudFileUnsuccessful = unchecked((int)0xC000CF12); // ntstatus.h: STATUS_SUCCESS, STATUS_CLOUD_FILE_UNSUCCESSFUL
+    private static Operation Respond(Request request, int type) =>
+        new() { Size = Marshal.SizeOf<Operation>(), Type = type, Connection = request.Connection, Transfer = request.Transfer, Request = request.RequestKey };
     /// <summary>Creates one non-replacing file in its immediate parent with the supplied UTC timestamp.</summary>
     public static void CfCreatePlaceholders(string parent, string leaf, FileVersion version, DateTimeOffset modified)
     {
@@ -221,11 +250,13 @@ public static class CloudFiles
         public readonly Request Request => (Connection, Transfer, RequestKey);
     }
     [StructLayout(LayoutKind.Sequential)] private struct FetchRange { public int Size, Padding, Flags; public long Offset, Length; }
+    [StructLayout(LayoutKind.Sequential)] private struct RenameTarget { public int Size, Padding, Flags; public nint Path; }
     private delegate void Callback(in CallbackInfo info, nint parameters);
     [StructLayout(LayoutKind.Sequential)] private struct Registration { public int Type; public nint Function; }
 
     [StructLayout(LayoutKind.Sequential)] private struct Operation { public int Size, Type; public long Connection, Transfer; public nint Vector, Status; public long Request; }
     [StructLayout(LayoutKind.Sequential)] private struct TransferData { public int Size, Padding, Flags, Status; public nint Buffer; public long Offset, Length; }
+    [StructLayout(LayoutKind.Sequential)] private struct RenameAnswer { public int Size, Padding, Flags, Status; }
 
     [StructLayout(LayoutKind.Sequential)] private struct Metadata { public LocalNative.BasicInfo Basic; public long Size; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct Entry
@@ -239,6 +270,7 @@ public static class CloudFiles
     [DllImport(CldApi, EntryPoint = nameof(CfDisconnectSyncRoot), ExactSpelling = true)] private static extern int Disconnect(long key);
     [DllImport(CldApi, EntryPoint = nameof(CfReportProviderProgress), ExactSpelling = true)] private static extern int ReportProgress(long connection, long transfer, long total, long completed);
     [DllImport(CldApi, EntryPoint = nameof(CfExecute), ExactSpelling = true)] private static extern int Execute(in Operation op, in TransferData data);
+    [DllImport(CldApi, EntryPoint = nameof(CfExecute), ExactSpelling = true)] private static extern int Execute(in Operation op, in RenameAnswer answer);
     [DllImport(CldApi, EntryPoint = nameof(CfCreatePlaceholders), CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int Create(string parent, ref Entry entry, int count, int flags, out int done);
     [DllImport(CldApi, EntryPoint = nameof(CfConvertToPlaceholder), ExactSpelling = true)] private static extern int ConvertFile(SafeFileHandle h, byte[] blob, int length, int flags, nint usn, nint overlapped);
     [DllImport(CldApi, EntryPoint = nameof(CfUpdatePlaceholder), ExactSpelling = true)] private static extern int UpdateFile(SafeFileHandle h, in Metadata meta, byte[] blob, int length, nint ranges, int count, int flags, nint usn, nint overlapped);

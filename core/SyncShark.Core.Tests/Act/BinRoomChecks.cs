@@ -46,6 +46,10 @@ internal static class BinRoomChecks
 
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
         var actor = new Actor(pair, () => new(pair), db.Observed, db.Base, files, provider, provider, SettingsParser.Load(), new Loop.RepairChecks.Log(), TimeProvider.System, () => { });
+        await db.Pairs.AddAsync(pair, default);
+        await Check.All(
+            new("Place: a file open without delete sharing keeps the bin and gets its notice", () => BlockedReplacement(true)),
+            new("Place: a file arriving at the vacant target keeps the bin", () => BlockedReplacement(false)));
         // Windows asks for an online-only file: the complete stage and the file itself need room.
         Check.Require(await Fetch(10) == null, "A fetch did not get the room the bin can give");
         Require("A fetch took more or less than the next oldest entry", newest, filling);
@@ -53,6 +57,29 @@ internal static class BinRoomChecks
         Check.Require(await Fetch(1000) is InsufficientSpaceException && provider.Downloads == downloads, "A fetch without room was not refused before its download");
         Require("Entries were taken for a fetch that cannot fit", newest, filling);
 
+        async Task BlockedReplacement(bool inUse)
+        {
+            var name = inUse ? "open" : "arrival";
+            var path = Path.Combine(pair.LocalRoot, name);
+            byte[] original = [1];
+            File.WriteAllBytes(path, original);
+            if (inUse) await db.Observed.ApplyLocalAsync(pair.Id, [new(name, files.Read(pair, name))], null, default);
+            // The same room the fetch needs: the next oldest entry would be spent.
+            var body = new byte[20];
+            await db.Observed.ApplyRemoteAsync(pair.Id, [new(name, new(false, name, "rev", Hash(body.Length), body.Length, 1))], null, default);
+            var row = db.Pairs.Find(pair.Id, PathNames.Key(name))!;
+            using var held = inUse ? File.OpenRead(path) : null;
+            var read = false;
+            using var stream = new GatedBody(body, () => read = true);
+            provider.Open = (_, _) => Task.FromResult<Stream>(stream);
+            try { await actor.RunAsync([new(Op.Download, row)], true, default); }
+            finally { provider.Open = null; }
+            Require("A blocked replacement spent an older copy", middle, newest, filling);
+            Check.Require(!stream.CanRead && !read && File.ReadAllBytes(path).SequenceEqual(original) &&
+                !Directory.EnumerateFiles(pair.LocalRoot).Any(p => StageNames.IsStage(Path.GetFileName(p))), "A refused replacement kept a body or changed the target");
+            if (inUse) Check.Require(db.Pairs.VisibleNotice(pair.Id, name)?.LastError == nameof(TextKey.RecycleFailed), "Missing in-use notice");
+            else Check.Require(db.Pairs.Find(pair.Id, row.Key) is { Base: null, Tries: > 0 }, "The new arrival was not left for another look");
+        }
         async Task<string> Displaced(string name, int size, int daysAgo)
         {
             File.WriteAllBytes(Path.Combine(pair.LocalRoot, name), new byte[size]);

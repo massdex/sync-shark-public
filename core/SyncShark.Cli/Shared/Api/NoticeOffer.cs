@@ -13,6 +13,7 @@ public static class NoticeOffer
         Exclude = JsonNamingPolicy.CamelCase.ConvertName(nameof(Exclude)), KeepDropboxOnly = JsonNamingPolicy.CamelCase.ConvertName(nameof(KeepDropboxOnly)),
         SyncAgain = JsonNamingPolicy.CamelCase.ConvertName(nameof(SyncAgain)), KeepNotSynced = JsonNamingPolicy.CamelCase.ConvertName(nameof(KeepNotSynced)),
         Rename = JsonNamingPolicy.CamelCase.ConvertName(nameof(Rename)), Swap = JsonNamingPolicy.CamelCase.ConvertName(nameof(Swap)),
+        ChooseDevice = JsonNamingPolicy.CamelCase.ConvertName(nameof(ChooseDevice)), ChooseDropbox = JsonNamingPolicy.CamelCase.ConvertName(nameof(ChooseDropbox)),
         UseThisVersion = JsonNamingPolicy.CamelCase.ConvertName(nameof(UseThisVersion));
     /// <summary>Hide every issue on this one item until restored.</summary>
     public static readonly string Mute = JsonNamingPolicy.CamelCase.ConvertName(nameof(Mute));

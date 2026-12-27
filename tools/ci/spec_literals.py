@@ -136,7 +136,7 @@ PROTOCOL_FACTS = {
         '120', 'dropbox-sdk-java HttpRequestor.DEFAULT_READ_TIMEOUT_MILLIS, 2 minutes'),
     ('core/SyncShark.Dropbox/Routes.cs', 'Routes.BytesPerMiB'): (
         '1024L * 1024L', 'IEC 80000-13: 1 MiB = 2^20 bytes'),
-    ('core/SyncShark.Dropbox/SignInCallback.cs', 'SignInCallback.MaximumUriCharacters'): (
+    ('core/SyncShark.Dropbox/LoopbackReturn.cs', 'LoopbackReturn.MaximumUriCharacters'): (
         '65519', 'learn.microsoft.com System.Uri(String) constructor: UriFormatException when the string exceeds 65519 characters'),
 }
 

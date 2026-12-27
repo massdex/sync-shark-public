@@ -44,15 +44,31 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 ? snapshot with { Phase = phase, ObservationAttached = attached, CanCancelRepair = cancel } : snapshot;
         }
     }
-    private Actor ActorFor((IRemoteReader Reader, IRemoteWriter Writer) account, Action relist) =>
-        new(current, () => Volatile.Read(ref scope), db.Observed, db.Base, files, account.Reader, account.Writer, settings, log, clock, relist, appLog);
+    private Actor ActorFor((IRemoteReader Reader, IRemoteWriter Writer) account, Action relist, Action<Exception>? activityFailed = null) =>
+        new(current, () => Volatile.Read(ref scope), db.Observed, db.Base, files, account.Reader, account.Writer, settings, log, clock, relist, appLog,
+            () => new(db.Pairs.Find(current.Id) ?? throw new ChangedUnderneathException(current.LocalRoot)), activityFailed);
 #if WINDOWS
     public async Task RestoreAsync(CancellationToken ct) => await ActorFor(await provider(ct), Signal).RestoreAsync(ct);
     /// <summary>Downloads every online-only file of the pair's folder; without <paramref name="download"/> it only counts them and their size.</summary>
-    public async Task<(long Files, long Bytes)> MaterializeAsync(CancellationToken ct, bool download = true) => await ActorFor(await provider(ct), Signal).MaterializeAsync(ct, download);
+    public async Task<(long Files, long Bytes)> MaterializeAsync(CancellationToken ct, bool download = true) =>
+        download ? await ActorFor(await provider(ct), Signal).MaterializeAsync(ct) : await Actor.MaterializeAsync(current, ct, false, appLog);
     public async Task FetchAsync((long Connection, long Transfer, long RequestKey) request, string path,
         (string Rev, string Hash, long Size)? version, long offset, long length, CancellationToken ct) =>
         await ActorFor(await provider(ct), Signal).FetchAsync(request, path, version, offset, length, ct);
+    /// <summary>Whether Windows may move the file, after the download of an online-only one that leaves sync. The caller releases it once it has answered.
+    /// Filled is null when no download ran, and otherwise says whether the contents arrived.</summary>
+    public (bool Allowed, bool? Filled, IDisposable? Held, Exception? Error) LeaveSync(string from, string to, long fileId, CancellationToken ct)
+    {
+        var connected = current;
+        return Actor.LeaveSync(connected, from, fileId, () =>
+        {
+            // The rules as they are saved: a paused loop has not read the last change.
+            if (db.Pairs.Find(connected.Id) is not {} saved || !saved.SameEndpoints(connected)) throw new ChangedUnderneathException(from);
+            var rules = new PathScope(saved);
+            return !rules.Excludes(from, null, false) && rules.ExcludesOutsideBin(to, false) &&
+                !StageNames.IsStage(PathNames.Name(from)) && !StageNames.IsStage(PathNames.Name(to));
+        }, ct);
+    }
     public void Pin(string path, bool pinned) => ExplorerMarks.Pin(current, Volatile.Read(ref scope), path, pinned);
 #endif
     public Task ForgetLocalCursorAsync(CancellationToken ct) => db.Observed.ForgetLocalCursorAsync(current.Id, ct);
@@ -141,14 +157,19 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             {
                 if (await OpenSessionAsync(failure, session, ct) is not var (reader, writer, owned, pc, cloud)) return;
                 failure = null;
+                observationLost = null;
                 await AttachAsync(pc!, session, owned, ct);
                 if (current.LastError != null)
                     await ClearAttachedRootNotice(owned, session.Token);
                 var remote = new RemoteFeed.RemoteFeed(current, reader, db.Observed, storing);
                 feed = remote.RunAsync(cloud!, Signal, session.Token);
-                await RunTurnsAsync(reader, writer, remote, feed, session, owned, ct);
+                await RunTurnsAsync(reader, writer, remote, feed, session, owned, ct, error => {
+                    // Stop the next operation, not the recording of replies already received.
+                    if (Interlocked.CompareExchange(ref failure, ActivityFailure(error), null) == null) session.Cancel();
+                });
+                if (failure != null) throw failure;
             }
-            catch (OperationCanceledException) when(session.IsCancellationRequested && !ct.IsCancellationRequested) { }
+            catch (OperationCanceledException) when(session.IsCancellationRequested && !ct.IsCancellationRequested && (feed == null || failure == null)) { }
             catch (Exception e) when (LocalErrors.RootStop(e) is {} reason) { observationLost = (reason.ToString(), null); }
             catch (RemoteReadStoppedException e) when (!ct.IsCancellationRequested)
             {
@@ -156,7 +177,11 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 log.Line(LogLine.Of("Failed", nameof(TextKey.ReadDropboxFailed), current.RemoteRoot, "", nameof(Outcome.Permanent), e));
                 return;
             }
-            catch (Exception e) when (e is not RemoteReadStoppedException) { ct.ThrowIfCancellationRequested(); SessionFailed(e); retries.Failed(); failure=e; } // Stop wins over a failure the session would retry.
+            catch (Exception e) when (e is not RemoteReadStoppedException) {
+                ct.ThrowIfCancellationRequested();
+                if (feed == null || failure == null) failure = e;
+                SessionFailed(failure); retries.Failed();
+            }
             finally
             {
                 SetObservationSession(null); journalDiskFull = null; volume.Detach(current.Id); session.Cancel(); EndRename();
@@ -174,7 +199,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             observationLost = null;
             // A remote or legacy FailRootChanged must never be cleared by a local identity check.
             var notice = reason == nameof(TextKey.FailRootChanged) ? TextKey.RootLocalIdentityChanged : TextKey.LocalRootMissing;
-            await UpdateRootNotice(notice.ToString(), ct);
+            try { if (await UpdateRootNotice(notice.ToString(), ct)) Published = status with { Phase = PairPhase.Observing }; }
+            catch (InsufficientSpaceException full) { SessionFailed(full); }
             SessionFailed(new ItemFailedException(current.LocalRoot, notice, null)); // Log every stop, whichever notice the guard keeps.
             retries.Failed();
         }
@@ -196,16 +222,15 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         current = db.Pairs.Find(current.Id) ?? current;
         Interlocked.CompareExchange(ref scope, new(current), opening);
         interrupted.UnionWith(current.Rules.Removals);
-        // Forgotten before the walk, so that an end of the app still leaves it owed. Dropbox goes on from its own saved position.
-        if (observationLost != null && !volume.WalksEveryStart) await ForgetLocalCursorAsync(ct);
         if (await StartBindingAsync(ct) is not bool owned) return null;
+        CheckActivity();
         var (reader, writer) = await provider(ct);
         // The start of the pair, not of a later session: a folder whose scan was skipped is scanned again, as after a Retry.
         if (verified == null)
             foreach (var range in current.Rules.FirstSyncs.Where(r => !r.Scanned && UnreadRow(r) != null)) await db.Pairs.RetryAsync(current.Id, range.Path, ct);
         // Once for each connection: the account can have moved while nothing was listening, and the same path can then name another folder.
-        // A missing feed path can mean a lost root, not a lost cursor.
-        if (verified != reader || feedFailure is FileNotFoundException) await VerifyRootAsync(reader, ct);
+        // A missing feed path or a gap in the Windows journal can also hide a change of root.
+        if (verified != reader || feedFailure is FileNotFoundException || !volume.WalksEveryStart && observationLost != null) await VerifyRootAsync(reader, ct);
         var pc = await db.Observed.LocalCursorAsync(current.Id, ct);
 #if WINDOWS
         if (owned && pc == null) await ActorFor((reader, writer), Signal).RestoreAsync(ct);
@@ -214,13 +239,12 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         var request = Volatile.Read(ref repair) == null ? null :
             await SaveRepairAsync(ct, take: saved => Interlocked.CompareExchange(ref repair, null, saved));
         var first = current.Rules.FirstSyncs.Any(r => r.Path.Length == 0 && !r.Scanned);
-        var needsScan = pc == null || cloud == null || first || volume.WalksEveryStart;
-        if (needsScan || request != null)
+        var needsList = cloud == null || first || pc == null && !volume.WalksEveryStart && (owned || !current.FirstSyncDone);
+        var listRemote = needsList || request != null;
+        if (listRemote || pc == null || volume.WalksEveryStart || observationLost != null)
         {
-            var needsList = needsScan && (cloud == null || first || !volume.WalksEveryStart && (owned || !current.FirstSyncDone));
-            var listRemote = needsList || request != null;
-            // Without its saved PC position the pair would scan anyway. Where the platform keeps no change journal every start scans.
-            var cancellable = request?.UserOnly == true && !needsList && (pc != null || volume.WalksEveryStart);
+            // A user request cannot cancel the walk needed to recover a lost journal.
+            var cancellable = request?.UserOnly == true && !needsList && (volume.WalksEveryStart || pc != null && observationLost == null);
             var result = await RequestedRepair(request,StartCause(pc,cloud,first,request),reader,owned,ct,listRemote,cancellable ? session : null);
             if (request != null) await SaveRepairAsync(ct, clear: true);
             activity.SetPhase(PairActivityKind.Starting);
@@ -244,6 +268,13 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             current = current with { Roots = moved, LastError = null };
         }
         verified = reader;
+    }
+    private Exception ActivityFailure(Exception error) => files.IsDiskFull(error)
+        ? new InsufficientSpaceException(error) : new IOException(Text.Get(TextKey.WaitActivityWrite), error);
+    private void CheckActivity() {
+        if (log.LastFailure == null) return;
+        log.Line(LogLine.Of("Wait", nameof(Activity), current.LocalRoot, Text.Get(TextKey.WaitActivityWrite), nameof(Outcome.Transient)));
+        if (log.LastFailure is {} error) throw ActivityFailure(error);
     }
     private void SessionFailed(Exception e)
     {
@@ -269,9 +300,9 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             return ReplaceRootNotice(current.LastError, null, ct);
         return UpdateRootNotice(null, ct);
     }
-    private Task UpdateRootNotice(string? error, CancellationToken ct) =>
+    private Task<bool> UpdateRootNotice(string? error, CancellationToken ct) =>
         current.LastError is null or nameof(TextKey.LocalRootMissing) or nameof(TextKey.RootLocalIdentityChanged)
-            ? ReplaceRootNotice(current.LastError, error, ct) : Task.CompletedTask;
+            ? ReplaceRootNotice(current.LastError, error, ct) : Task.FromResult(false);
     private async Task<bool> ReplaceRootNotice(string? expected, string? error, CancellationToken ct)
     {
         if (!await db.Pairs.TrySetPairErrorAsync(current.Id, expected, error, ct)) return false;
@@ -299,7 +330,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
 
     // Keep a fixed observation boundary through retries; a fresh feed signal starts a new one.
     private async Task RunTurnsAsync(IRemoteReader reader, IRemoteWriter writer, RemoteFeed.RemoteFeed remote, Task feed,
-        CancellationTokenSource session, bool owned, CancellationToken ct)
+        CancellationTokenSource session, bool owned, CancellationToken ct, Action<Exception> activityFailed)
     {
         var sessionToken=session.Token;
         JournalPosition? head = null;
@@ -323,7 +354,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             // Rules saved during the read stay in force, and the batch is read again with them.
             if (Interlocked.CompareExchange(ref scope, batch.Scope, reading) != reading) continue;
             current = batch.Pair;
-            var actor = ActorFor((reader, writer), session.Cancel);
+            CheckActivity();
+            var actor = ActorFor((reader, writer), session.Cancel, activityFailed);
             // The feed can commit a tombstone page during the snapshot and finish its rename before we return.
             if (cursor != remote.CompletedCursor || await RunRemoval(actor, sessionToken) || await RunRename(actor, sessionToken)) continue;
             // A scan is stored over what the observer told, so it starts only once every move reported up to that boundary is stored.

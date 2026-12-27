@@ -10,9 +10,9 @@ public sealed partial class PairLoop
     // A restored drive stops the pair; local root or binding loss retries the session; any other loss makes the next start walk and explains it.
     private (string Reason, int? Native)? observationLost;
     /// <summary>Queues one whole-pair Repair, keeping the first cause and any explicit user request.</summary>
-    public void RequestRepair(bool requested = true, string reason = LogLine.Requested, int? native = null, bool userOnly = false)
+    public void RequestRepair(bool requested = true, string reason = LogLine.Requested, bool userOnly = false)
     {
-        var cause = Cause(reason, native);
+        var cause = Cause(reason);
         PublishRepair(previous => Fold(previous, requested, cause, userOnly));
     }
     private void PublishRepair(Func<PendingRepair?, PendingRepair> next)
@@ -35,12 +35,11 @@ public sealed partial class PairLoop
         db.Pairs.SetRepairOwedAsync(current.Id, () => Volatile.Read(ref repair), clear, ct, take);
     private static string Cause(string reason, int? native = null) => Text.Get(TextKey.RepairCauseDetail, (TextArg.Reason, reason),
         (TextArg.Value, native?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? ""));
-    // The fact that made a start's Repair run, in the order OpenSessionAsync applies them. The loss that ended the
-    // session before it is consumed here whichever fact wins; it is also why the saved PC position is missing.
+    // A failed walk still owes the same recovery. Only the next attachment replaces its cause.
     private string StartCause(JournalPosition? pc, string? cloud, bool first, PendingRepair? request)
     {
         var lost = observationLost is var (reason, native) ? Cause(reason, native) : null;
-        observationLost = null;
+        if (!volume.WalksEveryStart && lost != null) return lost;
         return pc == null ? lost ?? Cause(nameof(IObservedStore.LocalCursorAsync)) : cloud == null ? Cause(nameof(IObservedStore.RemoteCursorAsync))
             : first ? Cause(nameof(FirstSyncRange)) : request?.Cause ?? lost ?? Cause(nameof(ILocalObserver.WalksEveryStart));
     }
@@ -99,6 +98,12 @@ public sealed partial class PairLoop
         }
         catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return []; }
     }
+    private static Func<bool>? StillLinked(PairDef pair, bool owned) =>
+#if WINDOWS
+        owned ? () => LocalFeed.CloudFiles.Binding(pair.LocalRoot, pair.Id) == true : null;
+#else
+        null;
+#endif
     // Only a Windows Cloud Files root is ever owned; it reconciles pin state while it is observed.
     private Action<string,long,bool>? Reconcile(bool owned) =>
 #if WINDOWS
@@ -115,7 +120,7 @@ public sealed partial class PairLoop
         if (history && retire == null) await db.Pairs.BeginFirstSyncAsync(current.Id, key, ct);
         // Every Repair starts here: say why in the pair's own log just before its start line.
         log.Line(LogLine.Of(LogLine.StageKind, nameof(RequestRepair), key, cause, requested ? LogLine.Requested : LogLine.Automatic));
-        return await Repair.RunAsync(current,volume,db.Observed,reader,history,path,log,ct,owned,Reconcile(owned), requested, listRemote, retire);
+        return await Repair.RunAsync(current,volume,db.Observed,reader,history,path,log,ct,owned,Reconcile(owned), requested, listRemote, retire, StillLinked(current, owned));
     }
     // Home shows this failure as the reason of the wait. Its cause stands in the log.
     private void RequireComplete(RepairResult result, bool listRemote, string range)
@@ -172,21 +177,29 @@ public sealed partial class PairLoop
         }
         catch when (press != null) { KeepPress(press); throw; }
     }
-    // Records the pair's local changes from start; a lost observation restarts the session. With online-only files a lost journal asks for a
-    // Repair instead: without the saved PC position the next start would put back the online-only files that were deleted on the PC meanwhile.
+    // Keep the saved position: only a missing registration should put deleted placeholders back.
     private async Task AttachAsync(JournalPosition start, CancellationTokenSource session, bool owned, CancellationToken ct)
     {
         SetObservationSession(null);
-        journalDiskFull = await volume.AttachAsync(current, () => new(db.Pairs.Find(current.Id) ?? current), start, Signal, (cause, native) =>
-        {
-            if (!owned || volume.WalksEveryStart || cause is nameof(TextKey.FailDriveRestored) or nameof(TextKey.FailRootChanged) or nameof(TextKey.LocalRootMissing)
+        var observed = current;
 #if WINDOWS
-                or nameof(LocalFeed.CloudFiles.Binding)
+        int status = 0;
 #endif
-            ) observationLost = (cause, native);
-            else RequestRepair(requested:false, reason:cause, native:native);
+        journalDiskFull = await volume.AttachAsync(observed, () => new(db.Pairs.Find(current.Id) ?? current), start, Signal, (cause, native) =>
+        {
+#if WINDOWS
+            // The query sets its HRESULT even when it throws. After S_OK keep the identity check's own error.
+            if (cause == nameof(LocalFeed.CloudFiles.Binding) && status != 0) native = status;
+#endif
+            observationLost = (cause, native);
             session.Cancel(); statusChanged?.Invoke();
-        }, ct, owned: owned, reconcile: Reconcile(owned));
+        }, ct,
+#if WINDOWS
+            owned ? () => LocalFeed.CloudFiles.Binding(observed.LocalRoot, observed.Id, out _, out status) == true : null,
+#else
+            null,
+#endif
+            Reconcile(owned));
         SetObservationSession(session);
     }
     // Settles each observed range with no owned dirty row and no pending range inside it.
@@ -299,7 +312,11 @@ public sealed partial class PairLoop
         var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
         var result = await RangeRepair("", whole, reader, owned, requested, cause, ct, listRemote, retire);
         RequireComplete(result, listRemote, "");
-        if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
+        if (listRemote)
+        {
+            await RemoteFeed.RemoteFeed.SaveStartAsync(db.Observed, current.Id, result.RemoteStart, ct);
+            if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
+        }
 #if WINDOWS
         if (owned) ExplorerMarks.MarkAgreedRoot(current,log);
 #endif

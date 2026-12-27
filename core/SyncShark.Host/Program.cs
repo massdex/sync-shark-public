@@ -37,10 +37,6 @@ public static class Program
             var serving = server.ServeAsync(api, host.StopAsync, lifetime.Token);
             try {
                 HostServer.Ready(args);
-                if (host.Refusal != null) {
-                    await serving;
-                    return CliSyntax.TransientExitCode;
-                }
                 var starting = host.StartAsync(lifetime.Token);
                 if (await Task.WhenAny(starting, serving) == serving) await lifetime.CancelAsync();
                 await starting;
@@ -49,7 +45,7 @@ public static class Program
                 await Stop();
                 await serving;
             }
-            return CliSyntax.SuccessExitCode;
+            return host.Refusal == null ? CliSyntax.SuccessExitCode : CliSyntax.TransientExitCode;
         } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return CliSyntax.SuccessExitCode; }
         catch (Exception e) when (e is not OutOfMemoryException) {
             LogFiles.Result(nameof(Main), RunLog.FailureTag(e));

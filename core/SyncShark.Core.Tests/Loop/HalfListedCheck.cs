@@ -62,7 +62,7 @@ internal static class HalfListedCheck
             ((Versions)(object)reader).Before = () => { downloading.TrySetResult(); finish.Task.WaitAsync(ct).GetAwaiter().GetResult(); };
             cloud.User.Create(Remote("busy"), [9]);
             await downloading.Task.WaitAsync(ct);
-            // A folder with a file that Dropbox changed is not moved as a whole: each file is decided on its own.
+            // The file that Dropbox changed goes along with its folder.
             if (edited) { cloud.User.Edit(Remote("old/c"), [2, 3]); await Until(() => Row("old/c")?.Remote?.Size == 2); }
             // Records of other programs can lie before the loop's position; until the reader has passed it, every deletion waits anyway.
             await volume.ReachedAsync(pair.Id, volume.Head()).WaitAsync(ct);
@@ -78,7 +78,18 @@ internal static class HalfListedCheck
             if (place == "old")
             {
                 Directory.CreateDirectory(pc.At("other")); foreach (var name in Names) File.WriteAllBytes(pc.At("other/" + name), [1]);
-                Directory.Move(pc.At("pair/old"), pc.At("aside")); Directory.Move(pc.At("other"), pc.At("pair/old"));
+                // Both moves precede observation here. If the reader sees the gap, Dropbox files can be deleted and uploaded again with new histories.
+                var afterMove = writes.Written;
+                writes.Written = _ =>
+                {
+                    writes.Written = afterMove;
+                    Kept("after the attribute change");
+                    Directory.Move(pc.At("pair/old"), pc.At("aside")); Directory.Move(pc.At("other"), pc.At("pair/old"));
+                    return Task.CompletedTask;
+                };
+                var old = pc.At("pair/old");
+                File.SetAttributes(old, File.GetAttributes(old) ^ FileAttributes.NotContentIndexed);
+                await volume.ReachedAsync(pair.Id, volume.Head()).WaitAsync(ct);
             }
             else Directory.Move(pc.At("pair/old"), pc.At("pair/new"));
             await volume.ReachedAsync(pair.Id, volume.Head()).WaitAsync(ct);
@@ -87,8 +98,9 @@ internal static class HalfListedCheck
             string? At(string name) => cloud.Snapshot(pair.RemoteRoot).Entries.SingleOrDefault(e => e.Facts?.Id == ids[name])?.Path;
             string State() => $"{points} writes, done [{string.Join(", ", done)}], PC [{string.Join(", ", PcUser.Local(pair.LocalRoot).Select(e => $"{e.Path}:{e.Access}:{e.Bytes?.Length}"))}], " +
                 $"Dropbox [{string.Join(", ", cloud.Snapshot(pair.RemoteRoot).Entries.Select(e => $"{e.Path}:{e.Facts!.Id}:{e.Facts.Size}"))}], notices [{string.Join(", ", db.Notices.NoticesAsync(pair.Id, default).ToBlockingEnumerable().Select(n => n.Path + " " + n.Error))}]";
-            // The edit stays at the old name, and the version that was moved on the PC goes up at the new one.
-            bool Settled() => Names.All(name => At(name) == Remote((edited && name == "c" ? "old" : place) + "/" + name)) && TreeCompare.Remote(cloud, pair.RemoteRoot).Tree.Any(e => e.Path == place + "/c" && e.Bytes is [1]);
+            // Every file keeps its number at the new name; the edit is there in Dropbox and arrives on the PC.
+            bool Settled() => Names.All(name => At(name) == Remote(place + "/" + name)) &&
+                TreeCompare.Remote(cloud, pair.RemoteRoot).Tree.Any(e => e.Path == place + "/c" && (edited ? e.Bytes is [2, 3] : e.Bytes is [1])) && (!edited || Row(place + "/c")?.Local?.Size == 2);
             try
             {
                 await Until(() =>
@@ -102,6 +114,17 @@ internal static class HalfListedCheck
             Console.WriteLine($"{place}, edited {edited}, online-only {online}: {State()}");
             Check.Require(lost == null, lost + ": " + State());
             Check.Require(Names.All(name => File.Exists(pc.At($"pair/{place}/{name}"))), "The PC lost a file of the folder: " + State());
+            var onPc = pc.At($"pair/{place}/c"); byte[] content = edited ? [2, 3] : [1];
+            if (online)
+            {
+                // Its attributes and its own record tell the version; reading the file would fetch it.
+                using var pointer = LocalNative.Open(onPc, LocalNative.ReadAttributes, FileShare.ReadWrite | FileShare.Delete);
+                var (version, resident) = CloudFiles.CfGetPlaceholderInfo(pointer);
+                var listed = cloud.Snapshot(pair.RemoteRoot).Entries.Single(e => e.Facts?.Id == ids["c"]).Facts!;
+                Check.Require(LocalFacts.IsPointer(LocalStat.Read(onPc)) && resident == 0 && version == (listed.Rev!, listed.Hash!, listed.Size),
+                    $"The online-only file was fetched or names another version: {version}, {resident} bytes on the PC, Dropbox has {listed}. " + State());
+            }
+            else Check.Require(File.ReadAllBytes(onPc).SequenceEqual(content), "The PC does not hold the last content: " + State());
         }
         finally
         {

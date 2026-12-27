@@ -146,6 +146,10 @@ internal static class FolderSettingsTests
                 (nameof(InlineTreeTests.KeptByTick),()=>InlineTreeTests.KeptByTick(runner,main,create)),
                 (nameof(InlineTreeTests.OnlySeen),()=>InlineTreeTests.OnlySeen(runner,main,saved)),
                 (nameof(InlineTreeTests.Failures),()=>InlineTreeTests.Failures(runner,main,fixture)),
+                (nameof(EditPreview),()=>EditPreview(runner,main,saved)),
+                (nameof(NestedPreview),()=>NestedPreview(runner,main,fixture,saved)),
+                (nameof(RefusedPreview),()=>RefusedPreview(runner,main,fixture,saved)),
+                (nameof(OutdatedPreview),()=>OutdatedPreview(runner,main,fixture,saved)),
                 (nameof(CancelExclusion),()=>CancelExclusion(runner,main,editor)),
                 (nameof(ChangedPreview),()=>ChangedPreview(runner,main,editor,fixture,saved)),
                 (nameof(ChangedRoots),()=>ChangedRoots(runner,main,saved)),
@@ -261,7 +265,7 @@ internal static class FolderSettingsTests
             await UiWait.Rendered(runner,main,()=>Question()?.Contains(ClientText.Format(ClientKey.StillBeingRemovedTitle,going))==true,"the reason names the folder that is being removed");
             runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button1));
             Check.Require(!await StageLimit.Run("end of the refused save",token=>save.WaitAsync(token)) && fixture.Definition(saved.Id).Rules.Exclusions.SequenceEqual(before.Exclusions),"The refused change was stored");
-        } finally { await StageLimit.Run("the store takes the rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,_=>saved.Rules,token)); await ScreensTests.RefreshPairs(runner,main); }
+        } finally { await RulesBack(runner,main,fixture,saved); }
     }
 
     /// <summary>Leaving the system's folder chooser without a choice is in the log once.</summary>
@@ -318,7 +322,7 @@ internal static class FolderSettingsTests
         }
     }
 
-    /// <summary>Saving a "Not synced" folder as Synced asks for the first-sync choices; they stay after Cancel and the accepted ones reach the pair.
+    /// <summary>Saving a "Not synced" folder as Synced asks for the first-sync choices; Cancel restores the original answers and the accepted ones reach the pair.
     /// What becomes of deleted files stands once, under the choice that decides it.</summary>
     private static async Task SyncAgain(Instrumentation runner,Main main,TestHost fixture,PairDef saved)
     {
@@ -331,11 +335,9 @@ internal static class FolderSettingsTests
                 Task<bool> save=null!; runner.RunOnMainSync(()=>save=editor.Save());
                 await UiWait.Rendered(runner,main,()=>Choice(main,ClientKey.FirstDiffers)!=null && Choice(main,ClientKey.FirstOneSide)!=null,"the save question asks for the first-sync choices");
                 runner.RunOnMainSync(()=>{
-                    if(send) Check.Require(Choice(main,ClientKey.FirstOneSide)!.Text==keep,"Cancel dropped the choice");
-                    else {
-                        Check.Require(Question()!.Split(ClientText.Get(ClientKey.RejoinDeleted)).Length==2,"The question does not say once what becomes of deleted files: "+Question());
-                        Choose(main,ClientKey.FirstOneSide,keep);
-                    }
+                    Check.Require(ShowsDefaults(main),"The draft took answers from a cancelled question");
+                    Check.Require(Question()!.Split(ClientText.Get(ClientKey.RejoinDeleted)).Length==2,"The question does not say once what becomes of deleted files: "+Question());
+                    Choose(main,ClientKey.FirstOneSide,keep);
                     ScreensTests.ClickDialog(send ? global::Android.Resource.Id.Button1 : global::Android.Resource.Id.Button2);
                 });
                 Check.Require(await StageLimit.Run("save the folder again",token=>save.WaitAsync(token))==send,"Wrong end of the save question");
@@ -392,6 +394,13 @@ internal static class FolderSettingsTests
     private static async Task Rule(Instrumentation runner,Main main,TestHost fixture,PairDef saved,params Exclusion[] exclusions)
     {
         await StageLimit.Run("the store takes the rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,rules=>rules with {Exclusions=exclusions,Removals=[]},token));
+        await ScreensTests.RefreshPairs(runner,main);
+    }
+
+    /// <summary>The pair has the rules again that it had before the case, and the list of pairs shows it.</summary>
+    private static async Task RulesBack(Instrumentation runner,Main main,TestHost fixture,PairDef saved)
+    {
+        await StageLimit.Run("the store takes the rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,_=>saved.Rules,token));
         await ScreensTests.RefreshPairs(runner,main);
     }
 
@@ -488,7 +497,7 @@ internal static class FolderSettingsTests
             await UiWait.Rendered(runner,main,()=>Says(inside)==Pair.Planned(FolderStateChange.PcOnly,true) && Says(beside)==Says(inside),"both folders say that they leave Dropbox");
             runner.RunOnMainSync(()=>{
                 Check.Require(InlineTreeTests.Tick(tree,inside).PerformClick() && InlineTreeTests.Tick(tree,inside).Checked && !InlineTreeTests.Tick(tree,beside).Checked,"The folder inside cannot be ticked by itself");
-                Check.Require(Says(above)==main.GetString(Resource.String.editor_mixed_folders) && Says(inside)==Pair.Planned(FolderStateChange.Synced,true) && Says(beside)==Pair.Planned(FolderStateChange.PcOnly,true),"The page does not say what the Save will do: "+string.Join(" | ",Says(above),Says(inside),Says(beside)));
+                Check.Require(Says(above)==ClientText.Get(ClientKey.FolderPartlyTicked) && Says(inside)==Pair.Planned(FolderStateChange.Synced,true) && Says(beside)==Pair.Planned(FolderStateChange.PcOnly,true),"The page does not say what the Save will do: "+string.Join(" | ",Says(above),Says(inside),Says(beside)));
             });
             // What only Dropbox has stays in sync, and its line in the Dropbox tree says so.
             var dropbox=await InlineTreeTests.Branch(runner,main,editor,SetExclusion.Remote,saved.RemoteRoot,above);
@@ -568,7 +577,7 @@ internal static class FolderSettingsTests
             Directory.CreateDirectory(Path.Combine(folder,inside)); cloud.CreateFolder(PathNames.Child(address,inside));
             await Rule(runner,main,fixture,saved); await Open(runner,editor,null,saved.Id); var before=fixture.Definition(saved.Id).Rules;
             var tree=await InlineTreeTests.Branch(runner,main,editor,side,saved.LocalRoot,above);
-            bool Partly()=>InlineTreeTests.Row(tree,above)!.FindViewById<TextView>(Resource.Id.row_detail)!.Text==main.GetString(Resource.String.editor_mixed_folders);
+            bool Partly()=>InlineTreeTests.Row(tree,above)!.FindViewById<TextView>(Resource.Id.row_detail)!.Text==ClientText.Get(ClientKey.FolderPartlyTicked);
             runner.RunOnMainSync(()=>InlineTreeTests.Row(tree,above)!.PerformClick());
             await UiWait.Rendered(runner,main,()=>InlineTreeTests.Row(tree,inside)!=null,"the folder lists what is in it");
             runner.RunOnMainSync(()=>{
@@ -693,7 +702,7 @@ internal static class FolderSettingsTests
         async Task Opened() { editor=new Pair(main); await Open(runner,editor,null,saved.Id); }
         try {
             await Rule(runner,main,fixture,saved,new Exclusion(excluded,Kept.Both));
-            runner.RunOnMainSync(()=>ScreensTests.Reach(main,new ScreenHost(main.Token,(method,input,_,progress)=>{ if(input is SetExclusion save) sent.Add(save); return real.Request(method,input,progress); })));
+            RecordPreviews(runner,main,real,sent);
             // A folder that stays on the phone only is unticked there, and keeps its tick in Dropbox.
             foreach(var (later,phone) in new[]{(FolderStateChange.PcOnly,MaterialCheckBox.StateIndeterminate),(FolderStateChange.Synced,MaterialCheckBox.StateChecked)}) {
                 await Opened();
@@ -718,7 +727,7 @@ internal static class FolderSettingsTests
     }
 
     /// <summary>A folder is ticked and unticked again on the phone, over a rule of a folder in it. The Save then keeps all of it on the phone only, and the tree and the list on the Exclusions tab both say so, for the folder in it too.
-    /// Its choice in the list starts with that state, also when its own rule does not offer it, and accepting it changes nothing. Before the taps the list shows the saved rule.
+    /// An inherited state that cannot be chosen and a mixed state show their plan with no selection; accepting either changes nothing. Before the taps the list shows the saved rule.
     /// With one folder deeper ticked again, accepting it keeps that tick too, and the Save sends that folder as synced and nothing that leaves Dropbox. Another state that is chosen there counts.
     /// Would notice a list that shows the rule beside a tree that shows the change, a choice that starts with the rule or with the first state there is, and an accepted state that replaces the ticks in its folder.</summary>
     private static async Task ChangedAbove(Instrumentation runner,Main main,TestHost fixture,PairDef saved)
@@ -727,12 +736,17 @@ internal static class FolderSettingsTests
         var folder=Path.Combine(saved.LocalRoot,above); var address=PathNames.RootedDropboxPath(saved.RemoteRoot,above); var states=main.GetString(Resource.String.folder_state);
         string Listed(int prefix,string state)=>string.Join(main.GetString(Resource.String.row_separator),main.GetString(prefix),FolderChangeText.StateName(state,DeviceWords.Device));
         string? Says(View? row)=>row?.FindViewById<TextView>(Resource.Id.row_detail)!.Text; var real=main.Host; var sent=new List<SetExclusion>();
-        // Opens the folder with the rule in the list, where its choice starts with this state, and accepts that state or the one named.
-        async Task Apply(string starts,string? chosen=null) {
+        // Accepting a blank choice must not replace a tick deeper in the folder.
+        async Task Apply(bool mixed,bool offered,string? chosen=null) {
             runner.RunOnMainSync(()=>{ Section(main,1); Check.Require(Line(main,path)!.PerformClick(),"Cannot open the folder in the list"); });
             await UiWait.Rendered(runner,main,()=>Choice(main,states)!=null,"the states of the folder with the rule");
             runner.RunOnMainSync(()=>{
-                Check.Require(Choice(main,states)!.Text==FolderChangeText.StateName(starts,DeviceWords.Device),"The choice starts with another state than the list shows: "+Choice(main,states)!.Text);
+                var phone=FolderChangeText.StateName(FolderStateChange.PcOnly,DeviceWords.Device);
+                var input=Choice(main,states)!;
+                Check.Require((mixed || !offered ? string.IsNullOrEmpty(input.Text) : input.Text==phone) &&
+                    Question()!.Contains(ClientText.Get(ClientKey.FolderPartlyTicked))==mixed &&
+                    UiWait.Tree(input.RootView!).OfType<TextView>().Any(v=>v.IsShown && v.Text==phone) &&
+                    UiWait.Tree(input.RootView!).OfType<CheckedTextView>().Any(v=>v.Text==phone)==offered,"Wrong state, plan or offers: "+Question());
                 if(chosen!=null) Choose(main,states,FolderChangeText.StateName(chosen,DeviceWords.Device));
                 ScreensTests.ClickDialog(global::Android.Resource.Id.Button1);
             });
@@ -740,7 +754,7 @@ internal static class FolderSettingsTests
         }
         try {
             Directory.CreateDirectory(Path.Combine(folder,inside,deep)); fixture.Accounts[saved.ConnectionId].User.CreateFolder(PathNames.Child(address,PathNames.Child(inside,deep)));
-            runner.RunOnMainSync(()=>ScreensTests.Reach(main,new ScreenHost(main.Token,(method,input,_,progress)=>{ if(input is SetExclusion save) sent.Add(save); return real.Request(method,input,progress); })));
+            RecordPreviews(runner,main,real,sent);
             foreach(var (kept,ruled) in new[]{(Kept.Both,FolderStateChange.NotSynced),(Kept.Remote,FolderStateChange.DropboxOnly)}) {
                 await Rule(runner,main,fixture,saved,new Exclusion(path,kept));
                 var editor=new Pair(main); await Open(runner,editor,null,saved.Id);
@@ -757,7 +771,7 @@ internal static class FolderSettingsTests
                     Section(main,1);
                     foreach(var name in new[]{above,path}) Check.Require(Says(Line(main,name))==Listed(Resource.String.editor_pending,FolderStateChange.PcOnly),"The list says something else than the tree: "+name+", "+Says(Line(main,name)));
                 });
-                await Apply(FolderStateChange.PcOnly);
+                await Apply(false,kept==Kept.Both);
                 runner.RunOnMainSync(()=>{
                     Check.Require(Staged()==above,"Accepting the state it has changed the draft: "+Staged());
                     Section(main,0); Check.Require(InlineTreeTests.Row(tree,inside)!.PerformClick(),"Cannot open the folder with the rule in the tree");
@@ -765,13 +779,14 @@ internal static class FolderSettingsTests
                 await UiWait.Rendered(runner,main,()=>InlineTreeTests.Row(tree,deep)!=null,"the folder with the rule lists the one in it");
                 string both=StagedState(above,FolderStateChange.PcOnly)+","+StagedState(ticked,FolderStateChange.Synced);
                 runner.RunOnMainSync(()=>Check.Require(InlineTreeTests.Tick(tree,deep).PerformClick() && StagedStates(editor)==both,"The tick deeper in the folder is not beside the untick above: "+StagedStates(editor)));
-                await Apply(FolderStateChange.PcOnly);
+                await Apply(true,kept==Kept.Both);
                 runner.RunOnMainSync(()=>{ Check.Require(StagedStates(editor)==both,"Accepting the state it has dropped the tick in the folder: "+StagedStates(editor)); Section(main,0); });
                 sent.Clear(); var question=await CancelSave(runner,main,editor);
                 Check.Require(question.Contains(ticked) && sent is [{Preview:true,Rows:[var row]}] && row.Path==ticked && row.State==FolderStateChange.Synced,
                     "The Save sends something else than the ticked folder: "+string.Join(", ",sent.SelectMany(save=>save.Rows).Select(change=>change.Path+"="+change.State)));
-                await Apply(ruled,FolderStateChange.Synced);
-                runner.RunOnMainSync(()=>Check.Require(StagedStates(editor)==StagedState(path,FolderStateChange.Synced),"Another state chosen in the list does not count: "+StagedStates(editor)));
+                runner.RunOnMainSync(()=>Check.Require(StagedStates(editor)==both,"Cancel expanded the ticks on the page"));
+                await Apply(true,kept==Kept.Both,FolderStateChange.Synced);
+                runner.RunOnMainSync(()=>Check.Require(StagedStates(editor)==StagedState(above,FolderStateChange.PcOnly)+","+StagedState(path,FolderStateChange.Synced),"Another state chosen in the list does not count: "+StagedStates(editor)));
             }
         } finally { runner.RunOnMainSync(()=>ScreensTests.Reach(main,real)); await PutBack(runner,main,fixture,saved,folder,address); }
     }
@@ -905,7 +920,7 @@ internal static class FolderSettingsTests
 
         var real=main.Host; var sent=new List<SetExclusion>();
         try {
-            runner.RunOnMainSync(()=>ScreensTests.Reach(main,new ScreenHost(main.Token,(method,input,_,progress)=>{ if(input is SetExclusion save) sent.Add(save); return real.Request(method,input,progress); })));
+            RecordPreviews(runner,main,real,sent);
             await Opened(); await Untick(local,first); await Untick(remote,second);
             runner.RunOnMainSync(()=>{
                 Top(main,local).PerformClick();
@@ -1326,9 +1341,10 @@ internal static class FolderSettingsTests
                 using var text = new StreamReader(File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
                 return text.ReadToEnd().Split('\n').Count(line => line.Contains(reason, StringComparison.Ordinal));
             });
-            var logged = UpdateCheckTests.Results(main.GetType().Name); int before = Named();
+            // The host logs the reason; the page has only the general sentence.
+            var logged = UpdateCheckTests.Results("HostDispatch"); int before = Named();
             runner.RunOnMainSync(Save);
-            await UiWait.Rendered(runner, main, () => Idle() && banner.IsShown && banner.Text == ClientText.Get(ClientKey.SyncSharkDidNotComplete));
+            await UiWait.Rendered(runner, main, () => Idle() && banner.IsShown && banner.Text == global::SyncShark.Core.Contracts.Text.Get(TextKey.RequestFailed));
             Check.Require(logged() is [var entry] && entry.EndsWith(": " + reason, StringComparison.Ordinal) && Named() == before + 1,
                 "The reason the page does not say is not in the log once: " + string.Join(", ", logged()) + " / " + (Named() - before));
             Check.Require(fixture.Definition(saved.Id).Rules.Exclusions.Single().Kept == Kept.Local, "Failed preview changed the rule");
@@ -1726,10 +1742,181 @@ internal static class FolderSettingsTests
                 await Listed(()=>Check.Require(done ? ShowsDefaults(main) : ShowsChoices(main,winner,single),"The folder has the wrong first-sync choices after "+step+": "+Choice(main,ClientKey.FirstDiffers)?.Text+", "+Choice(main,ClientKey.FirstOneSide)?.Text),no);
             }
             Check.Require(sent.All(save=>save.Rows is [{OneSide:FolderStateChange.Match} row] && row.Path==path && row.Differs==FirstSyncChoice.DiffersValue(FirstRunPolicy.LocalWins)),"A Save went out without the choices made for it");
-        } finally {
-            runner.RunOnMainSync(()=>ScreensTests.Reach(main,real));
-            await StageLimit.Run("the store takes the rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,_=>saved.Rules,token)); await ScreensTests.RefreshPairs(runner,main);
-        }
+        } finally { runner.RunOnMainSync(()=>ScreensTests.Reach(main,real)); await RulesBack(runner,main,fixture,saved); }
+    }
+
+    // A row owns its own picker. The same words occur in every row and in the effects below it.
+    private static View? StateBox(string path)
+    {
+        var title=WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<TextView>()
+            .LastOrDefault(v=>v.IsShown && v.Id==global::Android.Resource.Id.Message && v.Text==path);
+        if (title?.Parent is not ViewGroup body) return null;
+        return UiWait.Tree(body).SkipWhile(v=>v!=title).Skip(1).TakeWhile(v=>v.Id!=global::Android.Resource.Id.Message)
+            .FirstOrDefault(v=>v.Id==Resource.Id.choice_box);
+    }
+    private static void PickState(string path,string state)
+    {
+        var box=StateBox(path)!;
+        box.FindViewById(Resource.Id.choice_head)!.PerformClick();
+        Check.Require(UiWait.Tree(box).OfType<CheckedTextView>().Single(v=>v.Text==FolderChangeText.StateName(state,DeviceWords.Device)).PerformClick(),path);
+    }
+    private static Button? ConfirmButton() => WindowInspector.GlobalWindowViews.Select(v=>v.FindViewById<Button>(global::Android.Resource.Id.Button1)).LastOrDefault(v=>v?.IsShown==true);
+
+    private static void RecordPreviews(Instrumentation runner,Main main,ScreenHost real,List<SetExclusion> sent) =>
+        runner.RunOnMainSync(()=>ScreensTests.Reach(main,new ScreenHost(main.Token,(method,input,_,progress)=>{
+            if (input is SetExclusion request) sent.Add(request);
+            return real.Request(method,input,progress);
+        })));
+
+    // The last edit can undo every change. The empty plan still needs a yes, and never sends a batch.
+    private static async Task EditPreview(Instrumentation runner,Main main,PairDef saved)
+    {
+        const string path="edit-preview";
+        var real=main.Host; var sent=new List<SetExclusion>(); var editor=new Pair(main);
+        try {
+            RecordPreviews(runner,main,real,sent);
+            await OpenExclusion(runner,editor,saved.Id,path,FolderStateChange.NotSynced);
+            foreach (bool accept in new[]{false,true}) {
+                sent.Clear(); Task<bool> save=null!; runner.RunOnMainSync(()=>save=editor.Save());
+                await UiWait.Rendered(runner,main,()=>StateBox(path)!=null,"the single folder has a picker");
+                runner.RunOnMainSync(()=>{
+                    PickState(path,FolderStateChange.NotSynced);
+                    Check.Require(sent.Count==1 && StateBox(path)!=null,"Reselecting the same state asked again");
+                    PickState(path,FolderStateChange.PcOnly);
+                });
+                await UiWait.Rendered(runner,main,()=>ConfirmButton()?.Text==ClientText.Get(ClientKey.RemoveFromDropbox),"the new removal button");
+                runner.RunOnMainSync(()=>{ RequireSyncsFirst(Question()!); PickState(path,FolderStateChange.Synced); });
+                await UiWait.Rendered(runner,main,()=>Question()?.Contains(ClientText.Get(ClientKey.RunNoChanges))==true,"empty after editing");
+                runner.RunOnMainSync(()=>{
+                    Check.Require(ConfirmButton()?.Text==ClientText.Get(ClientKey.Save) && StateBox(path)==null && !Question()!.Contains(ClientText.Get(ClientKey.CanBeRemoved)),"The previous removal is still offered");
+                    ScreensTests.ClickDialog(accept ? global::Android.Resource.Id.Button1 : global::Android.Resource.Id.Button2);
+                });
+                Check.Require(await StageLimit.Run("close the empty plan",token=>save.WaitAsync(token))==accept && sent is [{Preview:true},{Preview:true,Rows:[{State:FolderStateChange.PcOnly}]}],"An empty plan sent a change");
+                runner.RunOnMainSync(()=>Check.Require(StagedStates(editor)==(accept ? "" : StagedState(path,FolderStateChange.NotSynced)),"Empty plan changed the wrong ticks"));
+            }
+        } finally { runner.RunOnMainSync(()=>ScreensTests.Reach(main,real)); }
+    }
+
+    // A synced folder over its old exclusion has a different child. Ticking its dash again must include that child too.
+    private static async Task NestedPreview(Instrumentation runner,Main main,TestHost fixture,PairDef saved)
+    {
+        const string above="nested-preview", child=above+"/inside";
+        var folder=Path.Combine(saved.LocalRoot,above); var address=PathNames.RootedDropboxPath(saved.RemoteRoot,above);
+        var real=main.Host; var sent=new List<SetExclusion>();
+        try {
+            Directory.CreateDirectory(Path.Combine(folder,"inside")); fixture.Accounts[saved.ConnectionId].User.CreateFolder(PathNames.Child(address,"inside"));
+            await Rule(runner,main,fixture,saved,new Exclusion(above,Kept.Both));
+            RecordPreviews(runner,main,real,sent);
+            var editor=new Pair(main); await OpenExclusion(runner,editor,saved.Id,child,FolderStateChange.PcOnly);
+            Task<bool> save=null!; runner.RunOnMainSync(()=>save=editor.Save());
+            await UiWait.Rendered(runner,main,()=>StateBox(above)!=null && StateBox(child)!=null,"parent and child in the plan");
+            runner.RunOnMainSync(()=>{
+                Check.Require(string.IsNullOrEmpty(StateBox(above)!.FindViewById<TextView>(Resource.Id.choice_input)!.Text) &&
+                    Question()!.Contains(ClientText.Get(ClientKey.FolderPartlyTicked)) && Question()!.Contains(ClientText.Get(ClientKey.WillSync)),"A dash needs a blank choice and the actual plan");
+                PickState(child,FolderStateChange.NotSynced);
+            });
+            await UiWait.Rendered(runner,main,()=>Question()?.Contains(ClientText.Get(ClientKey.RunNoChanges))==true,"the last child follows the saved exclusion");
+            runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button2));
+            Check.Require(!await StageLimit.Run("cancel changed child",token=>save.WaitAsync(token)) && sent is [{Preview:true}],"Cancelled child sent changes");
+            runner.RunOnMainSync(()=>{ Check.Require(StagedStates(editor)==StagedState(child,FolderStateChange.PcOnly),"Cancel expanded the parent"); save=editor.Save(); });
+            await UiWait.Rendered(runner,main,()=>StateBox(above)!=null,"the dash is offered again");
+            runner.RunOnMainSync(()=>PickState(above,FolderStateChange.Synced));
+            await UiWait.Rendered(runner,main,()=>StateBox(above)!=null && StateBox(child)==null && !Question()!.Contains(ClientText.Get(ClientKey.FolderPartlyTicked)),"whole folder now syncs");
+            runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button1));
+            Check.Require(await StageLimit.Run("save the parent",token=>save.WaitAsync(token)) && sent is [{Preview:true},{Preview:true},{Preview:true,Rows:[{Path:above}]},{Preview:false,Rows:[{Path:above,State:FolderStateChange.Synced,Outcome:FolderStateOutcome.SyncAgain}]}] &&
+                fixture.Definition(saved.Id).Rules.Exclusions.Count==0,"Save did not send exactly the refreshed parent");
+        } finally { runner.RunOnMainSync(()=>ScreensTests.Reach(main,real)); await PutBack(runner,main,fixture,saved,folder,address); }
+    }
+
+    // A refused or late change must not replace the last answer or its eligibility.
+    private static async Task RefusedPreview(Instrumentation runner,Main main,TestHost fixture,PairDef saved)
+    {
+        const string path="refused-preview", reason="The folder is busy", failed="Listing unavailable";
+        bool failListing=true;
+        var real=main.Host; var sent=new List<SetExclusion>(); var held=new TaskCompletionSource<ApiResult>();
+        var folder=Directory.CreateDirectory(Path.Combine(saved.LocalRoot,path)).FullName;
+        var address=PathNames.RootedDropboxPath(saved.RemoteRoot,path);
+        try {
+            fixture.Accounts[saved.ConnectionId].User.CreateFolder(address);
+            await Rule(runner,main,fixture,saved,new Exclusion(path,Kept.Both));
+            runner.RunOnMainSync(()=>ScreensTests.Reach(main,new ScreenHost(main.Token,(method,input,_,progress)=>{
+                if (input is FolderChildren {Side:SetExclusion.Remote} && failListing) {
+                    failListing=false;
+                    return Task.FromResult(new ApiResult(ApiResult.Refused,Reason:failed));
+                }
+                if (input is SetExclusion request) {
+                    sent.Add(request);
+                    if (request.Rows is [{State:FolderStateChange.PcOnly}]) return Task.FromResult(new ApiResult(ApiResult.Refused,Reason:reason));
+                    if (request.Rows is [{State:FolderStateChange.DropboxOnly}]) return held.Task;
+                }
+                return real.Request(method,input,progress);
+            })));
+            var editor=new Pair(main); await OpenExclusion(runner,editor,saved.Id,path,FolderStateChange.Synced);
+            Task<bool> save=null!; runner.RunOnMainSync(()=>save=editor.Save());
+            await UiWait.Rendered(runner,main,()=>StateBox(path)!=null,"folder that syncs again");
+            runner.RunOnMainSync(()=>PickState(path,FolderStateChange.PcOnly));
+            await UiWait.Rendered(runner,main,()=>Question()?.Contains(failed)==true,"a failed list is not an empty folder");
+            runner.RunOnMainSync(()=>{
+                Check.Require(sent is [{Preview:true}] && ConfirmButton()?.Enabled==true && ShowsDefaults(main),"The listing failure replaced the good answer");
+                Choose(main,ClientKey.FirstDiffers,FirstSyncChoice.DiffersText(FirstRunPolicy.LocalWins,DeviceWords.Device));
+                Choose(main,ClientKey.FirstOneSide,FirstSyncChoice.OneSideText(FolderStateChange.Match));
+                Choose(main,ClientKey.FirstDiffers,FirstSyncChoice.DiffersText(FirstRunPolicy.NewestWins,DeviceWords.Device));
+                Check.Require(ConfirmButton()?.Enabled==false,"An impossible answer can be saved");
+                PickState(path,FolderStateChange.PcOnly);
+            });
+            await UiWait.Rendered(runner,main,()=>Question()?.Contains(reason)==true,"the refusal next to the restored answer");
+            runner.RunOnMainSync(()=>{
+                Check.Require(ConfirmButton()?.Enabled==false && ShowsChoices(main,FirstSyncChoice.DiffersText(FirstRunPolicy.NewestWins,DeviceWords.Device),FirstSyncChoice.OneSideText(FolderStateChange.Match)),"Refusal lost or enabled an invalid answer");
+                Choose(main,ClientKey.FirstOneSide,FirstSyncChoice.OneSideText(FolderStateChange.Keep));
+                Check.Require(ConfirmButton()?.Enabled==true,"Correction did not restore Confirm");
+                PickState(path,FolderStateChange.DropboxOnly);
+            });
+            await UiWait.Rendered(runner,main,()=>sent.Count==3 && ConfirmButton()==null,"no confirmation during a pending preview");
+            runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button2));
+            Check.Require(!await StageLimit.Run("cancel before the reply",token=>save.WaitAsync(token)),"Cancel accepted the plan");
+            Check.Require(sent.All(s=>s.Preview),"A change reached the host without a yes");
+            var late=await StageLimit.Run("held preview",token=>real.Request(ScreenHost.Method(SyncShark.Cli.Shared.CommandKeys.PairsExclude),sent.Last()).WaitAsync(token));
+            Check.Require(late.IsOk(),"The held preview did not give a usable reply");
+            runner.RunOnMainSync(()=>held.SetResult(late)); UiWait.Rest(runner);
+            runner.RunOnMainSync(()=>Check.Require(Question()==null && StagedStates(editor)==StagedState(path,FolderStateChange.Synced) && sent.All(s=>s.Preview),"The late reply reopened the sheet or changed the draft"));
+        } finally { held.TrySetResult(new(ApiResult.Cancelled)); runner.RunOnMainSync(()=>ScreensTests.Reach(main,real)); await PutBack(runner,main,fixture,saved,folder,address); }
+    }
+
+    // A rule from elsewhere while the question is open: a yes or a new choice sends nothing and the page says why, Cancel says nothing. The next Save asks with that rule.
+    private static async Task OutdatedPreview(Instrumentation runner,Main main,TestHost fixture,PairDef saved)
+    {
+        const string path="outdated-preview", inside=path+"/inside";
+        var real=main.Host; var sent=new List<SetExclusion>(); var replaces=ClientText.Format(ClientKey.FolderReplaced,inside);
+        try {
+            RecordPreviews(runner,main,real,sent);
+            foreach (var (tap,told) in new (Action,bool)[] {
+                (()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button2),false),
+                (()=>PickState(path,FolderStateChange.NotSynced),true),
+                (()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button1),true) }) {
+                await Rule(runner,main,fixture,saved);
+                var editor=new Pair(main); await OpenExclusion(runner,editor,saved.Id,path,FolderStateChange.PcOnly);
+                sent.Clear(); Task<bool> save=null!; runner.RunOnMainSync(()=>{ main.Message(null); save=editor.Save(); });
+                await UiWait.Rendered(runner,main,()=>StateBox(path)!=null,"the question before the rule changes");
+                await Rule(runner,main,fixture,saved,new Exclusion(inside,Kept.Remote));
+                runner.RunOnMainSync(()=>{
+                    Check.Require(!Question()!.Contains(replaces),"The open question already names the new rule");
+                    editor.ObserveRules(); // As the pair page does when the pairs change.
+                    tap();
+                });
+                Check.Require(!await StageLimit.Run("end of the outdated question",token=>save.WaitAsync(token)) && sent is [{Preview:true}],"An outdated plan was sent");
+                runner.RunOnMainSync(()=>{
+                    var line=main.FindViewById<TextView>(Resource.Id.screen_message)!;
+                    Check.Require(told ? line.IsShown && line.Text==main.GetString(Resource.String.editor_preview_changed) : !line.IsShown,"Wrong words after the outdated question: "+line.Text);
+                    Check.Require(StagedStates(editor)==StagedState(path,FolderStateChange.PcOnly),"The outdated question changed the ticks");
+                });
+                if (!told) continue;
+                runner.RunOnMainSync(()=>save=editor.Save());
+                await UiWait.Rendered(runner,main,()=>Question()?.Contains(replaces)==true,"the next question names the rule that it replaces");
+                runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button1));
+                Check.Require(await StageLimit.Run("save the new plan",token=>save.WaitAsync(token)) &&
+                    sent is [{Preview:true},{Preview:true},{Preview:false,Rows:[{Path:path,State:FolderStateChange.PcOnly}]}],"The next Save did not send the new plan");
+            }
+        } finally { runner.RunOnMainSync(()=>ScreensTests.Reach(main,real)); await RulesBack(runner,main,fixture,saved); }
     }
 
     private static async Task CancelExclusion(Instrumentation runner,Main main,Pair editor)

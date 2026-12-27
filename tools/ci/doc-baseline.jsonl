@@ -199,9 +199,7 @@
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.Current:Option", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.CurrentText:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.Explanation:string?", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.FolderChangeRow(string, FolderChangeRow.Option, FolderChangeRow.Option)", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.Nested:string?", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.Outcome:Option", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.Outcomes:IReadOnlyList<Option>", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.Path:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.ShowChoices:bool", ""], "value": 1}
@@ -219,7 +217,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderNode.RelativePath:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderNode.Toggle:AsyncRelayCommand", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderSave.Endpoints:string?", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderSave.Preview():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderSave.Ready:bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderSave.Rows:FolderChangeRow[]", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.AddRule:AsyncRelayCommand", ""], "value": 1}
@@ -648,7 +645,6 @@
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:NoticeFilter.Part:string?", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:NoticeFilter.Reason:string?", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:Commands.Commands()", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:Host.StartAsync(CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:Host.StopAsync(CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:HostServer.Dispose():void", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:HostServer.HostServer()", ""], "value": 1}
@@ -657,5 +653,4 @@
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:RunLog.Dispose():void", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:RunLog.Line(string):void", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:RunLog.Path:string", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:RunLog.RunLog(ILogFiles, string, int, string, Action<bool>?)", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:RunLog.Watch(Action<RunEvent, long>, out long):IDisposable", ""], "value": 1}

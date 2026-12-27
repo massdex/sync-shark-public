@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Dropbox;
 
 namespace SyncShark.Host;
 
@@ -68,6 +69,7 @@ internal sealed partial class HostDrives(Host host)
         } finally { slot.Gate.Release(); }
     }
     internal async Task<ApiResult> ConfigureDrive(string account,DrivePreference? preference,bool persist,CancellationToken ct) {
+        if(Connections.IsGoogle(account)) return new(ApiResult.Absent);
         var slot=DriveSlot(account);
         Child? launched=null;
         try {

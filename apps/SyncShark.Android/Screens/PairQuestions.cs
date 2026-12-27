@@ -19,7 +19,6 @@ internal sealed class PairQuestions
 {
     /// <summary>The answers of a question; every other way of closing it is Cancel.</summary>
     internal const int Cancelled = 0, Accepted = 1, Alternate = 2;
-    private const float Unavailable = 0.55f; // A choice that cannot be made, as in the approved drawing.
     private readonly ScreenActivity ui;
     private readonly ConfirmationSheet sheet;
     private readonly LinearLayout about, after, beside;
@@ -56,7 +55,7 @@ internal sealed class PairQuestions
         int device = rows.Count(r => r.Outcome == FolderStateOutcome.RemovePc), dropbox = rows.Count(r => r.Outcome == FolderStateOutcome.RemoveDropbox);
         if (changed != null) {
             box.Say(box.about,ui.GetString(Resource.String.editor_first_sync),Resource.Style.SectionTitle);
-            Choices(ui,box.about,winner,single,(a,b) => { (winner,single) = (a,b); changed(a,b); box.Fill(); },kept:rows.Length == 0);
+            PairChoices.Choices(ui,box.about,winner,single,(a,b) => { (winner,single) = (a,b); changed(a,b); box.Fill(); },kept:rows.Length == 0);
         }
         return box.Ask(() => {
             bool match = changed != null && single == FolderStateChange.Match, removes = device + dropbox != 0;
@@ -74,20 +73,39 @@ internal sealed class PairQuestions
         });
     }
 
+    // A slow listing can still be cancelled. No action from the old plan remains on the sheet while it runs.
+    private async Task ChangeFolder(Func<Task,Task> preview)
+    {
+        about.RemoveAllViews(); after.RemoveAllViews(); beside.RemoveAllViews();
+        RemoveConfirm();
+        about.AddView(InlineFolderLoad.Loading(ui));
+        try {
+            await preview(answer.Task);
+            if (answer.TrySetResult(Alternate)) sheet.Dialog.Dismiss();
+        } catch (Exception e) when (e is not OutOfMemoryException) {
+            if (answer.TrySetException(e)) sheet.Dialog.Dismiss();
+        }
+    }
+
     /// <summary>Before the folder changes of a saved pair are stored.</summary>
     // One function: the rows that offer a choice at the top are the ones that the text and the button below read again after each change of a choice.
-    internal static Task<int> Folders(ScreenActivity ui,PairDef pair,FolderStateOutcome[] rows,Func<string,(FirstRunPolicy Winner,string Single)> chosen,Action<string,FirstRunPolicy,string> changed)
+    internal static Task<int> Folders(ScreenActivity ui,PairDef pair,IReadOnlyList<FolderStateOutcome> rows,Func<string,(FirstRunPolicy Winner,string Single)> chosen,Action<string,FirstRunPolicy,string> changed,
+        (FolderDraft Ticks,FolderListings Listings,Func<FolderStateOutcome,string,Task,Task> Change)? edit = null,string? error = null)
     {
         var box = new PairQuestions(ui);
         bool device = rows.Any(r => r.Outcome == FolderStateOutcome.RemovePc), dropbox = rows.Any(r => r.Outcome == FolderStateOutcome.RemoveDropbox), removes = device || dropbox;
-        var only = removes && rows.Length == 1 ? rows[0] : null;
+        var only = removes && rows.Count == 1 ? rows[0] : null;
         var again = new List<string>();
         // Folders whose two copies come together, with or without a choice: of a file that differs, one version is replaced.
         bool copies = rows.Any(r => r.Outcome is FolderStateOutcome.CopyToPc or FolderStateOutcome.CopyToDropbox), joins = copies || rows.Any(r => r.Outcome == FolderStateOutcome.SyncAgain);
+        box.Say(box.about,error,Resource.Style.RowTitle);
         box.Fact(ClientKey.Pair,pair.Name);
+        if (rows.Count == 0) box.Say(box.about,ClientText.Get(ClientKey.RunNoChanges));
         foreach (var row in rows) {
             box.AddLine(box.about,row.Path,Resource.Style.SectionTitle).Id = Id.Message;
             box.Say(box.about,ClientText.Format(ClientKey.FolderCurrent,FolderChangeText.StateName(row.Displayed,DeviceWords.Device)));
+            if (edit is {} choice) PairChoices.FolderChoice(ui,box.about,row,pair,choice.Listings,choice.Ticks,row.State,
+                state => _ = box.ChangeFolder(closed => choice.Change(row,state,closed)));
             box.Fact(ClientKey.AfterSaving,row.Outcome switch {
                 FolderStateOutcome.RemoveDropbox => ClientText.Get(ClientKey.WillBeRemovedFromDropbox),
                 FolderStateOutcome.CopyToPc => ClientText.Format(ClientKey.WillCopyToDevice,DeviceWords.Device),
@@ -99,7 +117,7 @@ internal sealed class PairQuestions
             if (row.Outcome != FolderStateOutcome.SyncAgain) continue;
             again.Add(row.Path);
             var now = chosen(row.Path);
-            Choices(ui,box.about,now.Winner,now.Single,(a,b) => { changed(row.Path,a,b); box.Fill(); },rejoin:true);
+            PairChoices.Choices(ui,box.about,now.Winner,now.Single,(a,b) => { changed(row.Path,a,b); box.Fill(); },rejoin:true);
         }
         return box.Ask(() => {
             var choices = again.Select(chosen).ToArray();
@@ -110,6 +128,7 @@ internal sealed class PairQuestions
             box.Name(only == null ? (ClientText.Get(ClientKey.ConfirmFolders),ClientText.Get(danger ? ClientKey.SaveAndRemove : ClientKey.Save))
                 : dropbox ? (ClientText.Format(ClientKey.RemoveFromDropboxTitle,PathNames.Name(only.Path)),ClientText.Get(ClientKey.RemoveFromDropbox))
                 : (ClientText.Format(ClientKey.RemoveFromDeviceTitle,ui.GetString(Resource.String.phone),PathNames.Name(only.Path)),ClientText.Format(ClientKey.RemoveFromDevice,ui.GetString(Resource.String.phone))),danger);
+            box.sheet.Dialog.FindViewById(Id.Button1)!.Enabled = choices.All(c => FirstSyncChoice.Refusal(c.Winner,c.Single) == null);
             if (removes) box.Say(box.after,ClientText.Format(ClientKey.NewItemsStillSync,pair.Name));
             if (device || joins) box.Say(box.after,ClientText.Format(ClientKey.BinRecovery,DeviceWords.Device));
             if (removes || respects) {
@@ -153,30 +172,6 @@ internal sealed class PairQuestions
     /// <summary>The second question before a pair with online-only files goes: download them first, or not (the alternate).</summary>
     internal static Task<int> CloudCopies(ScreenActivity ui) =>
         Plain(ui,ClientKey.RemoveConfigTitle,ClientText.Get(ClientKey.RemoveCloudCopies),ClientKey.RemoveDownload,ClientText.Get(ClientKey.RemoveNow));
-
-    /// <summary>The two first-sync choices with the effect of the chosen ones. Match exactly is grey until a side wins. <paramref name="rejoin"/> is for a folder that syncs again.</summary>
-    internal static void Choices(ScreenActivity ui,LinearLayout form,FirstRunPolicy initial,string single,Action<FirstRunPolicy,string> changed,bool rejoin = false,bool kept = true)
-    {
-        var a = new EditorChoice(ui,form,ClientText.Get(ClientKey.FirstDiffers),FirstSyncChoice.Differs.Select(v => FirstSyncChoice.DiffersText(v,DeviceWords.Device)).ToArray(),FirstSyncChoice.Differs.ToList().IndexOf(initial));
-        var wins = Effect();
-        var b = new EditorChoice(ui,form,ClientText.Get(ClientKey.FirstOneSide),FirstSyncChoice.OneSide.Select(FirstSyncChoice.OneSideText).ToArray(),FirstSyncChoice.OneSide.ToList().IndexOf(single));
-        var match = (TextView)form.GetChildAt(form.ChildCount-1)!.FindViewById<ViewGroup>(Resource.Id.choice_options)!.GetChildAt(FirstSyncChoice.OneSide.ToList().IndexOf(FolderStateChange.Match))!;
-        var goes = Effect();
-        a.Changed += Update; b.Changed += Update; Update();
-
-        TextView Effect() { var line = ui.Label("",form); line.SetTextAppearance(Resource.Style.RowText); return line; }
-        void Update() {
-            var winner = FirstSyncChoice.Differs[a.Index]; var side = FirstSyncChoice.OneSide[b.Index];
-            wins.Text = Joined(FirstSyncChoice.WinnerEffect(winner,DeviceWords.Device),ClientText.Get(ClientKey.FirstSyncSameFiles));
-            bool can = FirstSyncChoice.Refusal(winner,FolderStateChange.Match) == null; var first = ClientText.Get(ClientKey.FirstSyncChooseSide);
-            match.Enabled = can; match.Alpha = can ? 1 : Unavailable;
-            match.Text = string.Join('\n',new[] { FirstSyncChoice.OneSideText(FolderStateChange.Match),can ? null : first }.OfType<string>());
-            goes.Text = FirstSyncChoice.Refusal(winner,side) != null ? first
-                : Joined(kept && !rejoin ? ClientText.Get(ClientKey.FirstSyncKeptSide) : null,FirstSyncChoice.Effect(winner,side,DeviceWords.Device,rejoin,newest:false));
-            changed(winner,side);
-        }
-        static string Joined(params string?[] parts) => string.Join(' ',parts.OfType<string>());
-    }
 
     /// <summary>Dims the whole screen and says what is running, until it is dismissed.</summary>
     internal static Dialog Wait(ScreenActivity ui,string text)
@@ -261,16 +256,20 @@ internal sealed class PairQuestions
         else if (nothing) Goes(true,ClientText.Format(ClientKey.NothingFromDevice,DeviceWords.Device),nothing:true);
         if (dropbox) Goes(false,ClientText.Get(ClientKey.FoundOnlyInDropbox));
     }
-    private void SyncsFirst(FolderStateOutcome[] rows)
+    private void SyncsFirst(IEnumerable<FolderStateOutcome> rows)
     {
         if (!rows.Any(r => r.SyncsFirst())) return;
         Say(beside,global::SyncShark.Core.Contracts.Text.Get(TextKey.FolderSyncsFirst)); Say(beside,global::SyncShark.Core.Contracts.Text.Get(TextKey.FolderLeaveUnchanged));
     }
 
+    private void RemoveConfirm()
+    {
+        if (sheet.Dialog.FindViewById(Id.Button1) is {} old) ((ViewGroup)old.Parent!).RemoveView(old);
+    }
     private void Name((string Title,string Main) words,bool danger)
     {
         // The look of the main button belongs to the choices as they are now.
-        if (sheet.Dialog.FindViewById(Id.Button1) is {} old) ((ViewGroup)old.Parent!).RemoveView(old);
+        RemoveConfirm();
         var sign = sheet.Dialog.FindViewById<ImageView>(Resource.Id.sheet_sign)!; sign.SetImageResource(Resource.Drawable.shark_fin); sign.ImageTintList = null;
         sheet.SetTitle(words.Title).SetPositiveButton(words.Main,(_,_) => answer.TrySetResult(Accepted),danger);
     }

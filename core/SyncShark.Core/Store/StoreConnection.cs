@@ -78,7 +78,7 @@ internal sealed class StoreConnection : IDisposable
         Num(r, "base_exists") == 1
             ? new(Num(r, "base_is_folder") == 1, Num(r, "base_local_file_id"), Num(r, "base_local_size"), Num(r, "base_local_mtime"),
                 Str(r, "base_remote_id"), Str(r, "base_remote_rev"), Str(r, "base_remote_hash"),
-                Num(r, "base_remote_size"), Num(r, "base_remote_modified"))
+                Num(r, "base_remote_size"), Num(r, "base_remote_modified"), Num(r, "base_missed") == 1)
             : null,
         checked((int)(long)r["tries"]), Str(r, "last_error"));
     internal static void Facts(SqliteCommand cmd, LocalFacts? l, RemoteFacts? r, string? ln, string? rn, string prefix = "")

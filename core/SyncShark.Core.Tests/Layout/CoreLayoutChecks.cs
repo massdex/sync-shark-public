@@ -66,6 +66,8 @@ internal static class CoreLayoutChecks
             LayoutProbes.Installer(compilation, core, cli, faults);
             PortableShared(compilation, core, cli, faults);
         }
+        if (Path.GetFileNameWithoutExtension(project) == "SyncShark.Dropbox")
+            LayoutProbes.Accounts(compilation, core, folder, faults);
         if (Path.GetFileNameWithoutExtension(project) == "SyncShark.Core") LayoutProbes.Core(compilation, faults);
     }
 
@@ -75,7 +77,11 @@ internal static class CoreLayoutChecks
         if (installer && !InstallerLink(core, folder, Path.GetRelativePath(folder, tree.FilePath).Replace('\\', '/'))) return [];
         if (!seen.Add(tree.FilePath)) return [];
         var parts = Path.GetRelativePath(core, tree.FilePath).Replace('\\', '/').Split('/');
-        var module = installer ? "Installer" : parts[0] switch { "SyncShark.Core" => parts[^1] == "Repair.cs" ? "Repair" : parts[1], "SyncShark.Cli" when parts[1] == "Shared" => "Shared", _ => parts[0].Split('.')[^1] };
+        var module = installer ? "Installer" : parts[0] switch {
+            "SyncShark.Core" => parts[^1] == "Repair.cs" ? "Repair" : parts[1],
+            "SyncShark.Cli" when parts[1] == "Shared" => "Shared",
+            "SyncShark.Dropbox" when parts[1] == "Google" => "Google",
+            _ => parts[0].Split('.')[^1] };
         return LayoutRules.Violations(compilation.GetSemanticModel(tree), module, parts[^1], installer).Select(fault => $"{tree.FilePath}: {fault}");
     }
 
@@ -108,11 +114,15 @@ internal static class CoreLayoutChecks
     private static string AssemblyName(string project) => XDocument.Load(project).Descendants("AssemblyName").Select(x => x.Value).FirstOrDefault() ?? Path.GetFileNameWithoutExtension(project);
     private static bool Inside(string root, string path) => !Path.IsPathRooted(Path.GetRelativePath(root, path)) && Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar)[0] != "..";
 
+    internal static bool GoogleNamespace(string ns) => ns == "SyncShark.Google" || ns.StartsWith("SyncShark.Google.", StringComparison.Ordinal);
+
     internal static string Module(INamedTypeSymbol type) => type.ContainingNamespace.ToDisplayString() switch
     {
         "SyncShark.Core.Loop" when type.Name is "Repair" or "RepairResult" => "Repair",
         "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api" => "Shared",
         "SyncShark.Host.Presentation" => "Host",
+        var ns when GoogleNamespace(ns) => "Google",
+        var ns when ns.StartsWith("SyncShark.Dropbox.", StringComparison.Ordinal) => "Dropbox",
         var ns when ns.StartsWith("SyncShark.", StringComparison.Ordinal) => ns.Split('.')[^1],
         _ => ""
     };

@@ -39,6 +39,10 @@ public static class CliSyntax
         return (commands, options, CliCatalogResource.Methods(root), reads);
     }
 
+    /// <summary>The Drive service word shared by the command line and desktop.</summary>
+    public static string GoogleService { get; } = Catalog.Options.Values.Single(o => o.Key == OptionKeys.Service)
+        .Values.Single(value => value != OptionKeys.DropboxValue);
+
     /// <summary>Each usage is a full line, followed by its catalog description.</summary>
     public static string Help() => string.Join(Environment.NewLine, Catalog.Commands.Select(c => c.Usage + Environment.NewLine +
         Text.Get(TextKey.CliHelpEffectLine, (TextArg.Value, c.Effect))));

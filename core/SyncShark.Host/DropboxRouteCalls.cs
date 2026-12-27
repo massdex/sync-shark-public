@@ -20,6 +20,7 @@ internal static class DropboxRouteCalls
 
     internal static async Task<ApiResult> Call(AccountFileActions files,DropboxCall p,CancellationToken ct)
     {
+        if (Connections.IsGoogle(p.Account)) return new(ApiResult.Refused,Refusal:TextKey.GoogleFoldersOnly);
         if (!Routes.Admits(p.Route)) return new(ApiResult.Invalid);
         if (Routes.PolicyOf(p.Route) == Routes.Policy.Write && p.Preview) return new(ApiResult.Refused,Refusal:TextKey.DropboxConfirm);
         var style = Routes.StyleOf(p.Route);

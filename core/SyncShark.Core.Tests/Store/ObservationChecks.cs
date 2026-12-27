@@ -136,6 +136,40 @@ internal static class ObservationChecks
         Check.Require(replacement?.Local == file && replacement.Base is { IsFolder: false } && replacement.Base.LocalFileId == file.FileId, "Missing root was not recorded as its replacement");
     }
 
+    // The notice about a file and a folder of one name stays, with its Ignore, while both are only read again. It ends when either is gone.
+    internal static async Task ClashOfKinds(Db db, string p)
+    {
+        const string name = "clash", reason = nameof(TextKey.FailKindDiffers);
+        var key = PathNames.Key(name);
+        var folder = new LocalFacts(true, 301, 0, 1);
+        var file = new RemoteFacts(false, "clash", "r1", "h1", 2, 3);
+        async Task See(bool scan, LocalFacts? l, RemoteFacts? r)
+        {
+            if (!scan) { await Local(db, p, name, l); await Remote(db, p, name, r); return; }
+            await using var pass = await db.Observed.OpenRepairAsync(p, false, key, default);
+            if (l != null) await pass.AddLocalAsync([new(name, l)], default);
+            if (r != null) await pass.AddRemoteAsync([new(name, r)], default);
+            await pass.MergeAsync(true, true, default);
+        }
+        foreach (var scan in new[] { false, true })
+            foreach (var gone in new[] { Side.Local, Side.Remote })
+            {
+                var when = $"{(scan ? "scan" : "page")}, {gone}";
+                await See(false, folder, file);
+                var read = (await Row(db, p, name))!;
+                await db.Base.RecordAsync(p, [new(read, RecordKind.Failed, read.Local, read.Remote, null, reason, 0)], default);
+                Check.Require(await db.Pairs.IgnoreAsync(p, name, default), "The notice could not be ignored: " + when);
+                var (touched, edited) = (folder with { MtimeTicks = 2 }, file with { Rev = "r2", Hash = "h2" });
+                await See(scan, touched, edited);
+                Check.Require(await Row(db, p, name) is { LastError: reason } again && again.Local == touched && again.Remote == edited &&
+                    await db.Observed.DirtyKeysAsync(p, default).AnyAsync(d => d.Key == key && d.Ignored), "Read again, the notice or its Ignore was lost: " + when);
+                await See(scan, gone == Side.Local ? null : touched, gone == Side.Remote ? null : edited);
+                var left = (await Row(db, p, name))!;
+                Check.Require((left.Local == null) == (gone == Side.Local) && (left.Remote == null) == (gone == Side.Remote), "The wrong side is gone: " + when);
+                Check.Require(left.LastError == null, "One name is gone and the notice stayed: " + when);
+            }
+    }
+
     // A Dropbox folder that became a file clears the remote facts of its old descendants only.
     internal static async Task FolderBecameFile(Db db, string p)
     {
