@@ -37,6 +37,7 @@ public sealed class ActivityReader
     private readonly Func<RunLine,RunHistory?,string,bool> matches;
     private readonly Func<RunLines,CancellationToken,Func<DateTime,Task>?,Task<ApiResult>> read;
     private DateTime? PreviousDay;
+    private bool otherDevice;
 
     private ActivityReader(ActivityQuery query, int capacity, Func<RunLine,RunHistory?,string,bool> search,
         Func<RunLines,CancellationToken,Func<DateTime,Task>?,Task<ApiResult>> read) {
@@ -49,7 +50,7 @@ public sealed class ActivityReader
     /// <summary>One selection predicate for physical and executing sources.</summary>
     public static bool Selected(ActivityRequest q,PairDef p) => (q.Pair==null || q.Pair==p.Id) && (string.IsNullOrEmpty(q.Account) || q.Account==p.ConnectionId);
     /// <summary>Compare decoded filters by value, not collection identity.</summary>
-    public static bool SameSelection(ActivityRequest? old,ActivityRequest next) => old!=null && old.Account==next.Account && old.Pair==next.Pair && old.DetailLog==next.DetailLog &&
+    public static bool SameSelection(ActivityRequest? old,ActivityRequest next) => old!=null && old.Device==next.Device && old.Account==next.Account && old.Pair==next.Pair && old.DetailLog==next.DetailLog &&
         old.Query.Operations.SetEquals(next.Query.Operations) && old.Query.Types.SetEquals(next.Query.Types) &&
         old.Query with { Operations=next.Query.Operations, Types=next.Query.Types } == next.Query;
     internal static bool Current(ActivityQuery q) => q.Show!=ActivityFilter.Runs && q.Span==null && q.Since<=DateTime.Today && q.Until>DateTime.Today;
@@ -121,7 +122,7 @@ public sealed class ActivityReader
     /// <summary>The selection opened again when a read answers that its bookmark is gone; null for any other answer.</summary>
     public static ActivityRequest? Reopened(ActivityRequest sent, ApiResult? result) =>
         result?.Status == ApiResult.Faults.Missing && sent.Action != ActivityRead.Open ? Opening(sent) : null;
-    private static ActivityRequest Opening(ActivityRequest sent) => new(ActivityRead.Open, sent.Query, sent.Account, sent.Pair, sent.DetailLog);
+    private static ActivityRequest Opening(ActivityRequest sent) => new(ActivityRead.Open, sent.Query, sent.Account, sent.Pair, sent.DetailLog, Device: sent.Device);
 
     /// <summary>False leaves the previous window and stack in place when a seed could not be read.</summary>
     public static bool AcceptScroll(ActivityRequest sent, ActivityRequest accepted, List<HistoryKey> above) {
@@ -200,7 +201,7 @@ public sealed class ActivityReader
         ct.ThrowIfCancellationRequested();
         if (request.Query == null || capacity <= 0 || request.Action==ActivityRead.Progress || request.Before!=null || request.Move!=null || request.Take!=null || request.First!=null || request.Count!=null) return new(ApiResult.Faults.Invalid);
         if (request.Account == string.Empty) request = request with { Account = null };
-        var reader = new ActivityReader(request.Query,capacity,search ?? Matches(request.Query.Search ?? string.Empty,device,bin),read) { PreviousDay = request.PreviousDay };
+        var reader = new ActivityReader(request.Query,capacity,search ?? Matches(request.Query.Search ?? string.Empty,device,bin),read) { PreviousDay = request.PreviousDay, otherDevice = request.Device != null };
         async Task Earlier(DateTime date) {
             if (reader.PreviousDay >= date || date >= request.Query.Since) return;
             ct.ThrowIfCancellationRequested();
@@ -268,7 +269,8 @@ public sealed class ActivityReader
                 }
                 return null;
             }
-            if (!item.Open && s.Current) return null;
+            // Without its end, nothing here tells whether another device's run still goes on or was cut off.
+            if (!item.Open && (s.Current || otherDevice)) return null;
             run = ActivityMatch.Settled(run,item.Open);
         } else if (run != null && backwards != null) {
             if (backwards.Value) s.Ends[run.Kind] = run.Start;

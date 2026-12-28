@@ -8,8 +8,8 @@
 .DESCRIPTION
     Given a base commit and the head commit checked out in -Repo, the gate:
       1. with -RunTests, builds the core test project in Debug once;
-      2. with -RunTests or -StaticFence, runs the whole core check registry
-         and the documentation and clone comparisons;
+      2. with -RunTests, runs the whole core check registry; with -RunTests or
+         -StaticFence, runs the documentation and clone comparisons;
       3. runs tools/ci/check-spec-ratchet.py as CI does and reports the size rows
          and structure-debt.md sections that need a refresh for changed product sources;
       3b. runs the deterministic checks in tools/ci (receipt freshness, grown units,
@@ -18,7 +18,8 @@
       4. with -Report or -Reports, flags file:line citations whose line no longer
          holds the cited symbol (optionally against -CitationsSha);
       5. requires core, documentation and clone evidence, plus the release comparison
-         outside advisory CI lanes. Missing mandatory checks exit 2.
+         outside advisory CI lanes. In CI the core job proves the registry instead of
+         -StaticFence. Missing mandatory checks exit 2.
 
     Run this gate on a checkout of the CI run's exact public head.
     The mirror changes source hashes; its temporary export is removed after publication.
@@ -71,8 +72,8 @@
     runs and the gate returns INCOMPLETE, because mandatory evidence is missing.
 
 .PARAMETER StaticFence
-    Use the Release core runner and compiler reports the same CI job built from the exact
-    head. Outside that job use -RunTests; an existing binary alone is not build evidence.
+    Use the compiler reports the same CI job built from the exact head; the core job of that
+    run proves the registry. Outside CI use -RunTests; without it core evidence is missing.
 
 .PARAMETER SkipRatchet
     Diagnostic-only skip; always yields INCOMPLETE and exit 2, never clearance.
@@ -116,7 +117,7 @@ foreach ($part in 'MandatoryChecks', 'LaneSelection', 'CheckRegistryIndex', 'Pre
     'PreReviewCheckFixture') {
     . (Join-Path $PSScriptRoot "ci/$part.ps1")
 }
-$script:RequiredChecks = @('core', 'doc', 'clone')
+$script:RequiredChecks = @('doc', 'clone')
 $script:CheckResults = @{}
 $script:Attention = [System.Collections.Generic.List[string]]::new()
 $script:Assertions = 0
@@ -169,8 +170,7 @@ $touchedSrc = @($changed | Where-Object { $_.Path -like 'core/*' -and $_.Path -n
 
 # 1. Build: only with -RunTests. The core runner references the product projects.
 $onRunner = $env:GITHUB_ACTIONS -eq 'true' -and $env:GITHUB_SHA -ceq $headFull
-$configuration = if ($RunTests) { 'Debug' } else { 'Release' }
-$buildOk = $StaticFence -and $onRunner
+if (Test-CoreEvidenceRequired $RunTests $StaticFence $onRunner) { $script:RequiredChecks += 'core' }
 if ($RunTests) {
     $build = Invoke-Native -FileName 'dotnet' -Arguments 'build "core/SyncShark.Core.Tests/SyncShark.Core.Tests.csproj" -c Debug --nologo -p:NoWarn=CA1416' -WorkingDirectory $Repo
     $buildOk = $build.ExitCode -eq 0
@@ -181,14 +181,13 @@ if ($RunTests) {
         $script:Attention.Add('build failed')
     }
 } else {
-    Write-Host 'BUILD skipped (only -RunTests builds; CI built its own runner before this step)'
+    Write-Host 'BUILD skipped (only -RunTests builds; the core job of a CI run builds its own runner)'
 }
 
 # 2. Core registry, documentation and clones.
 $registryIndex = Get-CheckRegistryIndex -Text (Get-HeadFileText -Root $Repo -Commit $headFull -Path 'core/SyncShark.Core.Tests/CheckRegistry.cs')
+if ($RunTests -and $buildOk) { Invoke-CoreEvidence -Root $Repo -Expected @($registryIndex.Groups.Keys) }
 if ($RunTests -or $StaticFence) {
-    if ($buildOk) { Invoke-CoreEvidence -Root $Repo -Configuration $configuration -Expected @($registryIndex.Groups.Keys) }
-    else { $script:Attention.Add('core evidence requires apphost and DLL from the current build') }
     Invoke-QualityEvidence -Root $Repo -HeadCommit $headFull -BaseCommit $baseFull -OnRunner $onRunner
 }
 

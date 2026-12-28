@@ -112,7 +112,12 @@ internal sealed class HistoryPage
         screen?.HostChanged();
     }
     internal void Preview() => new ActivityScreen(ui,this,CancellationToken.None).BuildView();
-    internal void Resume() { if (visible == null) Open(); }
+    internal void Resume()
+    {
+        if (visible != null) return;
+        Open();
+        ui.UpdateNavigation();
+    }
     internal void Open()
     {
         Stop(); visible = CancellationTokenSource.CreateLinkedTokenSource(ui.Token);

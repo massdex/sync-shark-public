@@ -4,7 +4,7 @@ using static SyncShark.Cli.Shared.CliSyntax;
 
 namespace SyncShark.Cli;
 
-/// <summary>Routes detached log reads, the diagnostics export, updates and the administrator approval locally and sends other commands to the host.</summary>
+/// <summary>Routes detached log reads, the diagnostics export, updates, the administrator approval and the start with Windows locally and sends other commands to the host.</summary>
 public static class Cli
 {
     /// <summary>Use ResourceNames.LogDirectory for detached log reads. Confirmed host absence renders HostNotRunning for a non-log read; never start the host on a read.</summary>
@@ -29,6 +29,9 @@ public static class Cli
 
         if (invocation.CommandKey == CommandKeys.SetupApprove)
             return await ApprovalCommand.RunAsync(AdministratorApproval.Installed, error);
+
+        if (invocation.CommandKey == CommandKeys.SettingsStartWithWindows)
+            return StartupCommand.Run(invocation, WindowsStartup.RunKey, error);
 
         Task<(int? ExitCode, bool ReceivedExit)> Send(CancellationToken token) =>
             new HostClient().SendAsync(invocation, output, error, token);

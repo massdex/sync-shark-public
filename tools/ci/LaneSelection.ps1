@@ -10,3 +10,8 @@ function Get-RunKind([string]$Ref) {
 function Test-ReleaseComparisonRequired([string]$Ref) {
     -not $Ref -or ((Get-RunKind $Ref) -eq 'full' -and $Ref -notlike 'refs/heads/ci/int-prep-*')
 }
+
+# In CI the core job of the same run proves the registry; everywhere else this gate has to.
+function Test-CoreEvidenceRequired([bool]$RunTests, [bool]$StaticFence, [bool]$OnRunner) {
+    $RunTests -or -not ($StaticFence -and $OnRunner)
+}

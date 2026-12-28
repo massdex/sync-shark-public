@@ -20,6 +20,8 @@ public static class RoutesChecks
         Check.Require(limits == (1000, 25, 1000), $"search, thumbnail or copy batch limit {limits}");
         Check.Require(Routes.MaxEntries("files/upload_session/finish_batch_v2") == 1000,
             "finish batch limit");
+        var raw = (Copy: Routes.MaxEntries("files/copy_batch"), Move: Routes.MaxEntries("files/move_batch"), Finish: Routes.MaxEntries("files/upload_session/finish_batch"), Append: Routes.MaxEntries("files/upload_session/append_batch"), Start: Routes.MaxEntries("files/upload_session/start_batch"));
+        Check.Require(raw == (1000, 1000, 1000, 500, 1000), $"raw batch limits {raw}");
         Check.Require(Routes.ContentRequestBytes == 150L * 1024 * 1024, "content request bytes");
         Check.Require(Routes.RelocationFiles == 10000, "relocation files");
         // Update-DropboxRoutes.ps1 writes this catalog; it must carry the loopback head with its

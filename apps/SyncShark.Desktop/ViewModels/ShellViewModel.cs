@@ -62,7 +62,8 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         _dispatcher = dispatcher;
         settings ??= SettingsParser.Load();
         _statusFreshness = new FreshnessGate(dispatcher);
-        Runs = new RunsViewModel(dispatcher, released,external,settings) { Account = () => SelectedAccountId };
+        Runs = new RunsViewModel(dispatcher, released,external,settings) { Account = () => SelectedAccountId, AccountNames = () => Accounts?.Names };
+        Runs.Devices.ChooseAccount = id => ChangeAccount(id);
         Runs.SetVisible(false);
         var runsItem = new NavigationItem(ClientText.Get(ClientKey.ActivityTab), "activity", Runs);
         var scoped = new AccountHost(released, () => SelectedAccountId);
@@ -77,6 +78,11 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
             () => QuitRequested?.Invoke(), dialogs, external, PairsPage.ResolveDraft, settings) {Account=() => SelectedAccountId.Length == 0 ? null : AccountName.Label(Accounts.Names, SelectedAccountId)};
         Navigation = new() { runsItem, new(ClientText.Get(ClientKey.Pairs), NavGlyph.link.ToString(), pairs) };
         Runs.OpenPair = id => OpenPair(id);
+        filesPage.SearchActivity = name => {
+            Runs.SetHomeFilters(ActivityFilter.AllActivity, Runs.HistoryPeriod, null, name);
+            Runs.Detail = null;
+            SelectView(Runs, PairOption.All.PairId);
+        };
         var home = homePage = CreateHome(scoped,notices,external,host,released,dialogs,settings);
         Navigation.Insert(0, new(ClientText.Get(ClientKey.HomePage), NavGlyph.home.ToString(), home));
         Navigation.Add(new(ClientText.Get(ClientKey.Notices), NavGlyph.attention.ToString(), notices));
@@ -127,6 +133,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         if (e.PropertyName != nameof(Accounts.Names)) return;
         if (SelectedAccountId.Length != 0 && !Accounts.Names.ContainsKey(SelectedAccountId)) _ = ChangeAccount(string.Empty, chosen: false);
         OnPropertyChanged(nameof(AccountOptions));
+        Runs.Devices.KeepIn(SelectedAccountId);
         OnPropertyChanged(nameof(SelectedAccountId));
     }
 
@@ -182,6 +189,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         if (_hostUsable && CurrentViewModel == noticesPage) noticesPage.Refresh();
         PairsPage.Refresh(false);
         Runs.OperationCategory = null;
+        Runs.Devices.KeepIn(value);
         if (readActivity) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
     }
     // The tray shows the chosen account's pairs.

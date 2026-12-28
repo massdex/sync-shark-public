@@ -190,6 +190,36 @@ internal static class PairLoopChecks
         }
         finally { await RepairChecks.Stopped(running, stop); }
     }
+    private static Task TwinsWaitForRename() => WithClock(async (clock, _, pair, cloud, db) =>
+    {
+        await db.Pairs.SetRulesAsync(pair.Id, r => r with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)] }, default);
+        var log = new RepairChecks.Log();
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false };
+        var other = cloud.User.CreateFolder(pair.RemoteRoot + "/other");
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        var twins = new[] { "A", "a" }.Select(id => new RemoteSeen(RelativePaths.RefusedSpelling("twin", id),
+            new(false, id, null, null, RemoteFacts.NonDownloadable, 0))).ToArray();
+        await db.Observed.ApplyRemoteAsync(pair.Id, [new("twin", new(false, twins[0].Path, null, null, -1, 0)), .. twins, new("other", other)],
+            cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        var (loop, startStop, running) = StartLoop(pair, db, volume, new Reader(cloud), cloud, log, clock); using var stop = startStop;
+        PairRules Rules() => db.Pairs.Find(pair.Id)!.Rules;
+        try
+        {
+            await Settle(loop, clock, stop, running, "the twins waited", () => db.Pairs.Find(pair.Id, PathNames.Key("twin"))?.Tries > 0);
+            Check.Require(Rules() is { FirstSynced: true, FirstSyncs.Count: 0 } && await db.Observed.NextDueAsync(pair.Id, default) == long.MaxValue,
+                "The twins held the first sync open or scheduled a retry");
+            PressedRetryCheck.PassMonth(clock);
+            PairRules? saved = null;
+            await db.Pairs.SetRulesAsync(pair.Id, r => saved = r with { Removals = [new("other", Side.Remote)] }, default);
+            loop.RulesSaved(saved!);
+            await Settle(loop, clock, stop, running, "the unrelated untick completed", () => Rules() is { Exclusions: [{ Path: "other", Kept: Kept.Local }], Removals.Count: 0 });
+            Check.Require(twins.All(t => db.Pairs.Find(pair.Id, PathNames.Key(t.Path))?.Remote == t.Facts), "A waiting item lost its ID");
+            Check.Require(await db.Notices.NoticesAsync(pair.Id, default).ToArrayAsync() is
+                [{ Path: "twin", Error: nameof(TextKey.FailNameForbidden), Argument: "twin", Tries: 1, NextTryMs: long.MaxValue }],
+                "The twins did not keep one names notice at their real path");
+        }
+        finally { await RepairChecks.Stopped(running, stop); }
+    });
     // The store names a waiting file only when no other item has a next try; an item that waits for a change has none.
     private static async Task OnlyOneWaitingFileHasAName()
     {
@@ -579,11 +609,12 @@ internal static class PairLoopChecks
         new(nameof(ActivityAtOpening), ActivityAtOpening), new(nameof(ActivityAfterScan), ActivityAfterScan),
         new(nameof(ConfirmedUploads), () => ConfirmedUploads(false)), new(nameof(ConfirmedUploads) + "AfterProbe", () => ConfirmedUploads(true)));
 
-    internal static async Task WithClock(Func<FakeTimeProvider, Convergence.PcUser, PairDef, FakeDropbox, Db, Task> check)
+    internal static async Task WithClock(Func<FakeTimeProvider, Convergence.PcUser, PairDef, FakeDropbox, Db, Task> check, Func<FakeTimeProvider, FakeDropbox>? account = null)
     {
         var clock = new FakeTimeProvider();
         using var pc = new Convergence.PcUser(clock);
-        var (pair, cloud) = await RepairChecks.Bound(pc, clock);
+        var cloud = account?.Invoke(clock) ?? new(clock);
+        var pair = await RepairChecks.Bound(Directory.CreateDirectory(pc.At("pair")).FullName, cloud);
         await using var db = await RepairChecks.Stored(pc, pair, clock);
         await check(clock, pc, pair, cloud, db);
     }
@@ -633,12 +664,8 @@ internal static class PairLoopChecks
         } finally { await RepairChecks.Stopped(running, stop); }
     }
 
-    private static async Task ConfirmedUploads(bool probe)
+    private static Task ConfirmedUploads(bool probe) => WithClock(async (clock, _, pair, cloud, db) =>
     {
-        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
-        var cloud = new FakeDropbox(clock) { UploadBatchMaximum = 2 };
-        var pair = await RepairChecks.Bound(Directory.CreateDirectory(pc.At("pair")).FullName, cloud);
-        await using var db = await RepairChecks.Stored(pc, pair, clock);
         var refused = new UnauthorizedAccessException("private path");
         int probes = 0, effects = 0, waits = 0, records = 0;
         var log = new ActivityLog(line => {
@@ -675,7 +702,7 @@ internal static class PairLoopChecks
                 if (probe && attempt == 1) await RepairChecks.Until("the first retry", Task.CompletedTask, running, stop.Token, clock.AdvanceToNextTimer);
             }
         } finally { await RepairChecks.Stopped(running, stop); }
-    }
+    }, clock => new(clock) { UploadBatchMaximum = 2 });
 
     private static async Task DiskFullRetry()
     {
@@ -1141,6 +1168,7 @@ internal static class PairLoopChecks
         await LateActivityCompletion();
         await UnreadIsTriedAgain(changed: true);
         await UnreadIsTriedAgain(changed: false);
+        await TwinsWaitForRename();
         await UnreadWaitsForChange();
         await OnlyOneWaitingFileHasAName();
         await OneRefusedFileIsNamed();

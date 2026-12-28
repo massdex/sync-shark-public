@@ -32,11 +32,20 @@ internal sealed class SyncedPair : IAsyncDisposable
     /// <summary>The most rows one turn decides.</summary>
     internal int TurnSize { get; set; } = int.MaxValue;
 
+    private volatile PathScope published = null!;
+    internal PathScope Published => published;
+    internal PathScope Saved() => new(db.Pairs.Find(pair.Id)!);
+    internal async Task Publish(Task save)
+    {
+        await save;
+        published = Saved();
+    }
+
     /// <summary>A first sync of the whole pair whose scan is over.</summary>
     internal Task Range(FirstRunPolicy differs, OneSidePolicy oneSide) =>
-        db.Pairs.SetRulesAsync(pair.Id, r => r with { FirstSyncs = [new("", differs, oneSide, Scanned: true)] }, default);
+        Publish(db.Pairs.SetRulesAsync(pair.Id, r => r with { FirstSyncs = [new("", differs, oneSide, Scanned: true)] }, default));
 
-    internal Task Exclude(params string[] paths) => db.Pairs.SetRulesAsync(pair.Id, r => r with { Exclusions = [.. paths.Select(p => new Exclusion(p))] }, default);
+    internal Task Exclude(params string[] paths) => Publish(db.Pairs.SetRulesAsync(pair.Id, r => r with { Exclusions = [.. paths.Select(p => new Exclusion(p))] }, default));
 
     /// <summary>A pair whose files, and the folders above them, are the same on both sides and recorded as synced. A name that ends with a slash is an empty folder.</summary>
     internal static Task<SyncedPair> Synced(params string[] files) => Synced(_ => [1], files);
@@ -82,6 +91,7 @@ internal sealed class SyncedPair : IAsyncDisposable
         await f.Observe([.. names.Select(f.Seen)]);
         await f.db.Observed.ApplyRemoteAsync(f.pair.Id, [.. await Task.WhenAll(names.Select(async n => new RemoteSeen(n, await f.InDropbox(n))))], null, default);
         await f.db.Base.RecordAsync(f.pair.Id, [.. names.Select(n => f.Row(n)!).Select(r => new Recorded(r, RecordKind.Synced, r.Local, r.Remote, null, null, 0))], default);
+        f.published = new(f.pair);
         return f;
     }
 
@@ -120,7 +130,7 @@ internal sealed class SyncedPair : IAsyncDisposable
         var log = new RepairChecks.Log(line => { var part = line.Split(LogLine.FieldSeparator); if (part is ["Failed", var tried, var item, ..]) failed.Add(tried + " " + item); if (part is not ["Effect", var op, var path, ..]) return; sent.Add(op + " " + path); if (sent[^1] == last) { ended!.Cancel(); ended.Token.ThrowIfCancellationRequested(); } });
         await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
         var loop = new PairLoop(pair, db, volume, Files, _ => new((Reader ?? cloud, cloud)), settings, log, TimeProvider.System);
-        var actor = new Actor(pair, () => new(db.Pairs.Find(pair.Id)!), db.Observed, db.Base, Files, Reader ?? cloud, Writer ?? cloud, settings, log, TimeProvider.System, () => { });
+        var actor = new Actor(pair, () => published, db.Observed, db.Base, Files, Reader ?? cloud, Writer ?? cloud, settings, log, TimeProvider.System, () => { }, savedScope: Saved);
         DueBatch Read() => DueBatch.Read(db, pair.Id, db.NowMs, TurnSize, default).Batch;
         // The limit holds inside a turn too; the app's end, when it comes, is not a timeout.
         string due = "";
@@ -128,6 +138,7 @@ internal sealed class SyncedPair : IAsyncDisposable
         {
             while (Read() is { Rows.Count: > 0 } batch)
             {
+                published = batch.Scope;
                 due = string.Join(", ", batch.Rows.Select(r => r.Path));
                 ct.ThrowIfCancellationRequested();
                 await BatchPlanner.Turn(loop, actor, batch, cloud, feed, true, false, DateTimeOffset.UtcNow, db, settings, log, new(), ct);

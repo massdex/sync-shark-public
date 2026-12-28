@@ -12,6 +12,63 @@ numbers do not always descend: a few versions were tagged after later numbers
 had already shipped, and their position here follows when their code actually
 landed.
 
+## 0.4.115
+
+### Other devices
+
+- On Windows, Activity can now show the history of your other devices: choose one under Device at the top. A device that uses the same Dropbox account appears there once it runs a version with this feature.
+- For this, each such device keeps its history in a new folder, Sync Shark Activity, in your Dropbox. No pair syncs this folder. It shows as the last ignore rule of every pair, greyed out.
+- You can give this device the name that your other devices show, in Settings > General or with `settings device-name --name`. On the command line, `activity --account <id> --device <id>` reads another device's history; `devices list` shows the IDs.
+
+### Syncing
+
+- On Windows, if you move a folder into an excluded folder or give it an ignored name, or move files there while Sync Shark is closed, Sync Shark tries to download each online-only file at its new location before deleting its Dropbox copy and shows a notice if the download fails.
+- On Windows, new and moved files now sync while Sync Shark is running even if the pair folder is reached through a link to a parent folder.
+- On Windows, if Sync Shark is refused access to a pair folder while it is running, only that pair waits, with a notice, and it goes on by itself once the folder can be read again. Other pairs on the same drive keep syncing.
+- A file or folder you save under the name of an ignored item no longer deletes that item in Dropbox. It waits with a notice.
+- When a file in Dropbox replaces a folder with an excluded item in a subfolder, the synced files of that subfolder now go to the recovery bin too.
+- If a file in Dropbox belongs in a folder and this device has a file with that folder's name, the download waits until the name is free.
+- If you save a change to the folder choices or ignore rules while Sync Shark is working, deletions and replacements it had planned but not started are decided again with your new choices.
+- When you rename a folder and the other side has a file with its old name, the folder's exclusions and waiting first sync go with it. When you rename the file, they stay with the folder.
+- If a file left out of sync is moved onto the name of a file that Sync Shark could not read, it stays left out.
+- On Windows, a file left out of sync also stays left out when you rename it and its old name can no longer be read.
+- When the last kept item in the old copy of a moved folder is deleted, sync goes on with that folder.
+- If Sync Shark is refused when it follows a folder move from Dropbox, the original folder stays as it is until the move succeeds, also when the folder above it was deleted.
+- When another device changes only the capitals of a name, this device takes the new capitals and no longer changes them back in Dropbox.
+- If you delete a file or folder and put it back while Sync Shark is still busy uploading, it keeps its version history and shared links in Dropbox.
+- A file that you move while Dropbox is still sending a long list of changes is less often taken for a deletion.
+- On Windows, a file that a program is still writing is read once that program has closed it.
+- On Windows, when the record of changes on the PC cannot be read to its end, other changes go on syncing. Deletions in Dropbox and the deletion, replacement or move of whole folders wait until it can be read.
+- If a notice or a scan that is still to come cannot be saved, the pair tries again by itself instead of stopping.
+
+### Folder choices and settings
+
+- On Windows, after picking two folders you can go on changing single ticks. This may need a folder listing. Further clicks while it loads are ignored, and a failed listing shows an error without changing the ticks.
+- On Windows, if you untick the second folder again, the pair keeps its original folder. As with every untick, that folder then stays only on the side where you unticked it.
+- On Windows, when a folder that you kept on one side has come back on the other, a click on it changes what you see and is kept until you save.
+- On Windows, Settings > General > Start with Windows now has one switch for sync and one for the tray icon. Turn on Sync to have it run after a restart. `settings start-with-windows` sets the same two switches on the command line.
+- On Windows, the tray icon now connects by itself when Windows starts it before sync.
+- On Windows, an old start entry of the tray icon no longer opens the window after sign-in.
+
+### Files and Activity
+
+- On Windows, "Search Activity by Name" in Files opens Activity with the name of the selected file.
+
+### Messages and command line
+
+- Error messages no longer show internal words or database text. The log keeps the exact error.
+- The command line now refuses five more Dropbox batch commands that are over Dropbox's limits, before sending the batch.
+
+## Android 0.1.11
+
+- A notice that asks which version to keep lets you choose this phone's version or Dropbox's in the notice itself.
+- Folder choices can still be changed in the Save window; if the folders changed meanwhile, nothing is saved and the page asks for a review.
+- Home and Pairs say when Sync Shark waits for storage, and Home opens the storage settings.
+- An open list of notices is up to date again after an action.
+- Every pair shows as its last ignore rule, greyed out, that folders named Sync Shark Activity are never synced.
+- The shared sync changes of 0.4.114.
+- Known: a folder with a backslash in its name cannot be saved in the folder choices; some long menu entries and paths are cut off at large text.
+
 ## 0.4.114
 
 ### Syncing
@@ -54,6 +111,14 @@ landed.
 ### Accounts
 
 - On Windows, you can connect a Google Drive account and browse its folders. Nothing in Google Drive syncs yet.
+
+## Android 0.1.10
+
+- New Files page: upload, download, search, rename, move, copy, delete, share links, earlier versions, previews.
+- New look: Home, Pairs, Activity, Notices and Settings; failures are explained in plain words.
+- The notification says what sync does and can pause or resume all pairs.
+- The shared sync changes of 0.4.113.
+- After this update 0.1.9 can no longer read the app's data.
 
 ## 0.4.113
 

@@ -75,6 +75,11 @@ public static partial class LocalWalk
         finally { dir.Dispose(); }
     }
 
+    /// <summary>Where in the pair the item with this number is now; null when it is gone or outside the pair.</summary>
+    internal static string? PlaceOf(PairDef pair, long fileId, CancellationToken ct) =>
+        IdentityPaths.NamesById(pair.LocalRoot, Expected(pair.Roots ?? throw new ItemFailedException(pair.LocalRoot, TextKey.FailRootUnbound, null)), unchecked((ulong)fileId), false, ct) is [var full]
+            ? IdentityPaths.PlaceInPair(pair, full) : null;
+
     /// <summary>Opens this file for its attributes when its folder lists it as online-only and the caller then wants it. Null: it was left unopened.</summary>
     internal static SafeFileHandle? OpenOnlineOnly(string root, RootIds expected, string path, long fileId, Func<bool> wanted)
     {

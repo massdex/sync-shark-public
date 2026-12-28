@@ -119,6 +119,8 @@ public enum ClientKey
     BinDays,
     /// <summary>Explains why a retention period was rejected.</summary>
     BinDaysInvalid,
+    /// <summary>The device's name, in Settings and in the question before a restore.</summary>
+    DeviceName,
     RecoveryBinTitle, BinBytes, SeeBinSize, EmptyBinNow, EmptyBinWarning,
     ExportDiagnostics, DiagnosticsSaved, DiagnosticsFailed,
     UpdatesTitle, CheckForUpdates, UpdateNow, UpdateChecking, UpdateDownloading,
@@ -210,10 +212,12 @@ public enum ClientKey
     ReconnectAction,
     /// <summary>Disconnect name from this PC?</summary>
     DisconnectFromPc,
+    /// <summary>Search Activity by Name</summary>
+    FilesSearchActivity,
 #if WINDOWS
     // Texts of client-strings-windows.json: only Windows has these things.
     ExplorerOutsidePair, ExplorerOpenFailed, ExplorerInvalid, ExplorerIcon, OpenLocalFolder, FailedMarkAgreedRoot,
-    StartWithWindows, StartWithWindowsHint, StartupEntryInUse, SyncSharkTrayFormat, CloseWindow, BinLocation, InstalledApps,
+    StartWithWindows, StartWithWindowsHint, SyncAtSignIn, TrayAtSignIn, SyncSharkTrayFormat, CloseWindow, BinLocation, InstalledApps,
     DriveChooseUnused, DriveLetter, DriveTitle,
     /// <summary>Status while enabling an account drive.</summary>
     DriveSettingUp,
@@ -227,5 +231,9 @@ public enum ClientKey
     ApprovalHint,
     /// <summary>The question before a change to a pair downloads online-only files, and its line for each pair.</summary>
     OnlineOnlyDownload, OnlineOnlyDownloadAfter, OnlineOnlyDownloadTitle, OnlineOnlyDownloadOne, OnlineOnlyDownloadMany,
+    /// <summary>The device choice and the page of another device in Activity.</summary>
+    DeviceChoice, DeviceDetail, DeviceLatest, DeviceNoMatch, DeviceFolder,
+    /// <summary>What the device's name in Settings is for.</summary>
+    DeviceNameHint,
 #endif
 }

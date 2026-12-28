@@ -16,7 +16,7 @@ using Uri = Android.Net.Uri;
 namespace SyncShark.Android.Storage;
 
 /// <summary>The files and folders the user picked, outside any pair: by path on the phone's shared storage, or by the address that Android's own window
-/// gives for a file.</summary>
+/// gives for a file. It also owns the app's private copies of single files in its cache.</summary>
 internal static class SelectedFiles
 {
     private const string AddressStart = ContentResolver.SchemeContent + "://";
@@ -78,8 +78,7 @@ internal static class SelectedFiles
                     }, version.Size));
                 }
             }
-            copy = new(Path.Combine(Application.Context.CacheDir!.AbsolutePath, ResourceNames.NewId()), FileMode.CreateNew, FileAccess.ReadWrite,
-                FileShare.None, bufferSize: 0, FileOptions.DeleteOnClose);
+            copy = CacheCopy(FileShare.None, FileOptions.None);
             await file.CopyToAsync(copy, ct).WaitAsync(ct); // A read from a pipe that hangs cannot be cancelled; the user does not wait for it.
             given.CheckError(); // A pipe also ends when its app fails. This throws when the app said so.
             if ((size ?? given.StatSize) is >= 0 and var stated && copy.Length != stated) throw new IOException();
@@ -95,6 +94,28 @@ internal static class SelectedFiles
             throw;
         }
         finally { given.Close(); }
+    }
+
+    private static string CachePlace() => Path.Combine(Application.Context.CacheDir!.AbsolutePath, ResourceNames.NewId());
+
+    /// <summary>An empty private copy, which is deleted when it is closed.</summary>
+    internal static FileStream CacheCopy(FileShare share, FileOptions options) =>
+        new(CachePlace(), FileMode.CreateNew, FileAccess.ReadWrite, share, bufferSize: 0, options | FileOptions.DeleteOnClose);
+
+    /// <summary>The place for a private copy that the host writes or reads by path, in a new folder of its own; <see cref="DropCopy"/> deletes both.</summary>
+    internal static string NewCopy(string name) => Path.Combine(Directory.CreateDirectory(CachePlace()).FullName, name);
+
+    internal static void DropCopy(string? copy)
+    {
+        if (Path.GetDirectoryName(copy) is { } folder && Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+    }
+
+    /// <summary>Copies what the app that serves the file gives into the private copy.</summary>
+    internal static async Task FillCopy(Uri source, string copy)
+    {
+        await using (var from = Application.Context.ContentResolver!.OpenInputStream(source) ?? throw new IOException())
+        await using (var to = File.Create(copy))
+            await from.CopyToAsync(to);
     }
 
     private static ParcelFileDescriptor Open(string address, string name, CancellationToken ct) =>

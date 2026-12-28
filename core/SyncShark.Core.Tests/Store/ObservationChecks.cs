@@ -1,3 +1,4 @@
+using SyncShark.Core.Decide;
 using static SyncShark.Core.Tests.Store.StoreChecks;
 
 namespace SyncShark.Core.Tests.Store;
@@ -5,6 +6,123 @@ namespace SyncShark.Core.Tests.Store;
 /// <summary>What one page of observations stores, on the shared store of <see cref="StoreChecks"/>.</summary>
 internal static class ObservationChecks
 {
+    // A round and a write in flight: the round waits for that write's commit, and sees its rows and settings of one moment.
+    internal static async Task RoundWithSettingsWrite(string root)
+    {
+        await using var db = await Db.OpenAsync(Path.Combine(root, "round.db"), default);
+        const string p = "round";
+        await db.Pairs.AddAsync(new(p, "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var writing = Task.Run(() => db.Write(c =>
+        {
+            var pair = PairStore.One(c, p);
+            PairStore.Save(c, pair with { Rules = pair.Rules with { Exclusions = [new Exclusion("B")] } });
+            entered.Set(); release.Wait();
+            return 0;
+        }, default));
+        Check.Require(entered.Wait(Check.HangLimit), "The write did not start");
+        (DueBatch Batch, long? NextDueMs)? round = null;
+        var reader = new Thread(() => round = DueBatch.Read(db, p, 1, 10, default)) { IsBackground = true };
+        reader.Start();
+        var ranDuringWrite = reader.Join(100);
+        release.Set();
+        Check.Require(writing.Wait(Check.HangLimit) && reader.Join(Check.HangLimit), "The round and the write did not end");
+        Check.Require(!ranDuringWrite, "A round ran while a write held the store, so its rows and settings could differ");
+        Check.Require(round is { Batch.Pair.Rules.Exclusions: [var rule] } && rule.Path == "B", "The round did not see the committed settings and rows together");
+    }
+
+    // A file in Dropbox and a folder on this device share one name; the folder has a pending first sync and removal.
+    // A choice goes with its folder: a renamed file leaves it with the folder, and a renamed folder takes it along on either side.
+    internal static Task ChoiceStaysWithFolder(string root) => Check.All(
+        new("file renamed in Dropbox", () => FileRenameKeepsFolderChoices(root)),
+        new("folder renamed on the PC", () => FolderRenamedOnPcTakesChoices(root)),
+        new("folder renamed in Dropbox", () => FolderRenamedInDropboxTakesChoices(root)));
+
+    private static async Task<Db> ClashStore(string root, string file)
+    {
+        var db = await Db.OpenAsync(Path.Combine(root, file), default);
+        const string p = "choice";
+        await db.Pairs.AddAsync(new(p, "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
+        var range = new FirstSyncRange("A", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything);
+        await db.Pairs.SetRulesAsync(p, r => r with { Exclusions = [new("A/other")], FirstSyncs = [range], Removals = [new PendingRemoval("A", Side.Local)] }, default);
+        return db;
+    }
+
+    private static async Task FileRenameKeepsFolderChoices(string root)
+    {
+        await using var db = await ClashStore(root, "choice-file.db");
+        const string p = "choice";
+        var folder = new LocalFacts(true, 701, 0, 1);
+        var file = new RemoteFacts(false, "fileA", "r1", "h1", 2, 3);
+        await Local(db, p, "A", folder);
+        await Remote(db, p, "A", file);
+        await db.Observed.ApplyRemoteAsync(p, [new("A", null), new("B", file)], null, default);
+        ChoicesAt("A", db.Pairs.Find(p)!.Rules, "The renamed file took the folder's choices");
+    }
+
+    private static async Task FolderRenamedOnPcTakesChoices(string root)
+    {
+        await using var db = await ClashStore(root, "choice-pc.db");
+        const string p = "choice";
+        var folder = new LocalFacts(true, 701, 0, 1);
+        await Local(db, p, "A", folder);
+        await Remote(db, p, "A", new RemoteFacts(false, "fileA", "r1", "h1", 2, 3));
+        await db.Observed.ApplyLocalAsync(p, [new("A", null), new("B", folder)], null, default);
+        ChoicesAt("B", db.Pairs.Find(p)!.Rules, "The renamed PC folder did not take its choices along");
+    }
+
+    private static async Task FolderRenamedInDropboxTakesChoices(string root)
+    {
+        await using var db = await ClashStore(root, "choice-dropbox.db");
+        const string p = "choice";
+        var folder = new RemoteFacts(true, "folderA", null, null, 0, 0);
+        await Local(db, p, "A", new LocalFacts(false, 702, 2, 3));
+        await Remote(db, p, "A", folder);
+        await db.Observed.ApplyRemoteAsync(p, [new("A", null), new("B", folder)], null, default);
+        ChoicesAt("B", db.Pairs.Find(p)!.Rules, "The renamed Dropbox folder did not take its choices along");
+    }
+
+    // All three choices of ClashStore, and no other, are at this folder.
+    private static void ChoicesAt(string folder, PairRules rules, string otherwise) =>
+        Check.Require(rules.Exclusions.Select(e => e.Path).SequenceEqual([folder + "/other"]) &&
+            rules.FirstSyncs.SequenceEqual([new FirstSyncRange(folder, FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything)]) &&
+            rules.Removals.SequenceEqual([new PendingRemoval(folder, Side.Local)]),
+            otherwise + ": " + string.Join(", ", rules.Exclusions.Select(e => e.Path)) + "; " + string.Join(", ", rules.FirstSyncs) + "; " + string.Join(", ", rules.Removals));
+
+    // A look at an unread file without a number is not taken when it sees a left-out file that moved onto its place.
+    // An unrelated file, or a left-out folder with that number, does not hold the look.
+    internal static async Task LookAtMovedLeftOutFile(string root)
+    {
+        await using var db = await Db.OpenAsync(Path.Combine(root, "looks.db"), default);
+        const string p = "looks";
+        await db.Pairs.AddAsync(new(p, "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
+        await db.Pairs.SetRulesAsync(p, r => r with { Exclusions = [new("left")] }, default);
+        await Local(db, p, "left", new LocalFacts(false, 7, 10, 1));
+        await Local(db, p, "place", LocalFacts.Unread(false));
+        await Local(db, p, "own", LocalFacts.Unread(false));
+        var place = (await Row(db, p, "place"))!;
+        var own = (await Row(db, p, "own"))!;
+        var other = new LocalFacts(false, 8, 20, 2);
+        var taken = await db.Observed.ApplyLocalAsync(p, [
+            (place, new LocalSeen("place", new LocalFacts(false, 7, 20, 2))),
+            (own, new LocalSeen("own", other))], default);
+        Check.Require(!taken.Contains(place.Key) && taken.Contains(own.Key), "The look at the moved left-out file was taken, or an unrelated unread file was held");
+        Check.Require((await Row(db, p, "place")) is { Local.Size: -1, LastError: nameof(TextKey.FailLocalUnreadable) } kept &&
+            kept.Local.FileId == 0 && (await Row(db, p, "own"))?.Local == other, "The dropped look lost the unread notice, or the unrelated look was not stored");
+        await db.Observed.ApplyLocalAsync(p, [new LocalSeen("left", null), new LocalSeen("place", new LocalFacts(false, 7, 20, 2))], null, default);
+        Check.Require(db.Pairs.Find(p)!.Rules.Exclusions.Select(e => e.Path).SequenceEqual(["place"]) &&
+            (await Row(db, p, "place")) is { Local.Size: 20, LastError: null }, "The observer's move did not leave the item out at its new name");
+        await db.Pairs.SetRulesAsync(p, r => r with { Exclusions = [new("folder")] }, default);
+        await Local(db, p, "left", null);
+        await Local(db, p, "folder", new LocalFacts(true, 7, 0, 1));
+        await Local(db, p, "same-number", LocalFacts.Unread(false));
+        var folderLook = (await Row(db, p, "same-number"))!;
+        var folderTaken = await db.Observed.ApplyLocalAsync(p, [(folderLook, new LocalSeen("same-number", new LocalFacts(false, 7, 20, 2)))], default);
+        Check.Require(folderTaken.Contains(folderLook.Key) && (await Row(db, p, "same-number"))?.Local == new LocalFacts(false, 7, 20, 2),
+            "A left-out folder's number held the look at a file");
+    }
+
     internal static async Task Observations(Db db, PairDef pair)
     {
         var p = pair.Id;
@@ -32,6 +150,117 @@ internal static class ObservationChecks
         await Remote(db, p, "folder/k", r);
         await Remote(db, p, "folder", null);
         Check.Require((await Row(db, p, "folder/k"))?.Remote == null, "Folder tombstone retained child facts");
+        await ArrivedWithTheEnding(pair.LocalRoot);
+        await RenamedHereToTheEnding(pair.LocalRoot);
+        await CapitalsChangedElsewhere(pair.LocalRoot);
+    }
+
+    private const string Named = "same", NamedChild = Named + "/child", OtherCapitals = "SAME", ItemId = "id:item", ChildId = "id:child";
+    private static readonly string Suffix = SettingsParser.Load().CaseRenameSuffix, WithEnding = Named + Suffix, ChildWithEnding = WithEnding + "/child";
+
+    // A pair with one item that is synced under one spelling on both sides: a file, or a folder with one file in it.
+    private static async Task<(LocalFacts Pc, RemoteFacts Dropbox)[]> OneSpelling(Db db, string p, string root, bool folder)
+    {
+        await db.Pairs.AddAsync(new(p, p, root, "", "dropbox", "account", new([], []), null, null), default);
+        (LocalFacts Pc, RemoteFacts Dropbox)[] facts = [
+            (new(folder, 11, folder ? 0 : 2, 3), new(folder, ItemId, folder ? null : "rev", folder ? null : "hash", folder ? 0 : 2, 1)),
+            (new(false, 12, 2, 3), new(false, ChildId, "rev", "hash", 2, 1))];
+        foreach (var (path, i) in new[] { (Named, 0), (NamedChild, 1) }.Take(folder ? 2 : 1))
+        {
+            await Local(db, p, path, facts[i].Pc);
+            await Remote(db, p, path, facts[i].Dropbox);
+            await db.Base.RecordAsync(p, [new((await Row(db, p, path))!, RecordKind.Synced, facts[i].Pc, facts[i].Dropbox, null, null, 0)], default);
+        }
+        return facts;
+    }
+
+    private static async Task<Step> Next(Db db, string p, string path) =>
+        Decider.For(new((await Row(db, p, path))!, null, DateTimeOffset.UtcNow, null, false, null, null, Suffix));
+
+    private static async Task<bool> Empty(Db db, string p, string path) => await Row(db, p, path) is null or { Local: null, Remote: null, Base: null };
+
+    // An item that got the ending in Dropbox has one spelling on both sides here, so it arrives under its full name, also when the deletion of
+    // the old name came in an earlier page and the app was closed in between. Only the app's own rename, with another spelling here, goes on.
+    private static async Task ArrivedWithTheEnding(string root)
+    {
+        const string unsynced = "unsynced", own = "own";
+        var path = Path.Combine(root, "ending.db");
+        var arrived = new Dictionary<bool, (LocalFacts Pc, RemoteFacts Dropbox)[]>();
+        await using (var db = await Db.OpenAsync(path, default))
+        {
+            await db.Pairs.AddAsync(new(unsynced, unsynced, root, "", "dropbox", "account", new([], []), null, null), default);
+            var first = new RemoteFacts(false, ItemId, "rev", "hash", 2, 1);
+            await Local(db, unsynced, Named, new(false, 11, 2, 3));
+            await Remote(db, unsynced, Named, first);
+            await Remote(db, unsynced, WithEnding, first);
+            Check.Require((await Row(db, unsynced, WithEnding))?.RemoteName == WithEnding && (await Row(db, unsynced, Named))?.RemoteName == Named,
+                "An item with one spelling and the ending in Dropbox was taken for the app's own rename");
+            foreach (var folder in new[] { false, true })
+            {
+                arrived[folder] = await OneSpelling(db, "arrived" + folder, root, folder);
+                await Remote(db, "arrived" + folder, Named, null);
+            }
+            await Local(db, own, OtherCapitals, (await OneSpelling(db, own, root, folder: false))[0].Pc);
+            await Remote(db, own, Named, null);
+        }
+        await using var reopened = await Db.OpenAsync(path, default);
+        foreach (var (folder, facts) in arrived)
+        {
+            var p = "arrived" + folder;
+            await reopened.Observed.ApplyRemoteAsync(p, [new(WithEnding, facts[0].Dropbox), .. facts.Skip(1).Take(folder ? 1 : 0).Select(f => new RemoteSeen(ChildWithEnding, f.Dropbox))], null, default);
+            Check.Require((await Row(reopened, p, WithEnding))?.RemoteName == WithEnding && await Row(reopened, p, Named) is { RemoteName: null, Remote: null, Base: not null },
+                $"The new name in Dropbox did not arrive after a restart, folder {folder}");
+            Check.Require(DueBatch.Read(reopened, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Moves
+                .Any(m => m.From.Path == Named && m.To.Path == WithEnding && m.MovedOn == Side.Remote), $"The new name in Dropbox is no move of the item, folder {folder}");
+            Check.Require(!folder || (await Row(reopened, p, ChildWithEnding))?.Remote?.Id == ChildId && (await Row(reopened, p, NamedChild))?.Remote == null,
+                "The file in the renamed folder did not arrive once, under the new name");
+        }
+        await Remote(reopened, own, WithEnding, new(false, ItemId, "rev", "hash", 2, 1));
+        Check.Require((await Row(reopened, own, Named))?.RemoteName == WithEnding && await Row(reopened, own, WithEnding) == null &&
+            await Next(reopened, own, Named) is { Op: Op.RenameCaseRemote, Target: OtherCapitals }, "The app's own rename that stopped half way in Dropbox does not go on");
+    }
+
+    // The user gives a synced item the ending on this device. Dropbox can report it before or after the reply to the rename is recorded.
+    private static async Task RenamedHereToTheEnding(string root)
+    {
+        await using var db = await Db.OpenAsync(Path.Combine(root, "renamed-here.db"), default);
+        foreach (var folder in new[] { false, true })
+            foreach (var replyFirst in new[] { false, true })
+            {
+                var p = $"here{folder}{replyFirst}";
+                var facts = await OneSpelling(db, p, root, folder);
+                var children = facts.Skip(1).Take(folder ? 1 : 0).ToArray();
+                await db.Observed.ApplyLocalAsync(p, [new(Named, null), new(WithEnding, facts[0].Pc), .. children.Select(f => new LocalSeen(ChildWithEnding, f.Pc))], null, default);
+                var from = (await Row(db, p, Named))!;
+                var to = (await Row(db, p, WithEnding))!;
+                var renamed = facts[0].Dropbox with { Rev = folder ? null : "renamed" };
+                Task Reply() => db.Base.RecordAsync(p, [new(from, RecordKind.Synced, facts[0].Pc, renamed, WithEnding, null, 0, to)], default);
+                if (replyFirst) await Reply();
+                await Remote(db, p, Named, null);
+                await db.Observed.ApplyRemoteAsync(p, [new(WithEnding, renamed), .. children.Select(f => new RemoteSeen(ChildWithEnding, f.Dropbox))], null, default);
+                if (!replyFirst) await Reply();
+                var order = $"folder {folder}, reply first {replyFirst}";
+                Check.Require(await Row(db, p, WithEnding) is { Local: not null, Remote.Id: ItemId, Base: not null } && await Empty(db, p, Named) &&
+                    (await Next(db, p, WithEnding)).Op == Op.Record, "A rename to the ending did not settle as one item, " + order);
+                Check.Require(!folder || await Row(db, p, ChildWithEnding) is { Local: not null, Remote.Id: ChildId, Base: not null } && await Empty(db, p, NamedChild),
+                    "The file in the renamed folder did not settle as one item, " + order);
+                var edited = folder ? ChildWithEnding : WithEnding;
+                await Local(db, p, edited, facts[folder ? 1 : 0].Pc with { Size = 5 });
+                Check.Require((await Next(db, p, edited)).Op == Op.Upload, "A later edit does not go to Dropbox, " + order);
+            }
+    }
+
+    // Another device changes only the capitals in Dropbox, and both of its renames are stored before a turn: the item keeps its one row and its
+    // Dropbox number. That the turns follow, and rename nothing in Dropbox, is for the convergence cases.
+    private static async Task CapitalsChangedElsewhere(string root)
+    {
+        const string p = "elsewhere";
+        await using var db = await Db.OpenAsync(Path.Combine(root, "elsewhere.db"), default);
+        var dropbox = (await OneSpelling(db, p, root, folder: false))[0].Dropbox;
+        await db.Observed.ApplyRemoteAsync(p, [new(Named, null), new(WithEnding, dropbox)], null, default);
+        await db.Observed.ApplyRemoteAsync(p, [new(WithEnding, null), new(OtherCapitals, dropbox)], null, default);
+        Check.Require(await Row(db, p, Named) is { LocalName: Named, RemoteName: OtherCapitals, Remote.Id: ItemId, Base.RemoteId: ItemId } && await Empty(db, p, WithEnding),
+            "New capitals from another device left more than one item, or another Dropbox number");
     }
 
     internal static async Task RemotePageWithReservedName(Db db, string p)

@@ -31,6 +31,7 @@
   "WinFspSignature": "The drive support package could not be verified.",
   "WinFspCleanup": "Drive support installer cleanup failed",
   "FailureHttp": "{Name}; HTTP error: {Reason} {Status}",
+  "StartupEntryInUse": "Another command uses this Windows startup entry. It was not changed.",
   "WinFspStart": "Drive support could not start.",
   "WinFspRestart": "Restart Windows to finish installing drive support.",
   "WinFspExit": "Drive support installation failed (Windows Installer code {Value}).",
@@ -304,5 +305,10 @@
   "RequestFailed": "Sync Shark could not do that. Check whether it took effect before trying again.",
   "RepairCauseDetail": "cause={Reason}; native={Value}",
   "CliOutcomeUnknown": "Sync Shark stopped before replying; the command's result is unknown.",
-  "PairAddInterrupted": "The Dropbox account connection changed, or Sync Shark began stopping, while the pair was being added. Nothing was added; try again."
+  "PairAddInterrupted": "The Dropbox account connection changed, or Sync Shark began stopping, while the pair was being added. Nothing was added; try again.",
+  "DeviceNameRequired": "Give this device a name.",
+  "DeviceAccountRequired": "Name the device's account with --account.",
+  "DeviceHistoryOffline": "This history is not available offline.",
+  "DeviceHistoryIncomplete": "Part of this device's history is missing or could not be read.",
+  "DeviceFormatNewer": "Update Sync Shark on this device to see it."
 }

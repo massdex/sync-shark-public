@@ -181,8 +181,8 @@
         "SyncShark.Cli:SyncShark.Cli.Shared.LogFiles",
         ""
       ],
-      "hash": "6dc3afe2a1ab~144ebfae8560~9f94b7f43217~d2b218505c86~c5aaa9db528b~8c95",
-      "size": 448,
+      "hash": "17b87f917191~292bbe701d8e~94c6d290412a~dfd737df1a9b~94fe1f8675b5~587c",
+      "size": 452,
       "members": [
         "LogFiles.Record:Deconstruct(out string?,out bool,out long)",
         "LogFiles:Append(string,string?)",
@@ -230,6 +230,8 @@
         "LogFiles:static ExportToAsync(string,string,int,CancellationToken)",
         "LogFiles:static FollowsLineEnd(FileStream,long,byte[],CancellationToken)",
         "LogFiles:static GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle,uint[])",
+        "LogFiles:static IsPairId(string)",
+        "LogFiles:static Kept(string,string)",
         "LogFiles:static LogFailure(Exception)",
         "LogFiles:static LogId(string,out string?)",
         "LogFiles:static MarkedOversize(FileStream,long,CancellationToken)",
@@ -249,7 +251,8 @@
         "LogFiles:static TryDecode(ReadOnlySpan<byte>,int,out string)",
         "type:LogFiles.Record"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -258,8 +261,8 @@
         "",
         ""
       ],
-      "hash": "8c30295f1e0e~946252b3d0c4~49d22f56d68b~36bab9469a48~30e3d9a625cd~72ea",
-      "size": 458,
+      "hash": "d22b261dd3fe~aac2b7fe2b9d~36bfc17c9875~7ed247b06e29~4deb90a13580~f4c6",
+      "size": 462,
       "members": [
         "LogFiles.Record:Deconstruct(out string?,out bool,out long)",
         "LogFiles:Append(string,string?)",
@@ -307,6 +310,8 @@
         "LogFiles:static ExportToAsync(string,string,int,CancellationToken)",
         "LogFiles:static FollowsLineEnd(FileStream,long,byte[],CancellationToken)",
         "LogFiles:static GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle,uint[])",
+        "LogFiles:static IsPairId(string)",
+        "LogFiles:static Kept(string,string)",
         "LogFiles:static LogFailure(Exception)",
         "LogFiles:static LogId(string,out string?)",
         "LogFiles:static MarkedOversize(FileStream,long,CancellationToken)",
@@ -327,7 +332,8 @@
         "type:LogFiles",
         "type:LogFiles.Record"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -451,21 +457,6 @@
     },
     {
       "key": [
-        "core/SyncShark.Core/Loop/PairLoop.Ranges.cs",
-        "magic-tunables",
-        "PairLoop",
-        "HeadReachedAsync(JournalPosition?,CancellationToken)"
-      ],
-      "hash": "03b1c7f775c8~163385a86d7d~7526d34116c3~6a5a9b390404~17af37718c6f~a59e",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "19fe6418d331~39d9ab08d42d~10014e0d83f7~c8364d5643b6~f6f7c53177c2~338c",
-      "reason": "No recorded head-read failure means zero failures, not a retry count limit; the settings supply the delay."
-    },
-    {
-      "key": [
         "core/SyncShark.Core/Store/DueBatch.cs",
         "magic-tunables",
         "DueBatch",
@@ -571,36 +562,6 @@
     },
     {
       "key": [
-        "core/SyncShark.Host/RunReader.cs",
-        "magic-tunables",
-        "RunReader",
-        "Read(RunLines,CancellationToken,Func<DateTime, Task>?,ActivityIndex?,ActivityRequest?,string?,Func<string, bool>?,Func<string, bool>?,ActivityBlockWindow?)"
-      ],
-      "hash": "8d7e8d5c41cc~f74df8b8854e~fc54e86dcc5d~dabe01360cbd~8a9adc3b9a82~b13e",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "f68ef09c8084~4f45253def5d~954697d03fe0~b618ece28363~5d18ffbc24f4~8ccf",
-      "reason": "A backward index cursor at byte zero has no preceding record."
-    },
-    {
-      "key": [
-        "core/SyncShark.Host/RunReader.cs",
-        "magic-tunables",
-        "RunReader",
-        "Read(RunLines,CancellationToken,Func<DateTime, Task>?,ActivityIndex?,ActivityRequest?,string?,Func<string, bool>?,Func<string, bool>?,ActivityBlockWindow?)"
-      ],
-      "hash": "e7620251a4fd~4b07b6d4910d~fe447c57e8de~293bebe22e42~400f69e24223~4e8a",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "f68ef09c8084~4f45253def5d~954697d03fe0~b618ece28363~5d18ffbc24f4~8ccf",
-      "reason": "Backward paging stops at byte zero; forward paging must advance and have bytes left."
-    },
-    {
-      "key": [
         "core/SyncShark.Cli/Shared/Update/AdministratorApproval.cs",
         "user-strings",
         "AdministratorApproval",
@@ -648,8 +609,8 @@
         "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
         "Pump(CancellationToken)"
       ],
-      "hash": "7106bb14dea8~38fa091edc8e~1130587cfb29~cc3a2e569d4a~e4a7fbe64c17~6b90",
-      "size": 44,
+      "hash": "7102caf89482~2889418c3806~49a84c782541~b82a8ba2afb9~51c52aa09833~43f3",
+      "size": 46,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -660,8 +621,8 @@
         "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
         "Apply(Member,IReadOnlyList<UsnRecord>,JournalPosition,CancellationToken)"
       ],
-      "hash": "60548b1855a5~8ae66101510c~7706d48a362d~46d7489da3a8~a1230bfb0da8~984f",
-      "size": 41,
+      "hash": "0b5d10bcd9e8~472023713266~88677834da61~eac65686ffc7~646976b5c816~aba1",
+      "size": 42,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -684,8 +645,8 @@
         "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
         ""
       ],
-      "hash": "2f8d806951b1~3b3a243d5273~d7d970026d25~a723334c5854~d7cb9ffadaf9~0dcc",
-      "size": 385,
+      "hash": "46bd5820a667~145ec3d8664c~ebb98b6d6490~48de7b309187~d500c951dbbd~034f",
+      "size": 397,
       "members": [
         "VolumeFeed.Member:Equals(Member?)",
         "VolumeFeed.Member:GetHashCode()",
@@ -736,11 +697,13 @@
         "VolumeFeed:field:stalled",
         "VolumeFeed:field:wake",
         "VolumeFeed:static Add(Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,Lazy<PathScope>,List<(string Path, UsnRecord Record)>,string,UsnRecord,bool)",
-        "VolumeFeed:static ReadChanges(Member,Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,UsnRecord[],CancellationToken)",
+        "VolumeFeed:static ReadChanges(Member,Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,UsnRecord[],Lazy<PathScope>,CancellationToken)",
         "VolumeFeed:static Release(Member,Func<JournalPosition, bool>)",
+        "VolumeFeed:static StandsElsewhere(PairDef,string,long,CancellationToken)",
         "type:VolumeFeed.Member"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -749,8 +712,8 @@
         "",
         ""
       ],
-      "hash": "c1f62785056c~f77670fcfa15~6b423950a4fc~db6cb688c694~8c3323335d57~52f5",
-      "size": 390,
+      "hash": "c4cadef6b178~3a29feaa49ff~1b4108f680e7~f9463baaffbb~6e0312a1a651~a5ee",
+      "size": 402,
       "members": [
         "VolumeFeed.Member:Equals(Member?)",
         "VolumeFeed.Member:GetHashCode()",
@@ -801,24 +764,14 @@
         "VolumeFeed:field:stalled",
         "VolumeFeed:field:wake",
         "VolumeFeed:static Add(Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,Lazy<PathScope>,List<(string Path, UsnRecord Record)>,string,UsnRecord,bool)",
-        "VolumeFeed:static ReadChanges(Member,Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,UsnRecord[],CancellationToken)",
+        "VolumeFeed:static ReadChanges(Member,Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,UsnRecord[],Lazy<PathScope>,CancellationToken)",
         "VolumeFeed:static Release(Member,Func<JournalPosition, bool>)",
+        "VolumeFeed:static StandsElsewhere(PairDef,string,long,CancellationToken)",
         "type:VolumeFeed",
         "type:VolumeFeed.Member"
       ],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/Loop/PairLoop.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
-        "RunTurnsAsync(IRemoteReader,IRemoteWriter,RemoteFeed.RemoteFeed,Task,CancellationTokenSource,bool,CancellationToken)"
-      ],
-      "hash": "7149a6b93443~af448258761f~cf2f7702ad88~63772fcf4abb~6afec07d8bb4~ee66",
-      "size": 57,
-      "members": [],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -952,8 +905,8 @@
         "SyncShark.Host:SyncShark.Host.Host",
         ""
       ],
-      "hash": "d4451d15fb4f~55f959c426cc~dde706c2701e~99f7849ea7ab~8e602d28a5a2~dd30",
-      "size": 406,
+      "hash": "fe5a598e6d04~a181acbc6a3b~c38b589e6c13~560e2d6a30fe~cb33329bcc4d~6dae",
+      "size": 420,
       "members": [
         "Host.DiagnosticLog:LastFailure",
         "Host.DiagnosticLog:Line(string)",
@@ -967,6 +920,7 @@
         "Host:BinRoots",
         "Host:Change(IReadOnlyList<PairDef>,PairDef,bool,bool,Func<IEnumerable<string>, Task>,CancellationToken,bool,bool)",
         "Host:DetachAccount(IReadOnlyList<PairDef>,string)",
+        "Host:DeviceName(AppSettings?)",
         "Host:DiagnosticLog",
         "Host:Download(PairDef,bool,bool,bool,CancellationToken)",
         "Host:DrivePreferences",
@@ -998,6 +952,7 @@
         "Host:Root(PairDef,FirstSyncRange?,(RootIds Roots, DriveType?Type),CancellationToken,bool)",
         "Host:RootReader(PairDef,CancellationToken)",
         "Host:RunFor(PairDef,Action<RunLog, PairLoop>,CancellationToken)",
+        "Host:Sender",
         "Host:SetTopology(IReadOnlyList<PairDef>)",
         "Host:Settings",
         "Host:StartAsync(CancellationToken)",
@@ -1010,6 +965,7 @@
         "Host:StorageReason",
         "Host:Store",
         "Host:Sweep(PairDef,CancellationToken)",
+        "Host:SystemDeviceName",
         "Host:WaitingForStorage(bool)",
         "Host:_",
         "Host:field:Bindings",
@@ -1042,8 +998,8 @@
         "",
         ""
       ],
-      "hash": "a815a315e611~79d122608d73~5326855514d1~af3f3f39b963~3bb23f65f233~15f2",
-      "size": 419,
+      "hash": "45a75a8830fb~66e316345a83~60cfd604c926~ea77f576e81e~1a896e92a74b~ea18",
+      "size": 433,
       "members": [
         "Host.DiagnosticLog:LastFailure",
         "Host.DiagnosticLog:Line(string)",
@@ -1057,6 +1013,7 @@
         "Host:BinRoots",
         "Host:Change(IReadOnlyList<PairDef>,PairDef,bool,bool,Func<IEnumerable<string>, Task>,CancellationToken,bool,bool)",
         "Host:DetachAccount(IReadOnlyList<PairDef>,string)",
+        "Host:DeviceName(AppSettings?)",
         "Host:DiagnosticLog",
         "Host:Download(PairDef,bool,bool,bool,CancellationToken)",
         "Host:DrivePreferences",
@@ -1088,6 +1045,7 @@
         "Host:Root(PairDef,FirstSyncRange?,(RootIds Roots, DriveType?Type),CancellationToken,bool)",
         "Host:RootReader(PairDef,CancellationToken)",
         "Host:RunFor(PairDef,Action<RunLog, PairLoop>,CancellationToken)",
+        "Host:Sender",
         "Host:SetTopology(IReadOnlyList<PairDef>)",
         "Host:Settings",
         "Host:StartAsync(CancellationToken)",
@@ -1100,6 +1058,7 @@
         "Host:StorageReason",
         "Host:Store",
         "Host:Sweep(PairDef,CancellationToken)",
+        "Host:SystemDeviceName",
         "Host:WaitingForStorage(bool)",
         "Host:_",
         "Host:field:Bindings",
@@ -1124,7 +1083,8 @@
         "type:Host.DiagnosticLog",
         "type:Host.Member"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -1147,8 +1107,8 @@
         "SyncShark.Cli:SyncShark.Cli.CliRequest",
         "static Of(CliInvocation,ItemInfo?)"
       ],
-      "hash": "26e4bab5741f~2012619a2c37~c644adf8fe73~a3343fc92ed1~519e10ed47ef~697d",
-      "size": 58,
+      "hash": "c48843d2aa0c~ffc1214b7d23~b3d16d02146b~22322b65e3d7~634126bf9466~c38a",
+      "size": 59,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -1159,8 +1119,8 @@
         "SyncShark.Core:SyncShark.Core.Act.Actor",
         "RemoteBatch(List<Step>,List<Recorded>,CancellationToken,bool,bool,Dictionary<Step, WriteResult?>?)"
       ],
-      "hash": "8bde67f83754~9d8d553a8844~32faa2154fcb~a5d87450f84b~ecab76c6905a~7a12",
-      "size": 47,
+      "hash": "54eed792b92a~be2906400d4d~7f3e1238767e~2788e96e84af~fffcaa413ccf~9f0b",
+      "size": 48,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -1173,30 +1133,6 @@
       ],
       "hash": "970a8be6ec67~dd8bf0511607~709bcc6e2c05~dffb40e6a07a~16acd31ad9c1~f459",
       "size": 43,
-      "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/Loop/BatchPlanner.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.Loop.BatchPlanner",
-        "static Turn(PairLoop,Actor,DueBatch,IRemoteReader,RemoteFeed.RemoteFeed,bool,bool,DateTimeOffset,Db,EngineSettings,ILog,PairActivitySlot,CancellationToken)"
-      ],
-      "hash": "c3e5ab0d4133~4fa6a4a885d2~f49f3a20bc2c~2af8eca4f6b9~84d2025d12b5~fe89",
-      "size": 56,
-      "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/Loop/Repair.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.Loop.Repair",
-        "static RunAsync(PairDef,ILocalObserver,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken,bool,Action<string, long, bool>?,bool,bool,Func<bool>?)"
-      ],
-      "hash": "82adefbe327d~b02626c1ae19~26ffa1011c02~07652c1e7286~cbd153851f71~1e3a",
-      "size": 42,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -1258,20 +1194,6 @@
       "hash": "aa9a7565571b~4162dbf85cfd~6582c9c711a8~e90264ab8b98~b91b569cbb36~bc88",
       "size": 42,
       "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Dropbox/Dispatcher.cs",
-        "long-member",
-        "SyncShark.Dropbox:SyncShark.Dropbox.Dispatcher",
-        "Moves(IReadOnlyList<MoveItem>,CancellationToken,bool)"
-      ],
-      "hash": "65ee7acc4229~82ca7c97ffd6~4a790c8139f0~3e150c991dd9~b81a312f5274~6f1f",
-      "size": 54,
-      "members": [
-        "Result(MoveItem,JsonElement)"
-      ],
       "verdict": "REASON-RECORDED"
     },
     {
@@ -1548,8 +1470,8 @@
         "SyncShark.Host:SyncShark.Host.Host",
         "LaunchNow(PairDef,CancellationToken,bool,Action<RunLog, PairLoop>?)"
       ],
-      "hash": "964da3b5298e~81fb09be30d9~a38f702fb221~662362d2a433~6c970264d123~dd94",
-      "size": 41,
+      "hash": "34325b6ccb34~e93c9a6d97e0~4230d432e577~7e2fe2d41779~3f35cda9f8d1~6603",
+      "size": 42,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -1560,8 +1482,8 @@
         "SyncShark.Host:SyncShark.Host.HostApi",
         "HostApi(Host,Commands)"
       ],
-      "hash": "1815b5e574d7~f817635ea2e7~fa5d3999a98d~9ad5fa83a7b4~6b5020b93a84~33d9",
-      "size": 66,
+      "hash": "de6dc7651441~bda83eb1a26e~2744ed9e2f93~96f1683ceac6~2003bc8a1ebc~7605",
+      "size": 72,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -1615,8 +1537,8 @@
         "SyncShark.Host:SyncShark.Host.Program",
         "static Main(string[])"
       ],
-      "hash": "e946ed79b13b~ca7d20e54b33~27f9ef77b4ef~e99a090f4e10~b2cffc62d9c3~36f9",
-      "size": 48,
+      "hash": "e4c0b115870c~8a2695680ac8~2f79c6863a03~e219ac399f06~faedac101a08~768d",
+      "size": 50,
       "members": [
         "Interrupt(object?,ConsoleCancelEventArgs)",
         "RequestStop()",
@@ -1631,7 +1553,7 @@
         "SyncShark.Host:SyncShark.Host.RunReader",
         "Read(RunLines,CancellationToken,Func<DateTime, Task>?,ActivityIndex?,ActivityRequest?,string?,Func<string, bool>?,Func<string, bool>?,ActivityBlockWindow?)"
       ],
-      "hash": "f68ef09c8084~4f45253def5d~954697d03fe0~b618ece28363~5d18ffbc24f4~8ccf",
+      "hash": "79343cc9a7d3~f0df11de9911~66b6319a4622~d885188fd66d~dc1ad47fc364~a155",
       "size": 163,
       "members": [
         "Earlier(DateTimeOffset)",
@@ -1639,7 +1561,8 @@
         "RestartSlice()",
         "Slice(ActivityIndex.Prefix?,FileStream?,FileStream?)"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -1678,8 +1601,8 @@
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.ShellViewModel",
         ""
       ],
-      "hash": "21c2c05da349~431ba37faa36~81656d147981~1261b40eb90e~e5b286d29c1b~f77f",
-      "size": 539,
+      "hash": "9137384cea79~da99cb28dde5~bd335f1cfaac~a39b2a3327a3~9d69b6b9160a~c282",
+      "size": 547,
       "members": [
         "ShellViewModel:AccountOptions",
         "ShellViewModel:Accounts",
@@ -1760,7 +1683,8 @@
         "ShellViewModel:field:selectedAccountId",
         "ShellViewModel:field:windowShown"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -1769,8 +1693,8 @@
         "",
         ""
       ],
-      "hash": "032132bb59f3~9a35d4903cb7~d85a3e6a5356~10e081b094b5~ceb0a2963553~27cf",
-      "size": 556,
+      "hash": "ffd0b1089ff6~f42bd131979b~beade72d029b~eb1f36712924~090efbda4687~fc94",
+      "size": 564,
       "members": [
         "ShellViewModel:AccountOptions",
         "ShellViewModel:Accounts",
@@ -1852,7 +1776,8 @@
         "ShellViewModel:field:windowShown",
         "type:ShellViewModel"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -1861,7 +1786,7 @@
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.App",
         "OnStartup(StartupEventArgs)"
       ],
-      "hash": "ff1a108d443a~53b005e83558~620ff973a52c~0722212c25a7~df6a43f411c4~71c9",
+      "hash": "43a67f27d050~c69c08d458ac~31abb6022f6c~5631e3488289~5ae720cf3039~f1a0",
       "size": 43,
       "members": [],
       "verdict": "REASON-RECORDED"
@@ -2027,39 +1952,13 @@
     },
     {
       "key": [
-        "core/SyncShark.Core/Act/Actor.Batch.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.Act.Actor",
-        "RunGroup(IGrouping<(int phase, int depth, Op Op), Step>,Dictionary<(Side, string), string?>?,HashSet<string>?,bool,bool,CancellationToken,Func<Exception, bool>,CancellationToken)"
-      ],
-      "hash": "1a3d4713ba05~ea09fe66fac9~8ec3db8b0226~dcfa117229e4~6c6f9ac5277a~818b",
-      "size": 54,
-      "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/Act/Actor.Folders.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.Act.Actor",
-        "FolderDelete(Step,Side,bool,CancellationToken,Func<Exception, bool>,bool,bool)"
-      ],
-      "hash": "ee4ceeb293d5~1806bffcda2f~2a1efd26506a~81e5cc8d98eb~2b89f5a3204c~4bf3",
-      "size": 47,
-      "members": [
-        "Held()"
-      ],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
         "core/SyncShark.Core/Act/Actor.cs",
         "long-member",
         "SyncShark.Core:SyncShark.Core.Act.Actor",
         "Download(Step,WorkingFile,bool,CancellationToken,bool,Func<Exception, bool>,CancellationToken)"
       ],
-      "hash": "6ce62df56c1e~75130865a97d~63646a0dfa6c~e5e3e6d31588~14beafce82b2~d6d7",
-      "size": 43,
+      "hash": "167d77bdce25~f9b7074f7f6f~c3ac14c2ccdb~fba44aea2fce~b0dc5a7768e6~628a",
+      "size": 45,
       "members": [
         "Replacing()"
       ],
@@ -2074,18 +1973,6 @@
       ],
       "hash": "66517bbc8fce~3d02fa7aa53e~0b5cfbba0fb2~94d2f883229d~56b6412acdf6~08f6",
       "size": 43,
-      "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/LocalFeed/VolumeFeed.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
-        "PlaceRecords(Member,UsnRecord[],DirectoryIdentity,Lazy<PathScope>,List<(string Path, UsnRecord Record)>,CancellationToken)"
-      ],
-      "hash": "7181006e8392~357ed46a1212~1a77be1b4dcb~672d6840e774~c5f0f48cfc00~cc4f",
-      "size": 41,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -2108,7 +1995,7 @@
         "SyncShark.Core:SyncShark.Core.Store.BaseStore",
         "static Record(StoreConnection,string,Recorded,bool,CancellationToken)"
       ],
-      "hash": "c865b8541a47~d111ccdfbc35~7d205b459150~0a8d9d3e9f9d~0582901500ce~7eed",
+      "hash": "b69d75c262a4~26aa6bb5cfc5~6437764bbda6~3b8b352249ea~25de1e07648d~a828",
       "size": 47,
       "members": [],
       "verdict": "REASON-RECORDED"
@@ -2120,8 +2007,8 @@
         "SyncShark.Core:SyncShark.Core.Store.ObservedStore",
         ""
       ],
-      "hash": "635ee33617c9~30e3e205ab25~c6f2ee49a384~ce3dbc5c6c44~711b465074b3~db5e",
-      "size": 412,
+      "hash": "5fc14d5a7866~a214d4269849~17d0e24be539~b705d3a070d1~c6ab4420dbdf~0e9f",
+      "size": 422,
       "members": [
         "ObservedStore:Apply(StoreConnection,Microsoft.Data.Sqlite.SqliteCommand,string,PathScope,string,LocalFacts?,RemoteFacts?,Side,bool,bool,Microsoft.Data.Sqlite.SqliteCommand?)",
         "ObservedStore:ApplyLocalAsync(string,IReadOnlyList<(ItemRow Read, LocalSeen Seen)>,CancellationToken)",
@@ -2171,7 +2058,8 @@
         "ObservedStore:static Scope(StoreConnection,PairDef)",
         "ObservedStore:static Scope(StoreConnection,string)"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -2180,8 +2068,8 @@
         "",
         ""
       ],
-      "hash": "f3e1707b6445~927a2a8adaa5~f179d37c4550~9f1c4f3296e1~8ae3e6f4c16b~835e",
-      "size": 417,
+      "hash": "70e3089d70f4~b9e091f0c33e~95b9a81b2004~58c34bb3c028~f3059775d18b~ddcc",
+      "size": 427,
       "members": [
         "ObservedStore:Apply(StoreConnection,Microsoft.Data.Sqlite.SqliteCommand,string,PathScope,string,LocalFacts?,RemoteFacts?,Side,bool,bool,Microsoft.Data.Sqlite.SqliteCommand?)",
         "ObservedStore:ApplyLocalAsync(string,IReadOnlyList<(ItemRow Read, LocalSeen Seen)>,CancellationToken)",
@@ -2232,7 +2120,8 @@
         "ObservedStore:static Scope(StoreConnection,string)",
         "type:ObservedStore"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -2241,8 +2130,8 @@
         "SyncShark.Core:SyncShark.Core.Store.ObservedStore",
         "ObserveRenames(StoreConnection,string,PathScope,Side,IEnumerable<(string Path, object?Id)>?)"
       ],
-      "hash": "0ee3ba42ec4c~9566dd4dd5be~abff881419f6~ca3701f2493a~58cfb1d560e0~ac48",
-      "size": 95,
+      "hash": "f80256fd2bf6~a9efeb4650c2~1af9c34fdf41~de482948d2b1~0e948690b162~e62c",
+      "size": 98,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -2291,7 +2180,7 @@
         "SyncShark.Host:SyncShark.Host.Presentation.ActivityReader",
         "static ReadPage(ActivityRequest,IReadOnlyList<PairInfo>,Func<RunList, CancellationToken, IAsyncEnumerable<(string Key, RunInfo Row)>>,Func<RunLines, CancellationToken, Func<DateTime, Task>?, Task<ApiResult>>,int,string,string,Func<object?, Task>,CancellationToken,Func<RunLine, RunHistory?, string, bool>?)"
       ],
-      "hash": "fab539300192~1d7d6d1eb913~fde51fef7c9a~1ba50b1dc1a8~477a0b5465c4~a6b3",
+      "hash": "0a9b340db79c~49ba3141411a~cca857857855~540a90903834~9bc0ba422e2c~6497",
       "size": 51,
       "members": [
         "Earlier(DateTime)"
@@ -2575,20 +2464,6 @@
     },
     {
       "key": [
-        "core/SyncShark.Core/Act/Actor.Batch.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.Act.Actor",
-        "RunAsync(IReadOnlyList<Step>,bool,CancellationToken,bool,System.Collections.Concurrent.ConcurrentQueue<ItemRow>?)"
-      ],
-      "hash": "e09bd92c2c7b~a2fac24d2746~0d04306b3b5d~044c1edff1a0~e264a8ea2a31~0b62",
-      "size": 46,
-      "members": [
-        "RunPart(IGrouping<Op?, Step>)"
-      ],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
         "core/SyncShark.Core/Act/SelectedUpload.cs",
         "long-member",
         "SyncShark.Core:SyncShark.Core.Act.SelectedUpload",
@@ -2609,14 +2484,13 @@
         "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
         ""
       ],
-      "hash": "24ee8a30ba59~6d3e70a1aec4~766fabde73d6~30568bfc7748~6921cd77993b~dce3",
-      "size": 369,
+      "hash": "224378a38606~4e2a509e94e2~34f38b9f576c~1c2393dc765c~d4da13814d5f~8c25",
+      "size": 368,
       "members": [
         "PairLoop:AttachAsync(JournalPosition,CancellationTokenSource,bool,CancellationToken)",
         "PairLoop:CancelRepair()",
         "PairLoop:CaughtUpAsync(IReadOnlyList<string>,CancellationToken)",
         "PairLoop:DueAsync(long?,CancellationToken)",
-        "PairLoop:HeadReachedAsync(JournalPosition?,CancellationToken)",
         "PairLoop:Idle(long?,string?,Task,CancellationToken,CancellationToken)",
         "PairLoop:ObserveItem(string,FirstSyncRange?,IRemoteReader,bool,CancellationTokenSource)",
         "PairLoop:ObserveRanges(IRemoteReader,bool,CancellationTokenSource)",
@@ -2638,7 +2512,7 @@
         "PairLoop:UnreadRow(FirstSyncRange)",
         "PairLoop:Unscanned",
         "PairLoop:UpdateRulesAsync(Func<PairRules, PairRules>,CancellationToken)",
-        "PairLoop:WaitForHead(JournalPosition?,long?,Side,Task,CancellationToken)",
+        "PairLoop:WaitForHead(JournalPosition,long?,Side,Task,CancellationToken)",
         "PairLoop:WholeRepair(IRemoteReader,bool,bool,string,CancellationToken,bool,Func<bool>?)",
         "PairLoop:field:interrupted",
         "PairLoop:field:null",
@@ -2651,7 +2525,8 @@
         "PairLoop:static Fold(PendingRepair?,bool,string?,bool)",
         "PairLoop:static StillLinked(PairDef,bool)"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -2660,14 +2535,13 @@
         "",
         ""
       ],
-      "hash": "567077867789~d00612a59b21~24f5415249d5~1d271f2200b5~43471a54cc21~4b42",
-      "size": 375,
+      "hash": "cba73a3efd33~2eb67990c75b~5365138dd378~3b8def90f0ab~80c444ceec76~e2ca",
+      "size": 374,
       "members": [
         "PairLoop:AttachAsync(JournalPosition,CancellationTokenSource,bool,CancellationToken)",
         "PairLoop:CancelRepair()",
         "PairLoop:CaughtUpAsync(IReadOnlyList<string>,CancellationToken)",
         "PairLoop:DueAsync(long?,CancellationToken)",
-        "PairLoop:HeadReachedAsync(JournalPosition?,CancellationToken)",
         "PairLoop:Idle(long?,string?,Task,CancellationToken,CancellationToken)",
         "PairLoop:ObserveItem(string,FirstSyncRange?,IRemoteReader,bool,CancellationTokenSource)",
         "PairLoop:ObserveRanges(IRemoteReader,bool,CancellationTokenSource)",
@@ -2689,7 +2563,7 @@
         "PairLoop:UnreadRow(FirstSyncRange)",
         "PairLoop:Unscanned",
         "PairLoop:UpdateRulesAsync(Func<PairRules, PairRules>,CancellationToken)",
-        "PairLoop:WaitForHead(JournalPosition?,long?,Side,Task,CancellationToken)",
+        "PairLoop:WaitForHead(JournalPosition,long?,Side,Task,CancellationToken)",
         "PairLoop:WholeRepair(IRemoteReader,bool,bool,string,CancellationToken,bool,Func<bool>?)",
         "PairLoop:field:interrupted",
         "PairLoop:field:null",
@@ -2703,7 +2577,8 @@
         "PairLoop:static StillLinked(PairDef,bool)",
         "type:PairLoop"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -2712,8 +2587,8 @@
         "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
         ""
       ],
-      "hash": "ec6a1d4eb5f8~fbc6ddda3c16~81d62af11ccc~9e9f9234e1a9~1d1d22940e61~b790",
-      "size": 382,
+      "hash": "85ffc60c58cd~11aae1de340f~63ab6062fd4a~bcc1b04466e0~f9733a268313~181a",
+      "size": 392,
       "members": [
         "PairLoop:Activity",
         "PairLoop:ActivityChanged",
@@ -2728,6 +2603,7 @@
         "PairLoop:LeaveSync(string,string,long,CancellationToken)",
         "PairLoop:LogBinding(bool,bool?)",
         "PairLoop:MaterializeAsync(CancellationToken,bool)",
+        "PairLoop:Observer",
         "PairLoop:OpenSessionAsync(Exception?,CancellationTokenSource,CancellationToken)",
         "PairLoop:Pin(string,bool)",
         "PairLoop:Published",
@@ -2759,7 +2635,8 @@
         "PairLoop:static NotRead(TextKey,string)",
         "PairLoop:static UseKeptAsync(PairDef,ItemRow,string,ILocalFiles,Db,CancellationToken)"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -2768,8 +2645,8 @@
         "",
         ""
       ],
-      "hash": "37fee7ce978b~d4be195ca7eb~21591965c25e~12c82d17b3ed~b9f1d2deaaac~7ca1",
-      "size": 390,
+      "hash": "3505634173cd~72f48b7e71cf~fa5fa1ea5a35~f9ea7e03b405~57b406ecc7fa~f3ff",
+      "size": 400,
       "members": [
         "PairLoop:Activity",
         "PairLoop:ActivityChanged",
@@ -2784,6 +2661,7 @@
         "PairLoop:LeaveSync(string,string,long,CancellationToken)",
         "PairLoop:LogBinding(bool,bool?)",
         "PairLoop:MaterializeAsync(CancellationToken,bool)",
+        "PairLoop:Observer",
         "PairLoop:OpenSessionAsync(Exception?,CancellationTokenSource,CancellationToken)",
         "PairLoop:Pin(string,bool)",
         "PairLoop:Published",
@@ -2816,7 +2694,8 @@
         "PairLoop:static UseKeptAsync(PairDef,ItemRow,string,ILocalFiles,Db,CancellationToken)",
         "type:PairLoop"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -2997,7 +2876,7 @@
         "SyncShark.Android:SyncShark.Android.Screens.DropboxBrowser",
         "Read(CancellationToken)"
       ],
-      "hash": "45d98d753fd0~1cfbb8c1b4cf~63096890c3a0~a64167807dea~b778d43d8ad4~41cf",
+      "hash": "d83d118e484d~238bceacd259~e28d7a29ff7d~0f21cfcb25d3~40f7a1a1f921~d5f7",
       "size": 46,
       "members": [
         "End()"
@@ -3089,8 +2968,8 @@
         "SyncShark.Android:SyncShark.Android.Storage.ChangeObserver",
         "WalkAsync(PairDef,PathScope,LocalSeen?,CancellationToken,bool,Action<string, long, bool>?)"
       ],
-      "hash": "c70f34f5362b~004910e18c0f~a26b9d519979~f6970ff7d734~85786b9dc9de~7df0",
-      "size": 42,
+      "hash": "af95dd825efa~3659db9cbbcb~6f1e895540c7~e21f2986a97a~c1d01646e687~38d7",
+      "size": 54,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -3101,7 +2980,7 @@
         "",
         ""
       ],
-      "hash": "962858a58b6b~d425e4467701~d747d06fc283~434a1acf998b~b5c9a404b114~9752",
+      "hash": "811d6bf5eef6~660faa7de2ce~aad3f83cabb9~a2be877af312~b33c2a33978b~0411",
       "size": 301,
       "members": [
         "ObservationRecorder:Find(IReadOnlyList<LocalSeen>)",
@@ -3157,18 +3036,6 @@
     },
     {
       "key": [
-        "apps/SyncShark.Android/Storage/SelectedFiles.cs",
-        "long-member",
-        "SyncShark.Android:SyncShark.Android.Storage.SelectedFiles",
-        "static ReadAddress(string,CancellationToken)"
-      ],
-      "hash": "990cdf77006b~c83f91c28b2a~2f470995e23c~3344777ef5b0~3a6c4dcb0248~7738",
-      "size": 41,
-      "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
         "apps/SyncShark.Android/Screens/PairQuestions.cs",
         "long-member",
         "SyncShark.Android:SyncShark.Android.Screens.PairQuestions",
@@ -3186,8 +3053,8 @@
         "SyncShark.Host:SyncShark.Host.Presentation.ActivityReader",
         ""
       ],
-      "hash": "af921527c9eb~db2c6c78f0f5~d25c0cba4f4a~200ae8998b59~8c0a22fc53d0~432d",
-      "size": 578,
+      "hash": "e0607a7a50b3~5f6071a242d1~9c7183591d43~081999fddcd9~5bd80dbb6ebc~ecd1",
+      "size": 580,
       "members": [
         "ActivityReader.Source:field:Before",
         "ActivityReader.Source:field:Closed",
@@ -3221,6 +3088,7 @@
         "ActivityReader:field:capacity",
         "ActivityReader:field:matches",
         "ActivityReader:field:names",
+        "ActivityReader:field:otherDevice",
         "ActivityReader:field:query",
         "ActivityReader:field:read",
         "ActivityReader:field:rows",
@@ -3252,7 +3120,8 @@
         "ActivityReader:static Selected(ActivityRequest,PairDef)",
         "type:ActivityReader.Source"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -3261,8 +3130,8 @@
         "",
         ""
       ],
-      "hash": "77d9d3f0ec6f~d4e54ddcbb9d~d5d9031312a9~d8e68c4e7625~5ab534a58a01~0e72",
-      "size": 593,
+      "hash": "7998d349b77f~c4cc073f3fe3~ad54fbcb82bf~36fb9da70b77~7917ce59fc33~8ea1",
+      "size": 595,
       "members": [
         "ActivityReader.Source:field:Before",
         "ActivityReader.Source:field:Closed",
@@ -3296,6 +3165,7 @@
         "ActivityReader:field:capacity",
         "ActivityReader:field:matches",
         "ActivityReader:field:names",
+        "ActivityReader:field:otherDevice",
         "ActivityReader:field:query",
         "ActivityReader:field:read",
         "ActivityReader:field:rows",
@@ -3328,7 +3198,8 @@
         "type:ActivityReader",
         "type:ActivityReader.Source"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -3373,10 +3244,11 @@
         "",
         ""
       ],
-      "hash": "fd0bdc9b696e~3d8d4e9ef175~59916f2a79d4~9180b1ed45e1~b9a90dda2ea9~3eb0",
-      "size": 305,
+      "hash": "7899e0bcc05d~0b440bdc1488~338ce2152b66~b4fb66aa1f2e~1ef3e3a10c9c~f574",
+      "size": 320,
       "members": [
         "Actor:BelowFailed(Step,string,Side,Dictionary<(Side, string), string?>)",
+        "Actor:ConfirmDelete(CancellationToken)",
         "Actor:Excluded(Step)",
         "Actor:Finish(Step,bool,bool,CancellationToken,Side,Func<Exception, bool>,CancellationToken)",
         "Actor:InFolder(HashSet<string>,string)",
@@ -3385,9 +3257,11 @@
         "Actor:RemoteError(Step,WriteResult)",
         "Actor:RenameAsync(IReadOnlyList<Step>,CancellationToken)",
         "Actor:Report(Step,Side,Recorded,Exception?,bool)",
-        "Actor:RunAsync(IReadOnlyList<Step>,bool,CancellationToken,bool,System.Collections.Concurrent.ConcurrentQueue<ItemRow>?)",
-        "Actor:RunGroup(IGrouping<(int phase, int depth, Op Op), Step>,Dictionary<(Side, string), string?>?,HashSet<string>?,bool,bool,CancellationToken,Func<Exception, bool>,CancellationToken)",
+        "Actor:RunAsync(IReadOnlyList<Step>,bool,CancellationToken,bool,System.Collections.Concurrent.ConcurrentQueue<ItemRow>?,TimeSpan?,PathScope?)",
+        "Actor:RunGroup(IGrouping<(int phase, int depth, Op Op), Step>,Dictionary<(Side, string), string?>?,HashSet<string>?,bool,bool,TimeSpan?,CancellationToken,Func<Exception, bool>,CancellationToken)",
         "Actor:SendRemote(Op,List<Step>,List<Recorded>,Dictionary<(Side, string), string?>?,HashSet<string>?,bool,CancellationToken)",
+        "Actor:Stale",
+        "Actor:field:decided",
         "Actor:field:named",
         "Actor:static Advance(int)",
         "Actor:static Confirmed(Recorded)",
@@ -3401,7 +3275,8 @@
         "Actor:static Reply(WriteResult?)",
         "type:Actor"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -3499,8 +3374,8 @@
         "",
         ""
       ],
-      "hash": "1e6d1abce29d~cbd9de020bb2~f79501dae491~ed15a1620f3a~a25c1bb586f8~1d5e",
-      "size": 301,
+      "hash": "b4335e3c9ecf~d23a9682f2f4~a7345563a50d~34247d109458~f6b60ad03c21~572b",
+      "size": 311,
       "members": [
         "TextKey:enum:AccountChangeStale",
         "TextKey:enum:AccountMissing",
@@ -3510,6 +3385,11 @@
         "TextKey:enum:CliOutcomeUnknown",
         "TextKey:enum:CloudIdentityInvalid",
         "TextKey:enum:CredentialUserName",
+        "TextKey:enum:DeviceAccountRequired",
+        "TextKey:enum:DeviceFormatNewer",
+        "TextKey:enum:DeviceHistoryIncomplete",
+        "TextKey:enum:DeviceHistoryOffline",
+        "TextKey:enum:DeviceNameRequired",
         "TextKey:enum:DownloadHashMismatch",
         "TextKey:enum:DownloadIncomplete",
         "TextKey:enum:DownloadRevisionMismatch",
@@ -3780,6 +3660,7 @@
         "TextKey:enum:StageRepair",
         "TextKey:enum:StageResumed",
         "TextKey:enum:StageRootNoticeCleared",
+        "TextKey:enum:StartupEntryInUse",
         "TextKey:enum:StatusDiskFull",
         "TextKey:enum:StatusPendingIncoming",
         "TextKey:enum:StatusStillWorking",
@@ -3849,8 +3730,8 @@
         "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
         "RunTurnsAsync(IRemoteReader,IRemoteWriter,RemoteFeed.RemoteFeed,Task,CancellationTokenSource,bool,CancellationToken,Action<Exception>)"
       ],
-      "hash": "d59f9d06fd91~d58d3eef3c32~0f807c48a973~f50fd7a10b5b~590db6f87883~966d",
-      "size": 58,
+      "hash": "4d2298c9171d~f923d5f3877c~a5efed326163~465e1677325d~b8d269c01ac5~df5b",
+      "size": 59,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -3861,8 +3742,8 @@
         "SyncShark.Core:SyncShark.Core.Loop.Repair",
         "ListPages(string,string,string,PairDef,PathScope,IRemoteReader,bool,IRepairSession,ILog,PairActivitySlot?,CancellationToken)"
       ],
-      "hash": "33e0c06c4bae~8b13ecfa45ac~91242d39509e~e93d9682959a~85aff1bdc05a~f125",
-      "size": 49,
+      "hash": "5b8a4e7fe517~af8cbc5adabf~d0756436d19c~a23708fd3c2b~e4c43cecec08~fadc",
+      "size": 51,
       "members": [
         "Inspect(RemoteSeen,RemoteSeen?)",
         "Read(IAsyncEnumerable<RemotePage>,Action<RemoteSeen, RemoteSeen?>?)"
@@ -3915,28 +3796,13 @@
     },
     {
       "key": [
-        "core/SyncShark.Dropbox/Google/DriveApi.cs",
-        "user-strings",
-        "DriveApi",
-        "FoldersAsync(string,string,Func<string, string, Task>,CancellationToken)"
-      ],
-      "hash": "11bc5904cc0f~e946af19944c~3272c011df39~20f0159ce8fb~2011d2aa84a1~ec72",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "4b7efc7a2c4e~da7d3fb07d35~b9044833ddf8~7c57bcb7cd22~51a1c7b96b1b~1b78",
-      "reason": "A search expression in the grammar of Google Drive files.list, sent to the service and never shown to a user or written to a log."
-    },
-    {
-      "key": [
         "core/SyncShark.Core/LocalFeed/LocalWalk.cs",
         "class-size",
         "SyncShark.Core:SyncShark.Core.LocalFeed.LocalWalk",
         ""
       ],
-      "hash": "dcc7abe4ae61~cb894efb3a9e~306427d4a458~e1de6c663e37~b39236fa5a19~d14a",
-      "size": 306,
+      "hash": "8ce1c180951b~60514b50af14~d506197f9671~e71c2d9527c7~917cdf35e047~ba3d",
+      "size": 311,
       "members": [
         "LocalWalk.IoStatusBlock:field:Information",
         "LocalWalk.IoStatusBlock:field:Status",
@@ -3983,6 +3849,7 @@
         "LocalWalk:static NtQueryDirectoryFile(SafeFileHandle,IntPtr,IntPtr,IntPtr,out IoStatusBlock,IntPtr,uint,int,bool,ref UnicodeString,bool)",
         "LocalWalk:static OpenListed(SafeFileHandle,string,long,string,out DriveIdentity.ByHandleFileInformation,out TextKey?,out bool,out bool,bool,bool)",
         "LocalWalk:static OpenOnlineOnly(string,RootIds,string,long,Func<bool>)",
+        "LocalWalk:static PlaceOf(PairDef,long,CancellationToken)",
         "LocalWalk:static ReadLeaf(SafeFileHandle,DirectoryEntryInfo,string,bool)",
         "LocalWalk:static ReadRangeRoot(string,RootIds,string,bool,PathScope,Action<string, long, bool>?)",
         "LocalWalk:static RtlNtStatusToDosError(int)",
@@ -4002,8 +3869,8 @@
         "",
         ""
       ],
-      "hash": "3d2b47b47a11~322aa53215ec~ba15005b7246~5cef1f11898e~dc6381db8666~0b40",
-      "size": 316,
+      "hash": "fa666e3d56ee~0d14d7156c62~bd67ef9f76d4~e77074e2b348~a9c96812ba9b~cec6",
+      "size": 321,
       "members": [
         "LocalWalk.IoStatusBlock:field:Information",
         "LocalWalk.IoStatusBlock:field:Status",
@@ -4050,6 +3917,7 @@
         "LocalWalk:static NtQueryDirectoryFile(SafeFileHandle,IntPtr,IntPtr,IntPtr,out IoStatusBlock,IntPtr,uint,int,bool,ref UnicodeString,bool)",
         "LocalWalk:static OpenListed(SafeFileHandle,string,long,string,out DriveIdentity.ByHandleFileInformation,out TextKey?,out bool,out bool,bool,bool)",
         "LocalWalk:static OpenOnlineOnly(string,RootIds,string,long,Func<bool>)",
+        "LocalWalk:static PlaceOf(PairDef,long,CancellationToken)",
         "LocalWalk:static ReadLeaf(SafeFileHandle,DirectoryEntryInfo,string,bool)",
         "LocalWalk:static ReadRangeRoot(string,RootIds,string,bool,PathScope,Action<string, long, bool>?)",
         "LocalWalk:static RtlNtStatusToDosError(int)",
@@ -4097,10 +3965,501 @@
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.ShellViewModel",
         "ShellViewModel(IHostClient,IUiDispatcher,IDialogService,IExternalActions,IStructuredHost,ThemeService?,EngineSettings?)"
       ],
-      "hash": "89571d5b0d22~5e16b10207b6~b54ff15fefc0~acf0d8f7391a~5bafd729e50c~5363",
+      "hash": "2a55fcbc2787~da09093689d7~68c333c591a4~d4068e3671bf~9257983fd11d~b17d",
+      "size": 49,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.Batch.cs",
+        "class-size",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        ""
+      ],
+      "hash": "3bf2fafdca17~fed34d98a9e1~4c908d25619e~eb5b5967d002~7dbe62d8dd99~97a9",
+      "size": 313,
+      "members": [
+        "Actor:BelowFailed(Step,string,Side,Dictionary<(Side, string), string?>)",
+        "Actor:ConfirmDelete(CancellationToken)",
+        "Actor:Excluded(Step)",
+        "Actor:Finish(Step,bool,bool,CancellationToken,Side,Func<Exception, bool>,CancellationToken)",
+        "Actor:InFolder(HashSet<string>,string)",
+        "Actor:Record(List<Recorded>,CancellationToken)",
+        "Actor:RecordGroup(List<Recorded>,bool,CancellationToken)",
+        "Actor:RemoteError(Step,WriteResult)",
+        "Actor:RenameAsync(IReadOnlyList<Step>,CancellationToken)",
+        "Actor:Report(Step,Side,Recorded,Exception?,bool)",
+        "Actor:RunAsync(IReadOnlyList<Step>,bool,CancellationToken,bool,System.Collections.Concurrent.ConcurrentQueue<ItemRow>?,TimeSpan?,PathScope?)",
+        "Actor:RunGroup(IGrouping<(int phase, int depth, Op Op), Step>,Dictionary<(Side, string), string?>?,HashSet<string>?,bool,bool,TimeSpan?,CancellationToken,Func<Exception, bool>,CancellationToken)",
+        "Actor:SendRemote(Op,List<Step>,List<Recorded>,Dictionary<(Side, string), string?>?,HashSet<string>?,bool,CancellationToken)",
+        "Actor:Stale",
+        "Actor:field:decided",
+        "Actor:field:named",
+        "Actor:static Advance(int)",
+        "Actor:static Confirmed(Recorded)",
+        "Actor:static Destination(Op)",
+        "Actor:static Drain(List<Task<Recorded?>>,List<Recorded>)",
+        "Actor:static EffectLine(Op,Side,Recorded)",
+        "Actor:static MarkDependencies(List<Recorded>,Op,Side,HashSet<string>,Dictionary<(Side, string), string?>)",
+        "Actor:static NameRefused(string?)",
+        "Actor:static Partition(IReadOnlyList<Step>,HashSet<Step>)",
+        "Actor:static Phase(Op)",
+        "Actor:static Reply(WriteResult?)"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.Batch.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        "RunAsync(IReadOnlyList<Step>,bool,CancellationToken,bool,System.Collections.Concurrent.ConcurrentQueue<ItemRow>?,TimeSpan?,PathScope?)"
+      ],
+      "hash": "2d8a7a2066e2~e8d968df92fe~1be252015647~28928dac5682~9e23f5f6f783~be6b",
+      "size": 47,
+      "members": [
+        "RunPart(IGrouping<Op?, Step>)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.Batch.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        "RunGroup(IGrouping<(int phase, int depth, Op Op), Step>,Dictionary<(Side, string), string?>?,HashSet<string>?,bool,bool,TimeSpan?,CancellationToken,Func<Exception, bool>,CancellationToken)"
+      ],
+      "hash": "38bf80827466~9c51adc859b2~344e03daecc1~eec6974ba8b1~022055008386~ddce",
+      "size": 60,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.Folders.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        "FolderDelete(Step,Side,bool,CancellationToken,Func<Exception, bool>,bool,bool,bool,bool,bool?)"
+      ],
+      "hash": "d04db1162a66~c092b5f3ca11~a478c75d3707~60ba37c54081~d0d223b99962~9938",
+      "size": 64,
+      "members": [
+        "Held()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/BatchPlanner.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.BatchPlanner",
+        "static Turn(PairLoop,Actor,DueBatch,IRemoteReader,RemoteFeed.RemoteFeed,bool,bool,DateTimeOffset,Db,EngineSettings,ILog,PairActivitySlot,CancellationToken,TimeSpan?)"
+      ],
+      "hash": "dd9ae46be32d~edaeacd1cf88~86f2746ca34b~f9b15918a8c5~e1eb54609e3a~a803",
+      "size": 56,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/Db.cs",
+        "class-size",
+        "SyncShark.Core:SyncShark.Core.Store.Db",
+        ""
+      ],
+      "hash": "63ee87dc57c9~17a8a9baaeb0~5b17fe70ec56~e68616079da5~f3e7148c1cdc~ce79",
+      "size": 312,
+      "members": [
+        "Db:AppSettings",
+        "Db:Base",
+        "Db:CommitSettings(StoreConnection,SqliteTransaction,SettingsFile,DateTime)",
+        "Db:Connect()",
+        "Db:Db(string,TimeProvider,ILocalFiles?)",
+        "Db:DisposeAsync()",
+        "Db:Drives",
+        "Db:FixWindowsNames",
+        "Db:LocalPath(string)",
+        "Db:Log",
+        "Db:MigratePrimaryAsync(PairDef,CancellationToken)",
+        "Db:Notices",
+        "Db:NowMs",
+        "Db:Observed",
+        "Db:Pairs",
+        "Db:PruneRecoveryAsync(Func<string, bool>,CancellationToken)",
+        "Db:Read<1>(Func<StoreConnection, T>,CancellationToken)",
+        "Db:RollbackSettings(StoreConnection,SqliteTransaction,SettingsFile?,Exception)",
+        "Db:SetAppSettingsAsync(bool,ThemeMode?,StatusIconStyle?,int?,CancellationToken,IEnumerable<string>?,bool?,bool?,bool?,string?)",
+        "Db:SetDriveAsync(string,DrivePreference?,CancellationToken)",
+        "Db:Settings",
+        "Db:Stream<1>(SqlKey,Func<SqliteDataReader, T>,(string, object?)[],CancellationToken)",
+        "Db:Write<1>(Func<StoreConnection, T>,CancellationToken,Action<T>?)",
+        "Db:Write<1>(Func<StoreConnection, Task<T>>,CancellationToken,StoreConnection?,Action<T>?)",
+        "Db:field:CurrentVersion",
+        "Db:field:OldestVersion",
+        "Db:field:SchemaResource",
+        "Db:field:clock",
+        "Db:field:connectionString",
+        "Db:field:gate",
+        "Db:field:localFiles",
+        "Db:field:observed",
+        "Db:field:settings",
+        "Db:field:settingsPath",
+        "Db:static CanRetryStartup(Exception)",
+        "Db:static Commit(StoreConnection,SqliteTransaction)",
+        "Db:static CreateSchema(StoreConnection,string?)",
+        "Db:static Open(string,CancellationToken,TimeProvider,ILocalFiles?,ILog?,bool)",
+        "Db:static OpenAsync(string,CancellationToken)",
+        "Db:static OpenAsync(string,CancellationToken,TimeProvider,ILocalFiles?,ILog?)",
+        "Db:static OpenAsync(string,ILocalFiles,CancellationToken,ILog?)",
+        "Db:static OpenExistingAsync(string,ILocalFiles,CancellationToken,ILog)",
+        "Db:static Upgrade(StoreConnection)"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/Db.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "d40634faa7c4~e3043d675466~8e73b1701864~fe09be46a027~04e596efc2c6~fc50",
+      "size": 317,
+      "members": [
+        "Db:AppSettings",
+        "Db:Base",
+        "Db:CommitSettings(StoreConnection,SqliteTransaction,SettingsFile,DateTime)",
+        "Db:Connect()",
+        "Db:Db(string,TimeProvider,ILocalFiles?)",
+        "Db:DisposeAsync()",
+        "Db:Drives",
+        "Db:FixWindowsNames",
+        "Db:LocalPath(string)",
+        "Db:Log",
+        "Db:MigratePrimaryAsync(PairDef,CancellationToken)",
+        "Db:Notices",
+        "Db:NowMs",
+        "Db:Observed",
+        "Db:Pairs",
+        "Db:PruneRecoveryAsync(Func<string, bool>,CancellationToken)",
+        "Db:Read<1>(Func<StoreConnection, T>,CancellationToken)",
+        "Db:RollbackSettings(StoreConnection,SqliteTransaction,SettingsFile?,Exception)",
+        "Db:SetAppSettingsAsync(bool,ThemeMode?,StatusIconStyle?,int?,CancellationToken,IEnumerable<string>?,bool?,bool?,bool?,string?)",
+        "Db:SetDriveAsync(string,DrivePreference?,CancellationToken)",
+        "Db:Settings",
+        "Db:Stream<1>(SqlKey,Func<SqliteDataReader, T>,(string, object?)[],CancellationToken)",
+        "Db:Write<1>(Func<StoreConnection, T>,CancellationToken,Action<T>?)",
+        "Db:Write<1>(Func<StoreConnection, Task<T>>,CancellationToken,StoreConnection?,Action<T>?)",
+        "Db:field:CurrentVersion",
+        "Db:field:OldestVersion",
+        "Db:field:SchemaResource",
+        "Db:field:clock",
+        "Db:field:connectionString",
+        "Db:field:gate",
+        "Db:field:localFiles",
+        "Db:field:observed",
+        "Db:field:settings",
+        "Db:field:settingsPath",
+        "Db:static CanRetryStartup(Exception)",
+        "Db:static Commit(StoreConnection,SqliteTransaction)",
+        "Db:static CreateSchema(StoreConnection,string?)",
+        "Db:static Open(string,CancellationToken,TimeProvider,ILocalFiles?,ILog?,bool)",
+        "Db:static OpenAsync(string,CancellationToken)",
+        "Db:static OpenAsync(string,CancellationToken,TimeProvider,ILocalFiles?,ILog?)",
+        "Db:static OpenAsync(string,ILocalFiles,CancellationToken,ILog?)",
+        "Db:static OpenExistingAsync(string,ILocalFiles,CancellationToken,ILog)",
+        "Db:static Upgrade(StoreConnection)",
+        "type:Db"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Google/DriveApi.cs",
+        "long-member",
+        "SyncShark.Dropbox:SyncShark.Google.DriveApi",
+        "ListParentAsync(string,string,bool,Func<string, string, string, JsonElement, Task>,Action?,CancellationToken)"
+      ],
+      "hash": "9fb95e5a72b2~cb0e2b591365~a9b6e1e57304~60ae1435ae80~ddc89b8c4b49~82ea",
       "size": 43,
       "members": [],
       "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Google/DriveMedia.cs",
+        "long-member",
+        "SyncShark.Dropbox:SyncShark.Google.DriveMedia",
+        "static Transfers(DriveApi,EngineSettings,Func<CancellationToken, Task<string>>)"
+      ],
+      "hash": "c55c4c039947~ab83c7f9bd56~7c0416023948~14d0f8fdcb7a~0f6cede26909~6600",
+      "size": 46,
+      "members": [
+        "OpenAsync(string,(string Id, string Parent, string Version, string?Head),CancellationToken)",
+        "SlowDown()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Devices/DeviceHistory.cs",
+        "class-size",
+        "SyncShark.Host:SyncShark.Host.DeviceHistory",
+        ""
+      ],
+      "hash": "7902cf10c473~09c65b05fdd6~78e7c98cb9d9~a7ef3c96db24~a53005efb25b~ee5b",
+      "size": 343,
+      "members": [
+        "DeviceHistory:AskAsync(ActivityFolder,DeviceDownloads,CancellationToken)",
+        "DeviceHistory:BringAsync(ActivityFolder,DeviceDownloads,string?,long,CancellationToken)",
+        "DeviceHistory:Clear(string?)",
+        "DeviceHistory:DescribeAsync(ActivityFolder,DeviceDownloads,CancellationToken)",
+        "DeviceHistory:DeviceHistory(Host,Commands,AccountBrowser)",
+        "DeviceHistory:FetchAsync(ActivityFolder,DeviceDownloads,long,CancellationToken)",
+        "DeviceHistory:Follow(DeviceFollow,Func<object?, Task>,CancellationToken)",
+        "DeviceHistory:FollowAsync(DeviceFollow,DeviceDownloads,Func<object?, Task>,CancellationToken)",
+        "DeviceHistory:ForgetAsync(string)",
+        "DeviceHistory:LatestAsync(DeviceDownloads,CancellationToken)",
+        "DeviceHistory:List(DeviceList,CancellationToken)",
+        "DeviceHistory:ListAsync(string,CancellationToken)",
+        "DeviceHistory:OpenAsync(string,CancellationToken)",
+        "DeviceHistory:PageAsync(ActivityRequest,DeviceDownloads,CancellationToken)",
+        "DeviceHistory:PathOf(DeviceDownloads,DeviceDownloads.Log)",
+        "DeviceHistory:Read(ActivityRequest,CancellationToken)",
+        "DeviceHistory:RecordAsync(ActivityFolder,DeviceDownloads,RemoteFacts,CancellationToken)",
+        "DeviceHistory:field:browser",
+        "DeviceHistory:field:commands",
+        "DeviceHistory:field:devices",
+        "DeviceHistory:field:files",
+        "DeviceHistory:field:host",
+        "DeviceHistory:field:store",
+        "DeviceHistory:static Problem(Exception)",
+        "DeviceHistory:static Seconds(DateTime)",
+        "DeviceHistory:static WhileConnected(DeviceDownloads,Func<CancellationToken, Task<ApiResult>>,CancellationToken)"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Devices/DeviceHistory.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "667d3c30cef5~830516366adb~91d5483b112d~b6f31f97cec0~ea38592091be~7a4a",
+      "size": 355,
+      "members": [
+        "DeviceHistory:AskAsync(ActivityFolder,DeviceDownloads,CancellationToken)",
+        "DeviceHistory:BringAsync(ActivityFolder,DeviceDownloads,string?,long,CancellationToken)",
+        "DeviceHistory:Clear(string?)",
+        "DeviceHistory:DescribeAsync(ActivityFolder,DeviceDownloads,CancellationToken)",
+        "DeviceHistory:DeviceHistory(Host,Commands,AccountBrowser)",
+        "DeviceHistory:FetchAsync(ActivityFolder,DeviceDownloads,long,CancellationToken)",
+        "DeviceHistory:Follow(DeviceFollow,Func<object?, Task>,CancellationToken)",
+        "DeviceHistory:FollowAsync(DeviceFollow,DeviceDownloads,Func<object?, Task>,CancellationToken)",
+        "DeviceHistory:ForgetAsync(string)",
+        "DeviceHistory:LatestAsync(DeviceDownloads,CancellationToken)",
+        "DeviceHistory:List(DeviceList,CancellationToken)",
+        "DeviceHistory:ListAsync(string,CancellationToken)",
+        "DeviceHistory:OpenAsync(string,CancellationToken)",
+        "DeviceHistory:PageAsync(ActivityRequest,DeviceDownloads,CancellationToken)",
+        "DeviceHistory:PathOf(DeviceDownloads,DeviceDownloads.Log)",
+        "DeviceHistory:Read(ActivityRequest,CancellationToken)",
+        "DeviceHistory:RecordAsync(ActivityFolder,DeviceDownloads,RemoteFacts,CancellationToken)",
+        "DeviceHistory:field:browser",
+        "DeviceHistory:field:commands",
+        "DeviceHistory:field:devices",
+        "DeviceHistory:field:files",
+        "DeviceHistory:field:host",
+        "DeviceHistory:field:store",
+        "DeviceHistory:static Problem(Exception)",
+        "DeviceHistory:static Seconds(DateTime)",
+        "DeviceHistory:static WhileConnected(DeviceDownloads,Func<CancellationToken, Task<ApiResult>>,CancellationToken)",
+        "type:DeviceHistory"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Devices/DeviceHistory.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.DeviceHistory",
+        "FetchAsync(ActivityFolder,DeviceDownloads,long,CancellationToken)"
+      ],
+      "hash": "d12bd2eb0c75~3bb7ac027b8a~bde1604c1754~8372babc6bd7~f71f8d5c81fd~1c15",
+      "size": 45,
+      "members": [
+        "PieceAsync(int,RemoteFacts,Task)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Devices/DeviceHistory.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.DeviceHistory",
+        "FollowAsync(DeviceFollow,DeviceDownloads,Func<object?, Task>,CancellationToken)"
+      ],
+      "hash": "5235db910fb6~0c70993a8c16~92e38c938518~b8886eb4e70a~447d428d9f00~d809",
+      "size": 50,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/ObservedStore.cs",
+        "magic-tunables",
+        "ObservedStore",
+        "ApplyLocalAsync(string,IReadOnlyList<(ItemRow Read, LocalSeen Seen)>,CancellationToken)"
+      ],
+      "hash": "c12b9d065456~1b6645d7974f~8ccad8a91d36~29cc59cb40c3~04710d537d4e~b56a",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0d3fae6f8d6f~2fcdaf080b71~1ecc1f726ff5~96350d9355a3~34e2b97cae8c~3a23",
+      "reason": "A file number of 0 means that the number is not known, so such items are left out of the lookup by number; it is not a limit."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Runs/DeviceChoice.cs",
+        "magic-tunables",
+        "DeviceChoice",
+        "NameOptions()"
+      ],
+      "hash": "480b3abffa83~9f88b2007c56~6c1ea3bbc22c~475a2e5c6dd2~7f4e77fc54ec~ab9d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "625e87b893f7~da214e728e16~68746cda2fec~2624614a7861~1b4f14e2e729~428c",
+      "reason": "Asks whether a second device has the same name, which is what makes the name shared; it is not a configurable count."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Google/DriveChanges.cs",
+        "magic-tunables",
+        "DriveChanges",
+        "Children(string,string,string,CancellationToken)"
+      ],
+      "hash": "480b3abffa83~9f88b2007c56~6c1ea3bbc22c~475a2e5c6dd2~7f4e77fc54ec~ab9d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "c867e4affe34~39ef7907b11e~ce1b5abc2b91~d639f754bd41~5fe43bb33674~7854",
+      "reason": "A second distinct Drive item with the same stored path spelling makes that name ambiguous; one is not a configurable limit."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Google/DriveChanges.cs",
+        "magic-tunables",
+        "DriveChanges",
+        "Resolve(string,CancellationToken)"
+      ],
+      "hash": "908c3038815b~9d532b805635~7819d5d7c4d7~2501675618f4~7cb4399824c2~585a",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "3cf9305a08d2~f92db3aa14f6~9a8e706dbdba~02b5691cdcb9~36661086037e~406a",
+      "reason": "A negative child size is returned as the RemoteFacts unreadable marker (-1), not as a transfer limit."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Google/DriveChanges.cs",
+        "magic-tunables",
+        "DriveChanges",
+        "Walk(RemoteSeen,bool,CancellationToken)"
+      ],
+      "hash": "908c3038815b~9d532b805635~7819d5d7c4d7~2501675618f4~7cb4399824c2~585a",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "b92d444a3f1e~9c4281b992da~16fe876cf9a9~95cf38b6c4ad~4937cbc0f262~2d5e",
+      "reason": "A failed folder listing marks the existing folder unreadable with the RemoteFacts value -1, not a byte limit."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/RunReader.cs",
+        "magic-tunables",
+        "RunReader",
+        "Read(RunLines,CancellationToken,Func<DateTime, Task>?,ActivityIndex?,ActivityRequest?,string?,Func<string, bool>?,Func<string, bool>?,ActivityBlockWindow?)"
+      ],
+      "hash": "e7620251a4fd~4b07b6d4910d~fe447c57e8de~293bebe22e42~400f69e24223~4e8a",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "79343cc9a7d3~f0df11de9911~66b6319a4622~d885188fd66d~dc1ad47fc364~a155",
+      "reason": "Backward paging stops at byte zero; forward paging must advance and have bytes left."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/RunReader.cs",
+        "magic-tunables",
+        "RunReader",
+        "Read(RunLines,CancellationToken,Func<DateTime, Task>?,ActivityIndex?,ActivityRequest?,string?,Func<string, bool>?,Func<string, bool>?,ActivityBlockWindow?)"
+      ],
+      "hash": "8d7e8d5c41cc~f74df8b8854e~fc54e86dcc5d~dabe01360cbd~8a9adc3b9a82~b13e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "79343cc9a7d3~f0df11de9911~66b6319a4622~d885188fd66d~dc1ad47fc364~a155",
+      "reason": "A backward index cursor at byte zero has no preceding record."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Google/DriveApi.cs",
+        "user-strings",
+        "DriveApi",
+        "static FileUrl(string)"
+      ],
+      "hash": "04263aaf1e78~9f5d6fab5018~6d21798e636b~7965013b7a94~3eb20cfdee0f~3f43",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0cedb9f7891f~77f7697d1683~650ce8ace9c4~5520f3c2876d~3883232ce4dc~ba7e",
+      "reason": "The Drive adapter joins its files route to an escaped file ID with the URL path separator, not display text."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Google/DriveApi.cs",
+        "user-strings",
+        "DriveApi",
+        "ListParentAsync(string,string,bool,Func<string, string, string, JsonElement, Task>,Action?,CancellationToken)"
+      ],
+      "hash": "3ce718a2879a~183c2254e9ba~9c05198ee1f7~c8550cfac5a6~f95d2cc6503c~d810",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "9fb95e5a72b2~cb0e2b591365~a9b6e1e57304~60ae1435ae80~ddc89b8c4b49~82ea",
+      "reason": "The optional folder predicate is Drive query syntax using the catalogued folder MIME type, not display text."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Google/DriveApi.cs",
+        "user-strings",
+        "DriveApi",
+        "ListParentAsync(string,string,bool,Func<string, string, string, JsonElement, Task>,Action?,CancellationToken)"
+      ],
+      "hash": "3dfcc5d2b323~3dd750d391ca~f8427913363b~543b2d20d6b8~57fd0099357c~7e77",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "9fb95e5a72b2~cb0e2b591365~a9b6e1e57304~60ae1435ae80~ddc89b8c4b49~82ea",
+      "reason": "The parent and trash conditions form the Drive files.list query sent to the service, not a user message."
     }
   ],
   "register_reviews": []

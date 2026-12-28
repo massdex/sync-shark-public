@@ -249,13 +249,18 @@ internal static class DispatcherChecks
         try
         {
             await provider.DeleteAsync([new("/Folder", null, "id:f", Yes),
-                new("/Other", null, "id:o", Yes)], default);
+                new("/Other", null, "id:o", _ => Task.FromResult(true))], default);
         }
         catch (InvalidOperationException)
         {
             together = true;
         }
-        Check.Require(together && sent == 1, "two deletes with a confirm were sent together");
+        Check.Require(together && sent == 1, "different confirmations were sent together");
+        int asked = 0;
+        Task<bool> Stop(CancellationToken _) { asked++; return Task.FromResult(false); }
+        var refused = await provider.DeleteAsync([new("/A", "a", Confirm: Stop), new("/B", "b", Confirm: Stop)], default);
+        Check.Require(asked == 1 && sent == 1 && refused is [{ Outcome: Outcome.Changed }, { Outcome: Outcome.Changed }],
+            "One refusal did not stop both files");
         using var stop = new CancellationTokenSource();
         var cancelled = await provider.DeleteAsync(
             [new("/Folder", null, "id:f", token =>

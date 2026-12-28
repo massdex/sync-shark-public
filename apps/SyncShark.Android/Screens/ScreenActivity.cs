@@ -52,7 +52,10 @@ public abstract class ScreenActivity : AppCompatActivity
         bars.AppearanceLightStatusBars = bars.AppearanceLightNavigationBars = light;
         SetContentView(Resource.Layout.screen_shell);
         FindViewById(Resource.Id.screen_shell)!.SetOnApplyWindowInsetsListener(new ShellInsets());
-        SetSupportActionBar(FindViewById<MaterialToolbar>(Resource.Id.screen_bar));
+        var bar = FindViewById<MaterialToolbar>(Resource.Id.screen_bar)!;
+        // The bar makes its title and the line below it when they first have words, for one line each. Here each takes a second line for long words, and no more, so that the page keeps its room.
+        bar.ChildViewAdded += (_, e) => { if (e.Child is TextView words) { words.SetSingleLine(false); words.SetMaxLines(2); } };
+        SetSupportActionBar(bar);
         SupportActionBar!.SetDisplayHomeAsUpEnabled(this is not Main);
         Navigation = FindViewById<BottomNavigationView>(Resource.Id.peer_navigation)!;
         // Home and Settings have signs that no other platform draws, so theirs stand in the menu file.

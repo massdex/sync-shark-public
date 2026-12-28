@@ -178,6 +178,17 @@ internal static class RepairChecks
             db.Pairs.Find(pair.Id, PathNames.Key("Top/" + name + "/file"))?.Remote == file, $"Did not fall back above {name}");
     });
 
+    private static Task FileListing(string name, long size, bool recursive) => WithListing(async (pair, cloud, db, log, volume) =>
+    {
+        const string top = "/Parent/Top";
+        var file = cloud.User.Create(top + "/" + name, [1]) with { Size = size };
+        RemotePage page = new([new(top + "/" + name, file)], "end", false);
+        var reader = new PairLoopChecks.Reader(cloud) { Children = (_, _, _) => new[] { page }.ToAsyncEnumerable() };
+        var result = await Repair.RunAsync(pair, volume, db.Observed, reader, false, "Top", log, default);
+        Check.Require(result.RemoteComplete && reader.Calls[nameof(reader.ChildrenAsync)] == 1 &&
+            reader.Calls[nameof(reader.ListAsync)] == (recursive ? 1 : 0), $"Wrong fallback for {name} of size {size}");
+    });
+
     private static async Task RangeHistoryListing()
     {
         using var pc = new Convergence.PcUser(); var (pair, cloud) = await Bound(pc);
@@ -277,6 +288,10 @@ internal static class RepairChecks
             new("Move between listings", () => ChangeBetweenListings(false)), new("Delete before fallback", () => ChangeBetweenListings(true)),
             new("Respelled folder", () => UnaddressableFolderListing(RelativePaths.StoredPath(@"bad\name"), false)),
             new("Stage folder", () => UnaddressableFolderListing(Path.GetFileName(StageNames.ForExport("folder")), false)),
+            new("Unread file", () => FileListing("unread", -1, true)),
+            new("Respelled file", () => FileListing(RelativePaths.StoredPath(@"bad\name"), 1, true)),
+            new("Export-only file", () => FileListing("export", RemoteFacts.NonDownloadable, false)),
+            new("Stage file", () => FileListing(Path.GetFileName(StageNames.ForExport("file")), 1, false)),
             new("Unread folder", () => UnaddressableFolderListing("closed", true)),
             ..from fault in new[] { "missing end", "vanished", "stop", "full" } select new Check($"Child listing: {fault}", () => InterruptedChildListing(fault)),
             ..from fault in new[] { "missing end", "deleted", "grandchild" } select new Check($"Direct listing: {fault}", () => IncompleteDirectListing(fault))]);
@@ -399,8 +414,8 @@ internal static class RepairChecks
         var siblingPath=Path.Combine(pair.LocalRoot,sibling); File.WriteAllText(siblingPath,"fixture");
         var siblingId=unchecked((ulong)LocalStat.Read(siblingPath)!.FileId);
         head=head with {NextUsn=head.NextUsn+1};
-        var journal=new ArrivalPage(start,head,new(siblingId,parent,start.NextUsn,0x100,0,sibling),
-            new(id,parent,start.NextUsn+1,0x100,0,null)); // USN_REASON_FILE_CREATE
+        var journal=new ArrivalPage(start,head,new(siblingId,parent,start.NextUsn,0x80000100,0,sibling),
+            new(id,parent,start.NextUsn+1,0x80000100,0,null)); // USN_REASON_FILE_CREATE | USN_REASON_CLOSE
         await ReadPage(pair,db,scope,log,journal,start,head,async (volume,repair,ct) => {
             // An arrival whose file id no longer exists was deleted before it was read: nothing to sync, no Repair.
             var placed=await db.Observed.PathsByLocalIdAsync(pair.Id,[unchecked((long)siblingId)],ct);
@@ -450,7 +465,7 @@ internal static class RepairChecks
             if (!related) continue;
             // The file's next change reads it again and records its facts, which ends its unread notice.
             JournalPosition next=new(1,2),after=next with {NextUsn=3};
-            var change=new ArrivalPage(next,after,new UsnRecord(id,rootId,next.NextUsn,0x2,0,"denied-link")); // USN_REASON_DATA_EXTEND
+            var change=new ArrivalPage(next,after,new UsnRecord(id,rootId,next.NextUsn,0x80000002,0,"denied-link")); // USN_REASON_DATA_EXTEND | USN_REASON_CLOSE
             await ReadPage(pair,db,scope,log,change,next,after,(volume,repair,_) => {
                 using var read=db.Connect();
                 Check.Require(repair()==null && read.Find(pair.Id,PathNames.Key("denied-link"))?.Local is { Size:7 },
@@ -482,7 +497,7 @@ internal static class RepairChecks
             catch (ChangedUnderneathException) { }
             JournalPosition start=new(1,1),head=start with {NextUsn=3};
             // USN_REASON_HARD_LINK_CHANGE for the file, then an unrelated arrival (USN_REASON_FILE_CREATE) on the same page.
-            var page=new ArrivalPage(start,head,new UsnRecord(id,rootId,start.NextUsn,0x10000,0,"pending-alias"),new UsnRecord(siblingId,rootId,start.NextUsn+1,0x100,0,sibling));
+            var page=new ArrivalPage(start,head,new UsnRecord(id,rootId,start.NextUsn,0x10000,0,"pending-alias"),new UsnRecord(siblingId,rootId,start.NextUsn+1,0x80000100,0,sibling)); // USN_REASON_FILE_CREATE | USN_REASON_CLOSE
             await ReadPage(pair,db,scope,log,page,start,head,(volume,repair,_) => {
                 using var read=db.Connect();
                 Check.Require(volume.CaughtUp(pair.Id,head) && repair()==null && read.Find(pair.Id,PathNames.Key("pending-link"))?.Local is { Size:<0 } &&
@@ -491,7 +506,7 @@ internal static class RepairChecks
             });
             JournalPosition next=new(1,3),after=next with {NextUsn=5};
             // The same failed lookup, then an ordinary named write (USN_REASON_DATA_EXTEND) of the same file later on the page.
-            var later=new ArrivalPage(next,after,new UsnRecord(id,rootId,next.NextUsn,0x10000,0,"pending-link"),new UsnRecord(id,rootId,next.NextUsn+1,0x2,0,"pending-link"));
+            var later=new ArrivalPage(next,after,new UsnRecord(id,rootId,next.NextUsn,0x10000,0,"pending-link"),new UsnRecord(id,rootId,next.NextUsn+1,0x80000002,0,"pending-link")); // USN_REASON_DATA_EXTEND | USN_REASON_CLOSE
             await ReadPage(pair,db,scope,log,later,next,after,(volume,repair,_) => {
                 using var read=db.Connect();
                 Check.Require(volume.CaughtUp(pair.Id,after) && repair()==null && read.Find(pair.Id,PathNames.Key("pending-link"))?.Local is { Size:7 },

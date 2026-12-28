@@ -31,7 +31,7 @@ public sealed class Dispatcher(DropboxApi scope)
             (item, m) => (item.Id != null ? DropboxEntries.Required(m, Id) == item.Id
                 : PathNames.Same(DropboxEntries.Required(m, PathDisplay), item.RemotePath))
                 ? new(Outcome.Done, null, null, null) : DropboxErrors.Unknown, ct,
-            items.Any(item => item.Confirm != null) ? items.Single().Confirm : null);
+            items.Select(item => item.Confirm).Distinct().SingleOrDefault());
     }
 
     // One function: a rename of case only takes two moves, and both count as the item's one result.

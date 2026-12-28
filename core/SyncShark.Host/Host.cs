@@ -20,6 +20,8 @@ public sealed partial class Host
     internal readonly HostProviders Providers;
     internal readonly HostDrives Drives;
     internal readonly RunReader RunReader;
+    /// <summary>Sends this device's activity to its accounts; null on a platform that does not send yet.</summary>
+    internal ActivitySender? Sender { get; set; }
     internal ActivityIndex? Index { get; private set; }
     /// <summary>Uses the platform's local files and one change observer per volume root.</summary>
     public Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>> providerFor, ILocalFiles local,
@@ -75,6 +77,10 @@ public sealed partial class Host
 
     /// <summary>The app settings the store's settings file holds; the defaults while there is no store, none before the host has started.</summary>
     internal AppSettings? AppSettings => started ? Store?.AppSettings ?? new() : null;
+    /// <summary>The name the system gives this device, from the platform that makes the host; null when it gives none.</summary>
+    public string? SystemDeviceName { private get; init; }
+    /// <summary>This device's name by one reading of <see cref="AppSettings"/>: the one the user chose, else the system's; none before the host has started.</summary>
+    internal string? DeviceName(AppSettings? settings) => settings == null ? null : settings.DeviceName ?? SystemDeviceName;
     internal IDrivePreferences? DrivePreferences => Store;
     internal bool FixWindowsNames => Store?.FixWindowsNames == true;
     internal PairLoop? Loop(string id) => members.GetValueOrDefault(id)?.Loop;
@@ -107,9 +113,9 @@ public sealed partial class Host
     {
         try { Store = await Db.OpenExistingAsync(database, local, ct, new DiagnosticLog()); }
         catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) {
-            LogFiles.Report(nameof(AttachAsync), e);
+            var reason = LogFiles.Report(nameof(AttachAsync), e);
             if (Db.CanRetryStartup(e)) { WaitingForStorage(true); return false; }
-            Refusal = e.Message;
+            Refusal = reason;
         }
         return true;
     }
@@ -173,6 +179,7 @@ public sealed partial class Host
         }
         Index=new(files,Settings);
         started = true;
+        await AttendSender();
         Changes.Changed();
         LogFiles.Result(nameof(StartAsync), HostInfo.Ready);
         try
@@ -252,7 +259,11 @@ public sealed partial class Host
     internal async Task<ApiResult> Mutate(Func<Task<ApiResult>> apply, CancellationToken ct)
     {
         await Gate.WaitAsync(ct);
-        try { return StartupState == HostInfo.Ready ? await apply() : new(ApiResult.NotReady, Reason: Refusal); }
+        try {
+            // Also after a change that failed halfway: a pair, an account or this device's name can be another one now.
+            try { return StartupState == HostInfo.Ready ? await apply() : new(ApiResult.NotReady, Reason: Refusal); }
+            finally { await AttendSender(); }
+        }
         finally { Gate.Release(); }
     }
     internal ILocalFiles LocalFiles => local;
@@ -398,7 +409,10 @@ public sealed partial class Host
             Changes.Changed();
             indexing=Index?.Stop();
             resumes.CancelAll();
-            try { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, ShutdownReason))); }
+            try {
+                try { await AttendSender(); }
+                finally { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, ShutdownReason))); }
+            }
             finally {
                 try {
                     Bindings.DisconnectAll();

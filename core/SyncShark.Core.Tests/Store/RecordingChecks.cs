@@ -50,6 +50,9 @@ internal static class RecordingChecks
         var notice = await NoticeFor(db, p, old.Path);
         Check.Require(notice?.Error == failure && notice.NextTryMs == 200, "Permanent failure lost its notice or retry deadline");
         await Record(old, RecordKind.Waiting, null, 300);
+        Check.Require(await NoticeFor(db, p, old.Path) == notice, "A wait decided before the failure took its notice or its retry deadline");
+        old = (await Row(db, p, "old"))!;
+        await Record(old, RecordKind.Waiting, null, 300);
         Check.Require(await NoticeFor(db, p, old.Path) == null, "Transient retry retained a failure notice");
         Check.Require(!DueBatch.Read(db, p, 299, int.MaxValue, default).Batch.Rows.Any(x => x.Key == old.Key), "Transient retried before its due time");
         var attempted = (await Row(db, p, "old"))!;

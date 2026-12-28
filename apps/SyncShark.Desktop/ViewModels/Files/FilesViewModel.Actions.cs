@@ -95,6 +95,7 @@ public sealed partial class FilesViewModel
         }, () => pending != null);
         PasteHere = Command(Paste, () => pending is { } p && CanCreate && Current.Account == p.Account);
         ActionEntry Entry(ClientKey label, string icon, AsyncRelayCommand command) => new(ClientText.Get(label), icon, command);
+        bool CanShowHistory() => !All && Selected is [{ Item.IsFolder: false }];
         entries =
         [
             Entry(ClientKey.FilesOnline, "external", OpenOnline),
@@ -105,7 +106,11 @@ public sealed partial class FilesViewModel
             Entry(ClientKey.Copy, "copy", Command(() => PickDestination(true), () => Bound)),
             Entry(ClientKey.FilesDelete, "delete", DeleteFiles),
             Entry(ClientKey.FilesRestore, "history", Command(() => Restore(null), () => Deleted)),
-            Entry(ClientKey.FilesVersions, "history", Command(History, () => !All && Selected.Count == 1 && !Selected[0].Item.IsFolder)),
+            Entry(ClientKey.FilesVersions, "history", Command(History, CanShowHistory)),
+            Entry(ClientKey.FilesSearchActivity, "activity", Command(() => {
+                Pressed(nameof(ClientKey.FilesSearchActivity));
+                SearchActivity?.Invoke(Selected.Single().Name);
+            }, CanShowHistory)),
             Entry(ClientKey.FilesDeletedWebsite, "external", Command(() => external.OpenLink(DropboxFolderLink.Deleted), () => Deleted)),
             Entry(ClientKey.FilesPreview, "file", Preview),
         ];

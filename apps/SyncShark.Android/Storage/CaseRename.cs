@@ -53,7 +53,8 @@ internal sealed class CaseRename(EngineSettings settings, ILog? appLog)
 
     // The Dropbox spelling when the item at path is the app's own capitals-only rename, stopped at its temporary name with that spelling free;
     // otherwise null, whatever the name ends with. The store tells it from what it holds for the item's number in the same folder: the
-    // spelling Dropbox has there gives exactly this temporary name. Only names with the ending cost a lookup.
+    // spelling Dropbox has there gives exactly this temporary name, and the device's own spelling differs from it: with equal spellings there
+    // was nothing to rename, and the user gave the item this name. Only names with the ending cost a lookup.
     internal async Task<string?> OwnRename(IObservedStore store, PairDef pair, string path, LocalFacts? facts, CancellationToken ct)
     {
         var name = PathNames.Name(path);
@@ -64,7 +65,8 @@ internal sealed class CaseRename(EngineSettings settings, ILog? appLog)
             if (PathNames.Key(PathNames.Folder(stored)) != PathNames.Key(folder)) continue;
             var key = PathNames.Key(stored);
             var row = await store.SubtreeAsync(pair.Id, key, ct).FirstOrDefaultAsync(ct).ConfigureAwait(false);
-            if (row?.Key == key && row.RemoteName is { } final && HopName(final) == name && ObservationRecorder.IsGone(pair, folder + final) == true) return final;
+            if (row?.Key == key && row is { LocalName: { } local, RemoteName: { } final } && local != final && HopName(final) == name
+                && ObservationRecorder.IsGone(pair, folder + final) == true) return final;
         }
         return null;
     }

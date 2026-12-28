@@ -199,6 +199,68 @@ public sealed class ShellViewModelTests
         Assert.False(shell.Runs.Reading);
     }
 
+    /// <summary>One request replaces the old Activity scope without changing the account or Files folder.</summary>
+    [Theory, InlineData(""), InlineData(TestHost.WorkAccountId)]
+    public async Task Activity_by_name_opens_with_the_complete_selection(string account)
+    {
+        var reader = new TestHostProxy(TestHost.CreateHost());
+        using var shell = new ShellViewModel(reader, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), reader);
+        await shell.LoadAsync();
+        shell.SelectedAccountId = account;
+        await shell.ShowItemHistory(TestHost.DesignPairId, "old.txt", false);
+        var runs = shell.Runs;
+        runs.Choices.Operations.First().Selected = true;
+        runs.Choices.FileTypes.First().Selected = true;
+        runs.OperationCategory = global::SyncShark.Cli.Shared.RunHistory.Move;
+        var entry = shell.Navigation.Single(n => n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel);
+        shell.SelectedNavigation = entry;
+        var files = (Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel)entry.ViewModel;
+        files.Visit(new(TestHost.WorkAccountId, "Parent"));
+        var place = files.Current;
+        files.Selection([new(new("Sample.txt", false), place.Path)]);
+        reader.ActivityCalls.Clear();
+        await files.RowActions.Single(a => a.Label == "Search Activity by Name").Command.ExecuteAsync();
+        Assert.Same(runs, shell.CurrentViewModel);
+        Assert.Equal(account, shell.SelectedAccountId);
+        Assert.Equal(place, files.Current);
+        var request = Assert.Single(reader.ActivityCalls);
+        Assert.Equal(ActivityRead.Open, request.Action);
+        Assert.Equal(account, request.Account ?? "");
+        Assert.Null(request.Pair);
+        Assert.Null(request.Device);
+        var query = request.Query;
+        Assert.Equal(("Sample.txt", ActivityFilter.AllActivity), (query.Search, query.Show));
+        Assert.Equal(ActivityFilter.Bounds(DateTime.Today, runs.RetentionDays), (query.Since, query.Until));
+        Assert.Null(query.Path);
+        Assert.Null(query.Category);
+        Assert.Empty(query.Operations);
+        Assert.Empty(query.Types);
+        Assert.Equal(ActivityFilter.ThirtyDays, runs.Period);
+    }
+
+    /// <summary>Reopening the same search reuses the page, but not its old detail panel.</summary>
+    [Fact]
+    public async Task Activity_by_name_closes_detail_even_when_the_selection_is_unchanged()
+    {
+        var reader = new TestHostProxy(TestHost.CreateHost());
+        using var shell = new ShellViewModel(reader, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), reader);
+        await shell.LoadAsync();
+        var entry = shell.Navigation.Single(n => n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel);
+        shell.SelectedNavigation = entry;
+        var files = (Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel)entry.ViewModel;
+        files.Visit(new(TestHost.WorkAccountId, "Folder"));
+        files.Selection([new(new(FakeStrings.Get("SampleBrandGuide"), false), "Folder")]);
+        var action = files.RowActions.Single(a => a.Label == ClientText.Get(ClientKey.FilesSearchActivity));
+        await action.Command.ExecuteAsync();
+        shell.Runs.Detail = shell.Runs.Runs.First();
+        shell.SelectedNavigation = entry;
+        Assert.NotNull(shell.Runs.Detail);
+        reader.ActivityCalls.Clear();
+        await action.Command.ExecuteAsync();
+        Assert.Null(shell.Runs.Detail);
+        Assert.Empty(reader.ActivityCalls);
+    }
+
     /// <summary>View all is an explicit query even when the selected pair already matches Activity.</summary>
     [Theory, InlineData(false), InlineData(true)]
     public async Task Activity_return_from_Home_view_all_refreshes_the_target(bool all)

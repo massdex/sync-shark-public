@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace SyncShark.Cli.Shared.Api;
 
-/// <summary>The selection and accepted physical bookmark for one activity read.</summary>
+/// <summary>The selection and accepted physical bookmark for one activity read. Device names another device of the account; without it, this one is read.</summary>
 public sealed record ActivityRequest(
     [property: JsonRequired] ActivityRead Action,
     [property: JsonRequired] ActivityQuery Query,
@@ -18,4 +18,5 @@ public sealed record ActivityRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Take = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? First = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Count = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Move = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Move = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Device = null);

@@ -63,8 +63,43 @@ internal static class AccountFilesChecks
         Check.Require((await api.Call(method, read)).IsOk() && fixture.Host.Changes.Generation == generation
             && calls.SequenceEqual([DropboxProtocol.TemporaryLink]),
             "Read needed confirmation, notified a watcher or did extra work");
+        calls.Clear();
         var path = Path.Combine(fixture.Folder.FullName, "chosen.txt");
         await File.WriteAllTextAsync(path, "{}");
+        var atLimit = JsonSerializer.Serialize(new
+        {
+            num_sessions = Routes.MaxEntries("files/upload_session/start_batch")
+        });
+        Check.Require((await api.Call(method,
+            new DropboxCall(account, "files/upload_session/start_batch", false, atLimit))).IsOk()
+            && calls.SequenceEqual(["files/upload_session/start_batch"]),
+            "start_batch at its limit was not sent");
+        calls.Clear();
+        var overStart = JsonSerializer.Serialize(new
+        {
+            num_sessions = Routes.MaxEntries("files/upload_session/start_batch") + 1
+        });
+        var refusedStart = await api.Call(method,
+            new DropboxCall(account, "files/upload_session/start_batch", false, overStart));
+        Check.Require(refusedStart.Status == ApiResult.Refused
+            && refusedStart.ShownReason() == Text.Get(TextKey.DropboxBatchTooLarge) && calls.Count == 0,
+            "Oversized start_batch was sent or refused without a reason");
+        // Dropbox documents at most 500 entries for one append_batch.
+        Task<ApiResult> Append(int count) => api.Call(method, new DropboxCall(account,
+            "files/upload_session/append_batch", false, JsonSerializer.Serialize(new
+            {
+                entries = Enumerable.Repeat(new { cursor = new { session_id = "s", offset = 0 } }, count)
+            }), In: path));
+        var fullAppend = await Append(500);
+        Check.Require(fullAppend.IsOk() && fullAppend.Value is JsonElement appended
+            && appended.GetProperty("received").GetInt32() == 500
+            && calls.SequenceEqual(["files/upload_session/append_batch"]),
+            $"append_batch at its limit was not sent once as a whole: {fullAppend.Status}, {calls.Count} calls");
+        calls.Clear();
+        var refusedAppend = await Append(501);
+        Check.Require(refusedAppend.Status == ApiResult.Refused
+            && refusedAppend.ShownReason() == Text.Get(TextKey.DropboxBatchTooLarge) && calls.Count == 0,
+            "Oversized append_batch was sent or refused without a reason");
         var upload = await api.Call(method,
             new DropboxCall(account, DropboxProtocol.Upload, false, "@" + path, In: path));
         var download = await api.Call(method,
@@ -449,10 +484,21 @@ internal static class AccountFilesChecks
                     argument
                 }));
             }
+            if (route == "files/upload_session/append_batch")
+            {
+                using var sent = JsonDocument.Parse(
+                    request.Headers.GetValues(DropboxProtocol.ArgHeader).Single());
+                return await Json(JsonSerializer.Serialize(new
+                {
+                    received = sent.RootElement.GetProperty("entries").GetArrayLength()
+                }));
+            }
             if (route == DropboxProtocol.Download)
                 return new(refusal.Status) { Content = new StringContent(refusal.Body) };
             using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             var arg = doc.RootElement;
+            if (route == "files/upload_session/start_batch")
+                return await Json("""{"session_ids":[]}""");
             if (route == DropboxProtocol.GetMetadata)
             {
                 var id = arg.GetProperty("path").GetString();

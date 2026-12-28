@@ -13,8 +13,14 @@
     </ItemGroup>
     <PropertyGroup>
       <NoWarn>@(_DocCaptureNoWarn)</NoWarn>
+      <ProvideCommandLineArgs Condition="'$(AssemblyName)' == 'SyncShark.Android'">true</ProvideCommandLineArgs>
       <ErrorLog>$(DocReports)/$(MSBuildProjectName).$(TargetFramework).sarif,version=2.1</ErrorLog>
     </PropertyGroup>
     <WriteLinesToFile File="$(DocReports)/$(MSBuildProjectName).$(TargetFramework).sarif.defines" Lines="$(DefineConstants)" Overwrite="true" />
+  </Target>
+  <!-- The layout and literal checks read the app with these arguments. The Android SDK repeats CoreCompile for each device type without compiling; those arguments are not the app's. -->
+  <Target Name="CaptureAndroidCompilerArguments" AfterTargets="CoreCompile"
+          Condition="'$(DocReports)' != '' and '$(AssemblyName)' == 'SyncShark.Android' and '$(SkipCompilerExecution)' != 'true'">
+    <WriteLinesToFile File="$(DocReports)/$(MSBuildProjectName).$(TargetFramework).compiler.txt" Lines="@(CscCommandLineArgs)" Overwrite="true" />
   </Target>
 </Project>

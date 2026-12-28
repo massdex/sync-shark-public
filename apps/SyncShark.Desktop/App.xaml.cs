@@ -1,4 +1,5 @@
 using System.Windows;
+using SyncShark.Cli.Shared;
 using SyncShark.Core.Contracts;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Services;
@@ -57,17 +58,22 @@ public partial class App : Application
         var dispatcher = new WpfUiDispatcher();
         var dialogs = new WpfDialogService();
         _mainWindow = new MainWindow();
-        _shell = CreateLiveShell(_mainWindow, dispatcher, dialogs, settings);
+        _shell = CreateLiveShell(_mainWindow, dispatcher, dialogs, settings, StartedWithHost(e.Args, WindowsStartup.RunKey));
         _mainWindow.DataContext = _shell;
         _shell.ShowWindowRequested += ShowMainWindow;
         _shell.QuitRequested += Quit;
         MainWindow = _mainWindow;
         _trayController = new TrayController(_shell.Tray, _themeService);
-        if (!e.Args.Contains(DesktopLaunch.TrayArgument, StringComparer.OrdinalIgnoreCase)) _mainWindow.Show();
+        if (!InTray(e.Args)) _mainWindow.Show();
         await _shell.LoadAsync();
         _ = Task.Run(global::SyncShark.Cli.Shared.ReleaseUpdates.Default.ClearLeftovers); // In the background: it hashes the old setup.
         await ServeRequestsAsync();
     }
+
+    private static bool InTray(string[] args) => args.Contains(DesktopLaunch.TrayArgument, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether Windows starts this app and the host at the same sign-in, so that the host may answer only after the first look.</summary>
+    internal static bool StartedWithHost(string[] args, string runKey) => InTray(args) && WindowsStartup.Sync.IsOn(runKey);
 
     private void Accept(ExplorerRequest? request)
     {
@@ -92,11 +98,11 @@ public partial class App : Application
         }
     }
 
-    private ShellViewModel CreateLiveShell(MainWindow window, IUiDispatcher dispatcher, IDialogService dialogs, EngineSettings settings)
+    private ShellViewModel CreateLiveShell(MainWindow window, IUiDispatcher dispatcher, IDialogService dialogs, EngineSettings settings, bool startedWithHost)
     {
         // A file for each start, like every other log: a full one never keeps out what a later start has to say.
         var details = global::SyncShark.Cli.Shared.LogFiles.NewAppLog(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
-        var live = new LiveHost(writeDiagnostic:(text,limits,ct)=>DiagnosticFile.Append(details,text,limits,ct),loaded:settings);
+        var live = new LiveHost(writeDiagnostic:(text,limits,ct)=>DiagnosticFile.Append(details,text,limits,ct),loaded:settings,startedWithHost:startedWithHost);
         var shell = new ShellViewModel(live, dispatcher, dialogs, new WpfExternalActions(), live, _themeService, settings: settings);
         window.ContentRendered += FirstRender;
         return shell;

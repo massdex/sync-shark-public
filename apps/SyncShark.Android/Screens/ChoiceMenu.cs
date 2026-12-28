@@ -1,41 +1,47 @@
 using System;
 using System.Threading.Tasks;
 using Android.Content;
-using Android.Graphics.Drawables;
-using Android.Text;
-using Android.Text.Style;
 using Android.Views;
 using Android.Widget;
+using Google.Android.Material.BottomSheet;
 using SyncShark.Cli.Shared;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
-/// <summary>A themed menu anchored to its trigger: actions with their signs, or the current choice of a fixed set.</summary>
+/// <summary>The menus of the app: actions with their signs on a sheet, or the current choice of a fixed set anchored to its trigger.</summary>
 internal static class ChoiceMenu
 {
-    /// <summary>An empty menu; a title stands on top as an entry that cannot be chosen.</summary>
-    internal static PopupMenu Popup(View anchor,string? title=null)
+    /// <summary>An empty menu of the platform for short entries, which have one line each.</summary>
+    internal static PopupMenu Popup(View anchor)=>new(new ContextThemeWrapper(anchor.Context,Resource.Style.ThemeOverlay_SyncShark_Popup),anchor);
+
+    /// <summary>An empty menu of actions below the name of their item. The name scrolls with the actions, so that a long one never takes their room.</summary>
+    internal static BottomSheetDialog Sheet(Context ui,string name)
     {
-        var menu=new ThemedMenu(new ContextThemeWrapper(anchor.Context,Resource.Style.ThemeOverlay_SyncShark_Popup),anchor);
-        if(title!=null)Note(menu,title);
+        var menu=DetailSheet.Create(ui,name,out var body,out _);
+        var head=(View)menu.FindViewById(Resource.Id.sheet_title)!.Parent!;
+        ((ViewGroup)head.Parent!).RemoveView(head);
+        body.AddView(head);
         return menu;
     }
 
-    /// <summary>One entry of a menu from <see cref="Popup"/>. Without a sign its place stays empty, so that all labels start at one line. A hint is a small line of its own below.</summary>
-    internal static void Add(PopupMenu menu,string label,string? sign,Action act,string? hint=null,bool enabled=true)
+    /// <summary>One action of a <see cref="Sheet"/>. All its words are shown, on as many lines as they need. Without a sign its place stays empty, so that all labels start at one line. A hint is a small line of its own below.</summary>
+    internal static void Add(BottomSheetDialog menu,string label,string? sign,Action act,string? hint=null,bool enabled=true)
     {
-        var entries=menu.Menu!;
-        var item=entries.Add(0,entries.Size(),0,label)!;
-        item.SetIcon(sign==null?Blank(menu):ActivityIcon.Sign(((ThemedMenu)menu).Ui,sign));
-        item.SetEnabled(enabled);
-        item.SetOnMenuItemClickListener(new MenuAction(act));
-        menu.SetForceShowIcon(true);
-        if(hint!=null)Note(menu,hint).SetIcon(Blank(menu));
+        var row=SettingsCard.Row(menu.FindViewById<LinearLayout>(Resource.Id.sheet_body)!,label,hint,act:()=>{ menu.Dismiss(); act(); });
+        // The words and the sign have one colour, and are grey together in an entry that is switched off.
+        var colours=menu.Context.GetColorStateList(Resource.Color.m3_chip_assist_text_color)!;
+        var words=row.FindViewById<TextView>(Resource.Id.row_title)!;
+        words.SetTextColor(colours);
+        var icon=row.FindViewById<ImageView>(Resource.Id.row_icon)!;
+        icon.Visibility=sign==null ? ViewStates.Invisible : ViewStates.Visible;
+        if(sign!=null) icon.SetImageDrawable(ActivityIcon.Sign(menu.Context,sign));
+        icon.ImageTintList=colours;
+        row.Enabled=words.Enabled=icon.Enabled=enabled;
     }
 
     /// <summary>An entry that copies a text.</summary>
-    internal static void AddCopy(PopupMenu menu,ScreenActivity ui,string label,string text)=>Add(menu,label,GlyphPaths.Copy,()=>ui.Run(()=>{
+    internal static void AddCopy(BottomSheetDialog menu,ScreenActivity ui,string label,string text)=>Add(menu,label,GlyphPaths.Copy,()=>ui.Run(()=>{
         var clipboard=(global::Android.Content.ClipboardManager)ui.GetSystemService(Context.ClipboardService)!;
         clipboard.PrimaryClip=ClipData.NewPlainText(label,text);
         LogFiles.Result(nameof(ClientKey.Copy),ApiResult.Ok);
@@ -43,7 +49,7 @@ internal static class ChoiceMenu
     }));
 
     /// <summary>An entry that opens a page of the web outside the app.</summary>
-    internal static void AddLink(PopupMenu menu,ScreenActivity ui,ClientKey label,string link)=>Add(menu,ClientText.Get(label),GlyphPaths.External,()=>Open(ui,label.ToString(),link));
+    internal static void AddLink(BottomSheetDialog menu,ScreenActivity ui,ClientKey label,string link)=>Add(menu,ClientText.Get(label),GlyphPaths.External,()=>Open(ui,label.ToString(),link));
 
     /// <summary>Opens a page of the web outside the app, or says that the phone refused it. The log names the action <paramref name="logged"/>.</summary>
     internal static void Open(ScreenActivity ui,string logged,string link)
@@ -55,23 +61,6 @@ internal static class ChoiceMenu
         }
     }
 
-    // The platform's entry holds one line, so a name or a hint is an entry without an action.
-    private static IMenuItem Note(PopupMenu menu,string text)
-    {
-        var small=new SpannableString(text);
-        small.SetSpan(new TextAppearanceSpan(((ThemedMenu)menu).Ui,Resource.Style.RowText),0,text.Length,SpanTypes.ExclusiveExclusive);
-        var item=menu.Menu!.Add(small)!;
-        item.SetEnabled(false);
-        return item;
-    }
-
-    private static Drawable Blank(PopupMenu menu)
-    {
-        int size=((ThemedMenu)menu).Ui.Resources!.GetDimensionPixelSize(Resource.Dimension.shell_icon_size);
-        var blank=new GradientDrawable();blank.SetSize(size,size);
-        return blank;
-    }
-
     internal static void Show<T>(View anchor,(T Value,string Label)[] options,T current,Action<T> choose)
     {
         var menu=Popup(anchor);var entries=menu.Menu!;
@@ -80,10 +69,4 @@ internal static class ChoiceMenu
         int index=Array.FindIndex(options,o=>Equals(o.Value,current));if(index>=0)entries.GetItem(index)!.SetChecked(true);
         menu.MenuItemClick+=(_,e)=>{e.Handled=true;choose(options[e.Item!.ItemId].Value);};menu.Show();
     }
-
-    // The platform's menu does not give back its context, and the signs take their colour from its theme.
-    private sealed class ThemedMenu(Context ui,View anchor):PopupMenu(ui,anchor) { internal readonly Context Ui=ui; }
-
-    private sealed class MenuAction(Action act):Java.Lang.Object,IMenuItemOnMenuItemClickListener
-    { public bool OnMenuItemClick(IMenuItem item) { act(); return true; } }
 }

@@ -4,6 +4,7 @@ using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
 using SyncShark.Core.Tests.Convergence;
 using SyncShark.Core.Tests.LocalFeed;
+using SyncShark.Core.Tests.TestDoubles;
 using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Host;
@@ -227,6 +228,11 @@ internal static class HostChecks
         }
         await PauseScope();
         await FolderGoneAtStart();
+        await Check.All(
+            new(nameof(LinkToAnotherDrive), LinkToAnotherDrive),
+            new(nameof(LinkThatRefuses), LinkThatRefuses),
+            new(nameof(ReaderOutlivesItsFirstPair), ReaderOutlivesItsFirstPair),
+            new(nameof(WaysThroughLinks), () => { WaysThroughLinks(); return Task.CompletedTask; }));
         Probe? probe = null;
         await using var f = new HostContractChecks.Fixture(cloud => probe = new Probe(cloud)); await f.Start();
         var a = await f.Add("A"); var b = await f.Add("B"); await f.Call(0,"pause","--pair",b.Id);
@@ -251,6 +257,200 @@ internal static class HostChecks
             var shown = f.Host.Store!.Pairs.Find(pair.Id)!.LastError;
             Check.Require(shown == nameof(TextKey.FailRootChanged), $"The start replaced the notice about the Dropbox folder with {shown ?? "no notice"}");
         } finally { Directory.Move(away, pair.LocalRoot); }
+    }
+
+    // The way to a pair's folder goes through a link to another drive: its changes arrive, and no other pair waits because of it.
+    private static async Task LinkToAnotherDrive()
+    {
+        var other = Path.GetPathRoot(Environment.CurrentDirectory)!;
+        if (PathNames.Same(other, Path.GetPathRoot(Path.GetTempPath())!) || new DriveInfo(other).DriveFormat != "NTFS" || !JournalDevice.TryQueryJournalState(other, out _, out _)) {
+            Check.Missing += $" {nameof(LinkToAnotherDrive)}: the working folder is not on a second NTFS drive with a change journal.";
+            return;
+        }
+        static async Task Linked(Func<HostContractChecks.Fixture, PairDef, Task> act)
+        {
+            var real = Directory.CreateDirectory(Path.GetRandomFileName());
+            try {
+                await using var f = new HostContractChecks.Fixture(); await f.Start();
+                Directory.CreateSymbolicLink(Path.Combine(f.Folder.FullName, "alias"), real.FullName);
+                var pair = await f.AddPaused("alias/Linked"); Write(pair, "old");
+                await f.Host.Pause(pair, false, default); await InDropbox(f, pair, "old"); await HostWaits.Idle(f.Host, pair.Id);
+                await act(f, pair);
+            } finally { real.Delete(true); }
+        }
+        await Check.All(
+            new("A new file", () => Linked(async (f, pair) => { Write(pair, "new"); await InDropbox(f, pair, "new"); })),
+            new("A deletion", () => Linked(async (f, pair) => { File.Delete(Path.Combine(pair.LocalRoot, "old")); await InDropbox(f, pair, "old", there: false); })),
+            new("An ordinary pair beside a hard link", () => Linked(async (f, _) => {
+                var pair = await f.AddPaused("Ordinary"); await f.Host.Pause(pair, false, default); await HostWaits.Idle(f.Host, pair.Id);
+                var file = Path.Combine(f.Folder.FullName, "file"); File.WriteAllText(file, "fixture");
+                IdentityPathsChecks.Link(file + ".alias", file); Write(pair, "made"); await InDropbox(f, pair, "made");
+                File.Delete(file + ".alias"); Write(pair, "removed"); await InDropbox(f, pair, "removed");
+            })),
+            new("A new file after a refusal", () => Linked(async (f, pair) => {
+                await f.Stop();
+                await Refused(new DirectoryInfo(Path.Combine(f.Folder.FullName, "alias")).LinkTarget!, async () => { await f.Restart(); await WaitsWith(f, pair, TextKey.RootLocalAccessDenied); });
+                Write(pair, "new"); await InDropbox(f, pair, "new");
+            })),
+            new("A new file after links to each other", () => Linked(async (f, pair) => {
+                await f.Stop();
+                var alias = Path.Combine(f.Folder.FullName, "alias");
+                await Circular(alias, new DirectoryInfo(alias).LinkTarget!, async () => { await f.Restart(); await WaitsWith(f, pair, TextKey.RootLocalIdentityUnavailable); });
+                // A scan after the recovery can find the first file; only the change reader finds the second one.
+                foreach (var name in new[] { "first", "new" }) { Write(pair, name); await InDropbox(f, pair, name); await HostWaits.Idle(f.Host, pair.Id); }
+                Check.Require(f.Host.Progress(pair.Id)!.LastRepairEnd == null, "The way that was right again started a scan");
+            })),
+            new("A pair on that drive while the folder refuses", () => Linked((f, pair) => RefusesWhileRunning(f, pair, "alias/Ordinary"))));
+    }
+
+    // The folder of a running pair refuses to be read: only that pair waits, with its notice, and it goes on by itself without a scan.
+    private static async Task RefusesWhileRunning(HostContractChecks.Fixture f, PairDef refused, string name)
+    {
+        var ordinary = await f.AddPaused(name); await f.Host.Pause(null, false, default);
+        await HostWaits.Idle(f.Host, refused.Id); await HostWaits.Idle(f.Host, ordinary.Id);
+        var scanned = f.Host.Progress(refused.Id)!.LastRepairEnd;
+        var rights = AclFixture.Deny(refused.LocalRoot, AclFixture.MetadataAccess);
+        try {
+            Write(ordinary, "file"); IdentityPathsChecks.Link(Path.Combine(ordinary.LocalRoot, "second"), Path.Combine(ordinary.LocalRoot, "file")); Write(ordinary, "during");
+            foreach (var made in new[] { "file", "second", "during" }) await InDropbox(f, ordinary, made);
+            await WaitsWith(f, refused, TextKey.RootLocalAccessDenied);
+        } finally { AclFixture.Restore(refused.LocalRoot, rights); }
+        Write(refused, "after"); await InDropbox(f, refused, "after"); await HostWaits.Idle(f.Host, refused.Id);
+        Check.Require(f.Host.Store!.Pairs.Find(refused.Id) is { LastError: null } && f.Host.Progress(refused.Id)!.LastRepairEnd == scanned,
+            "The folder that opened again kept its notice or was scanned");
+    }
+
+    private static void Write(PairDef pair, string name) => File.WriteAllText(Path.Combine(pair.LocalRoot, name), name);
+    private static Task InDropbox(HostContractChecks.Fixture f, PairDef pair, string name, bool there = true) => HostWaits.Until(
+            $"{pair.RemoteRoot}/{name} {(there ? "arrived in" : "went from")} Dropbox", () => f.Cloud.Snapshot(pair.RemoteRoot).Entries.Any(e => e.Path == pair.RemoteRoot + "/" + name) == there);
+    private static Task WaitsWith(HostContractChecks.Fixture f, PairDef pair, TextKey notice) => HostWaits.Until($"{pair.Name} stayed On and waited with {notice}", () =>
+        f.Host.Store!.Pairs.Find(pair.Id) is { Rules.Paused: false } saved && saved.LastError == notice.ToString() && f.Host.Loop(pair.Id)?.Activity?.Kind == PairActivityKind.WaitForRetry);
+
+    // Takes the rights to a folder and to the pair folder in it away: Windows opens a folder below one that refuses.
+    private static async Task Refused(string real, Func<Task> act)
+    {
+        var inner = Path.Combine(real, "Linked"); var innerRights = AclFixture.Deny(inner, AclFixture.MetadataAccess);
+        try {
+            var rights = AclFixture.Deny(real, AclFixture.MetadataAccess);
+            try { await act(); }
+            finally { AclFixture.Restore(real, rights); }
+        } finally { AclFixture.Restore(inner, innerRights); }
+    }
+
+    private static async Task Circular(string alias, string real, Func<Task> act)
+    {
+        var other = alias + ".other"; Directory.Delete(alias);
+        Directory.CreateSymbolicLink(alias, other); Directory.CreateSymbolicLink(other, alias);
+        try { await act(); }
+        finally { Directory.Delete(alias); Directory.Delete(other); Directory.CreateSymbolicLink(alias, real); }
+    }
+
+    // The program starts while the link on the way to a pair's folder leads to no folder that opens: that pair keeps its notice and goes on by itself, and no other pair waits.
+    private static async Task LinkThatRefuses()
+    {
+        static async Task Started(bool circular, Func<HostContractChecks.Fixture, PairDef, PairDef, Task> during, Func<HostContractChecks.Fixture, PairDef, Task>? after = null)
+        {
+            await using var f = new HostContractChecks.Fixture(); await f.Start();
+            var real = f.Folder.CreateSubdirectory("real").FullName; var alias = Path.Combine(f.Folder.FullName, "alias");
+            Directory.CreateSymbolicLink(alias, real);
+            var linked = await f.AddPaused("alias/Linked"); var ordinary = await f.AddPaused("Ordinary");
+            await f.Host.Pause(null, false, default); await HostWaits.Idle(f.Host, linked.Id); await HostWaits.Idle(f.Host, ordinary.Id);
+            await f.Stop();
+            async Task Act() { await f.Restart(); await during(f, linked, ordinary); }
+            await (circular ? Circular(alias, real, Act) : Refused(real, Act));
+            if (after != null) await after(f, linked);
+        }
+        static async Task GoesOn(HostContractChecks.Fixture f, PairDef pair) { Write(pair, "after"); await InDropbox(f, pair, "after"); }
+        static async Task Syncs(HostContractChecks.Fixture f, PairDef pair) { Write(pair, "during"); await InDropbox(f, pair, "during"); }
+        await Check.All(
+            new("A running pair, refused", async () => {
+                await using var f = new HostContractChecks.Fixture(); await f.Start();
+                await RefusesWhileRunning(f, await f.AddPaused("Linked"), "Ordinary");
+            }),
+            new("The pair itself, refused", () => Started(circular: false, (f, linked, _) => WaitsWith(f, linked, TextKey.RootLocalAccessDenied), GoesOn)),
+            new("The pair itself, links to each other", () => Started(circular: true, (f, linked, _) => WaitsWith(f, linked, TextKey.RootLocalIdentityUnavailable), GoesOn)),
+            new("An ordinary pair, refused", () => Started(circular: false, (f, _, ordinary) => Syncs(f, ordinary))),
+            new("An ordinary pair, links to each other", () => Started(circular: true, (f, _, ordinary) => Syncs(f, ordinary))));
+    }
+
+    private static string AbsentDrive() => Enumerable.Range('A', 26).Select(letter => (char)letter + @":\").Except(DriveInfo.GetDrives().Select(drive => drive.Name)).Last();
+
+    private sealed class FailingJournal : IVolumeJournal
+    {
+        private readonly IVolumeJournal real = new UsnJournal();
+        private int failures;
+        internal volatile string? Failure;
+        internal readonly TaskCompletionSource FailedAgain = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public (ulong, JournalPosition) Retained(string root) => real.Retained(root);
+        public async Task<NtfsUsnPage> ReadAsync(string root, JournalPosition from, JournalPosition? end, int bytes, CancellationToken ct)
+        {
+            var page = await real.ReadAsync(root, from, end, bytes, ct);
+            if (Failure is not {} failure) return page;
+            if (++failures > 1) FailedAgain.TrySetResult(); // The line of the first failure stands by now.
+            throw new IOException(failure);
+        }
+    }
+
+    // The session of one pair starts the reader of a drive; when that pair has stopped, a failure of the reader stands in the app's log and not in the pair's.
+    private static async Task ReaderOutlivesItsFirstPair()
+    {
+        const string failure = "fixture reader failure";
+        var journal = new FailingJournal(); List<string> readers = []; string apps, own;
+        await using var f = new HostContractChecks.Fixture(observe: (root, store) => { readers.Add(root); return new VolumeFeed(root, store, new SyncShark.Host.Host.DiagnosticLog(), journal); });
+        var appFolder = f.Folder.CreateSubdirectory("app").FullName;
+        using (LogFiles.OpenApp(appFolder)) {
+            await f.Start();
+            var real = f.Folder.CreateSubdirectory("real").FullName; var alias = Path.Combine(f.Folder.FullName, "alias");
+            Directory.CreateSymbolicLink(alias, real);
+            var first = await f.AddPaused("alias/Linked"); await f.Host.Pause(first, false, default); await HostWaits.Idle(f.Host, first.Id);
+            await f.Stop(); readers.Clear();
+            Directory.Delete(alias); Directory.CreateSymbolicLink(alias, AbsentDrive() + "gone");
+            await f.Restart(); await WaitsWith(f, first, TextKey.LocalRootMissing);
+            Check.Require(!readers.Contains(Path.GetPathRoot(real)!), "The reader of the drive was started before the session of the pair");
+            Directory.Delete(alias); Directory.CreateSymbolicLink(alias, real); await HostWaits.Idle(f.Host, first.Id);
+            var second = await f.AddPaused("Ordinary"); await f.Host.Pause(second, false, default); await HostWaits.Idle(f.Host, second.Id);
+            await f.Host.Pause(first, true, default);
+            journal.Failure = failure; Write(second, "wakes the reader");
+            await HostWaits.Comes("the reader failed twice", journal.FailedAgain.Task);
+            await f.Stop();
+            own = string.Concat(Directory.GetFiles(f.LogFolder, first.Id + "*").Select(File.ReadAllText));
+        }
+        apps = string.Concat(Directory.GetFiles(appFolder, "*", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Check.Require(apps.Contains(failure) && own.Length != 0 && !own.Contains(failure), $"The failure of the reader stands in the app's log: {apps.Contains(failure)}, in the log of the stopped pair: {own.Contains(failure)}");
+    }
+
+    // Notices a way that depends on the target being there or being allowed to open, and a link in the middle that is left in the answer.
+    private static void WaysThroughLinks()
+    {
+        using var pc = new PcUser();
+        var root = SyncRoot.Physical(pc.Root); var real = Directory.CreateDirectory(pc.At("real")).FullName; Directory.CreateDirectory(Path.Combine(real, "in"));
+        var absent = AbsentDrive();
+        void Link(string name, string target) => Directory.CreateSymbolicLink(pc.At(name), target);
+        Link("link", real); Link("relative", "real"); Link("second", Path.Combine(pc.Root, "link")); Link("middle", Path.Combine(pc.Root, "link", "in")); pc.Junction("", "junction", "real");
+        Link("gone", Path.Combine(pc.Root, "link", "gone")); Link("unplugged", absent + "folder"); Link("one", Path.Combine(pc.Root, "other")); Link("other", Path.Combine(pc.Root, "one"));
+        List<string> wrong = [];
+        void Leads(string name, params string[] expected)
+        {
+            string found;
+            try { found = SyncRoot.Physical(Path.Combine(pc.Root, name)); }
+            catch (Exception e) { found = e.GetType().Name; }
+            if (!expected.Any(path => PathNames.Same(found, path))) wrong.Add($"{name} led to {found}");
+        }
+        var folder = Path.Combine(root, "real"); var inside = Path.Combine(folder, "in");
+        void All()
+        {
+            foreach (var name in new[] { "real", "link", "relative", "second", "junction" }) { Leads(name, folder); Leads(name + "/in", inside); }
+            Leads("middle", inside); Leads("gone", Path.Combine(folder, "gone")); Leads("unplugged/in", absent + @"folder\in");
+            Leads("one", Path.Combine(root, "one"), Path.Combine(root, "other"));
+        }
+        All();
+        var innerRights = AclFixture.Deny(Path.Combine(real, "in"), AclFixture.MetadataAccess);
+        try {
+            var rights = AclFixture.Deny(real, AclFixture.MetadataAccess);
+            try { All(); }
+            finally { AclFixture.Restore(real, rights); }
+        } finally { AclFixture.Restore(Path.Combine(real, "in"), innerRights); }
+        Check.Require(wrong.Count == 0, string.Join("; ", wrong));
     }
 
     private static async Task ResumeOnePair(HostContractChecks.Fixture f, PairDef a, PairDef b)

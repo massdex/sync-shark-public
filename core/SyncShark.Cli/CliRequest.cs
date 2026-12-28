@@ -54,6 +54,7 @@ internal static class CliRequest
             SettingsTheme => new HostSettings(Theme: OptionKeys.Appearance<ThemeMode>(V(OptionKeys.Choice))),
             SettingsStatusIcons => new HostSettings(StatusIcons: OptionKeys.Appearance<StatusIconStyle>(V(OptionKeys.Choice))),
             SettingsBinDays => new HostSettings(RecycleBinTrimDays: int.Parse(V(OptionKeys.Days), CultureInfo.InvariantCulture)),
+            SettingsDeviceName => new HostSettings(DeviceName: V(OptionKeys.Name)),
             SettingsSave => new BackupSave(V(OptionKeys.Path)),
             SettingsRestore => new BackupRestore(V(OptionKeys.Path), Preview: true),
             SettingsFixNames => new HostSettings(FixWindowsNames: V(OptionKeys.Choice) == PairUpdate.On),

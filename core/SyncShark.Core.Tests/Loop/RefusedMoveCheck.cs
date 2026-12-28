@@ -15,7 +15,7 @@ internal sealed class RefusedMoveCheck : IAsyncDisposable
     private static readonly RemoteFacts Remote = new(false, "id", "rev", "hash", 1, 1);
     private readonly FakeTimeProvider clock = new();
     private readonly CancellationTokenSource stop = new();
-    private Func<PairDef, PathScope> scope = null!;
+    private Func<PairDef, PathScope>? scope;
     private RemoteFeed.RemoteFeed feed = null!;
     private Task running = Task.CompletedTask;
     private int uploads;
@@ -451,7 +451,7 @@ internal sealed class RefusedMoveCheck : IAsyncDisposable
     /// <summary>A synced item "old" that one side has renamed; the other side refuses the rename. On disk: the PC holds the file where its facts say.</summary>
     private static async Task<RefusedMoveCheck> Renamed(Func<PairDef, PathScope>? scope = null, bool onPc = true, bool folder = false, string to = "new", bool onDisk = false)
     {
-        var f = new RefusedMoveCheck { scope = scope ?? (p => new(p)) };
+        var f = new RefusedMoveCheck { scope = scope };
         (f.Pair, f.account) = await RepairChecks.Bound(f.Pc);
         f.Cloud.Move = _ => new(Outcome.Permanent, null, Refusal, null);
         f.Cloud.Upload = _ => { f.uploads++; return Task.FromResult(new WriteResult(Outcome.Permanent, null, Refusal, null)); };
@@ -495,9 +495,13 @@ internal sealed class RefusedMoveCheck : IAsyncDisposable
         var log = new RepairChecks.Log(line => { if (line.StartsWith("Failed\tMoveLocal\t", StringComparison.Ordinal)) LocalFailures++; });
         await using var volume = new VolumeFeed(Path.GetPathRoot(Pair.LocalRoot)!, Db.Observed, log);
         var loop = new PairLoop(Pair, Db, volume, PcUser.Device(), _ => new((account, Cloud)), settings, log, clock);
-        var actor = new Actor(Pair, () => scope(Pair), Db.Observed, Db.Base, PcUser.Device(), account, Cloud, settings, log, clock, () => Relists++);
         for (var i = 0; i < limit && Read(rows) is { Rows.Count: > 0 } batch; i++)
-            await BatchPlanner.Turn(loop, actor, batch, account, feed, true, false, clock.GetUtcNow(), Db, settings, log, new(), default);
+        {
+            var published = scope?.Invoke(batch.Pair) ?? batch.Scope;
+            var actor = new Actor(Pair, () => published, Db.Observed, Db.Base, PcUser.Device(), account, Cloud, settings, log, clock, () => Relists++);
+            // The planner gets the same scope as the actor, so a rule that leaves out a move's target decides both.
+            await BatchPlanner.Turn(loop, actor, batch with { Scope = published }, account, feed, true, false, clock.GetUtcNow(), Db, settings, log, new(), default);
+        }
     }
     private async Task ToDeadline()
     {

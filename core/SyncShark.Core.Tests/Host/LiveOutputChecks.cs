@@ -165,7 +165,7 @@ internal static class LiveOutputChecks
             rows.Length == 3 && !RunEvent.TryParseStored(rows[1], out _, out _) &&
             offsets[0] > start && offsets.SequenceEqual(new[] { offsets[0], offsets[0], offsets[0], new FileInfo(path).Length }),
             "recovery must publish only flushed bytes and leave a torn event unreadable");
-        var host = new SyncShark.Host.Host(_ => throw new InvalidOperationException());
+        var host = new SyncShark.Host.Host(_ => throw new InvalidOperationException()) { PublishTopology = _ => { } };
         host.Attach(null,null,"",folder,()=>{});
         var page = await host.RunReader.Lines(new("pair",id),default);
         Check.Require(page is { Status: "ok", Value: SyncShark.Cli.Shared.Api.LinePage { Items: [var first,var row], Next: null } lines } && first.Event == RunEvent.Parse(Stage("started")) && row.Event == RunEvent.Parse(good) && lines.Position == offsets[^1], "Tear hid the following event or stalled the cursor");

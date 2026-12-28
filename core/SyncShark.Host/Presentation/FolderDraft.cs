@@ -16,6 +16,7 @@ public sealed class FolderDraft
     private HashSet<string> removing = new(PathNames.Comparer);
 
     private Dictionary<string, int[]>? stagedBelow;
+    internal HashSet<string> Returned { get; set; } = new(PathNames.Comparer);
 
     // The place of each state in the counts of a folder's contents.
     private static readonly string[] States = [FolderStateChange.Synced, FolderStateChange.PcOnly, FolderStateChange.DropboxOnly, FolderStateChange.NotSynced];
@@ -109,7 +110,7 @@ public sealed class FolderDraft
     /// <summary>Copies just the ticks for editing or expanding into rows. Load replaces the shared rule indexes, never edits them.</summary>
     public FolderDraft Copy()
     {
-        var copy = new FolderDraft { stored = stored, below = below, removing = removing };
+        var copy = new FolderDraft { stored = stored, below = below, removing = removing, Returned = Returned };
         copy.RestoreStaged(staged);
         return copy;
     }
@@ -124,7 +125,7 @@ public sealed class FolderDraft
     public bool? Tick(string path, string side, bool observedBoth = false)
     {
         var state = Displayed(path, observedBoth);
-        return Mixed(path, state) ? null : SideTick(state, Kept(side));
+        return Mixed(path, state) ? null : SideIncluded(state, side);
     }
 
     private bool Mixed(string path, string state)
@@ -163,7 +164,7 @@ public sealed class FolderDraft
         var shown = Displayed(path, observedBoth); var other = side == OptionKeys.LocalValue ? SetExclusion.Remote : OptionKeys.LocalValue;
         var state = included && Mixed(path, shown) ? FolderStateChange.Synced : IncludedState(side, included, SideIncluded(shown, other));
         var ruled = below.ContainsKey(path) ? stored.Keys : Enumerable.Empty<string>();
-        Stage([(path, state), .. Under(path, ruled.Concat(staged.Keys)).Select(inside => (inside, state))], observedBoth ? path : null);
+        Stage([(path, state), .. Under(path, ruled.Concat(staged.Keys)).Select(inside => (inside, state))], (path, observedBoth));
     }
 
     /// <summary>Chooses a state through the same clicks as the trees, including the first click that ticks a dash.</summary>
@@ -183,7 +184,7 @@ public sealed class FolderDraft
 
     /// <summary>Stages one folder's outcome; staging the state it already has unstages it, and a one-side state replaces the outcomes staged below.</summary>
     public void Stage(string path, string state, bool observedBoth = false) =>
-        Stage([(path, state), .. Under(path, staged.Keys).Select(inside => (inside, OneSide(state) ? state : staged[inside]))], observedBoth ? path : null);
+        Stage([(path, state), .. Under(path, staged.Keys).Select(inside => (inside, OneSide(state) ? state : staged[inside]))], (path, observedBoth));
 
     private static IEnumerable<string> Under(string path, IEnumerable<string> paths)
     {
@@ -191,13 +192,17 @@ public sealed class FolderDraft
         return paths.Where(inside => PathNames.IsUnderKey(PathNames.Key(inside), key));
     }
 
-    // Each path gets this state, parents first, and only what differs from the rest of the draft is staged; without a state it only loses its own.
-    internal void Stage(IReadOnlyCollection<(string Path, string? State)> outcomes, string? observedBoth = null)
+    // A returned folder can repeat its own rule or its parent. Projection preserves that answer, not inherited matches.
+    internal void Stage(IReadOnlyCollection<(string Path, string? State)> outcomes, (string Path, bool Appeared)? click = null)
     {
         stagedBelow = null;
-        foreach (var (path, _) in outcomes) staged.Remove(path);
-        foreach (var (path, state) in ParentsFirst(outcomes, o => o.Path))
-            if (path.Length != 0 && state != null && Displayed(path, path == observedBoth) != state) staged[path] = state;
+        foreach (var (path, state) in ParentsFirst(outcomes, o => o.Path)) {
+            staged.Remove(path, out var previous);
+            if (path.Length == 0 || state == null) continue;
+            bool Answered() => click is {} row && row.Path == path ? row.Appeared :
+                Returned.Contains(path) || previous == state && OneSide(state) && stored[path] == state;
+            if (Outcome(path) != state || HasRule(path) && Answered()) staged[path] = state;
+        }
     }
 
     // In key order a folder comes before everything in it.
@@ -229,8 +234,7 @@ public sealed class FolderDraft
         if (split.Count != 0) {
             bool Within(string path) => PathNames.Ancestors(path).Prepend(path).Any(split.Contains);
             var items = (await Spread("", Branches(staged.Keys.Where(Within)), Outcome, pair.LocalRoot, pair.RemoteRoot, list)).Select(row => (row.Path, State: row.State ?? FolderStateChange.Synced));
-            // A tick on a copy that appeared repeats its stored rule, so what is staged already stays staged.
-            Stage([.. items.Where(row => Within(row.Path) && (row.State == FolderStateChange.Synced || staged.GetValueOrDefault(row.Path) != row.State))]);
+            Stage([.. items.Where(row => Within(row.Path) && !(Ruled(row.Path) && stored[row.Path] == row.State))]);
         }
         return [.. InOrder];
     }
@@ -291,7 +295,5 @@ public sealed class FolderDraft
         : opposite ? Kept(side) : FolderStateChange.NotSynced;
 
     /// <summary>Whether this side is ticked in a folder state.</summary>
-    public static bool SideIncluded(string state,string side) => SideTick(state,Kept(side));
-
-    private static bool SideTick(string state, string side) => state != FolderStateChange.NotSynced && state != side;
+    public static bool SideIncluded(string state,string side) => state != FolderStateChange.NotSynced && state != Kept(side);
 }

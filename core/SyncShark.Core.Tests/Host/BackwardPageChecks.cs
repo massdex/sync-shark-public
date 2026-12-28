@@ -14,7 +14,7 @@ internal static class BackwardPageChecks
     }
     private static async Task CheckLog(string folder)
     {
-        var host=new SyncShark.Host.Host(_=>throw new InvalidOperationException());host.Attach(null,null,"",folder,()=>{});
+        var host=new SyncShark.Host.Host(_=>throw new InvalidOperationException()) { PublishTopology = _ => { } };host.Attach(null,null,"",folder,()=>{});
         var files=new LogFiles();var id=ResourceNames.NewId();var path=files.Resolve(folder,"pair",id)!;
         DateTimeOffset day=DateTimeOffset.UnixEpoch;
         string Line(int hour,string name)=>day.AddHours(hour).ToString("O")+LogLine.FieldSeparator+LogLine.Effect("Upload",name,"","Remote",1);
@@ -61,6 +61,7 @@ internal static class BackwardPageChecks
             await ColdOpen(host, folder, logs, Line, failures);
         }
         await Windows(host,folder,Line);
+        await OtherDevice(host,folder,Line);
         await Indexed(host,folder);
         await Residual(host,folder);
         await EmptySlices(folder);
@@ -310,7 +311,7 @@ internal static class BackwardPageChecks
     private static async Task EmptySlices(string folder) {
         // Two slots distinguish the start of a slice from its last record. Keep each copy read inside one block.
         var settings=SettingsParser.Load() with { StoragePageSize=2,LogReadBufferBytes=16 };
-        var host=new SyncShark.Host.Host(_=>throw new InvalidOperationException(),null!,(_,_)=>throw new InvalidOperationException(),settings);
+        var host=new SyncShark.Host.Host(_=>throw new InvalidOperationException(),null!,(_,_)=>throw new InvalidOperationException(),settings) { PublishTopology = _ => { } };
         host.Attach(null,null,"",folder,()=>{});
         var files=new LogFiles();var index=new SyncShark.Host.ActivityIndex(files,settings);
         var day=DateTime.Today;var at=new DateTimeOffset(day).AddHours(1);
@@ -419,6 +420,29 @@ internal static class BackwardPageChecks
         await RetiredStart(w,line);
         await FailedGrowth(w,line);
         await DamagedDays(w,line);
+    }
+
+    /// <summary>Another device's logs are read from their own folder. A run there shows only with its end, its finished files at once.</summary>
+    private static async Task OtherDevice(SyncShark.Host.Host host, string folder, Func<int,string,string> line) {
+        var files = new LogFiles();
+        var downloaded = Directory.CreateDirectory(Path.Combine(folder,"downloaded")).FullName;
+        var reader = new SyncShark.Host.RunReader(host,files,downloaded);
+        var path = files.Resolve(downloaded,"window",ResourceNames.NewId())!;
+        var pair = new PairInfo(new("window","Pair A","","","","a",new([],[]),null,null),false,null,null,null);
+        var start = new RunHistory(RunHistory.AutoSync,LogLine.Automatic,DateTimeOffset.UnixEpoch,RunHistory.Running);
+        async Task<HistoryRow[]> Rows(string? device) {
+            var request = new ActivityRequest(ActivityRead.Open,new(DateTime.MinValue,DateTime.MaxValue,ActivityFilter.AllActivity,"",[],[]),Pair:"window",Device:device);
+            var reply = await ActivityReader.ReadPage(request,[pair],reader.Runs,reader.Lines,4,"PC","bin",_ => Task.CompletedTask,default);
+            Check.Require(reply.IsOk() && reply.Value is ActivityPage,reply.Status);
+            return ((ActivityPage)reply.Value!).Rows;
+        }
+        await File.WriteAllLinesAsync(path,[line(1,"before"),WindowReads.Mark(start),line(2,"inside")]);
+        Check.Require(await Rows("other") is [{ Line.Event.Path: "inside" },{ Line.Event.Path: "before" }],
+            "another device's folder was not read alone, or its run showed without an end");
+        Check.Require(await Rows(null) is [_,{ Run.Outcome: RunHistory.Unexpected },_],"this device's cut-off run was left out");
+        await File.AppendAllLinesAsync(path,[WindowReads.Mark(start with { Outcome = RunHistory.Paused })]);
+        Check.Require(await Rows("other") is [{ Run.Outcome: RunHistory.Paused },{ Line.Event.Path: "inside" },{ Line.Event.Path: "before" }],
+            "another device's ended run did not show once");
     }
 
     /// <summary>One pair's log read page by page, as a client scrolls it, with every physical read recorded.</summary>

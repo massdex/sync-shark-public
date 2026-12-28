@@ -220,7 +220,7 @@ public enum TextKey
     DriveExpectedRevisionMissing,
     DriveChildExited,
     DriveInvalidLabel, DriveMountFailed,
-    WinFspSize, WinFspSignature, WinFspStart, WinFspRestart, WinFspExit, WinFspCleanup, FailureHttp,
+    StartupEntryInUse, WinFspSize, WinFspSignature, WinFspStart, WinFspRestart, WinFspExit, WinFspCleanup, FailureHttp,
     NoticeKeepPcRefused,
     RepairCauseDetail,
     SignInTimedOut,
@@ -298,4 +298,14 @@ public enum TextKey
     AccountChangeStale,
     /// <summary>Google Drive account access</summary>
     GoogleCredentialUserName,
+    /// <summary>A device cannot have an empty name.</summary>
+    DeviceNameRequired,
+    /// <summary>Another device's activity is read from one named account.</summary>
+    DeviceAccountRequired,
+    /// <summary>The history was not downloaded before and cannot be now.</summary>
+    DeviceHistoryOffline,
+    /// <summary>A piece of the history is missing, damaged or did not download.</summary>
+    DeviceHistoryIncomplete,
+    /// <summary>The other device sends a format this version cannot read.</summary>
+    DeviceFormatNewer,
 }

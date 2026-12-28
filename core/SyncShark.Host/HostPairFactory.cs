@@ -8,13 +8,21 @@ internal static class HostPairFactory
     internal static PairLoop Entry(Host host, PairDef pair, Dictionary<string, ILocalObserver> feeds,
         Func<string, IObservedStore, ILocalObserver> observe, Func<PairDef, SyncRoot> getOrCreateBinding, Func<bool> eligible, Action activity)
     {
-        var root = Path.GetPathRoot(pair.LocalRoot)!;
-        if (!feeds.TryGetValue(root, out var feed)) {
-            feeds.Add(root, feed = observe(root, host.Store!.Observed));
-            _ = feed.RunAsync(CancellationToken.None);
+        // While the way to the folder is broken this can be the reader of another drive; the session that opens the folder asks again.
+        ILocalObserver Feed()
+        {
+            var root = Path.GetPathRoot(SyncRoot.Physical(pair.LocalRoot))!;
+            lock (feeds) {
+                if (!feeds.TryGetValue(root, out var feed)) {
+                    feeds.Add(root, feed = observe(root, host.Store!.Observed));
+                    // It serves every pair of the drive, so it takes nothing along from the pair whose session starts it, such as its log.
+                    using (ExecutionContext.SuppressFlow()) _ = feed.RunAsync(CancellationToken.None);
+                }
+                return feed;
+            }
         }
         var binding = getOrCreateBinding(pair);
-        return binding.Entry = new PairLoop(pair, host.Store!, feed, host.LocalFiles, host.Providers.ObserverProvider(pair.ConnectionId), host.Settings, new Host.DiagnosticLog(host, pair.Id), host.Settings.Clock,
-            () => binding.State(eligible()), binding.SetBound, () => host.Changes.Changed(), () => host.FixWindowsNames, Cli.Shared.LogFiles.App) { ActivityChanged = activity };
+        return binding.Entry = new PairLoop(pair, host.Store!, Feed(), host.LocalFiles, host.Providers.ObserverProvider(pair.ConnectionId), host.Settings, new Host.DiagnosticLog(host, pair.Id), host.Settings.Clock,
+            () => binding.State(eligible()), binding.SetBound, () => host.Changes.Changed(), () => host.FixWindowsNames, Cli.Shared.LogFiles.App) { ActivityChanged = activity, Observer = Feed };
     }
 }

@@ -27,12 +27,28 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
         // Before the capture scrolls: what is said and offered stands whole in the card of a fixed height.
         await Ready(() => Id(Resource.Id.home_headline) is TextView title && Fits(title) && Whole(title) && Id(Resource.Id.home_add_pair) is Button add && Fits(add) && Whole(add) &&
             Text(ClientText.Get(ClientKey.EmptyFileChangesToday)) is TextView note && Fits(note), "the texts of the empty Home fit");
+        // One line, because a word that is broken in two would still be there to its end.
+        await Ready(() => Text(main.GetString(Resource.String.health_title)) is TextView { LineCount: 1 } health && Fits(health) && Id(Resource.Id.home_health_summary) is TextView summary && Fits(summary),
+            "the heading of Health Check and what stands beside it");
+        await LongBar();
         await Capture("home-empty", () => Text(ClientText.Get(ClientKey.EmptyPairs)) is TextView advisory &&
             advisory.Id==Resource.Id.home_headline && advisory.ContentDescription==advisory.Text &&
             advisory.Layout is { LineCount: > 0 } layout && Enumerable.Range(0,layout.LineCount).All(i=>layout.GetEllipsisCount(i)==0) &&
             Id(Resource.Id.home_add_pair) is Button { Clickable:true } add && add.Text==ClientText.Get(ClientKey.AddPair) &&
             Text(ClientText.Get(ClientKey.EmptyFileChangesToday))!=null &&
             Id(Resource.Id.home_pair_picker)==null && Id(Resource.Id.home_pair_name)==null && Id(Resource.Id.home_health_toggle)!=null);
+    }
+
+    // The bar with the title of the folder page and the filter line of Activity: at 1.5 they need two lines each, and all of them stand inside the bar.
+    private async Task LongBar()
+    {
+        var title = ClientText.Get("DropboxFolderBrowserTitle");
+        var filter = string.Join(main.GetString(Resource.String.row_separator), new[] { ClientKey.AllPairs, ClientKey.Today, ClientKey.ActivityFileChanges }.Select(key => ClientText.Get(key)));
+        string? before = null;
+        runner.RunOnMainSync(() => { before = main.Title; main.Title = title; main.Subtitle = filter; });
+        try {
+            await Ready(() => new[] { title, filter }.All(words => Text(words) is TextView line && Fits(line) && Whole(line)), "the title and the filter line are whole");
+        } finally { runner.RunOnMainSync(() => { main.Title = before; main.Subtitle = null; }); }
     }
 
     // Every line of the text is there to its end and inside its view.

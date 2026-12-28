@@ -161,6 +161,31 @@ internal static class StoreMoveChecks
             await Row(db, p, "n") is { Base: not null, LastError: null }, $"PC moved {pcMoved}: a replacement disappeared or inherited the notice");
     }
 
+    // The last question before a deletion in Dropbox names an item that the PC has again in the same kind, whatever is in it now. It does not name one that is still gone, one
+    // whose name an item of the other kind has, or a folder of which only a file is back.
+    internal static async Task PutBackIsAnswered()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var db = await Db.OpenAsync(Path.Combine(temp.FullName, "put-back.db"), default);
+            const string p = "put-back";
+            var facts = await SyncedFolder(db, p, temp.FullName, "m/", "m/f"); var (folder, file) = (facts[0].Pc, facts[1].Pc);
+            foreach (var (what, path, now, named) in new (string, string, LocalFacts?, string[])[]
+            {
+                ("the folder is gone", "m", null, []), ("only its file is back", "m/f", file, ["m/f"]), ("another file is there", "m/f", file with { FileId = 90, Size = 5 }, ["m/f"]),
+                ("a file is there and cannot be read", "m/f", LocalFacts.Unread(false), ["m/f"]), ("a folder has the name of the file", "m/f", folder with { FileId = 91 }, []),
+                ("the folder is back", "m", folder, ["m"]), ("a file has the name of the folder", "m", file with { FileId = 92 }, []),
+            })
+            {
+                await Local(db, p, path, now);
+                var moved = await db.Observed.MovedOutAsync(p, [PathNames.Key("m"), PathNames.Key("m/f")], default);
+                Check.Require(moved.SetEquals(named.Select(PathNames.Key)), $"{what}: the answer names [{string.Join(", ", moved)}]");
+            }
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
+    }
+
     private static readonly int MoveStatements = Sql.Get(SqlKey.SeedMove).Split(';').Length + Sql.Get(SqlKey.MoveDescendant).Split(';').Length;
 
     // A folder move records all its descendants in a fixed number of statements on either side: two descendants or five cost the same.

@@ -14,6 +14,9 @@ public static class FolderAccess
 {
     /// <summary>The private root for engine state and the bin; never backed up.</summary>
     public static string DataRoot(Context context) => context.NoBackupFilesDir!.AbsolutePath;
+    // A note in the private root holds one answer of the user.
+    internal static void WriteNote(string path, string value) => File.WriteAllText(path, value);
+    internal static void DeleteNote(string path) => File.Delete(path);
 
     internal const string TreeAuthority = "com.android.externalstorage.documents";
     internal const string PrimaryVolume = "primary:";

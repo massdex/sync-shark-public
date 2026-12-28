@@ -138,8 +138,8 @@ internal static class InlineTreeTests
         } finally { if(made.Length!=0)Directory.Delete(made); Directory.Delete(Path.Combine(root,child)); }
     }
     private static ListView List(ViewGroup tree) => Laid(tree).OfType<ListView>().Single();
-    /// <summary>The place of the folder or file with this name in a list of them, -1 for none. Only the lines on screen have a row, so a test scrolls there before it looks for one.</summary>
-    internal static int Line(ListView list,string name) { var lines=(FolderLines)list.Adapter!; return Enumerable.Range(0,lines.Count).FirstOrDefault(at=>lines[at].Child?.Name==name,-1); }
+    /// <summary>The place of the folder or file with this name in a list of them, after the head that a folder page has; -1 for none. Only the lines on screen have a row, so a test scrolls there before it looks for one.</summary>
+    internal static int Line(ListView list,string name) { var lines=(FolderLines)(list.Adapter is HeaderViewListAdapter whole ? whole.WrappedAdapter : list.Adapter)!; int line=Enumerable.Range(0,lines.Count).FirstOrDefault(at=>lines[at].Child?.Name==name,-1); return line<0 ? line : line+list.HeaderViewsCount; }
     private static View Reach(ViewGroup tree,string name) { var list=List(tree); return Reach(tree,name,Line(list,name)); }
     private static View Reach(ViewGroup tree,string name,int line) { List(tree).SetSelection(line); return Row(tree,name) ?? throw new InvalidDataException("Not in the list: "+name); }
     /// <summary>A folder with many files, and one with many folders, builds only the lines that fit on the page, also after scrolling through it; each line shows its own item and tick, and the last one can be ticked.
@@ -252,6 +252,55 @@ internal static class InlineTreeTests
         } finally {
             foreach(var path in new[]{parent,files}) if(Directory.Exists(Path.Combine(saved.LocalRoot,path))) Directory.Delete(Path.Combine(saved.LocalRoot,path),true);
             cloud.Delete(Address(parent));
+        }
+    }
+    /// <summary>On the phone only two folders in the pair's folder are ticked, and these ticks are not saved. A file beside them can be ticked by itself: while Dropbox cannot be listed the tap changes nothing and the page says why, and the next one ticks that file alone. A page rebuilt after that has the same ticks.
+    /// Without the second folder the pair keeps its folder and leaves the other out. Would notice a file that is locked there, a failed list that takes ticks away, and a pair that moves to the folder that is left.</summary>
+    internal static async Task TwoTickedFolders(Instrumentation runner,Main main,TestHost fixture,PairDef saved) {
+        const string first="two-first",second="two-second",file="two-file",beside="two-beside",side=OptionKeys.LocalValue; string[] folders=[first,second],files=[file,beside];
+        var cloud=fixture.Accounts[saved.ConnectionId].User; string Local(string name)=>Path.Combine(saved.LocalRoot,name); string Address(string name)=>PathNames.RootedDropboxPath(saved.RemoteRoot,name);
+        var real=main.Host; bool refuse=true; Pair editor=null!; ViewGroup tree=null!; var made=new List<Action>(); // Takes each made item away again.
+        using var ticks=new Bundle(); ticks.PutBoolean("scopeChanged",true); ticks.PutStringArray("local.picks",[Local(first),Local(second)]); ticks.PutStringArray("remote.picks",[saved.RemoteRoot]);
+        async Task Opened(Bundle state) {
+            Task open=null!; runner.RunOnMainSync(()=>{ editor=new Pair(main); open=editor.Open(state,saved.Id,null); });
+            await StageLimit.Run("editor opens with two ticked folders",token=>open.WaitAsync(token)); tree=await Branch(runner,main,editor,side,saved.LocalRoot,file);
+        }
+        Bundle Stored() { var state=new Bundle(); editor.Store(state); return state; }
+        TextView Said()=>main.FindViewById<TextView>(Resource.Id.screen_message)!;
+        async Task Tap(string name) {
+            runner.RunOnMainSync(()=>Check.Require(Tick(tree,name) is {Enabled:true} box && box.PerformClick(),"The tick cannot change: "+name));
+            await UiWait.Rendered(runner,main,()=>!main.Window!.Attributes!.Flags.HasFlag(WindowManagerFlags.NotTouchable),"the tap on "+name+" ends");
+        }
+        try {
+            foreach(var name in folders) { Directory.CreateDirectory(Local(name)); made.Add(()=>Directory.Delete(Local(name))); cloud.CreateFolder(Address(name)); made.Add(()=>cloud.Delete(Address(name))); }
+            foreach(var name in files) { File.WriteAllBytes(Local(name),[]); made.Add(()=>File.Delete(Local(name))); cloud.Create(Address(name),[]); made.Add(()=>cloud.Delete(Address(name))); }
+            runner.RunOnMainSync(()=>ScreensTests.Reach(main,new ScreenHost(main.Token,(method,input,_,progress)=>refuse && input is FolderChildren {Side:SetExclusion.Remote}
+                ? Task.FromResult(new ApiResult(ApiResult.Refused,Refusal:TextKey.AccountMissing)) : real.Request(method,input,progress))));
+
+            await Opened(ticks); await Tap(file);
+            runner.RunOnMainSync(()=>{
+                using var state=Stored();
+                Check.Require(Said().IsShown && !Tick(tree,file).Checked,"The page does not say that the list failed, or shows a tick that was not taken");
+                Check.Require(state.GetBoolean("scopeChanged") && state.GetStringArray("paths")!.Length==0 && state.GetStringArray("local.picks")!.ToHashSet().SetEquals([Local(first),Local(second)]),"The failed list changed the ticks");
+            });
+            refuse=false; await Tap(file); using var staged=new Bundle();
+            runner.RunOnMainSync(()=>{
+                editor.Store(staged); var paths=staged.GetStringArray("paths")!;
+                Check.Require(!Said().IsShown && Tick(tree,file).Checked && Tick(tree,first).Checked && Tick(tree,second).Checked && !Tick(tree,beside).Checked,"The tap did not tick the file alone");
+                Check.Require(staged.GetString("local")==saved.LocalRoot && !paths.Intersect([first,second,file]).Any() && staged.GetBundle("folder:"+beside)?.GetString("state")==FolderStateChange.PcOnly,"The draft has other choices: "+string.Join(", ",paths));
+            });
+            await Opened(staged);
+            runner.RunOnMainSync(()=>{ using var state=Stored(); Check.Require(Tick(tree,file).Checked && !Tick(tree,beside).Checked && state.GetStringArray("paths")!.ToHashSet().SetEquals(staged.GetStringArray("paths")!),"The rebuilt page has other ticks"); });
+
+            await Opened(ticks); await Tap(second);
+            runner.RunOnMainSync(()=>{
+                using var state=Stored();
+                Check.Require(state.GetString("local")==saved.LocalRoot,"The pair moved to the folder that is left: "+state.GetString("local"));
+                Check.Require(Tick(tree,first).Checked && !Tick(tree,second).Checked && state.GetBundle("folder:"+second)?.GetString("state")==FolderStateChange.PcOnly,"The second folder is not left out alone");
+            });
+        } finally {
+            runner.RunOnMainSync(()=>ScreensTests.Reach(main,real));
+            foreach(var takeAway in made) takeAway();
         }
     }
     internal static async Task OppositeTick(Instrumentation runner,Main main,Pair editor,PairDef saved,bool rename){

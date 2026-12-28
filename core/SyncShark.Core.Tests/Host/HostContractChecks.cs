@@ -29,6 +29,7 @@ internal static class HostContractChecks
         public readonly DirectoryInfo Folder = Directory.CreateTempSubdirectory();
         public readonly FakeDropbox Cloud;
         public Server Host { get; private set; }
+        internal int TopologyCalls { get; private set; }
         private readonly Func<Server> createHost;
         public Commands Commands { get; set; } = new();
         public bool Stopping { get; private set; }
@@ -37,7 +38,7 @@ internal static class HostContractChecks
         public string PathToStore => Path.Combine(Folder.FullName, databaseName);
         public readonly string DriveImageRoot;
         public Fixture(Func<FakeDropbox, IRemoteReader>? reader = null, FakeDropbox? cloud = null, Func<ILocalFiles,ILocalFiles>? wrapLocal = null, bool registerShellRoots = false, string? databaseName=null, IAccountFiles? accountFiles=null,
-            Func<string, IObservedStore, ILocalObserver>? observe = null, TimeProvider? clock = null, IRemoteWriter? writer = null) {
+            Func<string, IObservedStore, ILocalObserver>? observe = null, TimeProvider? clock = null, IRemoteWriter? writer = null, string? systemDeviceName = null) {
             this.databaseName=databaseName??ResourceNames.DatabaseFile;
             Cloud = cloud ?? new(TimeProvider.System);
             Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)> Provider(string _) { Providers++; return Task.FromResult<(IRemoteReader, IRemoteWriter, IAccountFiles?)>((reader?.Invoke(Cloud) ?? Cloud, writer ?? Cloud, accountFiles)); }
@@ -46,7 +47,7 @@ internal static class HostContractChecks
                 DownloadNotes = ResourceNames.DownloadNotes(PathToStore) };
             var files = wrapLocal?.Invoke(windows) ?? windows;
             createHost = () => new Server(Provider, files, observe ?? Observe, clock == null ? null : SettingsParser.Load() with { Clock = clock }) {
-                PublishTopology = _ => { }, EligibleRoot = registerShellRoots ? SyncRoot.Eligible : (_,_) => false
+                PublishTopology = _ => { TopologyCalls++; }, EligibleRoot = registerShellRoots ? SyncRoot.Eligible : (_,_) => false, SystemDeviceName = systemDeviceName
             };
             Host = createHost();
         }
@@ -265,6 +266,7 @@ internal static class HostContractChecks
     public static async Task FixtureIsolation()
     {
         await using var f = new Fixture(); await f.Start();
+        Check.Require(f.TopologyCalls > 0, "The shared fixture's host did not call its noted topology publish instead of the real registry writer");
         try { f.Host.LocalFiles.RootIdentity(f.DriveImageRoot); throw new InvalidOperationException("Fixture admitted its reserved drive-image directory"); }
         catch (ItemFailedException e) when (e.Cause == TextKey.DriveImagesInsidePair) { }
         var pair = await f.Add("Ordinary");
@@ -285,7 +287,7 @@ internal static class HostContractChecks
         using var stop = new CancellationTokenSource();
         var path = pc.At("fixture.db");
         var db = await Db.OpenAsync(path, default);
-        var host = new Server(_ => throw new InvalidOperationException());
+        var host = new Server(_ => throw new InvalidOperationException()) { PublishTopology = _ => { } };
         host.Attach(db, null, path, pc.At("logs"), () => { });
         try {
             var pair = LocalFeed.LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("Pair")).FullName) with { Id = ResourceNames.NewId() };
@@ -663,6 +665,14 @@ internal static class HostContractChecks
             Check.Require((await Send(api, "pair.add", add with { Preview = true }, api.instance)).IsOk() &&
                 (await Send(api, "pair.acceptRoots", move with { Preview = true }, api.instance)).IsOk(), "A pair preview required a provider");
             await GoogleFileRequests(api, google, add, move, pc.At("missing.json"));
+            foreach (var request in new[] { new DeviceList(), new DeviceList(google) }) {
+                var listed = await api.Call("device.list", request);
+                Check.Require(listed.IsOk() && ApiExchange.Required<DeviceInfo[]>(listed).Length == 0, "Google made the device list incomplete");
+            }
+            var device = ResourceNames.NewId();
+            var page = new ActivityRequest(ActivityRead.Open, new(DateTime.Today, DateTime.Today.AddDays(1), ActivityFilter.AllActivity, "", [], []), google, Device: device);
+            Check.Require(await api.Call("device.follow", new DeviceFollow(google, device, DateTime.Today, Once: true)) is { Status: ApiResult.Absent, Refusal: TextKey.AccountMissing } &&
+                await api.Call("activity.page", page) is { Status: ApiResult.Absent, Refusal: TextKey.AccountMissing }, "Google admitted a device history request");
             Check.Require(calls == 0 && host.Changes.Generation == generation && PairDef.SameValues(pair, (await host.List(default)).Single()) &&
                 File.ReadAllBytes(SettingsFile.PathFor(path)).SequenceEqual(saved), "A refused request contacted Dropbox or changed a pair");
         } finally { await host.StopAsync(default); }

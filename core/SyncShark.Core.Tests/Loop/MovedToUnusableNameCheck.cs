@@ -13,7 +13,9 @@ internal static class MovedToUnusableNameCheck
            select new Check($"moved out, old folder deleted; folder {folder}, move refused first {first}, app closed {closed}, then {end}", () => MovedOutThenOldFolderDeleted(folder, first, closed, end)),
         .. from nested in new[] { false, true } from first in new[] { false, true }
            select new Check($"moved out, a file takes the old folder's name; left-out item in a subfolder {nested}, move refused first {first}", () => FileTakesFolderWithLeftOut(nested, first)),
-        new(nameof(MoveInUseThenOldFolderDeleted), MoveInUseThenOldFolderDeleted)]);
+        new(nameof(MoveInUseThenOldFolderDeleted), MoveInUseThenOldFolderDeleted),
+        new(nameof(RefusedFolderThenOldParentDeleted), RefusedFolderThenOldParentDeleted),
+        .. from folder in new[] { false, true } select new Check($"kept file deleted on the PC; folder {folder}", () => KeptFileDeletedOnPc(folder))]);
 
     private enum End { Deleted, Renamed }
 
@@ -74,7 +76,7 @@ internal static class MovedToUnusableNameCheck
         foreach (var path in changed) Check.Require(File.Exists(f.At(path)) && File.ReadAllBytes(f.At(path)).SequenceEqual(Changed(path)), $"{path} did not stay on the PC: {sent}");
         foreach (var path in new[] { moved, leftOut }) Check.Require(File.Exists(f.At(path)), $"Gone from the PC: {path}; {sent}");
         var bin = new Convergence.RecycleBinReader().RecoveredVersions(f.pc.OwnBin).ToArray();
-        Check.Require(bin.Contains(VersionLedger.Id(Synced(unchanged[0]))) && !bin.Except(unchanged.Select(p => VersionLedger.Id(Synced(p)))).Any(), "The bin does not hold exactly unchanged files: " + sent);
+        Check.Require(bin.Order().SequenceEqual(unchanged.Select(p => VersionLedger.Id(Synced(p))).Order()), "The bin does not hold exactly unchanged files: " + sent);
         Check.Require(f.Row(folder)?.LastError == nameof(TextKey.FailKindDiffers) && Notice(f, moved), $"The folder's notice is {f.Row(folder)?.LastError}, that of the moved file {f.Row(moved)?.LastError}");
         Check.Require(await f.InDropbox(folder) is { IsFolder: false, Size: 1 }, "Dropbox's file did not stay: " + sent);
     }
@@ -92,6 +94,48 @@ internal static class MovedToUnusableNameCheck
         await f.Settled();
         Check.Require(File.Exists(f.At("N/f")) && !Path.Exists(f.At("A")), "The move did not finish: " + string.Join(", ", f.sent));
         RequireInBin(f, 1);
+    }
+
+    private static async Task RefusedFolderThenOldParentDeleted()
+    {
+        await using var f = await SyncedPair.Synced("A/d/", "B/");
+        f.Files = Convergence.PcUser.Device(f.pc.OwnBin);
+        await f.Publish(f.db.Pairs.SetRulesAsync(f.pair.Id, r => r with { Ignores = IgnoreRule.Defaults }, default));
+        var id = f.Row("A/d")!.Local!.FileId;
+        File.WriteAllText(f.At("A/d/desktop.ini"), "ignored");
+        await f.Observe(f.Seen("A/d/desktop.ini"));
+        await f.Denied("B", (uint)System.Security.AccessControl.FileSystemRights.CreateDirectories, async () =>
+        {
+            await InDropbox(f, () => f.cloud.User.Move("/Parent/A/d", "/Parent/B/d"));
+            await f.Turns();
+            Check.Require(f.Row("A/d")?.LastError != null && !Notice(f, "A/d"), "The usable destination was not refused for access");
+            await InDropbox(f, () => f.cloud.User.Delete("/Parent/A"));
+            await f.Turns();
+            Check.Require(File.Exists(f.At("A/d/desktop.ini")) && !Path.Exists(f.At("B/d")), "The refused move lost its old folder: " + string.Join(", ", f.sent));
+            var waits = await f.db.Observed.DirtyKeysAsync(f.pair.Id, default).ToDictionaryAsync(d => d.Key, d => d.NextTryMs);
+            Check.Require(waits[PathNames.Key("A/d")] == waits[PathNames.Key("B/d")], "The two names did not wait together");
+        });
+        await f.Settled();
+        Check.Require(!Path.Exists(f.At("A")) && f.Seen("B/d").Facts?.FileId == id && File.ReadAllText(f.At("B/d/desktop.ini")) == "ignored",
+            "The original folder and its ignored file did not move together: " + string.Join(", ", f.sent));
+    }
+
+    // Moved out to a name this PC cannot use, old folder deleted in Dropbox: the kept copy waits on the PC. The user deletes
+    // that kept file here; the emptied old folder does not stay waiting for its item.
+    private static async Task KeptFileDeletedOnPc(bool folder)
+    {
+        const string kept = "A/s/d/f";
+        await using var f = await SyncedPair.Synced(kept, "A/s/x", "A/y", "N/z");
+        f.Files = Convergence.PcUser.Device(f.pc.OwnBin);
+        var old = folder ? "A/s/d" : kept;
+        await InDropbox(f, () => { f.cloud.User.Move("/Parent/" + old, "/Parent/" + Bad); f.cloud.User.Delete("/Parent/A"); });
+        await f.Settled();
+        Check.Require(File.Exists(f.At(kept)) && Notice(f, old), "The kept copy was not kept: " + string.Join(", ", f.sent));
+        File.Delete(f.At(kept));
+        await f.Observe(new LocalSeen(kept, null));
+        await f.Settled();
+        Check.Require(!Path.Exists(f.At("A")) && f.Row("A") == null && f.Row(old) == null, "The emptied old folder or its row stayed: " + string.Join(", ", f.sent));
+        Check.Require(await f.InDropbox(Bad) != null, "Dropbox's copy under the unusable name went");
     }
 
     private static Task InDropbox(SyncedPair f, Action change) { change(); return f.ObserveDropbox(); }

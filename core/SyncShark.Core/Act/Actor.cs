@@ -105,7 +105,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         {OneSide:OneSidePolicy.MatchExactly} => side==Side.Local ? row.Local!=null && row.Remote==null : row.Remote!=null && row.Local==null,
         _ => false };
     // childOfRemoval: a child its folder's removal already admitted (recorded and unchanged, or owned by a losing conflict folder).
-    private async Task<Recorded> One(Step s,WorkingFile file,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool childOfRemoval=false,bool ownedRoot=false,bool loser=false,bool replacement=false,Dictionary<string,bool>? staged=null)
+    private async Task<Recorded> One(Step s,WorkingFile file,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool childOfRemoval=false,bool ownedRoot=false,bool loser=false,bool replacement=false,Dictionary<string,bool>? staged=null,bool below=false)
     {
         var r=s.Row; var l=r.Local; var remote=r.Remote; var path=On(r,Side.Local);
         switch(s.Op)
@@ -117,10 +117,10 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 var side=Destination(s.Op);
                 if((side==Side.Local && l==null) || !(childOfRemoval || MayDelete(r,side))) return Status(s,RecordKind.Refused);
                 // A staged parent download owns its descendants even when the child is due in a different batch. A folder with something left out
-                // below it cannot go for that file, so what was synced and has nothing left out at or below it goes by its own deletion.
+                // below it cannot go for that file, so what was synced goes by its own deletion.
                 if(!childOfRemoval && side==Side.Local && remote==null) foreach(var ancestor in PathNames.Ancestors(r.Key))
-                    if(await Staged(ancestor,staged ??= new(),ct)) { if(r.Base!=null && !scope().HasRuleAtOrUnder(Side.Remote,r.Key) && scope().HasRuleAtOrUnder(Side.Remote,ancestor)) break; return Status(s,RecordKind.Waiting); }
-                if((side==Side.Local?l?.IsFolder:remote?.IsFolder)==true) return await FolderDelete(s,side,caught,ct,diskFull,loser,replacement);
+                    if(await Staged(ancestor,staged ??= new(),ct)) { if(r.Base!=null && scope().HasRuleAtOrUnder(Side.Remote,ancestor)) { below=true; break; } return Status(s,RecordKind.Waiting); }
+                if((side==Side.Local?l?.IsFolder:remote?.IsFolder)==true) return await FolderDelete(s,side,caught,ct,diskFull,loser,replacement,ownedRoot,below);
                 file.Start(s.Op,path);
                 using(Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:path) {IsFolder=l?.IsFolder}))
                 {
@@ -183,6 +183,8 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         var r=s.Row; var l=r.Local; var remote=r.Remote; var path=On(r,Side.Local);
         files.CheckName(path);
         if(remote is not {IsFolder:false,Rev:not null,Hash:not null,Size:>=0}) return Task.FromResult(Status(s,RecordKind.Failed,nameof(TextKey.FailRemoteUnreadable)));
+        // A folder that has to stay is known before its file is fetched or room is made for it. It is asked again after that, as something left out can move in meanwhile.
+        if(l is {IsFolder:true} && MayHoldLeftOut(r)) return Task.FromResult(Status(s,RecordKind.Failed,nameof(TextKey.FailKindDiffers)));
         if(await BothChanged(r,Side.Local,ct)) s=s with {Note=nameof(TextKey.InfoTieRemoteWon)};
         if (await Restore(s, path, remote, ownedRoot, Replacing, ct, spaceExhausted) is {} restored) return Task.FromResult(restored);
         if (spaceExhausted.IsCancellationRequested) return null;

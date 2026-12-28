@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host;
 using SyncShark.Host.Presentation;
@@ -114,6 +115,57 @@ internal static class FolderStatePlanChecks
     }
     private static bool Invalid(Action plan) { try { plan(); return false; } catch (ArgumentException) { return true; } }
 
+    /// <summary>A refusal with only a bare word gives the general sentence, and a catalogue sentence with its filled places stays.</summary>
+    private static void RefusalWords()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var app = LogFiles.OpenApp(directory.FullName);
+            var general = Text.Get(TextKey.RequestFailed);
+            static Exception Caught(Func<Exception> make) { try { throw make(); } catch (Exception e) { return e; } }
+            foreach (var (error, status) in new (Exception, string)[] {
+                (Caught(() => new InvalidDataException("Root")), ApiResult.Refused),
+                (Caught(() => new ArgumentException(nameof(FolderStatePlan))), ApiResult.Invalid),
+                (Caught(() => new KeyNotFoundException(nameof(FolderStatePlan))), ApiResult.Absent) })
+            {
+                var reply = HostDispatch.Failed(error);
+                Check.Require(reply is { Refusal: TextKey.RequestFailed } && reply.Status == status && reply.Reason == general && reply.ShownReason() == general,
+                    $"{error.GetType().Name} with only a bare word showed {reply.ShownReason() ?? reply.Status}");
+            }
+            var filled = Text.Get(TextKey.FolderStillRemoving, (TextArg.Path, "Up/A"));
+            var sentence = HostDispatch.Failed(Caught(() => new InvalidDataException(filled)));
+            Check.Require(sentence is { Status: ApiResult.Refused, Refusal: null, Reason: var text } && text == filled && sentence.ShownReason() == filled,
+                $"Our filled sentence was replaced by {sentence.ShownReason()}");
+            var whole = HostDispatch.Failed(Caught(() => new InvalidDataException(Text.Get(TextKey.GoogleFoldersOnly))));
+            Check.Require(whole is { Refusal: TextKey.GoogleFoldersOnly } && whole.ShownReason() == Text.Get(TextKey.GoogleFoldersOnly),
+                $"Our whole sentence lost its key: {whole.Refusal}");
+            var lines = RunLogChecks.ProcessLines(directory.FullName);
+            Check.Require(lines.Any(line => line.Contains("InvalidDataException: Root", StringComparison.Ordinal)),
+                "The reason of the bare refusal did not reach the log");
+        }
+        finally { directory.Delete(true); }
+    }
+
+    /// <summary>A Save whose folder got another neighbour since it was listed changes nothing. The client gets the stale code, by which both apps list
+    /// the folders again, and the general sentence to show; the same Save with the new list is made.</summary>
+    private static async Task StaleSave()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var pair = await f.AddPaused("Pair A"); var api = new HostApi(f.Host, f.Commands);
+        foreach (var name in new[] { "a", "b" }) f.Cloud.User.CreateFolder("/Pair A/Parent/" + name);
+        Task<ApiResult> Save(FolderStateChange row, params string[] shown) => api.Call("pair.setExclusion",
+            new SetExclusion(pair.Id, [row], Siblings: shown.Length == 0 ? null : new Dictionary<string, string[]> { ["Parent"] = shown }));
+        IEnumerable<string> LeftOut() => f.Host.Store!.Pairs.Find(pair.Id)!.Rules.Exclusions.Select(e => e.Path);
+        Check.Require((await Save(new("Parent", FolderStateChange.NotSynced))).IsOk(), "Setup: the folder was not left out");
+        var tick = new FolderStateChange("Parent/a", FolderStateChange.Synced, null, FolderStateChange.Keep);
+        var stale = await Save(tick, "a");
+        Check.Require(stale is { Status: ApiResult.Refused, Reason: ApiResult.Stale, Refusal: TextKey.RequestFailed } && stale.ShownReason() == Text.Get(TextKey.RequestFailed)
+            && LeftOut().SequenceEqual(["Parent"]), $"A Save made for an older list answered {stale.Status} {stale.Reason} {stale.Refusal}");
+        var saved = await Save(tick, "a", "b");
+        Check.Require(saved.IsOk() && LeftOut().SequenceEqual(["Parent/b"]), $"The Save with the new list answered {saved.Status} {saved.ShownReason()}");
+    }
+
     /// <summary>A Save of folders beside each other costs the same work for each folder, however many there are.</summary>
     private static async Task StagingGrowth()
     {
@@ -170,6 +222,8 @@ internal static class FolderStatePlanChecks
         await StagingGrowth();
         PlanGrowth();
         CheckChoices();
+        RefusalWords();
+        await StaleSave();
         ShownUntilTheSave();
         var overlapping = Pair(new Exclusion("A/B", Kept.Both), new Exclusion("A", Kept.Local));
         var index = FolderDraft.Index(overlapping.Rules.Exclusions); var draft = new FolderDraft(); draft.Load(index.States, index.Below);

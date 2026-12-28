@@ -16,7 +16,8 @@ internal static class RootNoticeChecks
 
     internal static async Task Run()
     {
-        await MissingRootNoticeOnFullDisk();
+        await Check.All(new("Full disk", () => MissingRootNotice(true)), new("Refused update", () => MissingRootNotice(false)),
+            new(nameof(RestoredDriveNotice), RestoredDriveNotice));
         await JournalResume();
         foreach (var reason in new[] { TextKey.RootLocalIdentityUnavailable, TextKey.RootLocalNetworkUnsupported,
             TextKey.RootLocalFormatUnsupported, TextKey.DriveImagesInsidePair, TextKey.LocalRootMissing, TextKey.RootLocalIdentityChanged })
@@ -40,29 +41,66 @@ internal static class RootNoticeChecks
         }
     }
 
-    private static Task MissingRootNoticeOnFullDisk() => PairLoopChecks.WithClock(async (clock, pc, pair, cloud, db) =>
+    private const string RejectNotice = "CREATE TRIGGER fill BEFORE UPDATE OF last_error ON pair BEGIN SELECT RAISE(ABORT,'blocked'); END";
+
+    // The volume of a pair that has been read on both sides and found empty.
+    private static async Task<PairLoopChecks.JournalFree> EmptyPair(PairDef pair, FakeDropbox cloud, Db db, ILog log)
     {
-        var log = PairLoopChecks.RepairLog(out var repairs);
-        await using var volume = new PairLoopChecks.JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { })
+        var volume = new PairLoopChecks.JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { })
             { WalksEveryStart = false };
         await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
         await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
-        SettingsFileChecks.Raw(db, FullDiskChecks.FillAtCommit("UPDATE OF last_error ON pair"));
+        return volume;
+    }
+
+    private static Task RestoredDriveNotice() => PairLoopChecks.WithClock(async (clock, _, pair, cloud, db) =>
+    {
+        var log = PairLoopChecks.RepairLog(out var repairs);
+        await using var volume = await EmptyPair(pair, cloud, db, log);
+        SettingsFileChecks.Raw(db, RejectNotice);
+        var sessions = 0;
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => { sessions++; return new((cloud, cloud)); }, SettingsParser.Load(), log, clock);
+        using var stop = new CancellationTokenSource(Check.HangLimit);
+        var running = loop.RunAsync(stop.Token);
+        try
+        {
+            var until = RepairChecks.Until(volume.RunAsync(stop.Token), running, stop.Token);
+            await until(() => loop.Status.Phase == PairPhase.Idle);
+            volume.LoseObservation!(nameof(TextKey.FailDriveRestored), null);
+            await until(() => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+            Check.Require(!loop.Status.ObservationAttached && db.Pairs.Find(pair.Id)!.LastError == null, "The restored drive did not stop on a refused notice");
+            SettingsFileChecks.Raw(db, "DROP TRIGGER fill");
+            await until(clock.AdvanceToNextTimer);
+            await running.WaitAsync(stop.Token);
+            Check.Require(sessions == 1 && repairs.IsEmpty && volume.Walks == 0 && db.Pairs.Find(pair.Id)!.LastError == nameof(TextKey.FailDriveRestored),
+                "Retrying the restored drive notice restarted the pair or lost the stop");
+        }
+        finally { await RepairChecks.Stopped(running, stop); }
+    });
+
+    private static Task MissingRootNotice(bool full) => PairLoopChecks.WithClock(async (clock, pc, pair, cloud, db) =>
+    {
+        var log = PairLoopChecks.RepairLog(out var repairs);
+        await using var volume = await EmptyPair(pair, cloud, db, log);
+        SettingsFileChecks.Raw(db, full ? FullDiskChecks.FillAtCommit("UPDATE OF last_error ON pair") : RejectNotice);
         Directory.Move(pair.LocalRoot, pc.At("away"));
         var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((cloud, cloud)), SettingsParser.Load(), log, clock);
         using var stop = new CancellationTokenSource(Check.HangLimit);
         var running = Task.CompletedTask;
         try
         {
-            await FullDiskChecks.WithoutGrowth(async () => {
+            var phase = full ? PairPhase.DiskFull : PairPhase.Observing;
+            async Task Refused()
+            {
                 running = loop.RunAsync(stop.Token);
-                await RepairChecks.Until("the missing folder notice ran out of space", volume.RunAsync(stop.Token), running, stop.Token,
+                await RepairChecks.Until("the missing folder notice could not be saved", volume.RunAsync(stop.Token), running, stop.Token,
                     () => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
-                Check.Require(loop.Status.Phase == PairPhase.DiskFull && db.Pairs.Find(pair.Id)!.LastError == null,
-                    "The refused folder notice was saved or the loop did not report a full disk");
-            });
+                Check.Require(loop.Status.Phase == phase && db.Pairs.Find(pair.Id)!.LastError == null,
+                    $"The refused folder notice was saved or the loop did not report {phase}");
+            }
+            if (full) await FullDiskChecks.WithoutGrowth(Refused); else await Refused();
             SettingsFileChecks.Raw(db, "DROP TRIGGER fill");
-            await RetryMissing(Denied, Denied, PairPhase.DiskFull);
+            await RetryMissing(Denied, Denied, phase);
             await RetryMissing(null, nameof(TextKey.LocalRootMissing), PairPhase.Observing);
             Directory.Move(pc.At("away"), pair.LocalRoot);
             cloud.User.Create(pair.RemoteRoot + "/arrived", [7]);
@@ -240,8 +278,7 @@ internal static class RootNoticeChecks
         if (failure != "walk") await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
         if (failure == "listing") cloud.Faults.Add(new(nameof(cloud.ListAsync), 0, 1, FaultKind.ListingFailed));
         else await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
-        if (failure == "write") SettingsFileChecks.Raw(db,
-            "CREATE TRIGGER reject BEFORE UPDATE OF last_error ON pair BEGIN SELECT RAISE(ABORT,'blocked'); END");
+        if (failure == "write") SettingsFileChecks.Raw(db, RejectNotice);
         var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((cloud, cloud)), SettingsParser.Load(), log, new FakeTimeProvider());
         await Drive(loop, volume, stop, () => loop.Activity?.Kind == PairActivityKind.WaitForRetry || loop.Status.Phase == PairPhase.Idle);
         Check.Require(attaching == (failure is not ("walk" or "listing")) && clears.IsEmpty && db.Pairs.Find(pair.Id)!.LastError == Denied &&

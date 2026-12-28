@@ -17,7 +17,8 @@ internal static class FolderNavigation
         ui.Actions((ClientText.Get(ClientKey.Cancel),()=>close(false),false,true),(ClientText.Get(ClientKey.Save),()=>close(true),true,true));
         var bar=ui.FindViewById<LinearLayout>(Resource.Id.page_buttons)!; bar.GetChildAt(0)!.Id=Resource.Id.folder_cancel; bar.GetChildAt(1)!.Id=Resource.Id.folder_save;
         var root=ui.LayoutInflater.Inflate(Resource.Layout.folder_task,ui.Page,false)!; ui.Page.AddView(root); Signs(root);
-        root.FindViewById<TextView>(Resource.Id.folder_hint)!.Text=syncs is {} pair ? ClientText.Get(pair ? ClientKey.PickerUntick : ClientKey.PickerTick) : "";
+        var hint=root.FindViewById<TextView>(Resource.Id.folder_hint)!;
+        if(syncs is {} pair) hint.Text=ClientText.Get(pair ? ClientKey.PickerUntick : ClientKey.PickerTick); else hint.Visibility=ViewStates.Gone;
         var message=root.FindViewById<TextView>(Resource.Id.folder_message)!;
         message.TextChanged+=(_,_)=>message.Visibility=string.IsNullOrEmpty(message.Text)?ViewStates.Gone:ViewStates.Visible;
         return root;
@@ -54,7 +55,7 @@ internal static class FolderNavigation
             if(i>0)target=child(target,parts[i-1]);
             Add(i==0?label:parts[i-1],target,i==parts.Length); if(!here)Arrow();
         }
-        frame.Visibility=bar.ChildCount==0?ViewStates.Gone:ViewStates.Visible;
+        frame.Visibility=bar.ChildCount==0?ViewStates.Invisible:ViewStates.Visible; // Without a path it still holds the signs at the end of the row.
         // The last part is where the user is; it is brought into view once the path has its width.
         OneShotPreDrawListener.Add(bar,new Java.Lang.Runnable(()=>frame.ScrollTo(bar.LayoutDirection==LayoutDirection.Rtl ? 0 : bar.Width,0)));
         void Add(string text,string address,bool current)=>Place(new MaterialButton(ui){Text=text,Enabled=!current},()=>go(address));
@@ -62,7 +63,7 @@ internal static class FolderNavigation
             var sign=ActivityIcon.Sign(ui,GlyphPaths.Next,Resource.Dimension.crumb_arrow); sign.AutoMirrored=true;
             var arrow=new ImageView(ui){ImportantForAccessibility=ImportantForAccessibility.No}; arrow.SetImageDrawable(sign);
             int gap=bar.Resources!.GetDimensionPixelSize(Resource.Dimension.crumb_gap);
-            bar.AddView(arrow,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent,ViewGroup.LayoutParams.WrapContent){MarginStart=gap,MarginEnd=gap});
+            bar.AddView(arrow,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent,ViewGroup.LayoutParams.WrapContent){MarginStart=gap,MarginEnd=gap,Gravity=GravityFlags.CenterVertical});
         }
         void Place(MaterialButton button,Action tap){
             button.SetMinWidth(0); button.SetMinimumWidth(0);button.Click+=(_,_)=>tap();bar.AddView(button);

@@ -60,6 +60,7 @@ internal static class LocalNameTests
         const string final = "Photos", child = final + "/child", taken = "Taken", unrelated = "budget", left = "Left";
         string At(string path) => Path.Combine(pair.LocalRoot, path);
         string Hop(string name) => disk.Files.CaseRename.HopName(name);
+        foreach (var ignored in new[] { false, true }) await CheckOneSpelling(disk, ignored);
         var ruled = pair with { Rules = new([new(Hop(left))], []) };
         await using var store = await Db.OpenAsync(Path.Combine(disk.State, "fixture.db"), disk.Files, default);
         await store.Pairs.AddAsync(ruled, default);
@@ -108,19 +109,69 @@ internal static class LocalNameTests
         Check.Require(Directory.GetFiles(pair.LocalRoot).Select(Path.GetFileName).Contains(upper), "Capitals-only rename kept the old spelling");
     }
 
-    // What the app had recorded when it began a capitals-only rename to name, and the first of its two renames, after which the process died:
-    // the old spelling with its number, and the spelling Dropbox has.
+    // An item with one spelling on both sides that the user gave exactly the temporary name keeps it, whatever its length, with the app closed or
+    // running, and also when an ignore rule covers the name. The app's own rename is finished under such a rule too.
+    private static async Task CheckOneSpelling(TestStorage disk, bool ignored)
+    {
+        const string same = "Same", own = "Own", live = "Live";
+        var key = nameof(CheckOneSpelling) + ignored;
+        var root = Directory.CreateDirectory(Path.Combine(disk.Root, key)).FullName;
+        var pair = disk.Pair(key, root, "/" + key, new([], ignored ? [new(IgnoreRule.KindName.FileExtension, SettingsParser.Load().CaseRenameSuffix)] : []), "root", "ns");
+        string At(string path) => Path.Combine(root, path);
+        string Hop(string name) => disk.Files.CaseRename.HopName(name);
+        bool Listed(string name) => Directory.EnumerateFileSystemEntries(root).Select(Path.GetFileName).Contains(name);
+        // The two long names differ only in what their one shortened temporary name leaves out.
+        string full = new('F', 240), cut = new('D', 240), renamed = cut + "1", other = cut + "2";
+        await using var store = await Db.OpenAsync(Path.Combine(disk.State, key + ".db"), disk.Files, default);
+        await store.Pairs.AddAsync(pair, default);
+        foreach (var name in new[] { same, full, renamed, other, live }) await Known(disk, store, pair, name, name, folder: false);
+        await Began(disk, store, pair, own, folder: false);
+        string[] given = [same, full, renamed];
+        foreach (var name in given) File.Move(At(name), At(Hop(name)));
+
+        var scope = new PathScope(pair, DriveType.Fixed);
+        await using var observer = new ChangeObserver(store.Observed, SettingsParser.Load(), disk.Files);
+        var start = observer.Head();
+        var seen = new List<string>();
+        await foreach (var batch in observer.WalkAsync(pair, scope, null, default))
+        {
+            seen.AddRange(batch.Seen.Select(s => s.Path));
+            await store.Observed.ApplyLocalAsync(pair.Id, batch.Seen, null, default);
+        }
+        foreach (var name in given)
+            Check.Require(Listed(Hop(name)) && !Listed(name) && !seen.Contains(name) && seen.Contains(Hop(name)) == !ignored,
+                $"The start walk took back a name the user gave, {name.Length} letters, ignored {ignored}");
+        Check.Require(Hop(renamed) == Hop(other) && seen.Contains(other) && File.ReadAllText(At(other)) == other && File.ReadAllText(At(Hop(renamed))) == renamed,
+            "Two long names with one temporary name were mixed up");
+        Check.Require(Listed(own) && !Listed(Hop(own)) && seen.Contains(own), $"The app's own rename was not finished, ignored {ignored}");
+
+        // Both notifications of the rename come in one round.
+        File.Move(At(live), At(Hop(live)));
+        string? loss = null;
+        await observer.AttachAsync(pair, () => scope, start, () => { }, (reason, _) => loss = reason, default);
+        LocalFacts? Stored(string name) => store.Pairs.Find(pair.Id, PathNames.Key(name))?.Local;
+        Check.Require(loss == null && Stored(live) == null && (Stored(Hop(live)) is { Size: >= 0 }) == !ignored,
+            loss ?? $"The user's rename was dropped while the app ran, ignored {ignored}");
+    }
+
+    // The first of the two renames of a capitals-only rename to name, after which the process died.
     private static async Task Began(TestStorage disk, Db store, PairDef pair, string name, bool folder)
     {
-        string At(string path) => Path.Combine(pair.LocalRoot, path);
         var old = name.ToLowerInvariant();
+        await Known(disk, store, pair, old, name, folder);
+        string from = Path.Combine(pair.LocalRoot, old), hop = Path.Combine(pair.LocalRoot, disk.Files.CaseRename.HopName(name));
+        if (folder) Directory.Move(from, hop); else File.Move(from, hop);
+    }
+
+    // An item on the device, and what the store has of it: the device's spelling with its number, and the spelling Dropbox has.
+    private static async Task Known(TestStorage disk, Db store, PairDef pair, string old, string name, bool folder)
+    {
+        string At(string path) => Path.Combine(pair.LocalRoot, path);
         if (folder) Directory.CreateDirectory(At(old)); else File.WriteAllText(At(old), old);
         await store.Observed.ApplyLocalAsync(pair.Id, [new(old, disk.Files.Read(pair, old))], null, default);
         await store.Observed.ApplyRemoteAsync(pair.Id, [new(name, new RemoteFacts(folder, "id:" + name, folder ? null : "rev", null, 0, 0))], null, default);
         Check.Require(store.Pairs.Find(pair.Id, PathNames.Key(name)) is { LocalName: var local, RemoteName: var remote } && local == old && remote == name,
             "The store did not hold the two spellings");
-        var hop = At(disk.Files.CaseRename.HopName(name));
-        if (folder) Directory.Move(At(old), hop); else File.Move(At(old), hop);
     }
 
     // Every name Android allows, up to NAME_MAX bytes (Linux limits.h), can change only its capitals, also when the process dies half way.

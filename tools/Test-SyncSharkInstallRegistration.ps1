@@ -10,6 +10,7 @@ $module=Get-Module SyncShark.Registration
 & $module {
     param($facts)
     $script:RegistrationFacts=$facts
+    $script:HostProgram='Sync Shark.exe'; $script:CliProgram='syncshark.exe'; $script:HostStart='host start'
     $script:explorerCalls=[Collections.Generic.List[string]]::new()
     function script:Register-ExplorerPackage { $script:explorerCalls.Add('Register') }
     function script:Assert-ExplorerPackage { $script:explorerCalls.Add('Verify') }
@@ -63,13 +64,17 @@ public static IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wPa
     }
     function script:Get-ItemProperty { param($LiteralPath,$ErrorAction) if($LiteralPath.EndsWith("\Run")){return $script:run}; if($script:keyPresent -and $script:registration.Count){[pscustomobject]$script:registration} }
     function script:Remove-ItemProperty { param($LiteralPath,$Name)
-        if(-not $LiteralPath.EndsWith('\Run') -or $Name -ne 'Sync Shark Desktop'){throw 'Unexpected startup removal'}
+        if(-not $LiteralPath.EndsWith('\Run') -or $Name -notin 'Sync Shark','Sync Shark Desktop'){throw 'Unexpected startup removal'}
         $script:run.PSObject.Properties.Remove($Name)
     }
     function script:Rename-ItemProperty { param($LiteralPath,$Name,$NewName)
         if(-not $LiteralPath.EndsWith('\Run') -or $Name -ne 'Sync Shark' -or $NewName -ne 'Sync Shark Desktop'){throw 'Unexpected startup rename'}
         $script:run | Add-Member NoteProperty $NewName $script:run.$Name
         $script:run.PSObject.Properties.Remove($Name)
+    }
+    function script:Set-ItemProperty { param($LiteralPath,$Name,$Value)
+        if(-not $LiteralPath.EndsWith('\Run') -or $Name -ne 'Sync Shark Desktop'){throw 'Unexpected startup change'}
+        $script:run.$Name=$Value
     }
     function script:New-Item { param($Path,[switch]$Force) $script:keyPresent=$true; if($script:stopAfterCreate){throw 'fixture termination after create'} }
     function script:New-ItemProperty {
@@ -105,17 +110,27 @@ public static IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wPa
     Invoke-SyncSharkAppRegistration '1.2.3' Verify -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
     if($script:run.'Sync Shark' -cne '"D:\Product\app\Sync Shark.exe" --notify-ready' -or $script:run.'Sync Shark AutoSync' -cne '"D:\Other\Tool.exe"'){throw 'Registration changed a host or foreign startup value'}
     $desktop='D:\Product\app\Sync Shark Desktop.exe'
-    foreach ($command in ('"'+$desktop+'"'),('"'+$desktop+'" --tray')) {
+    $trayCommands=('"'+$desktop+'"'),('"'+$desktop+'" --tray')
+    foreach ($command in $trayCommands) {
         $script:run=[pscustomobject]@{'Sync Shark'=$command}
-        Rename-SyncSharkStartup $desktop 'Sync Shark' 'Sync Shark Desktop'
-        if($script:run.PSObject.Properties['Sync Shark'] -or $script:run.'Sync Shark Desktop' -cne $command){throw 'Desktop startup preference was not migrated'}
+        Rename-SyncSharkStartup 'Sync Shark' 'Sync Shark Desktop' $trayCommands
+        if($script:run.PSObject.Properties['Sync Shark'] -or $script:run.'Sync Shark Desktop' -cne ('"'+$desktop+'" --tray')){throw 'Desktop startup preference was not migrated to the tray command'}
     }
     $script:run=[pscustomobject]@{'Sync Shark'='"D:\Product\app\syncshark.exe" host start'}
-    Rename-SyncSharkStartup $desktop 'Sync Shark' 'Sync Shark Desktop'
+    Rename-SyncSharkStartup 'Sync Shark' 'Sync Shark Desktop' $trayCommands
     if($script:run.'Sync Shark' -cne '"D:\Product\app\syncshark.exe" host start' -or $script:run.PSObject.Properties['Sync Shark Desktop']){throw 'Host startup was not preserved'}
     $script:run=[pscustomobject]@{'Sync Shark'='"'+$desktop+'"';'Sync Shark Desktop'='foreign.exe'}
-    Rename-SyncSharkStartup $desktop 'Sync Shark' 'Sync Shark Desktop'
+    Rename-SyncSharkStartup 'Sync Shark' 'Sync Shark Desktop' $trayCommands
     if($script:run.'Sync Shark Desktop' -cne 'foreign.exe' -or -not $script:run.PSObject.Properties['Sync Shark']){throw 'Occupied Desktop startup name was overwritten'}
+    # An earlier setup moved the bare command to today's name as it was; each later setup leaves today's command there.
+    $script:run=[pscustomobject]@{'Sync Shark Desktop'='"'+$desktop+'"'}
+    foreach ($setup in 'first','second') {
+        Invoke-SyncSharkAppRegistration '1.2.3' Register -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
+        if($script:run.'Sync Shark Desktop' -cne ('"'+$desktop+'" --tray') -or $script:run.PSObject.Properties['Sync Shark']){throw "The $setup setup left the command that opens the window"}
+    }
+    $script:run=[pscustomobject]@{'Sync Shark AutoSync'='"D:\Other\Tool.exe"'}
+    Rename-SyncSharkStartup 'Sync Shark' 'Sync Shark Desktop' $trayCommands
+    if($script:run.PSObject.Properties['Sync Shark Desktop']){throw 'A start entry was made where there was none'}
     if($script:link.Arguments -cne '' -or $script:link.TargetPath -ine 'D:\Product\app\Sync Shark Desktop.exe' -or
         $script:registration.UninstallString -notlike '* -ExecutionPolicy Bypass -File *app\tools\SyncShark.Uninstall.ps1*') {throw 'Registration contract differs'}
     if($script:userPath -cne ($foreign+';D:\Product\app') -or $script:pathKind -cne 'String' -or [SyncShark.EnvironmentNotice]::Calls -ne 1){throw 'Fresh user PATH registration differs'}
@@ -158,6 +173,26 @@ public static IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wPa
     Invoke-SyncSharkAppRegistration '1.2.5' VerifyAbsent -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
     Invoke-SyncSharkAppRegistration '1.2.5' Remove -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
     if($script:run.'Sync Shark Desktop' -cne 'foreign.exe'){throw 'Uninstall removed a foreign Desktop startup value'}
+    # The entry that starts sync goes with the program in each form this installation can have written, and so does the tray's
+    # beside it. Until then the uninstall is not complete. Another program or installation keeps its command.
+    $tray='"D:\Product\app\Sync Shark Desktop.exe" --tray'
+    foreach($command in '"D:\Product\app\Sync Shark.exe"','"D:\Product\app\Sync Shark.exe" --notify-ready','"D:\Product\app\syncshark.exe" host start'){
+        $script:run=[pscustomobject]@{'Sync Shark'=$command;'Sync Shark Desktop'='foreign.exe'}
+        $remains=$false
+        try { Invoke-SyncSharkAppRegistration '1.2.5' VerifyAbsent -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1' }
+        catch { if($_.Exception.Message -cne [Massdex.SyncShark.SetupMessages]::Text('registration.remains',[object[]]@())){throw}; $remains=$true }
+        if(-not $remains){throw "Uninstall did not notice the remaining sync startup: $command"}
+        $script:run.'Sync Shark Desktop'=$tray
+        Invoke-SyncSharkAppRegistration '1.2.5' Remove -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
+        if(@($script:run.PSObject.Properties).Count){throw "Uninstall kept a startup entry beside: $command"}
+        Invoke-SyncSharkAppRegistration '1.2.5' VerifyAbsent -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
+    }
+    foreach($command in 'foreign.exe','"D:\Other\app\Sync Shark.exe"','"D:\Product\app\Sync Shark.exe" --other'){
+        $script:run=[pscustomobject]@{'Sync Shark'=$command;'Sync Shark Desktop'=$tray}
+        Invoke-SyncSharkAppRegistration '1.2.5' Remove -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
+        Invoke-SyncSharkAppRegistration '1.2.5' VerifyAbsent -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
+        if($script:run.'Sync Shark' -cne $command -or $script:run.PSObject.Properties['Sync Shark Desktop']){throw "Uninstall removed a foreign sync startup or kept its own tray startup: $command"}
+    }
     # The Run key is optional: an absent key and an empty key both mean no startup value.
     foreach($absent in @($null,'empty')){
         $script:run=$null; $script:emptyRun=$absent
@@ -209,6 +244,6 @@ public static IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wPa
         if ($missing -or ($script:explorerCalls -join ',') -cne 'Register') { throw 'The approval from Settings did not register the Explorer menu.' }
         if ((& $settings) -cne $before) { throw 'The approval from Settings changed another registration.' }
     }
-    'PASS user PATH install, upgrade, removal, replay; per-user ARP fields, process-scoped policy, empty-key and marker-first replay, partial uninstall, interrupted save, foreign ownership and the approval from Settings'
+    'PASS user PATH install, upgrade, removal, replay; both startup entries; per-user ARP fields, process-scoped policy, empty-key and marker-first replay, partial uninstall, interrupted save, foreign ownership and the approval from Settings'
 } $facts
 Remove-Module SyncShark.Registration

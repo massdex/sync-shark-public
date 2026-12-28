@@ -1,14 +1,24 @@
-# The mandatory layout checks, quality comparisons and completion semantics shared by CI and pre-review.
+# The mandatory layout checks, the core matrix, quality comparisons and completion semantics shared by CI and pre-review.
 function Get-MandatoryCoreGroups {
     @('CoreLayoutChecks', 'LiteralsChecks', 'StringsChecks')
 }
 
-# CLI parity depends on the CLI implementation; these layout checks must already pass, and no check may have been unable to run.
-function Assert-MandatoryCoreLayout([string[]]$Lines) {
-    $notRun = @($Lines -cmatch '^NOT RUN ')
-    if ($notRun.Count) { throw "Core checks could not run: $($notRun -join '; ')" }
-    foreach ($check in (Get-MandatoryCoreGroups)) {
-        if ($Lines -cnotcontains "PASS $check") { throw "Missing mandatory core result: PASS $check" }
+# A part proves only itself, so the workflow must run every part on both Windows images, always, and expect the part it ran.
+function Assert-CoreMatrix([string]$Workflow) {
+    $job = [regex]::Match($Workflow.ReplaceLineEndings("`n"), '(?ms)^  core:\n.*?(?=^  \w|\z)').Value
+    if ($job -cnotmatch '(?m)^      matrix:\n        os: \[windows-latest, windows-11-arm\]\n        part: \[(?<parts>[^\]\n]+)\]\n    \S') {
+        throw 'The core matrix must be both Windows images by the parts, with nothing included or excluded.'
+    }
+    $parts = @($Matches.parts -split ', ')
+    $complete = @(foreach ($number in 1..$parts.Count) { "'$number/$($parts.Count)'" })
+    if (($parts -join ', ') -cne ($complete -join ', ')) { throw "The core parts must be $($complete -join ', '), each once." }
+    if (@([regex]::Matches($job, '(?m)^ *(?:- )?(?:if|continue-on-error):.*$').Value) -join ';' -cne '    if: *fullCi') { throw 'No core step may be conditional or allowed to fail.' }
+    foreach ($line in '    runs-on: ${{ matrix.os }}', '      CORE_PART: ${{ matrix.part }}') {
+        if ($job.Split("`n") -cnotcontains $line) { throw "The core job must hold: $($line.Trim())" }
+    }
+    if ($job -cnotmatch 'SyncShark\.Core\.Tests\.exe \$env:GITHUB_WORKSPACE \$inventory --part \$env:CORE_PART \|' -or
+        $job -cnotmatch '\$env:CORE_PART -split' -or $job -cnotmatch 'if \(-not \(Test-CoreRunnerEvidence ') {
+        throw 'The core job must run its matrix part and compare the result with the registry.'
     }
 }
 

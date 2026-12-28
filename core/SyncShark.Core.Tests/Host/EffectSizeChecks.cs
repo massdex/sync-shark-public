@@ -22,7 +22,7 @@ internal static class EffectSizeChecks
                 foreach (var size in new long?[] { null, -1, 0, 5_000_000_000 })
                     log.Line(LogLine.Effect("Upload","sample","","Remote",size));
             }
-            var host = new SyncShark.Host.Host(_ => throw new InvalidOperationException());
+            var host = new SyncShark.Host.Host(_ => throw new InvalidOperationException()) { PublishTopology = _ => { } };
             host.Attach(null,null,"",folder.FullName,()=>{});
             foreach (var closed in new[] { 1, 2 }) await HistoryWindow(host,folder.FullName,closed);
             var stamp=DateTimeOffset.UtcNow;

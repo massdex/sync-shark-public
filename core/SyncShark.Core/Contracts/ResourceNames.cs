@@ -35,6 +35,16 @@ public static class ResourceNames
     internal const string VolumeBinPrefix = "SyncShark-Recovery-";
     public const string RootBinFolder = "Recycle Bin";
     public const string WindowsBinFolder = "$Recycle.Bin";
+    /// <summary>The file in a device's history folder that names the device and its pairs.</summary>
+    public const string DeviceRecordFile = "device.json";
+    /// <summary>Opens the name of a file by which one device asks another for its latest history.</summary>
+    public const string RequestPrefix = "request";
+    /// <summary>Ends the name of a compressed piece of a run log.</summary>
+    public const string PieceSuffix = LogExtension + ".gz";
+    /// <summary>The folder under the product folder that holds the account list and this device's ID.</summary>
+    public const string StateFolder = "state";
+    internal const string DeviceIdFile = "device-id";
+    internal const string DownloadedHistoryFolder = "device-history";
     public const string Cli = "SyncShark.EngineCli.json";
     public const string Routes = "SyncShark.DropboxRoutes.json";
     public const string EngineFolder = "engine";
@@ -66,7 +76,10 @@ public static class ResourceNames
     /// <summary>Length of an id in <see cref="IdFormat"/>; stage grammar reuses it.</summary>
     public const int IdLength = 32;
 
-    /// <summary>A fresh pair, run or stage id in <see cref="IdFormat"/>.</summary>
+    /// <summary>Whether the text is an id exactly as <see cref="NewId"/> writes it.</summary>
+    public static bool IsId(string text) => Guid.TryParseExact(text, IdFormat, out var id) && id.ToString(IdFormat) == text;
+
+    /// <summary>A fresh pair, run, device or stage id in <see cref="IdFormat"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string NewId() => Guid.NewGuid().ToString(IdFormat);
 }

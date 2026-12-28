@@ -73,7 +73,7 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
         private void OpenMenu()
         {
             var target=pair; var id=target.Definition.Id; bool paused=target.Definition.Rules.Paused;
-            var popup=ChoiceMenu.Popup(menu,target.Definition.Name);
+            var popup=ChoiceMenu.Sheet(ui,target.Definition.Name);
             void Add(string label,string? sign,Action act,bool enabled=true)=>ChoiceMenu.Add(popup,label,sign,act,enabled:enabled);
             Add(ui.GetString(Resource.String.pair_edit_action),GlyphPaths.Edit,()=>PairActivity.Open(ui,id));
             if(target.CanCancelRepair) Add(ClientText.Get(ClientKey.CancelRepair),GlyphPaths.Close,()=>ui.Command(target,true));
@@ -107,14 +107,14 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
             toggle.Enabled=!PairDraft.IsUnsaved(pair.Definition);
             toggle.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ClientText.Get(toggle.Checked?ClientKey.PauseSync:ClientKey.ResumeSync));
             Folder(local,ui.GetString(Resource.String.this_phone),Place(pair.Definition.LocalRoot,shared,ui.GetString(Resource.String.picker_storage)));
-            // A long path is cut at its start, so the account stays in view.
+            // A long line is cut in its middle and keeps its end: the account, and in front of a short account name also the last folder.
             var place=Place(pair.Definition.RemoteRoot,string.Empty,ClientText.Get(ClientKey.Dropbox));
             Folder(remote,ClientText.Get(ClientKey.Dropbox),account==null?place:place+ui.GetString(Resource.String.row_separator)+account);
             menu.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ui.GetString(Resource.String.row_options));
         }
         private void Folder(TextView view,string side,string place)
         {
-            view.Text=place;
+            PathLabel.Show(view,place);
             view.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),side,place);
         }
     }

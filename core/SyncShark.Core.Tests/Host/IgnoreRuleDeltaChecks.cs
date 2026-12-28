@@ -150,7 +150,8 @@ internal static class IgnoreRuleDeltaChecks
                 return rows;
             },default);
             foreach (var refusal in new[]{await HostWaits.Comes("the queued edit answered its client",pending!),await Send(valid)})
-                Check.Require(refusal is {Status:ApiResult.Refused,Refusal:null} && refusal.Reason==id,"A store error became an ignore refusal");
+                Check.Require(refusal is {Status:ApiResult.Refused,Refusal:TextKey.RequestFailed} && refusal.Reason==Text.Get(TextKey.RequestFailed) && refusal.ShownReason()==refusal.Reason,
+                    $"A damaged pair record became an ignore refusal or showed its raw text: {refusal.Refusal} {refusal.Reason}");
         } finally { SettingsFileChecks.Raw(db,"UPDATE pair SET state_json=(SELECT state_json FROM intact); DROP TABLE intact"); }
         Check.Require((await Send(valid)).IsOk() && db.Pairs.Find(id)!.Rules.Ignores.SequenceEqual([File("b")]),"Corrected edit failed");
     }

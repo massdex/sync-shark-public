@@ -62,7 +62,9 @@ public static class SettingsParser
             DropboxConnectAllowanceSeconds = ReadInt(root,nameof(EngineSettings.DropboxConnectAllowanceSeconds)),
             HostPipeConnectTimeoutMilliseconds = ReadInt(root,nameof(EngineSettings.HostPipeConnectTimeoutMilliseconds)),
             TokenRefreshMarginMinutes = ReadInt(root,nameof(EngineSettings.TokenRefreshMarginMinutes)),
-            RecycleBinTrimDays = ReadInt(root,nameof(EngineSettings.RecycleBinTrimDays))
+            RecycleBinTrimDays = ReadInt(root,nameof(EngineSettings.RecycleBinTrimDays)),
+            DeviceHistoryPieceBytes = ReadInt(root,nameof(EngineSettings.DeviceHistoryPieceBytes)),
+            DeviceHistorySendMinutes = ReadInt(root,nameof(EngineSettings.DeviceHistorySendMinutes))
         };
     }
 }

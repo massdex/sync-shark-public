@@ -33,6 +33,10 @@ public static class CommandKeys
     public const string SettingsStatusIcons = nameof(SettingsStatusIcons);
     /// <summary>Set the recovery retention period.</summary>
     public const string SettingsBinDays = nameof(SettingsBinDays);
+    /// <summary>Name this device.</summary>
+    public const string SettingsDeviceName = nameof(SettingsDeviceName);
+    /// <summary>Set the start of sync and of the tray icon at sign-in.</summary>
+    public const string SettingsStartWithWindows = nameof(SettingsStartWithWindows);
     /// <summary>Save a copy of the settings.</summary>
     public const string SettingsSave = nameof(SettingsSave);
     /// <summary>Restore a saved copy of the settings.</summary>
@@ -72,6 +76,8 @@ public static class CommandKeys
     public const string Update = nameof(Update);
     /// <summary>Read a selected window from the running host.</summary>
     public const string Activity = nameof(Activity);
+    /// <summary>List the other devices of the connected accounts.</summary>
+    public const string DevicesList = nameof(DevicesList);
     public const string Logs = nameof(Logs);
     /// <summary>Save the retained logs to one file without contacting the host.</summary>
     public const string DiagnosticsExport = nameof(DiagnosticsExport);

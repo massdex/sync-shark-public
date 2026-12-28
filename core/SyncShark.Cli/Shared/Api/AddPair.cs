@@ -9,4 +9,5 @@ public sealed record AddPair([property: JsonRequired] string Name, [property: Js
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IgnoreRule[]? Ignores = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FolderStateChange[]? Rows = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Preview = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Download = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Download = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RemoteRootId = null);

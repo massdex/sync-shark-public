@@ -89,13 +89,13 @@ internal sealed class SettingsCopy
     private void Work(string operation, Func<string, Task> work) => ui.Run(async () =>
     {
         if (busy) return;
-        var folder = new DirectoryInfo(Path.Combine(App.CacheDir!.AbsolutePath, ResourceNames.NewId()));
+        string? copy = null;
         busy = true;
         Tell(null);
         try
         {
-            folder.Create();
-            await work(Path.Combine(folder.FullName, ResourceNames.SettingsFile));
+            copy = SelectedFiles.NewCopy(ResourceNames.SettingsFile);
+            await work(copy);
         }
         catch (WarningException error) { Tell(error.Message); }
         catch (Exception error) when (Refused(error))
@@ -106,7 +106,7 @@ internal sealed class SettingsCopy
         finally
         {
             busy = false;
-            if (Directory.Exists(folder.FullName)) folder.Delete(true);
+            SelectedFiles.DropCopy(copy);
         }
     });
 
@@ -130,9 +130,7 @@ internal sealed class SettingsCopy
     {
         var name = await Task.Run(async () =>
         {
-            await using (var from = App.ContentResolver!.OpenInputStream(source) ?? throw new IOException())
-            await using (var to = File.Create(copy))
-                await from.CopyToAsync(to);
+            await SelectedFiles.FillCopy(source, copy);
             return Name(source);
         });
         Task<ApiResult> Send(BackupRestore request) => host.Request(ScreenHost.Method(nameof(BackupRestore)), request);

@@ -83,10 +83,48 @@ function Test-CoreEvidenceFixtures {
     param([string]$ToolsRoot)
     Assert-True (-not (Test-CoreRunnerEvidence @('CoreLayoutChecks') 'NOT IMPLEMENTED CoreLayoutChecks')) 'A stub cannot satisfy the strict gate'
     Assert-True (-not (Test-CoreRunnerEvidence @('CoreLayoutChecks') 'PASS DifferentChecks')) 'An unrelated result cannot cover a registered core check'
+    foreach ($case in @(
+        @{ Output = "PASS A`nPASS B"; Ok = $true; Name = 'the complete share' },
+        @{ Output = 'PASS A'; Ok = $false; Name = 'a share with one name missing' },
+        @{ Output = "PASS A`nPASS A"; Ok = $false; Name = 'a name repeated in place of another' },
+        @{ Output = "PASS A`nPASS B`nPASS B"; Ok = $false; Name = 'a complete share with one name twice' },
+        @{ Output = "PASS A`nNOT RUN B: reason"; Ok = $false; Name = 'a check that could not run' },
+        @{ Output = "PASS A`nPASS B`nNOT RUN C: reason"; Ok = $false; Name = 'a complete share plus a check that could not run' }
+    )) {
+        Assert-True ((Test-CoreRunnerEvidence @('A', 'B') $case.Output) -eq $case.Ok) "core evidence: $($case.Name) gives $($case.Ok)"
+    }
+    Assert-True (-not (Test-CoreEvidenceRequired $false $true $true)) 'core evidence: the core job proves it for the static fence in CI'
+    Assert-True (Test-CoreEvidenceRequired $false $true $false) 'core evidence: the static fence outside CI still lacks it'
+    Assert-True (Test-CoreEvidenceRequired $true $true $true) 'core evidence: -RunTests always needs it'
+    Test-CoreMatrixFixtures ([IO.File]::ReadAllText((Join-Path $ToolsRoot '../.github/workflows/sync-shark-ci.yml')).ReplaceLineEndings("`n"))
     $registry = [IO.File]::ReadAllText((Join-Path $ToolsRoot '../core/SyncShark.Core.Tests/CheckRegistry.cs'))
     $registered = @((Get-CheckRegistryIndex -Text $registry).Groups.Keys)
     foreach ($check in (Get-MandatoryCoreGroups)) { Assert-True ($registered -ccontains $check) "The mandatory check $check is registered" }
     Write-Host "CORE EVIDENCE FIXTURES PASS  assertions: $script:Assertions"
+}
+
+# Each edit would leave part of the registry unrun, or unproved, in a run whose remaining jobs are green.
+function Test-CoreMatrixFixtures {
+    param([string]$Workflow)
+    Assert-CoreMatrix $Workflow
+    foreach ($case in @(
+        @{ Name = 'a part is missing'; Old = "part: ['1/2', '2/2']"; New = "part: ['1/2']" },
+        @{ Name = 'a part is repeated'; Old = "part: ['1/2', '2/2']"; New = "part: ['1/2', '1/2']" },
+        @{ Name = 'an image is missing'; Old = 'os: [windows-latest, windows-11-arm]'; New = 'os: [windows-latest]' },
+        @{ Name = 'a combination is excluded'; Old = "part: ['1/2', '2/2']`n"; New = "part: ['1/2', '2/2']`n        exclude: [{ os: windows-11-arm, part: '2/2' }]`n" },
+        @{ Name = 'the image is fixed'; Old = 'runs-on: ${{ matrix.os }}'; New = 'runs-on: windows-latest' },
+        @{ Name = 'the part is fixed'; Old = 'CORE_PART: ${{ matrix.part }}'; New = "CORE_PART: '1/2'" },
+        @{ Name = 'the runner is given another part'; Old = '--part $env:CORE_PART'; New = '--part 1/2' },
+        @{ Name = 'a step is conditional'; Old = "      - name: Run this part of the core checks`n"; New = "      - name: Run this part of the core checks`n        if: matrix.part == '1/2'`n" },
+        @{ Name = 'a failure is allowed'; Old = "      - name: Run this part of the core checks`n"; New = "      - name: Run this part of the core checks`n        continue-on-error: true`n" }
+    )) {
+        $edited = $Workflow.Replace($case.Old, $case.New)
+        Assert-True ($edited -cne $Workflow) "core matrix: the edit for '$($case.Name)' applies"
+        $refusal = $null
+        try { Assert-CoreMatrix $edited } catch { $refusal = $_.Exception.Message }
+        Assert-True ($null -ne $refusal) "core matrix: refused when $($case.Name)"
+        Write-Host "CORE MATRIX refused: $($case.Name) -> $refusal"
+    }
 }
 
 function Test-RatchetOutputFixtures {

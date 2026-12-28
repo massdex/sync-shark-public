@@ -5,12 +5,14 @@ using Massdex.SyncShark.Desktop.Host;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 
-/// <summary>Exposes Desktop preferences and the host's settings for Windows names, theme, status icons and recycle bin retention.</summary>
+/// <summary>Exposes Desktop preferences and the host's settings for Windows names, the device name, theme, status icons and recycle bin retention.</summary>
 public sealed class SettingsViewModel : ViewModelBase
 {
     private readonly ThemeService themes;
     private readonly global::SyncShark.Core.Contracts.EngineSettings defaults;
     private int binDays;
+    private readonly AsyncRelayCommand saveDeviceName;
+    private string? deviceName, unsavedDeviceName, submittedDeviceName;
 
     /// <summary>Connect the preference editors to their saved values.</summary>
     public SettingsViewModel(ThemeService themes, IExternalActions external, IStructuredHost? host = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null, global::SyncShark.Core.Contracts.EngineSettings? settings = null) : this(themes, external, WindowsStartup.RunKey, host, accounts: accounts, dialogs: dialogs, settings: settings) { }
@@ -42,16 +44,42 @@ public sealed class SettingsViewModel : ViewModelBase
             return null;
         });
         TryAgain = Command(() => { if (CanTryAgain) FixWindowsNames.Value = !fixWindowsNames; });
-        StartWithWindows = new(nameof(StartWithWindows), () => WindowsStartup.IsOn(runKey), value => WindowsStartup.Set(value, runKey));
+        SyncAtSignIn = new(nameof(SyncAtSignIn), () => WindowsStartup.Sync.IsOn(runKey), value => WindowsStartup.Sync.Set(value, runKey));
+        TrayAtSignIn = new(nameof(TrayAtSignIn), () => WindowsStartup.Tray.IsOn(runKey), value => WindowsStartup.Tray.Set(value, runKey));
         IconStyle = new(() => themes.IconStyle, value => Saved(new(StatusIcons: value), () => themes.SelectIcons(value)));
         Choice = new(() => themes.Preference, value => Saved(new(Theme: value), () => themes.Select(value)));
         BinDays = new(() => binDays, value => {
             if (value < 1) throw new ArgumentException(ClientText.Get(ClientKey.BinDaysInvalid));
             return Saved(new(RecycleBinTrimDays: value), () => { binDays = value; OnPropertyChanged(nameof(BinHint)); });
         });
+        saveDeviceName = Command(() => SaveDeviceName(Saved));
         ExportDiagnostics = Command(ExportLogs);
         Updates = new(updates ?? ReleaseUpdates.Default);
         OpenInstalledApps = Command<string>(link => { external.OpenLink(link); ClearError(); });
+    }
+
+    // Only a focus change submits a draft. Further typing can run ahead of the last submitted name.
+    internal void CommitDeviceName()
+    {
+        if (unsavedDeviceName is not { } name) return;
+        if (!saveDeviceName.IsExecuting && name == deviceName) { unsavedDeviceName = DeviceNameError = null; return; }
+        submittedDeviceName = name;
+        saveDeviceName.Execute(null);
+    }
+
+    private async Task SaveDeviceName(Func<HostSettings, Action, Task<string?>> save)
+    {
+        while (submittedDeviceName is { } name)
+        {
+            string? error;
+            try { error = await save(new(DeviceName: name), () => deviceName = name); }
+            catch (Exception ex) { error = LogFiles.Report(nameof(DeviceName), ex); }
+            if (submittedDeviceName != name) continue;
+            submittedDeviceName = null;
+            if (unsavedDeviceName != name) return;
+            if (error == null) unsavedDeviceName = null;
+            DeviceNameError = error;
+        }
     }
 
     private async Task ExportLogs()
@@ -83,6 +111,16 @@ public sealed class SettingsViewModel : ViewModelBase
     /// <summary>Where to copy files out before startup expires them.</summary>
     public string BinHint => ClientText.Format(ClientKey.BinLocation, binDays);
 
+    /// <summary>The typed name takes precedence over host status until it is saved.</summary>
+    public string? DeviceName
+    {
+        get => unsavedDeviceName ?? deviceName;
+        set { unsavedDeviceName = value; DeviceNameError = null; }
+    }
+    private string? deviceNameError;
+    /// <summary>Why the typed name was not saved, or null.</summary>
+    public string? DeviceNameError { get => deviceNameError; private set => SetProperty(ref deviceNameError, value); }
+
     /// <summary>Copies retained logs to a fresh text file in Downloads without contacting the host.</summary>
     public AsyncRelayCommand ExportDiagnostics { get; }
     /// <summary>The saved location or the reason the export failed.</summary>
@@ -105,6 +143,7 @@ public sealed class SettingsViewModel : ViewModelBase
         if (themes.IconStyle != icons) { themes.SelectIcons(icons); IconStyle.Reload(); }
         themes.OldFiles.Import(settings, Choice, IconStyle);
         if (SetProperty(ref binDays, settings.TrimDays(defaults), nameof(BinHint))) BinDays.Reload();
+        SetProperty(ref deviceName, status.Host.DeviceName, nameof(DeviceName));
         if (fixWindowsNames != settings.FixWindowsNames) CanTryAgain = false;
         fixWindowsNames = settings.FixWindowsNames; FixWindowsNames.Reload();
     }
@@ -116,8 +155,10 @@ public sealed class SettingsViewModel : ViewModelBase
     public IReadOnlyDictionary<ThemeMode,string> Choices { get; } = ThemeService.Choices.ToDictionary(t => t, t => ClientText.Get(t.ToString()));
     /// <summary>Labels for each supported activity mark style.</summary>
     public IReadOnlyDictionary<StatusIconStyle,string> IconStyles { get; } = Enum.GetValues<StatusIconStyle>().ToDictionary(s => s, s => ClientText.Get(s.ToString()));
+    /// <summary>Start sync at Windows sign-in, with or without the tray icon.</summary>
+    public SettingPreference<bool> SyncAtSignIn { get; }
     /// <summary>Start the Desktop in the tray at Windows sign-in.</summary>
-    public SettingPreference<bool> StartWithWindows { get; }
+    public SettingPreference<bool> TrayAtSignIn { get; }
     /// <summary>The saved style of activity marks.</summary>
     public SettingPreference<StatusIconStyle> IconStyle { get; }
     /// <summary>Rename names Windows cannot use in Dropbox automatically, for pairs set to As in Settings.</summary>

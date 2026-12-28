@@ -97,9 +97,13 @@ internal sealed partial class HomePage(Main ui,Bundle? state)
     private void BuildHealth()
     {
         var card=SettingsCard.Card(ui,ui.GetString(Resource.String.health_title));
-        healthSummary=new TextView(ui){Id=Resource.Id.home_health_summary};
+        healthSummary=new TextView(ui){Id=Resource.Id.home_health_summary,Gravity=GravityFlags.End};
         healthSummary.SetTextAppearance(Resource.Style.RowText);
-        card.FindViewById<LinearLayout>(Resource.Id.card_actions)!.AddView(healthSummary);
+        // The title takes the width of its words; at large text the summary has more lines in what is left.
+        var actions=card.FindViewById<LinearLayout>(Resource.Id.card_actions)!;
+        card.FindViewById(Resource.Id.card_title)!.LayoutParameters=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent,ViewGroup.LayoutParams.WrapContent);
+        actions.LayoutParameters=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WrapContent,1);
+        actions.AddView(healthSummary,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WrapContent,1) {MarginStart=Px(Resource.Dimension.shell_gap)});
         toggleHealth=HeadAction(card,Resource.Id.home_health_toggle);toggleHealth.SetImageDrawable(ActivityIcon.Sign(ui,GlyphPaths.Down));
         toggleHealth.Click+=(_,_)=>{healthHidden=!healthHidden;PaintHealth();};
         healthBody=Column(card.FindViewById<LinearLayout>(Resource.Id.card_body)!);

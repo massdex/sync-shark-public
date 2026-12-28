@@ -82,13 +82,14 @@ public sealed partial class PairLoop
         try
         {
             // A fixed boundary: writes made on the volume after the check began never fail it.
-            var start = volume.Head();
-            var reached = volume.ReachedAsync(current.Id, start);
+            var observer = volume; // A new session can read another drive.
+            var start = observer.Head();
+            var reached = observer.ReachedAsync(current.Id, start);
             // A failing or stopped observer makes no progress to wait for: no proof now. Read after registering, so a failure
             // that released the waiters before this registration is still seen.
-            if (!reached.IsCompleted && volume.Stalled) return [];
+            if (!reached.IsCompleted && observer.Stalled) return [];
             await reached.WaitAsync(ct);
-            if (!volume.CaughtUp(current.Id, start) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return [];
+            if (!observer.CaughtUp(current.Id, start) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return [];
             var page = await (await provider(ct)).Item1.ContinueAsync(cursor, ct, retry: false);
             var root = PathNames.TrimDropboxRoot(current.RemoteRoot);
             var changed = page.Entries.Select(e => PathNames.RelativeUnderDropboxRoot(root, e.Path)).ToArray();
@@ -229,14 +230,12 @@ public sealed partial class PairLoop
             return null;
         }
     }
-    private Task HeadReachedAsync(JournalPosition? head, CancellationToken ct) => head != null ? volume.ReachedAsync(current.Id, head)
-        : ClockWait.WaitAsync(settings.Backoff.RetryDelay(unreadHead?.Count ?? 0), clock, ct);
     // Ends when the PC side has come up to head or its observer has failed, when either side tells something, or at the next try that is due.
-    private async Task WaitForHead(JournalPosition? head, long? due, Side read, Task feed, CancellationToken ct)
+    private async Task WaitForHead(JournalPosition head, long? due, Side read, Task feed, CancellationToken ct)
     {
         activity.SetPhase(PairActivityKind.WaitForObservations, read: read);
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        await Task.WhenAny(HeadReachedAsync(head, wait.Token), feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask(), DueAsync(due, wait.Token));
+        await Task.WhenAny(volume.ReachedAsync(current.Id, head), feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask(), DueAsync(due, wait.Token));
         wait.Cancel(); wake.Reader.TryRead(out _);
     }
     // Match the store's millisecond clock: Task.Delay truncates a fractional remainder to zero.

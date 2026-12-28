@@ -42,7 +42,8 @@ internal static class UnusableRenameCheck
         var log = new RepairChecks.Log(line => { if (line.StartsWith("Effect\t",StringComparison.Ordinal)) effects.Add(line.Split('\t')[1]); });
         await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!,db.Observed,log);
         var loop = new PairLoop(pair,db,volume,files,_ => new((cloud, cloud)),settings,log,clock);
-        var actor = new Actor(pair,()=>new(pair),db.Observed,db.Base,files,cloud,cloud,settings,log,clock,()=>throw new InvalidOperationException());
+        var scope = new PathScope(pair);
+        var actor = new Actor(pair,()=>scope,db.Observed,db.Base,files,cloud,cloud,settings,log,clock,()=>throw new InvalidOperationException());
         ItemRow? Row(string name) => db.Pairs.Find(pair.Id,PathNames.Key(name));
         await db.Observed.ApplyLocalAsync(pair.Id,[new("old",LocalStat.Read(pc.At("pair/old"))),new("old/child",LocalStat.Read(pc.At("pair/old/child")))],null,ct);
         await db.Observed.ApplyRemoteAsync(pair.Id,[new("old",folder),new("old/child",item)],null,ct);
@@ -50,6 +51,7 @@ internal static class UnusableRenameCheck
         await db.Observed.ApplyRemoteAsync(pair.Id,[new("old",null),new(target,folder)],null,ct);
         if (covered) await db.Observed.ApplyRemoteAsync(pair.Id,[new(target + "/child",item)],null,ct);
         var batch = DueBatch.Read(db,pair.Id,db.NowMs,int.MaxValue,ct).Batch;
+        scope = batch.Scope;
         Check.Require(batch.Moves.Any(m => m.From.Path == "old" && m.To.Path == target),"Folder move fixture was not paired");
         var feed = new RemoteFeed.RemoteFeed(pair,cloud,db.Observed,new(1));
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -108,7 +108,7 @@ internal sealed class DropboxBrowser(ScreenActivity ui,string account,Func<strin
             End(); create.Enabled=result.IsOk() && query.Length==0; // Only the listing decides this: a feed that fails later leaves New Folder as it is.
             // As on Windows, a feed that ends says why, and one that Dropbox has reset lists the folder again. A search has no feed.
             for(;Changed!=null && query.Length==0 && !string.IsNullOrEmpty(feed?.Cursor);feed=ScreenHost.Value<FolderCursor>(result.Value)) {
-                if(feed.Backoff is > 0) await Task.Delay(TimeSpan.FromSeconds(feed.Backoff.Value),token);
+                if(feed.Backoff is {} seconds && TimeSpan.FromSeconds(seconds) is var delay && delay > TimeSpan.Zero) await Task.Delay(delay,token);
                 operation=nameof(FolderChanges); result=await call(ScreenHost.Method(operation),new FolderChanges(account,feed.Cursor),token,To(Changed));
                 if(token.IsCancellationRequested) return;
                 if(result.Status==ApiResult.Stale) { Refresh(); return; }

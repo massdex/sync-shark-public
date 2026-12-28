@@ -378,7 +378,7 @@ internal static class CopyInDropboxChecks
     }
 
     /// <summary>One inner pair in a registered outer folder, and a Dropbox that answers the copies and the reads by path or revision. A file's content is its name.</summary>
-    internal sealed class Fixture : IRemoteWriter, IAccountFiles, IDisposable
+    internal sealed class Fixture : Host.HomeSpace, IRemoteWriter, IDisposable
     {
         internal readonly Db Db;
         internal readonly PairDef Inner;
@@ -551,7 +551,7 @@ internal static class CopyInDropboxChecks
         private object Copy(string id, string to) => There[to] = Metadata("id:copy-" + id["id:".Length..], "copy-" + id["id:".Length..], id["id:".Length..], to);
         private static Task<HttpResponseMessage> Json(object value) => DropboxProviderChecks.Json(JsonSerializer.Serialize(value));
 
-        public async Task<IReadOnlyList<WriteResult>> Relocate(IReadOnlyList<MoveItem> moves, bool copy, CancellationToken ct, Func<CancellationToken, Task<bool>>? confirm = null)
+        public override async Task<IReadOnlyList<WriteResult>> Relocate(IReadOnlyList<MoveItem> moves, bool copy, CancellationToken ct, Func<CancellationToken, Task<bool>>? confirm = null)
         {
             if (!copy) {
                 MoveGroups++;
@@ -601,14 +601,5 @@ internal static class CopyInDropboxChecks
             Deleted?.Invoke();
             return Task.FromResult<IReadOnlyList<WriteResult>>(replies);
         }
-        public (IRemoteReader Reader,IRemoteWriter Writer) ForHome() => throw new NotSupportedException();
-        public int DeleteMaximum => throw new NotSupportedException();
-        public int RelocateMaximum(bool copy) => throw new NotSupportedException();
-        public string? DestinationNamespace(string path, string id) => throw new NotSupportedException();
-        public Task<(string? Link, WriteResult? Failure)> Link(string path, CancellationToken ct) => throw new NotSupportedException();
-        public Task<RevisionList> Revisions(string path, CancellationToken ct) => throw new NotSupportedException();
-        public Task<WriteResult> Restore(string path, string? rev, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(Stream Body, long? Size)> Content(string path, bool zip, CancellationToken ct) => throw new NotSupportedException();
-        public Task<string> VideoLink(string path, CancellationToken ct) => throw new NotSupportedException();
     }
 }

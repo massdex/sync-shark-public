@@ -6,7 +6,7 @@ namespace SyncShark.Core.Tests.Layout;
 /// <summary>Applies every layout rule to each name of a compiled source file.</summary>
 internal static class LayoutRules
 {
-    internal static IEnumerable<string> Violations(SemanticModel model, string module, string file, bool installer = false)
+    internal static IEnumerable<string> Violations(SemanticModel model, string module, string file, bool installer = false, bool googleRoot = false)
     {
         foreach (var node in model.SyntaxTree.GetRoot().DescendantNodes())
         {
@@ -25,7 +25,7 @@ internal static class LayoutRules
             if (ns == "Microsoft.Data.Sqlite" && module != "Store") yield return "C3 SQLite outside Store";
             var type = symbol as INamedTypeSymbol ?? (symbol is IMethodSymbol or IPropertySymbol or IFieldSymbol or IEventSymbol ? symbol.ContainingType : null);
             if (type is null) continue;
-            foreach (var fault in FileWrites.Faults(model, node, symbol, type, module, file, installer).Concat(ModuleEdges.Faults(node, symbol, type, module, file))) yield return fault;
+            foreach (var fault in FileWrites.Faults(model, node, symbol, type, module, file, installer).Concat(ModuleEdges.Faults(node, symbol, type, module, module == "Google" && !googleRoot ? "" : file))) yield return fault;
         }
     }
 }

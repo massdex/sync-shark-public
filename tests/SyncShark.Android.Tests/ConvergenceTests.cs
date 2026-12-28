@@ -5,6 +5,7 @@ using Android.Runtime;
 using SyncShark.Cases.Tests.Activity;
 using SyncShark.Cases.Tests.Convergence;
 using SyncShark.Cases.Tests.Store;
+using SyncShark.Cli.Shared;
 using SyncShark.Host.Presentation;
 namespace SyncShark.Android.Tests;
 
@@ -156,12 +157,18 @@ public sealed class ConvergenceTests : Instrumentation
         await Run(nameof(ObserverLossTests.ClosedQueue), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.ClosedQueue(world); });
         await Run(nameof(ObserverLossTests.MovedWithoutFacts), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.MovedWithoutFacts(world); });
         await Run(nameof(ObserverLossTests.RefusedFacts), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.RefusedFacts(world); });
+        await Run(nameof(ObserverLossTests.UnprovedName), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.UnprovedName(world); });
         foreach (var moved in Enum.GetValues<ObserverLossTests.MovedItem>())
             foreach (var running in new[] { false, true })
                 await Run($"moved into a folder without a watch: {moved}, running={running}", async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.MovedIntoUnwatched(world, moved, running); });
+        await Run("moved into a folder without a watch: only Retry", async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.MovedIntoUnwatched(world, ObserverLossTests.MovedItem.File, running: true, retry: true); });
         await Run(nameof(ObserverLossTests.ReplacedWithoutFacts), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.ReplacedWithoutFacts(world); });
         foreach (var above in new[] { false, true })
             await Run($"folder that syncs again cannot be scanned: folder above={above}", async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.RefusedRange(world, above); });
+        foreach (var (differs, oneSide) in new[] { (OptionKeys.DropboxValue, FolderStateChange.Keep), (OptionKeys.DropboxValue, FolderStateChange.Match), (OptionKeys.DropboxValue, FolderStateChange.Respect), (OptionKeys.PcValue, FolderStateChange.Match) })
+            await Run($"folder that syncs again gets no watch: differs={differs}, one side={oneSide}", async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.UnwatchedRange(world, differs, oneSide); });
+        foreach (var bothSides in new[] { false, true })
+            await Run($"folder that syncs again was read and closes again: edited on both sides={bothSides}", async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.ClosedAgain(world, bothSides); });
         await Run(nameof(ObserverLossTests.RefusedRangeRoot), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.RefusedRangeRoot(world); });
         await Run(nameof(ObserverLossTests.GoneWhileUnread), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.GoneWhileUnread(world); });
         foreach (var arrival in new[] { false, true })

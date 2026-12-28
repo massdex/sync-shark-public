@@ -20,7 +20,7 @@ public sealed class PairFolders : ObservableObject
     internal FolderListings Listings { get; private set; }=new();
     /// <summary>Whether the picked folders share no folder that could be the pair's own.</summary>
     internal bool SelectionError { get; private set; }
-    /// <summary>Whether the pair keeps its folders, but one only as the folder around its ticks: Save lists what else is in it and stages that. All other ticks of a pair that keeps its folders are in its draft.</summary>
+    /// <summary>Whether the pair keeps its folders, but one only as the folder around its ticks. The next folder edit or Save lists the rest. All other ticks of a pair that keeps its folders are in its draft.</summary>
     internal bool ProjectUnchanged { get; set; }
     internal void NewListingSnapshot()=>Listings=new();
     internal void LoadTrees(PairDef? def) {
@@ -46,6 +46,7 @@ public sealed class PairFolders : ObservableObject
         var undoChoices=Selection.UndoPoint(); var staged=draft.Staged.ToDictionary();
         return ()=>{
             if(!CurrentTree(owner) || page.Account!=before.ConnectionId) return;
+            if(!page.Editable) NewListingSnapshot();
             undoChoices(); draft.RestoreStaged(staged); page.Define(before); ProjectUnchanged=projected; SelectionError=invalid; page.ErrorMessage=error; page.TicksChanged();
         };
     }
@@ -79,23 +80,23 @@ public sealed class PairFolders : ObservableObject
     }
     internal async Task ExplorerToggle(string side,string address,bool? tick,Func<bool> appeared) {
         if(page.Editing is not {} pair || !page.Editable) return;
-        if(!ProjectUnchanged && SavedPath(side,address) is {Length:>0} path) { await page.Toggle(pair,side,path,appeared,tick); return; }
+        var saved=SavedPath(side,address);
+        if(saved is {Length:>0}) { await page.Toggle(pair,side,saved,appeared(),tick); return; }
         if(FromStates!=null) {
             var open=Selection; await page.LoadExclusions();
             if(!CurrentTree(open) || page.Editing is not {} now || now.Id!=pair.Id || !now.SameEndpoints(pair) || !page.Editable) return;
             pair=now;
         }
         // The unsaved ticks in the pair's own folder are in the selection that a click on it changes, so they do not lock it as other edits do.
-        if(!RootsEditable(pair,SavedPath(side,address)!=null ? page.Edits(0) : page.Edited)) return;
+        if(!RootsEditable(pair,saved!=null ? page.Edits(0) : page.Edited)) return;
         Selection.SetFolder(side,address,tick!=true); UpdateRoots(pair);
     }
-    internal Task<FolderChild[]> Listing(string side,string address) {
-        var def=page.Editing!; var path=SavedPath(side,address);
-        return Listings.Get(side,address,()=>Children(path!=null || side==OptionKeys.LocalValue
-            ? new(path!=null ? def.Id : null,side,path??address,Paged:true,SingleSide:true)
-            : new(null,null,address.Trim('/'),true,def.ConnectionId)));
-    }
-    private async Task<FolderChild[]> Children(FolderChildren request) {
+    internal Task<FolderChild[]> Listing(string side,string address) => Listings.Get(side,address,()=>Children(side,address));
+    private async Task<FolderChild[]> Children(string side,string address) {
+        var def=page.Editing!; var parent=SavedPath(side,address); var returned=draft.Returned; var listings=Listings;
+        FolderChildren request=parent!=null || side==OptionKeys.LocalValue
+            ? new(parent!=null ? def.Id : null,side,parent??address,Paged:true,SingleSide:true)
+            : new(null,null,address.Trim('/'),true,def.ConnectionId);
         var children=new List<FolderChild>();
         void Add(FolderChild[] page) {
             if(page.Any(row=>row==null)) throw new InvalidDataException(HostOutcomeText.Display(new(ApiResult.Malformed)));
@@ -104,6 +105,12 @@ public sealed class PairFolders : ObservableObject
         var reply=await host.Stream(request,Add,default);
         if(!reply.IsOk()) throw new InvalidDataException(HostOutcomeText.Display(reply));
         if(request.Account==null) Add(ApiExchange.Optional<FolderChild[]>(reply)??throw new InvalidDataException(HostOutcomeText.Display(new(ApiResult.Malformed))));
+        // Publish only a complete pair listing, against the rules it started under.
+        HashSet<string>? removing=null;
+        if(parent!=null && ReferenceEquals(Listings,listings)) foreach(var row in children) if(row.IsFolder) {
+            var path=PathNames.Child(parent,row.Name);
+            if(row.Appeared && !(removing??=def.Rules.Removals.Select(r=>r.Path).ToHashSet(PathNames.Comparer)).Contains(path)) returned.Add(path); else returned.Remove(path);
+        }
         return children.ToArray();
     }
     internal bool Both(string side,string address) {
@@ -116,8 +123,8 @@ public sealed class PairFolders : ObservableObject
         if(page.Editing is not {} def || FolderSelection.Relative(side,Endpoint(def,side),address) is not {} path) return;
         var (other,root)=Opposite(def,side); if(root.Length==0) return;
         try { await Listing(other,FolderSelection.Child(other,root,path)); }
-        // This read only adds the two-sided badge. The other side's own row shows why that side cannot be read; here the reason goes to the log only.
-        catch(Exception e) when(e is not OutOfMemoryException) { page.Report(e); return; }
+        // The other side reports its own errors; redraw even if only the first listing succeeded.
+        catch(Exception e) when(e is not OutOfMemoryException) { page.Report(e); }
         page.NotifyTicks();
     }
 }

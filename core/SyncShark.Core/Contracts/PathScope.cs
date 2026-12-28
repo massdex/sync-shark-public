@@ -16,7 +16,7 @@ public sealed class PathScope
     public PathScope(PairDef pair, DriveType driveType)
     {
         ignores = [.. pair.Rules.Ignores, IgnoreRule.Reserved];
-        Exclusions = pair.Rules.Exclusions;
+        Rules = pair.Rules;
         var root = PathNames.NormalizeLocalPath(pair.LocalRoot);
         // Where a backslash is no separator it can be part of a name, so there the device folder is asked as its names are stored.
         var device = Path.DirectorySeparatorChar == '\\' ? root : RelativePaths.StoredPath(root.Trim('/'));
@@ -41,7 +41,8 @@ public sealed class PathScope
             if (!removal.Started) (removal.Side == Side.Local ? localLeaving : remoteLeaving).Add(PathNames.Key(removal.Path));
     }
     /// <summary>The pair's left-out folders and files.</summary>
-    public IReadOnlyList<Exclusion> Exclusions { get; }
+    public IReadOnlyList<Exclusion> Exclusions => Rules.Exclusions;
+    internal PairRules Rules { get; }
     /// <summary>True when key is at or under a rule or, on the PC, in a recovery or recycle bin.</summary>
     public bool CoversKey(Side side, string key) => excluded.ResponsibilityOverlaps(key, false) || side == Side.Local && InLocalBin(key);
     internal bool InLocalBin(string key) => localBin.ResponsibilityOverlaps(key,false) ||
@@ -80,6 +81,8 @@ public sealed class PathScope
     /// <summary>True when key is in, or is a folder above, a folder whose copy on side goes once it has synced. An item missing there is
     /// not a deletion.</summary>
     internal bool Leaves(Side side, string key) => (side == Side.Local ? localLeaving : remoteLeaving).Overlaps(key);
+    /// <summary>True when the row is missing on the side that a waiting removal empties: the copy kept on the other side is not a deletion.</summary>
+    internal bool Keeps(ItemRow r) => r.Local == null && Leaves(Side.Local, r.Key) || r.Remote == null && Leaves(Side.Remote, r.Key);
     // A tombstone has no kind. Discard it only if neither kind can be in scope.
     internal bool Ignores(string path, bool? folder) => inReserved ? path.Length != 0 : folder is bool known ? IgnoreRule.IsIgnored(path, known, ignores) :
         IgnoreRule.IsIgnored(path, false, ignores) && IgnoreRule.IsIgnored(path, true, ignores);

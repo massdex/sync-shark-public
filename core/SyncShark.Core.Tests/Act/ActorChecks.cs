@@ -708,7 +708,8 @@ internal static partial class ActorChecks
         new(nameof(VerifiedRanges),VerifiedRanges),
         new(nameof(OnlineOnly),()=>OnClock((_,db,clock,_,_)=>{ clock.AdvanceSave(); return OnlineOnly(db); })),
         new(nameof(FolderFactsWithoutChildren),FolderFactsWithoutChildren),
-        new(nameof(RecordedDeletion),RecordedDeletion));
+        new(nameof(RecordedDeletion),RecordedDeletion),
+        new(nameof(Loop.DownloadBelowFileCheck), Loop.DownloadBelowFileCheck.Run));
 
     private static Task ForbiddenName() => OnClock(async (pair,db,clock,writer,engine) =>
     {
@@ -755,7 +756,7 @@ internal static partial class ActorChecks
         var row=new ItemRow(PathNames.Key("file"),"file",null,"file",null,current,new(false,null,null,null,"id","previous","hash",1,1),0,null);
         var noBase=row with {Key="other",Path="other",RemoteName="other",Base=null};
         await actor.RunAsync([new(Op.DeleteRemote,row),new(Op.DeleteRemote,noBase)],true,default);
-        Check.Require(writer.Deletes.SequenceEqual([new DeleteItem("/file","current")]),"A delete used a stale revision or had no base");
+        Check.Require(writer.Deletes is [var sent] && sent with {Confirm=null}==new DeleteItem("/file","current"),"A delete used a stale revision or had no base");
         var selected=await actor.RenameAsync([new(Op.RenameRemote,row,"next")],default);
         Check.Require(writer.Moves.Single()==new MoveItem("/file","/next",current.Id) && selected is [RenameOutcome.TooMany],"Selected rename lost its identity or refusal");
         writer.MoveError="too_many_files";
@@ -1055,7 +1056,7 @@ internal static partial class ActorChecks
                 if(!keep) await Until(()=>File.Exists(Full(other)),watch);
                 Check.Require(remoteX?.Rev==next.Rev && (keep || Directory.EnumerateFiles(dir.FullName).Any(p=>StageNames.IsStage(Path.GetFileName(p)))),"Blockers or independent installation missing");
             };
-            provider.Delete=async item=>{ write.TrySetResult(); await release.Task.WaitAsync(watch); Check.Require(item==new DeleteItem("/"+x,remoteX!.Rev),"Unconditional fixture delete"); remoteX=null; return new(Outcome.Done,null,null,null); };
+            provider.Delete=async item=>{ write.TrySetResult(); await release.Task.WaitAsync(watch); Check.Require(item with {Confirm=null}==new DeleteItem("/"+x,remoteX!.Rev),"Unconditional fixture delete"); remoteX=null; return new(Outcome.Done,null,null,null); };
             List<Step> selected=[new(Op.Download,Row(d)),new(Op.Record,Row(parent)),new(Op.DeleteRemote,Row(x)),new(Op.Release,Row(r))];
             if(!keep) selected.Add(new(Op.Download,Row(other)));
             var run=actor.RunAsync(selected,true,watch,true);

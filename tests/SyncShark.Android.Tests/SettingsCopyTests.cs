@@ -315,7 +315,11 @@ internal static class SettingsCopyTests
             View? Folder() => FolderPickerTests.Reach(Path.GetFileName(folder));
             await UiWait.Rendered(runner, main, () => Folder() != null, "the folder on the phone's page");
             // Would notice a restore that got the page of Files, which has another title and no line about the ticks.
-            runner.RunOnMainSync(() => Check.Require(main.Title == "Choose Phone Folder" && Texts().Any(view => view.Id == Resource.Id.folder_hint && view.Text == ClientText.Get(ClientKey.PickerTick)), "The folder page of a restore changed"));
+            // That line is above the folders, so the list goes back to its top.
+            runner.RunOnMainSync(() => {
+                main.Page.FindViewById<ListView>(Resource.Id.folder_children)!.SetSelection(0); InlineTreeTests.Laid(main.Page);
+                Check.Require(main.Title == "Choose Phone Folder" && Texts().Any(view => view.Id == Resource.Id.folder_hint && view.Text == ClientText.Get(ClientKey.PickerTick)), "The folder page of a restore changed");
+            });
             await Turn();
             await UiWait.Rendered(runner, main, () => Folder() != null, "the folder on the turned phone's page");
             Check.Require(Sent() == sent + 1 && Skipped() == skipped, "A turn sent the restore again or answered a question");

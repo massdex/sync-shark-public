@@ -145,6 +145,7 @@ internal static class FolderSettingsTests
                 (nameof(InterruptedDraft),()=>InterruptedDraft(runner,main,create,saved)),
                 (nameof(InlineTreeTests.KeptByTick),()=>InlineTreeTests.KeptByTick(runner,main,create)),
                 (nameof(InlineTreeTests.ReservedFolder),()=>InlineTreeTests.ReservedFolder(runner,main,fixture,saved)),
+                (nameof(InlineTreeTests.TwoTickedFolders),()=>InlineTreeTests.TwoTickedFolders(runner,main,fixture,saved)),
                 (nameof(InlineTreeTests.OnlySeen),()=>InlineTreeTests.OnlySeen(runner,main,saved)),
                 (nameof(InlineTreeTests.Failures),()=>InlineTreeTests.Failures(runner,main,fixture)),
                 (nameof(EditPreview),()=>EditPreview(runner,main,saved)),

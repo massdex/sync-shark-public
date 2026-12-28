@@ -1,4 +1,3 @@
-using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,20 +19,13 @@ internal static class Diagnostics
         var version = typeof(Main).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         var report = HealthChecks.Report(ui, HealthChecks.Read(ui));
         var directory = DiagnosticsProvider.ExportDirectory(ui, cache);
-        var zip = await Task.Run(async () =>
-        {
-            // Each export holds a full copy of the database, so a finished one replaces the earlier ones.
-            string[] earlier = Directory.Exists(directory) ? Directory.GetFiles(directory) : [];
-            var built = await DiagnosticArchive.Build(root, cache, directory, version, report, token);
-            foreach (var file in earlier) File.Delete(file);
-            return built;
-        }, token);
+        var zip = await Task.Run(() => DiagnosticArchive.Build(root, cache, directory, version, report, token), token);
         try
         {
             token.ThrowIfCancellationRequested();
             if (ui.IsDestroyed || ui.IsFinishing)
             {
-                File.Delete(zip);
+                DiagnosticArchive.Delete(zip);
                 return;
             }
             var uri = FileProvider.GetUriForFile(ui, ui.PackageName + DiagnosticsProvider.AuthoritySuffix, new Java.IO.File(zip));
@@ -47,7 +39,7 @@ internal static class Diagnostics
         }
         catch
         {
-            File.Delete(zip);
+            DiagnosticArchive.Delete(zip);
             throw;
         }
     }

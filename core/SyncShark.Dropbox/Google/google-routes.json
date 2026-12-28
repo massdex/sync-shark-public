@@ -6,7 +6,13 @@
   "userInfo": "https://openidconnect.googleapis.com/v1/userinfo",
   "about": "https://www.googleapis.com/drive/v3/about?fields=user(displayName),storageQuota(usage,limit)",
   "files": "https://www.googleapis.com/drive/v3/files",
+  "workspacePrefix": "application/vnd.google-apps.",
   "folderType": "application/vnd.google-apps.folder",
-  "folderFields": "id,mimeType,trashed,driveId,capabilities(canListChildren)",
+  "startPageToken": "https://www.googleapis.com/drive/v3/changes/startPageToken",
+  "changes": "https://www.googleapis.com/drive/v3/changes",
+  "media": "alt=media",
+  "revisionFields": "id,parents,trashed,driveId,version,headRevisionId",
+  "itemFields": "id,name,parents,mimeType,trashed,driveId,modifiedTime,size,sha256Checksum,version,headRevisionId",
+  "folderFields": "id,name,parents,mimeType,trashed,driveId,capabilities(canListChildren)",
   "listFields": "nextPageToken,incompleteSearch,files(id,name,parents,mimeType,trashed,driveId)"
 }

@@ -30,6 +30,7 @@ public sealed partial class Host
         PairLoop loop;
         try {
             loop = Entry(pair);
+            log.Watch((line,_) => Sender?.Written(pair.ConnectionId,line),out _);
             log.StartSession(requested);
             onRunner?.Invoke(log,loop);
         } catch {

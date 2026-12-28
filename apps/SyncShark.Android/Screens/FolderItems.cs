@@ -11,7 +11,7 @@ using Line = (string Path, SyncShark.Cli.Shared.Api.FolderChild? Child, int Dept
 
 namespace SyncShark.Android.Screens;
 
-/// <summary>Paints a folder page as one list: the folder on screen with its own tick, its folders one step to the right, then why there are none yet, and last a row of the page's own.</summary>
+/// <summary>Paints a folder page as one list: the path with its signs and the hint, the folder on screen with its own tick, its folders one step to the right, then why there are none yet, and last a row of the page's own.</summary>
 internal sealed class FolderItems
 {
     private readonly ListView list;
@@ -29,6 +29,8 @@ internal sealed class FolderItems
     internal FolderItems(View root,Action<string> open,Func<ViewGroup,View>? last=null) {
         var ui=root.Context!; this.open=open; list=root.FindViewById<ListView>(Resource.Id.folder_children)!;
         below=(LinearLayout)LayoutInflater.From(ui)!.Inflate(Resource.Layout.folder_below,list,false)!; this.last=last?.Invoke(list);
+        // The path, its signs and the hint. A list also finds the views of its head that are scrolled away.
+        var head=root.FindViewById(Resource.Id.folder_head)!; ((ViewGroup)head.Parent!).RemoveView(head); list.AddHeaderView(head,null,false);
         folder=ActivityIcon.Sign(ui,GlyphPaths.For(FileGroup.Folders)).GetConstantState()!;
         var arrow=ActivityIcon.Sign(ui,GlyphPaths.Next); arrow.AutoMirrored=true; next=arrow.GetConstantState()!;
         lines=new(list,Create,Bind);
@@ -40,7 +42,11 @@ internal sealed class FolderItems
         foreach(var left in opened.Keys.Where(key=>!PathNames.IsSelfOrUnderKey(path,key)).ToArray()) opened.Remove(left);
         lines.Update([(path,opened.GetValueOrDefault(path) ?? new FolderChild(title,true),0,false,null),..entries.Select(e=>(Line)(e.Path,e.Child,1,true,null)),
             ..new[]{below,last}.OfType<View>().Select(own=>(Line)("",null,0,false,own))]);
-        if(moved) list.SetSelection(0); // Another folder starts at its top.
+        if(!moved) return;
+        // Another folder starts at its top, with its path and the hint. A place set in the list does not do it: without touch Android passes over the head,
+        // and when the lines change again before the next layout it goes back to the old place. With its lines set anew the list has none. The focus stays with the list meanwhile.
+        if(list.HasFocus) list.RequestFocus();
+        list.Adapter=lines;
     }
     /// <summary>Says below the rows that they are still read, why some or all are missing, with Retry, or that there are none. Call it after <c>Update</c>.</summary>
     internal void Say(bool reading,string? failed,string query,Action retry)

@@ -256,7 +256,7 @@ internal static class FolderTickChecks
                 tree.Toggle(Pc, "A", true); tree.Toggle(Dropbox, "A", true);
                 draft.Choose("A", FolderStateChange.NotSynced, true);
                 var saved = (await Saved(pair, draft, false))!;
-                Check.Require(Rules(saved) == Rules((await Saved(pair, tree, false))!) && draft.Staged.Count == 0 &&
+                Check.Require(Rules(saved) == Rules((await Saved(pair, tree, false))!) && draft.Staged.GetValueOrDefault("A") == FolderStateChange.NotSynced &&
                     Draft(saved).Tick("A/later", kept == Kept.Local ? Pc : Dropbox) == false, "Choosing Not synced after a copy returned split the folder");
             }
         }

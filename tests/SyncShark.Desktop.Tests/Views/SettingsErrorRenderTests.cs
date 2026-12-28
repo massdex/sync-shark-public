@@ -1,5 +1,7 @@
 using System.IO;
+using System.Windows.Input;
 using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Tests.ViewModels;
 using Massdex.SyncShark.Desktop.Tests.ViewModels.Settings;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
@@ -49,6 +51,102 @@ public sealed partial class ReviewRegressionTests
             Assert.Equal(kept, row.Value);
         } finally { directory.Delete(true); }
     });
+
+    // Apply each write when released, not when requested: a parallel older write could win.
+    private sealed class DeviceNameHost() : ForwardingHost(new ReleasedCommandHost([]))
+    {
+        internal readonly List<string> Sent = [];
+        internal TaskCompletionSource<ApiResult> Reply = new();
+        internal string? Saved;
+
+        public override async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        {
+            if (method != HostMethods.HostSetSettings || input is not HostSettings { DeviceName: { } name })
+                return await Host.Call(method, input, ct);
+            Sent.Add(name);
+            var result = await Reply.Task;
+            if (result.IsOk()) Saved = name;
+            return result;
+        }
+    }
+
+    /// <summary>The row shows the system's name until the device is renamed, and a name that was not saved stays in the box with its reason.</summary>
+    [Theory, InlineData(ThemeMode.Light), InlineData(ThemeMode.Dark)]
+    public void Device_name_is_shown_saved_and_kept_when_it_is_refused(ThemeMode mode) => wpf.Run(app => XamlSmokeTests.WithThemes(app, mode, themes => {
+        var source = new DeviceNameHost();
+        var settings = new SettingsViewModel(themes, new RecordingExternalActions(), source);
+        void Status(string name, string? chosen = null) => settings.ApplyStatus(new(ApiResult.Success,
+            new("host", ApiWire.Version, [], HostInfo.Ready, null, 0, new(Theme: mode, DeviceName: chosen), name), []));
+        Status("SYSTEM-1");
+        static SettingRow NameRow(UserControl view) => Assert.Single(FindVisualChildren<SettingRow>(view), r => r.Title == ClientText.Get(ClientKey.DeviceName));
+        WithView(new SettingsView { DataContext = settings }, view => {
+            var row = NameRow(view);
+            var box = Assert.IsType<TextBox>(row.Content); var error = (TextBlock)row.Template.FindName("ErrorText", row);
+            var scope = FocusManager.GetFocusScope(box);
+            var other = ((SettingsView)view).StartupToggle;
+            TaskCompletionSource<ApiResult> Type(string text, string? status = null) {
+                source.Reply = new();
+                FocusManager.SetFocusedElement(scope, box);
+                Assert.True(box.IsFocused);
+                var sent = source.Sent.Count;
+                box.Text = text;
+                if (status != null) Status(status, status);
+                Assert.Equal(text, box.Text);
+                Assert.Equal(sent, source.Sent.Count);
+                FocusManager.SetFocusedElement(scope, other);
+                Assert.True(other.IsFocused);
+                return source.Reply;
+            }
+            void Shows(string name, string? reason, string picture) {
+                view.UpdateLayout(); row.BringIntoView(); view.UpdateLayout();
+                FolderChangesRenderTests.PictureFile(view, "Device-name-" + picture, mode.ToString());
+                Assert.Equal(name, box.Text); Assert.Equal(reason != null, error.IsVisible);
+                if (reason != null) Assert.Equal(reason, error.Text);
+            }
+            Shows("SYSTEM-1", null, "system");
+
+            // An empty name is refused by the host; the saved name typed again needs no save.
+            var required = global::SyncShark.Core.Contracts.TextKey.DeviceNameRequired;
+            Type("").SetResult(new(ApiResult.Invalid, Refusal: required));
+            Shows("", global::SyncShark.Core.Contracts.Text.Get(required), "empty");
+            Type("SYSTEM-1"); Shows("SYSTEM-1", null, "restored"); Assert.Equal(new[] { "" }, source.Sent);
+
+            // A failed save keeps the typed name, also when a status arrives, and the same name can be saved again.
+            var cause = global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed;
+            Type("Desk").SetResult(new(ApiResult.Failed, Refusal: cause)); Status("SYSTEM-2");
+            Shows("Desk", global::SyncShark.Core.Contracts.Text.Get(cause), "failed");
+            Type("Desk").SetResult(ApiResult.Success); Shows("Desk", null, "saved");
+            Status("Desk", "Desk"); Status("Laptop", "Laptop"); Shows("Laptop", null, "renamed-elsewhere");
+
+            // A name typed while the last one is being saved is saved too, also when it is the saved name again.
+            var first = Type("One"); var second = Type("Two", "External");
+            Assert.Equal("One", source.Sent.Last());
+            first.SetResult(new(ApiResult.Failed, Refusal: cause)); Shows("Two", null, "newer");
+            second.SetResult(ApiResult.Success); Shows("Two", null, "newer-saved");
+            first = Type("Three"); Type("Intermediate"); second = Type("Two");
+            second.SetResult(ApiResult.Success);
+            Assert.Equal("Three", source.Sent.Last());
+            first.SetResult(ApiResult.Success); Shows("Two", null, "back");
+            Assert.Equal("Two", source.Saved);
+            Assert.Equal(new[] { "", "Desk", "Desk", "One", "Two", "Three", "Two" }, source.Sent);
+
+            // A thrown failure is logged, but cannot label or submit text still being typed.
+            first = Type("Four");
+            FocusManager.SetFocusedElement(scope, box);
+            box.Text = "Five";
+            Assert.Single(FailureLog.Of(() => first.SetException(new IOException(FailureLog.Own))));
+            Assert.Equal("Four", source.Sent.Last());
+            Shows("Five", null, "editing");
+            source.Reply = new();
+            FocusManager.SetFocusedElement(scope, other);
+            source.Reply.SetResult(ApiResult.Success);
+            Assert.Equal("Five", source.Saved);
+            Assert.Equal("Five", source.Sent.Last());
+        });
+        WithView(new SettingsView { DataContext = settings }, view => {
+            Assert.Equal("Five", Assert.IsType<TextBox>(NameRow(view).Content).Text);
+        });
+    }));
 
     /// <summary>An unreadable icon choice shows the applied marks until it is repaired.</summary>
     [Theory, InlineData(ThemeMode.Light), InlineData(ThemeMode.Dark)]

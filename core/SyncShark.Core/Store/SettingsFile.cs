@@ -13,7 +13,8 @@ internal sealed record SettingsFile(int Version, bool FixWindowsNames, IReadOnly
     int? RecycleBinTrimDays = null,
     bool? MobileData = null,
     bool? PinFilesHeader = null,
-    bool? MagicCapsule = null)
+    bool? MagicCapsule = null,
+    string? DeviceName = null)
 {
     // An omitted stamp predates stamped saves; an explicit null is not a valid stamp.
     public string? SaveTimestamp
@@ -74,7 +75,7 @@ internal sealed record SettingsFile(int Version, bool FixWindowsNames, IReadOnly
     }
     private static SettingsFile Valid(SettingsFile? saved, string path)
     {
-        if (saved is null || saved.Version is < OldestVersion or > CurrentVersion || saved.RecycleBinTrimDays is < 1 || saved.Pairs.Values.Any(p => p is null || p.Exclusions.Any(x => x is null) || p.Ignores.Any(x => x is null)))
+        if (saved is null || saved.Version is < OldestVersion or > CurrentVersion || saved.RecycleBinTrimDays is < 1 || saved.DeviceName is { } name && string.IsNullOrWhiteSpace(name) || saved.Pairs.Values.Any(p => p is null || p.Exclusions.Any(x => x is null) || p.Ignores.Any(x => x is null)))
             throw new JsonException(path);
         // Version 1 applied the default rules without listing them. A listed one, in any capitals, keeps its saved spelling.
         return saved.Version == CurrentVersion ? saved : saved with { Version = CurrentVersion, Pairs = saved.Pairs.ToDictionary(p => p.Key, p => p.Value with {
@@ -83,7 +84,7 @@ internal sealed record SettingsFile(int Version, bool FixWindowsNames, IReadOnly
     }
 
     /// <summary>The app settings in this file.</summary>
-    internal AppSettings App() => new(FixWindowsNames, Drives, Theme, StatusIcons, RecycleBinTrimDays, MobileData, PinFilesHeader, MagicCapsule);
+    internal AppSettings App() => new(FixWindowsNames, Drives, Theme, StatusIcons, RecycleBinTrimDays, MobileData, PinFilesHeader, MagicCapsule, DeviceName);
 
     internal Task WriteAsync(Stream output, CancellationToken ct = default) => JsonSerializer.SerializeAsync(output, this, Json, ct);
 

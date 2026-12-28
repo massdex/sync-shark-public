@@ -259,6 +259,35 @@ public static class Cases
         TreeEntry upperFolder = Dir("OLD"), upperChild = child with { Path = "OLD/child" };
         yield return FromBase("FolderCapitalsRenamed", tree, [caseMove], [upperFolder, upperChild], moves: capitals);
         yield return FromBase("FolderCapitalsRenamed.ChildDeletedInDropbox", tree, [caseMove, dropChild], [upperFolder], moves: capitals);
+        // Another device changes only the capitals: in Dropbox the item passes through a temporary name. This device reads that name in one turn and
+        // the last one in the next, or both before a turn. It follows, by the item's Dropbox number, and renames nothing in Dropbox.
+        // A refused rename leaves no effect to compare, so the answer to the first move this device sends there is lost, and a move without an answer is
+        // not listed. That first one must be the witness, which the user moves here at the end: after any earlier try the witness is listed, and the row fails.
+        TreeEntry witness = File("witness", 5), witnessMoved = witness with { Path = "witness moved" };
+        CaseStep[] NothingSentBefore(params CaseStep[] renames) => [new InjectFault(A, new(nameof(IRemoteWriter.MoveAsync), 0, 1, Fakes.FaultKind.LostAfterWrite)),
+            .. renames, Change(Local, Move, witness.Path, witnessMoved.Path)];
+        string Between(string name) => PathNames.CaseRenamePath(name, SettingsParser.Load().CaseRenameSuffix);
+        Stimulus Settled(string from, string to) => Change(Remote, Move, from, to) with { Settle = true };
+        const string accented = "caf\u00e9", accentedCapitals = "CAF\u00c9";
+        foreach (var (id, name, capital, before, after) in new (string, string, string, TreeEntry[], TreeEntry[])[] {
+                     ("CapitalsChangedElsewhere", Old, caps.Path, single, [caps]),
+                     ("CapitalsChangedElsewhere.Folder", Old, caps.Path, tree, [upperFolder, upperChild]),
+                     ("CapitalsChangedElsewhere.Accent", accented, accentedCapitals, [file with { Path = accented }], [file with { Path = accentedCapitals }]) })
+        {
+            var between = Between(name);
+            TreeEntry[] start = [.. before, witness], end = [.. after, witnessMoved];
+            yield return FromBase(id + ".TurnBetween", start, NothingSentBefore(Settled(name, between), Settled(between, capital)), end,
+                moves: [Effect(Local, MoveLocal, name, between), Effect(Local, MoveLocal, between, capital)]);
+            // The pages wait for the clock, which runs only once both renames are made.
+            yield return FromBase(id + ".OneTurn", start, NothingSentBefore(Change(Remote, Move, name, between), Settled(between, capital)), end, moves: [Effect(Local, RenameCaseLocal, name, capital)])
+                with { ContinuationLatency = TimeSpan.FromMilliseconds(1) };
+        }
+        // The disk holds the accent as a letter and a mark, Dropbox as one letter: one name. No rule says how the disk
+        // writes the new capitals, so a last rename to a plain name leaves only what is certain: one item, its content, and nothing renamed in Dropbox.
+        var accentedBetween = Between(accented);
+        yield return Row("CapitalsChangedElsewhere.AccentAsMark", Start([file with { Path = "cafe\u0301" }, witness], [file with { Path = accented }, witness]),
+            NothingSentBefore(Settled(accented, accentedBetween), Settled(accentedBetween, accentedCapitals), Settled(accentedCapitals, New)), [moved, witnessMoved],
+            moves: [Effect(Local, MoveLocal, accented, accentedBetween), Effect(Local, MoveLocal, accentedBetween, accentedCapitals), Effect(Local, MoveLocal, accentedCapitals, New)]);
         yield return FromBase("FolderMovedTwiceOnPc", tree, [Change(Local, Move, Old, "middle"), Change(Local, Move, "middle", New)], atNew, moves: followed);
         TreeEntry replacement = File(child.Path, 4) with { Modified = Late };
         yield return FromBase("FolderMoved.ChildReplacedInDropbox", tree, [move, dropChild, Put(Remote, CreateFile, replacement)],

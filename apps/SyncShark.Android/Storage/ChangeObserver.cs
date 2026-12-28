@@ -78,6 +78,18 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         finally { m.Writer.Release(); }
         var complete = false;
         var start = rangeRoot?.Path ?? string.Empty;
+        // A folder that is unread, or has an unread one in it, stays unread here: the round that AttachAsync stores lists it, as after a change of it, and lets
+        // it be read only once the old names of what is in it are stored. The scan of a first sync lists it here, as its result needs both sides at once.
+        // A folder whose recorded spelling is respelled is not handed on: the round looks that spelling up on the phone, where it is not the name, and would
+        // take the folder for gone. Such a folder keeps the scan it had before.
+        if (rangeRoot is { Facts: { IsFolder: true, Size: >= 0 } } && !RelativePaths.IsRespelled(start) &&
+            scope.Range(PathNames.Key(start)) is not { Scanned: false } &&
+            (await store.UnreadFoldersAsync(pair.Id, ct).ConfigureAwait(false)).Any(folder => PathNames.IsSelfOrUnderKey(PathNames.Key(folder), PathNames.Key(start))))
+        {
+            lock (pairs) m.Pending[start] = (0, true);
+            yield return new([rangeRoot with { Facts = LocalFacts.Unread(true) }], []);
+            yield break;
+        }
         var recorder = new ObservationRecorder(store, settings.StoreBatchRows, pair, scope, writes, ct);
         try
         {

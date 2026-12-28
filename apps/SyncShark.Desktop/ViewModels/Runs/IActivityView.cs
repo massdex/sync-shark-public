@@ -8,8 +8,8 @@ internal interface IActivityView
     IReadOnlyCollection<PairInfo> Pairs { get; }
     (int First,int Count) Viewport { get; }
     DateTime Today { get; }
-    /// <summary>A page was accepted; its change follows.</summary>
-    void Accepted();
+    /// <summary>A page was accepted, with what the host says is missing from it; its change follows.</summary>
+    void Accepted(TextKey? missing);
     /// <summary>The rows or the state changed.</summary>
     void Changed();
     /// <summary>Only the byte counts of the working files changed.</summary>

@@ -7,8 +7,8 @@ using WindowsNames = SyncShark.Core.Contracts.WindowsNames;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Runs;
 
-/// <summary>A retained event, identified within its pair and log, not by its display text.</summary>
-public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistory? run=null) : ViewModelBase
+/// <summary>A retained event, identified within its pair and log, not by its display text. Another device's event uses that device's own words.</summary>
+public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistory? run=null, DeviceInfo? device=null) : ViewModelBase
 {
     public RunLine Line => line;
     /// <summary>Fraction written for the current transfer.</summary>
@@ -43,7 +43,8 @@ public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistor
     public string Title => RunLineText.Title(line, run);
     public string RowToolTip => line.Event.Path.Length == 0 ? Title : line.Event.Path;
     public string? SizeText => RunLineText.Size(line);
-    public string Subtitle => RunLineText.Subtitle(line, run, DesktopText.Device, DesktopText.Bin);
+    public string Subtitle => RunLineText.Subtitle(line, run, DeviceWord, device?.Bin ?? DesktopText.Bin);
+    private string DeviceWord => device?.Word ?? DesktopText.Device;
     public string DetailText => RunLineText.Detail(line, run);
     public DateTimeOffset? At => line.At;
     private DateTime? heading;
@@ -71,7 +72,7 @@ public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistor
     public AsyncRelayCommand? OpenPairCommand { get; internal set; }
     public AsyncRelayCommand? OpenPathCommand { get; internal set; }
     // The operation in the filter's words, also for one that failed.
-    private string OperationText => ActivityMatch.Tried(line.Event) is {Length:>0} key ? ClientText.Format(key,DesktopText.Device) : string.Empty;
+    private string OperationText => ActivityMatch.Tried(line.Event) is {Length:>0} key ? ClientText.Format(key,DeviceWord) : string.Empty;
     public IEnumerable<Field> DetailFields => run != null ? new Field[]{new(ClientText.Get(ClientKey.Pair),PairName),new(ClientText.Get(ClientKey.ActivityKind),Title),
         new(ClientText.Get(ClientKey.RunTrigger),RunLineText.Trigger(run)),new(ClientText.Get(ClientKey.RunStarted),RunLineText.LocalTime(run.Start)),
         new(ClientText.Get(ClientKey.RunEnded),run.Outcome is RunHistory.Running or RunHistory.Unexpected ? RunLineText.Outcome(run) : RunLineText.LocalTime(line.At)),

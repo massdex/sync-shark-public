@@ -823,15 +823,15 @@ internal static class FilesPageTests
         }
     }
 
-    /// <summary>A folder page has its signs beside its text, then the path, the search and the message, then one list; its last lines are what is said about the rows and the phone's own picker.
+    /// <summary>A folder page has the search and the message above one list; the list starts with the path beside its signs and the hint, and its last lines are what is said about the rows and the phone's own picker.
     /// Would notice a part of the page in another place, and a last line that is missing or stands above the folders.</summary>
     private static void ChooserLayout(Screen s) => s.Do(()=>{
         var root=(ViewGroup)s.Main.LayoutInflater.Inflate(Resource.Layout.folder_task,null)!;
         new FolderItems(root,_=>{},parent=>{ var row=ListRow.Create(parent); row.Id=Resource.Id.folder_system; return row; }).Update("","",[],false,null,()=>{});
-        var list=root.FindViewById<ListView>(Resource.Id.folder_children)!; var lines=(FolderLines)list.Adapter!;
-        Check.Require(new[]{Resource.Id.folder_hint,Resource.Id.folder_refresh,Resource.Id.folder_search,Resource.Id.folder_new}.All(id=>root.GetChildAt(0)!.FindViewById(id)!=null) &&
-            root.GetChildAt(1)!.FindViewById(Resource.Id.folder_crumbs)!=null && root.GetChildAt(2)!.Id==Resource.Id.folder_search_box && root.GetChildAt(3)!.Id==Resource.Id.folder_message &&
-            root.GetChildAt(4)==list && lines.Count==3 && lines[0].Own==null && lines[1].Own?.Id==Resource.Id.folder_below && lines[2].Own?.Id==Resource.Id.folder_system,"The chooser's page changed");
+        var list=root.FindViewById<ListView>(Resource.Id.folder_children)!; var lines=(FolderLines)((HeaderViewListAdapter)list.Adapter!).WrappedAdapter!; var head=list.FindViewById<LinearLayout>(Resource.Id.folder_head)!;
+        Check.Require(new[]{Resource.Id.folder_crumbs,Resource.Id.folder_refresh,Resource.Id.folder_search,Resource.Id.folder_new}.All(id=>head.GetChildAt(0)!.FindViewById(id)!=null) &&
+            head.GetChildAt(1)!.Id==Resource.Id.folder_hint && list.HeaderViewsCount==1 && root.GetChildAt(0)!.Id==Resource.Id.folder_search_box && root.GetChildAt(1)!.Id==Resource.Id.folder_message &&
+            root.GetChildAt(2)==list && lines.Count==3 && lines[0].Own==null && lines[1].Own?.Id==Resource.Id.folder_below && lines[2].Own?.Id==Resource.Id.folder_system,"The chooser's page changed");
     });
 
     /// <summary>Counts what one read of one and of two full Dropbox pages does to the list on screen.</summary>

@@ -11,7 +11,8 @@ internal sealed record PairSettings(string Name, string LocalRoot, string Remote
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool NewFilesOnlineOnly = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DropboxIcon = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Paused = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FixWindowsNames = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FixWindowsNames = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RemoteRootId = null)
 {
     // A pair is its row, which holds its sync state, joined with its definition in the settings; a row with no definition is no pair.
     internal static PairDef? Read(SettingsFile settings, SqliteDataReader r)
@@ -29,15 +30,15 @@ internal sealed record PairSettings(string Name, string LocalRoot, string Remote
         var since = state.Exclusions.ToLookup(e => PathNames.Key(e.Path), e => e.Since);
         var rules = state with { Exclusions = [.. Exclusions.Select(e => e with { Since = since[PathNames.Key(e.Path)].FirstOrDefault() })], Ignores = Ignores,
             NewFilesOnlineOnly = NewFilesOnlineOnly, DropboxIcon = DropboxIcon, Paused = Paused || state.ResumeAt != null, FixWindowsNames = FixWindowsNames };
-        return new(id, Name, LocalRoot, RemoteRoot, Provider, ConnectionId, rules, roots, lastError) { LocalDriveType = type };
+        return new(id, Name, LocalRoot, RemoteRoot, Provider, ConnectionId, rules, roots, lastError) { LocalDriveType = type, RemoteRootId = RemoteRootId };
     }
     /// <summary>The pair's definition as the settings file holds it.</summary>
     internal static PairSettings Definition(PairDef pair) => new(pair.Name, pair.LocalRoot, pair.RemoteRoot, pair.Provider, pair.ConnectionId,
         [.. pair.Rules.Exclusions.Select(e => e with { Since = null })], pair.Rules.Ignores, pair.Rules.NewFilesOnlineOnly, pair.Rules.DropboxIcon,
-        pair.Rules.Paused && pair.Rules.ResumeAt == null, pair.Rules.FixWindowsNames);
+        pair.Rules.Paused && pair.Rules.ResumeAt == null, pair.Rules.FixWindowsNames, pair.RemoteRootId);
     // By value, lists included, so a write that leaves the definition as it was saves no file.
     public bool Equals(PairSettings? other) => other is not null && (Name, LocalRoot, RemoteRoot, Provider, ConnectionId, NewFilesOnlineOnly, DropboxIcon, Paused, FixWindowsNames)
         == (other.Name, other.LocalRoot, other.RemoteRoot, other.Provider, other.ConnectionId, other.NewFilesOnlineOnly, other.DropboxIcon, other.Paused, other.FixWindowsNames)
-        && Exclusions.SequenceEqual(other.Exclusions) && Ignores.SequenceEqual(other.Ignores);
-    public override int GetHashCode() => HashCode.Combine(Name, LocalRoot, RemoteRoot, ConnectionId);
+        && RemoteRootId == other.RemoteRootId && Exclusions.SequenceEqual(other.Exclusions) && Ignores.SequenceEqual(other.Ignores);
+    public override int GetHashCode() => HashCode.Combine(Name, LocalRoot, RemoteRoot, ConnectionId, RemoteRootId);
 }

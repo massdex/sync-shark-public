@@ -40,7 +40,7 @@ public static class BatterySetup
     private const string Denied = "denied";
     private static bool Answer(Activity activity, string value = "")
     {
-        try { File.WriteAllText(Marker(activity), value); return true; }
+        try { FolderAccess.WriteNote(Marker(activity), value); return true; }
         catch (Exception e) when (SyncShark.Core.Contracts.LocalErrors.IsManagedIoFailure(e)) {
             SyncShark.Cli.Shared.LogFiles.Result(nameof(Answer), SyncShark.Cli.Shared.Api.ApiResult.Failed, detail: SyncShark.Host.RunLog.FailureTag(e));
             Screens.DetailSheet.Confirmation(activity).SetTitle(Resource.String.background_setup).SetMessage(Resource.String.storage_operation_failed)

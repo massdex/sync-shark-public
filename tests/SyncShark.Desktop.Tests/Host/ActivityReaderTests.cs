@@ -648,6 +648,27 @@ public sealed class ActivityReaderTests
         Assert.Equal(["p","p","p"], listings);
     }
 
+    /// <summary>A run of another device joins the page when its end arrives, its finished files before that. The device is part of the selection.</summary>
+    [Fact]
+    public async Task Another_devices_run_shows_once_its_end_arrives()
+    {
+        await using var w = new Wire();
+        var run = new RunHistory(RunHistory.Repair, "trigger", Today, RunHistory.Running);
+        w.Logs["A"] = [File(1)];
+        var open = new ActivityRequest(ActivityRead.Open, Query(), Pair: "p", Device: "other");
+        var page = await w.Reader(open, 4, paused: true);
+        async Task Grow(params LogLineInfo[] lines) {
+            w.Logs["A"].AddRange(lines);
+            page = await w.Reader(page.Next with { Action = ActivityRead.Newer, Growth = new("p", "A", w.Logs["A"].Count) }, 4, paused: true);
+        }
+        await Grow(Marker(run, 2), File(3));
+        Assert.Equal(["A/3","A/1"], Keys(page));
+        await Grow(Marker(run with { Outcome = RunHistory.Completed }, 4));
+        Assert.Equal(["A/4","A/3","A/1"], Keys(page));
+        Assert.False(ActivityReader.SameSelection(open, open with { Device = null }));
+        Assert.Equal("other", ActivityReader.Reopened(page.Next, new(ApiResult.Missing))?.Device);
+    }
+
     /// <summary>No writer parks the cursor; an unproved retirement or regressed boundary is not a close.</summary>
     [Theory, InlineData(3L, null), InlineData(1L, ApiResult.Malformed), InlineData(null, ApiResult.Missing)]
     public async Task Follow_closes_after_an_unavailable_writer_from_the_consumed_cursor(long? final, string? fault)

@@ -70,7 +70,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         return () => member.DiskFull;
     }
     /// <inheritdoc/>
-    public void Detach(string id) { lock(pairs) { if(pairs.Remove(id,out var m)) Release(m,_=>true); wake?.Cancel(); } }
+    public void Detach(string id) { lock(pairs) if(pairs.Remove(id,out var m)) { Release(m,_=>true); wake?.Cancel(); } }
     // Call under the pairs lock.
     private static void Release(Member m,Func<JournalPosition,bool> passed)
     {
@@ -118,6 +118,8 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 {
                     try { await Apply(m,page.Records,next,interrupt.Token); }
                     catch (Exception e) when (LocalErrors.RootStop(e) is {} reason) { Retry(m, reason.ToString()); }
+                    // A pair folder that refuses is that pair's own failure too; the other pairs read on.
+                    catch (ChangedUnderneathException e) when (e.Path==m.Pair.LocalRoot && e.InnerException is {} refused && LocalErrors.RootReadCause(refused) is {} cause) { Retry(m, cause.ToString()); }
                     catch (InsufficientSpaceException) { m.DiskFull=true; throw; }
                 }
                 retries.Succeeded(); stalled=false;
@@ -142,7 +144,8 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         void CheckRoot() => DriveIdentity.Open(pair.LocalRoot, expectedRoot: expected).Dispose();
         bool rootReported=false;
         var relevant=records.Where(r=> {
-            if(r.Usn<m.Cursor.NextUsn || r.Usn>=next.NextUsn || (r.Reason&(Content|Create|Delete|Old|New|Links|Reparse|Close))==0) return false;
+            var counts=(r.Reason&(Delete|Old|New|Links|Reparse|Close))!=0 || (r.Attributes&FileAttributes.Directory)!=0 && (r.Reason&(Content|Create))!=0;
+            if(r.Usn<m.Cursor.NextUsn || r.Usn>=next.NextUsn || !counts) return false;
             if(r.FileId!=expected.FileId) return true;
             rootReported=true;
             return false;
@@ -157,7 +160,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         if(slot!=null) lock(slot) { slot.JournalItems=names.Count; slot.LocalReadToken++; }
         try
         {
-            var (seen, folders, hasAbsence) = ReadChanges(m, names, relevant, ct);
+            var (seen, folders, hasAbsence) = ReadChanges(m, names, relevant, scope, ct);
             if(hasAbsence)
             {
                 if(!rootReported) CheckRoot();
@@ -177,7 +180,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         finally { if(slot!=null) lock(slot) slot.LocalReadToken--; }
     }
     private static (List<LocalSeen> Seen, List<LocalSeen> Folders, bool HasAbsence) ReadChanges(Member m,
-        Dictionary<string,(bool Folder,bool Arrival,long FileId,bool Unplaced)> names, UsnRecord[] relevant, CancellationToken ct)
+        Dictionary<string,(bool Folder,bool Arrival,long FileId,bool Unplaced)> names, UsnRecord[] relevant, Lazy<PathScope> scope, CancellationToken ct)
     {
         List<LocalSeen> seen=[], folders=[];
         bool hasAbsence=false;
@@ -195,7 +198,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 item=path!=composed && LocalStat.Read(Path.Combine(m.Pair.LocalRoot,path)) is {} literal
                     ? new(path,literal) : LocalStat.ReadComposed(m.Pair,composed);
             }
-            catch(Exception e) when(LocalErrors.IsFileFailure(e)) { item=Unread(); }
+            catch(Exception e) when(LocalErrors.IsFileFailure(e)) { item=!entry.Folder && scope.Value.IsRuleRoot(PathNames.Key(path)) && StandsElsewhere(m.Pair,path,entry.FileId,ct) ? new(path,null) : Unread(); }
             // Another item has the name already, and the page does not know where this one went: a page behind it tells of both together.
             if(item.Facts is {} read && read.FileId!=entry.FileId && !left.Contains(entry.FileId)) continue;
             hasAbsence |= item.Facts==null;
@@ -203,6 +206,16 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
             else seen.Add(item);
         }
         return (seen, folders, hasAbsence);
+    }
+
+    // A left-out file whose old name cannot be read is gone only when Windows names it elsewhere in the pair and nowhere at this name; every other file stays unread.
+    private static bool StandsElsewhere(PairDef pair,string path,long fileId,CancellationToken ct)
+    {
+        IReadOnlyList<string> names;
+        try { names=IdentityPaths.NamesById(pair.LocalRoot,LocalWalk.Expected(pair.Roots!),unchecked((ulong)fileId),enumerateLinks:true,ct); }
+        catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException) { return false; }
+        var places=names.Select(name=>IdentityPaths.PlaceInPair(pair,name)).Where(place=>place is not null).ToArray();
+        return places.Length!=0 && !places.Any(place=>PathNames.Same(place,path));
     }
 
     // A lost link invalidates the absence, not the journal. Replay from the saved position next session.
@@ -354,7 +367,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 // Any failed lookup of this file that is not gone (NamesById returns gone ids empty) leaves this record's places
                 // unconfirmed; a changed root (its path is the pair root) is not this file's failure and replays the page. The places keep
                 // its id, so the next change through any one name still finds the others.
-                // shortcut: an unnamed record with an unbound id has no place to mark, so its file waits for its next journal change; upgrade if that is ever seen to strand a file.
+                // shortcut: an unnamed record with an unbound id has no place to mark, so its file waits for its next journal change; with this change the close is the only try for such a file; upgrade if that is ever seen to strand a file.
                 catch(Exception e) when(LocalErrors.IsFileFailure(e) && !InsufficientSpaceException.IsDiskFull(e) || e is ChangedUnderneathException changed && changed.Path!=pair.LocalRoot)
                 { unplaced=true; }
             }
@@ -364,9 +377,8 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 IEnumerable<string> parents=r.ParentId==expected.FileId ? [string.Empty] : bindings[unchecked((long)r.ParentId)];
                 foreach(var parent in parents) Add(names,scope,marks,PathNames.Child(parent,r.Name!),r,unplaced);
             }
-            // Windows gives the exact name. Only the extended form of a path keeps a final dot or space of it.
             foreach(var full in found ?? [])
-                if(PathNames.RelativeUnderLocalRoot(DriveIdentity.ToExtendedWindowsPath(pair.LocalRoot),@"\\?\"+full) is {} rel) Add(names,scope,marks,rel,r,unplaced);
+                if(IdentityPaths.PlaceInPair(pair,full) is {} rel) Add(names,scope,marks,rel,r,unplaced);
         }
         return (names,bindings);
     }

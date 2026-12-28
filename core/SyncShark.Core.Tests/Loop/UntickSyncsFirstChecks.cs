@@ -14,8 +14,8 @@ internal static class UntickSyncsFirstChecks
 {
     private static readonly byte[] Newer = [4, 5, 6, 7];
 
-    public static Task Run() => Check.All([.. new Func<Task>[] { InSync, EditOnEitherSide, EditDuringTheCheck, OpenFile, FileThatCannotSync, AfterRestart, NewPair, AnotherFolder, Above, OtherCopyAbsent,
-        MissingOnEmptiedSide, FolderAboveDeleted, OnlineOnly }.Select(check => new Check(check.Method.Name, check))]);
+    public static Task Run() => Check.All([.. new Func<Task>[] { InSync, EditOnEitherSide, EditDuringTheCheck, OpenFile, OpenSharedFile, NewOpenFile, OpenInDeletedFolder, NewInDeletedFolder,
+        FileThatCannotSync, AfterRestart, NewPair, AnotherFolder, Above, OtherCopyAbsent, MissingOnEmptiedSide, FolderAboveDeleted, OnlineOnly }.Select(check => new Check(check.Method.Name, check))]);
 
     // In sync: the rule and the removal are there with the Save. One check at Dropbox, one removal.
     private static Task InSync() => UntickChecks.BothWays(async c =>
@@ -66,14 +66,21 @@ internal static class UntickSyncsFirstChecks
         static async Task<bool> Entered(GatedReader reader) { await reader.ProbeEntered.Task; return true; }
     });
 
-    // The PC file is open in a program, so its edit cannot cross yet. The ordinary retry goes on, the folder waits for it, and nothing is taken off before.
-    private static Task OpenFile() => UntickChecks.BothWays(async c =>
+    // The user saved a PC file, and the program still has it open, locked or, as editors do, shared for reading, writing and deleting.
+    private static async Task OpenFile() { await StillOpen("F/open.txt", FileShare.None); await EditForOpenFile(); }
+    private static Task OpenSharedFile() => StillOpen("F/open.txt", Shared);
+    // The program began the file and has not closed it: it was never in Dropbox.
+    private static Task NewOpenFile() => StillOpen("F/new.txt", Shared);
+
+    // A Dropbox edit cannot replace a PC file that is open in a program: the ordinary retry goes on, and the folder waits for it.
+    private static Task EditForOpenFile() => UntickChecks.BothWays(async c =>
     {
+        if (c.PcEmptied) return;
         await c.Start("F/open.txt", "F/same.txt");
-        using (var held = new FileStream(c.OnPc("F/open.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (new FileStream(c.OnPc("F/open.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            if (c.PcEmptied) { held.Write(Newer); held.Flush(true); } else c.Change(true, "F/open.txt", Newer);
-            await Until(() => Row(c.F, c.Id, "F/open.txt")?.LastError == (c.PcEmptied ? nameof(TextKey.FailLocalInUse) : nameof(TextKey.RecycleFailed)), c.State + ": the open file fails");
+            c.Change(true, "F/open.txt", Newer);
+            await Until(() => Row(c.F, c.Id, "F/open.txt")?.LastError == nameof(TextKey.RecycleFailed), c.State + ": the open file fails");
             await c.Save("F");
             await Until(() => Row(c.F, c.Id, "F/open.txt")?.Tries > 1, c.State + ": the open file is tried again");
             c.Waits("F");
@@ -81,6 +88,67 @@ internal static class UntickSyncsFirstChecks
         await c.LeftOut("F");
         await c.Require("F/open.txt", null, 4); await c.Require("F/same.txt", null, 3);
         Check.Require(Row(c.F, c.Id, "F")?.LastError == null, c.State + ": a file that synced after all is reported");
+    });
+
+    private const FileShare Shared = FileShare.ReadWrite | FileShare.Delete;
+
+    // The content of a file counts once it is closed, so the untick does not wait for one that is still open. Taken off the PC, the folder leaves that file there with
+    // its newest content and reports it, also after the close; everything else goes, and Dropbox keeps what it had. The side that is kept has it all.
+    private static Task StillOpen(string file, FileShare share) => UntickChecks.BothWays(async c =>
+    {
+        await c.Start("F/open.txt", "F/same.txt");
+        long? before = file == "F/open.txt" ? Bytes.Length : null;
+        string?[] Copies() => [c.KeptCopy("F/same.txt"), c.PcEmptied && before == null ? null : c.KeptCopy(file)];
+        async Task Ended(string?[] kept)
+        {
+            await c.LeftOut("F");
+            await c.Require(file, c.PcEmptied ? 4 : null, c.PcEmptied ? before : 4); await c.Require("F/same.txt", null, 3);
+            if (c.PcEmptied) c.Reported("F"); else Check.Require(Row(c.F, c.Id, "F")?.LastError == null, c.State + ": the kept folder is reported");
+            Check.Require(Copies().SequenceEqual(kept), c.State + ": a kept copy was replaced");
+        }
+        string?[] kept;
+        using (var held = new FileStream(c.OnPc(file), FileMode.OpenOrCreate, FileAccess.ReadWrite, share))
+        {
+            held.Write(Newer); held.Flush(true);
+            kept = Copies();
+            await c.Save("F");
+            await Ended(kept);
+            var read = new byte[Newer.Length + 1]; held.Position = 0; // A locked file can be read only through its own handle.
+            Check.Require(read.AsSpan(0, held.ReadAtLeast(read, read.Length, false)).SequenceEqual(Newer), c.State + ": the open file lost its content");
+        }
+        await LaterFile(c); // The close has been read too.
+        await Ended(kept);
+        Check.Require(File.ReadAllBytes(c.OnPc(file)).SequenceEqual(Newer), c.State + ": the PC lost the newest content");
+    });
+
+    // Once a file that was written last has synced, everything before it has been read.
+    private static async Task LaterFile(UntickChecks.Case c)
+    {
+        File.WriteAllBytes(c.OnPc("later.txt"), Bytes);
+        await Until(() => InDropbox(c.F, $"/{UntickChecks.Case.Name}/later.txt"), c.State + ": a later file syncs");
+    }
+
+    private static Task OpenInDeletedFolder() => DeletedInDropbox("F/open.txt");
+    private static Task NewInDeletedFolder() => DeletedInDropbox("F/new.txt");
+
+    // The folder is deleted in Dropbox instead: a PC file that was saved or begun before and is still open stays, and Dropbox has it only once it is closed.
+    private static Task DeletedInDropbox(string file) => UntickChecks.BothWays(async c =>
+    {
+        if (!c.PcEmptied) return;
+        await c.Start("F/open.txt", "F/same.txt");
+        using (var held = new FileStream(c.OnPc(file), FileMode.OpenOrCreate, FileAccess.ReadWrite, Shared))
+        {
+            held.Write(Newer); held.Flush(true);
+            c.Change(false, "F", null);
+            await Until(() => !File.Exists(c.OnPc("F/same.txt")), "the other files of the deleted folder go");
+            await LaterFile(c);
+            Check.Require(File.Exists(c.OnPc(file)) && new FileInfo(c.OnPc(file)).Length == Newer.Length, "The open file went with its folder");
+            Check.Require(!await InDropbox(c.F, $"/{UntickChecks.Case.Name}/{file}"), "The file was uploaded before it was closed");
+        }
+        await Until(async () => await InDropbox(c.F, $"/{UntickChecks.Case.Name}/{file}") && Idle(c.F, c.Id), "the closed file is in Dropbox");
+        await c.Require(file, 4, 4); await c.Require("F/same.txt", null, null);
+        using var there = c.F.Cloud.OpenRevision(c.KeptCopy(file)); using var bytes = new MemoryStream(); await there.CopyToAsync(bytes);
+        Check.Require(File.ReadAllBytes(c.OnPc(file)).SequenceEqual(Newer) && bytes.ToArray().SequenceEqual(Newer), "The PC or Dropbox has other content than the closed file");
     });
 
     // A name Windows cannot use is never tried again, so the folder does not wait for it. The file stays in Dropbox, the rest goes.

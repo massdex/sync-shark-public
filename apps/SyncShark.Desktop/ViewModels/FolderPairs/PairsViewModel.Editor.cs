@@ -17,7 +17,7 @@ public sealed partial class PairsViewModel
     /// <summary>The account can change except while a saved pair has other unsaved edits.</summary>
     public bool AccountEditable => Selected is {} p && PairDraft.AccountEditable(p.Definition,Edited);
     /// <summary>False while a change of the account or the folders is not finished: one Save is either that change or other edits.</summary>
-    public bool EditsAllowed => Editable && moving==null && !Folders.ProjectUnchanged;
+    public bool EditsAllowed => Editable && moving==null;
     /// <summary>Connected accounts to choose from, plus the open pair's own account so it stays displayed.</summary>
     public IEnumerable<KeyValuePair<string,string>> AccountOptions => PairDraft.AccountOptions(Accounts.Ids,Accounts.Names,Selected?.Definition.ConnectionId);
     /// <summary>The account picker's tooltip: what it is, or why it is locked.</summary>
@@ -120,26 +120,28 @@ public sealed partial class PairsViewModel
     internal bool Edited => Edits(folderDraft.Staged.Count);
     internal bool Edits(int ticks) => PairDraft.HasEdits(ticks,RuleInput,Draft,baseline,SelectedRow?.PendingName,Selected?.Definition.Name);
     private void EditsChanged() { OnPropertyChanged(nameof(AccountEditable)); OnPropertyChanged(nameof(AccountTip)); OnPropertyChanged(nameof(EditsAllowed)); }
-    // Every Save entry point shares the one save in flight until the host answers.
+    // Save may wait for an edit, but the edit never reports a successful Save.
     private Task<bool>? saving;
-    /// <summary>False while a save is in flight: the editor's inputs are read-only, so no edit made meanwhile is lost.</summary>
+    /// <summary>False while staging ticks or saving: the editor's inputs are read-only, so no edit made meanwhile is lost.</summary>
     public bool Editable => saving == null;
-    private Task<bool> SaveOnce() {
+    private Task<bool> SaveOnce(Action? edit=null) {
         if (saving != null) return saving;
-        var run = Saving(); if (!run.IsCompleted) { saving = run; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } // a save that finished at once has nothing left to share
+        var run = Saving(edit); if (!run.IsCompleted) { saving = run; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } // a save that finished at once has nothing left to share
         return run;
     }
-    private async Task<bool> Saving() {
-        try { return await SaveDraft(); }
+    private async Task<bool> Saving(Action? edit) {
+        try {
+            if(Folders.SelectionError || Selected is not {} pair) return false;
+            if((edit!=null || moving==null && Folders.ProjectUnchanged) && !await StageTicks(pair.Definition,edit)) return false;
+            return edit==null && await SaveDraft(pair);
+        }
         // Not every way into Save awaits it, so a failure is shown here and the draft stays open.
         catch(Exception e) when(e is not OutOfMemoryException) { ErrorMessage=Report(e); return false; }
         finally { saving = null; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); }
     }
     private void LoadDraft(PairInfo? target) => Draft=baseline=target==null?"":PairDraft.IgnoreText(target.Definition.Rules.Ignores);
     // One Save: the shared order runs this editor's steps.
-    private async Task<bool> SaveDraft() {
-        if(Folders.SelectionError || Selected is not {} p) return false;
-        if(Folders.ProjectUnchanged) { await LoadExclusions(); await Folders.Selection.StageUnchanged(p.Definition,folderDraft,Folders.Listing); Folders.ProjectUnchanged=false; TicksChanged(); }
+    private async Task<bool> SaveDraft(PairInfo p) {
         // A rename already sent for this card (focus loss) is this Save's rename: its reply, even a refusal, is used rather than sending again.
         var sending=SelectedRow?.NameSend;
         return await PairDraft.Save(PairDraft.IsUnsaved(p.Definition),moving!=null,

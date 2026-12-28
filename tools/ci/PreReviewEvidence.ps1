@@ -1,13 +1,16 @@
 # Requires: Windows, PowerShell 7, .NET SDK, Python 3.10+, Node/npm, git; the caller owns $ScratchRoot and the result lists.
 # Produces the mandatory core, documentation and clone results of the pre-review gate.
+
+# Exactly the expected checks passed, each once, and no check was unable to run.
 function Test-CoreRunnerEvidence([string[]]$Expected, [string]$Output) {
     $reported = @([regex]::Matches($Output, '(?m)^PASS (\w+)\r?$') | ForEach-Object { $_.Groups[1].Value })
-    $expected.Count -gt 0 -and $expected.Count -eq $reported.Count -and -not (Compare-Object $expected $reported -CaseSensitive)
+    $expected.Count -gt 0 -and $expected.Count -eq $reported.Count -and -not (Compare-Object $expected $reported -CaseSensitive) -and
+        $Output -cnotmatch '(?m)^NOT RUN '
 }
 
-# Run the whole registry from the build this gate made or CI just made.
-function Invoke-CoreEvidence([string]$Root, [string]$Configuration, [string[]]$Expected) {
-    $exe = Join-Path $Root "core/SyncShark.Core.Tests/bin/$Configuration/net10.0-windows/SyncShark.Core.Tests.exe"
+# Run the whole registry from the Debug build this gate made.
+function Invoke-CoreEvidence([string]$Root, [string[]]$Expected) {
+    $exe = Join-Path $Root "core/SyncShark.Core.Tests/bin/Debug/net10.0-windows/SyncShark.Core.Tests.exe"
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or
         -not (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($exe, '.dll')) -PathType Leaf)) {
         $script:Attention.Add('core evidence requires apphost and DLL from the current build')

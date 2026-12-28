@@ -9,4 +9,5 @@ public sealed record HostSettings(bool? FixWindowsNames = null,
     int? RecycleBinTrimDays = null,
     bool? MobileData = null,
     bool? PinFilesHeader = null,
-    bool? MagicCapsule = null);
+    bool? MagicCapsule = null,
+    string? DeviceName = null);

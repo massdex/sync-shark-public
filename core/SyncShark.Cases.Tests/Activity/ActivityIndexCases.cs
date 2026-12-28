@@ -22,7 +22,7 @@ internal sealed class ActivityIndexCases
     internal ActivityIndexCases(string folder)
     {
         this.folder = folder;
-        host = new(_ => throw new InvalidOperationException(), null!, (_, _) => throw new InvalidOperationException(), settings);
+        host = new(_ => throw new InvalidOperationException(), null!, (_, _) => throw new InvalidOperationException(), settings) { PublishTopology = _ => { } };
         host.Attach(null, null, "", folder, () => { });
         index = new(files, settings);
         definition = new(pair, "Pair A", "", "", "", "account", new([], []), null, null);

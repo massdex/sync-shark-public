@@ -110,7 +110,15 @@ public sealed class Main : ScreenActivity
 
     internal override bool SelectPeer(int id)
     {
-        if (peer == id) { if (id == Resource.Id.tab_activity && history.HasDetail) history.CloseDetail(); return true; }
+        if (peer == id)
+        {
+            if (id == Resource.Id.tab_activity)
+            {
+                if (history.HasDetail) history.CloseDetail();
+                else history.Resume(); // A target from the editor stops the previous list without changing tabs.
+            }
+            return true;
+        }
         if (Page?.FindFocus() is {} outgoing) {
             WindowCompat.GetInsetsController(Window, outgoing)!.Hide(WindowInsetsCompat.Type.Ime());
             outgoing.ClearFocus();

@@ -31,6 +31,7 @@ internal static class ExclusionLoopChecks
         await ReplacedActionDuringScanScansAgain();
         await UnreadableFileKeepsDropboxCopy();
         await UnreadConflictChildStays();
+        await IgnoredItemsKeepTheirPlace();
     }
 
     // Row commits need not change visible host progress. Only host-state predicates can wait on Host.Watch.
@@ -539,5 +540,39 @@ internal static class ExclusionLoopChecks
         await Save(f, pair.Id, "Z", FolderStateChange.Synced, "pc", FolderStateChange.Keep);
         await Until(f, pair.Id, () => Row(f, pair.Id, "Z/T")?.LastError != null && Idle(f, pair.Id), "the conflict is held");
         Check.Require(await InDropbox(f, "/Unknown/Z/T/u.txt"), "An unread Dropbox item was deleted for a winning PC file");
+    }
+
+    // A folder and a file were synced and then ignored, and the Repair of that rule has ended. An item of the other kind takes each name on the PC:
+    // what Dropbox has stays, also after a restart. A folder that the user keeps on the PC only still goes from Dropbox, ignored content included.
+    private static async Task IgnoredItemsKeepTheirPlace()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start();
+        var (pair, pc) = await Synced(f, "Ignored", "cache/a.txt", "note", "K/a.txt", "K/cache/b.txt");
+        await HostWaits.Idle(f.Host, pair.Id);
+        await f.Call(0, "ignores", "set", "--pair", pair.Id, "--rules", "FolderName:cache;FileName:note");
+        await Until(f, pair.Id, () => f.Host.Store!.Pairs.RepairOwed(pair.Id) == null && Idle(f, pair.Id), "the Repair of the rules ends");
+        f.Cloud.User.Create("/Ignored/cache/there.txt", Bytes);
+        string[] hidden = ["/Ignored/cache", "/Ignored/cache/a.txt", "/Ignored/cache/there.txt", "/Ignored/note"];
+        async Task<RemoteFacts?[]> Now() => [.. (await Task.WhenAll(hidden.Select(path => f.Cloud.ReadOneAsync(path, default)))).Select(seen => seen.Facts)];
+        var before = await Now();
+        Directory.Delete(Path.Combine(pc, "cache"), true); File.WriteAllBytes(Path.Combine(pc, "cache"), Bytes);
+        File.Delete(Path.Combine(pc, "note")); Directory.CreateDirectory(Path.Combine(pc, "note"));
+        await Stay("both names are taken");
+        await f.Restart(); await Stay("after a restart");
+        await Save(f, pair.Id, "K", FolderStateChange.PcOnly);
+        await Until(f, pair.Id, async () => Pair(f, pair.Id).Rules.Removals.Count == 0 && !await InDropbox(f, "/Ignored/K"), "the confirmed removal takes the folder with its ignored content");
+        Check.Require(File.Exists(Path.Combine(pc, "K/cache/b.txt")), "The confirmed removal took the PC copy");
+
+        // Each name is tried again at least once, or what Dropbox had under it is gone.
+        async Task Stay(string when)
+        {
+            int? Tries(string name) => Row(f, pair.Id, name) is { Local: not null } row ? row.Tries : null;
+            var (folder, file) = (Tries("cache") ?? 0, Tries("note") ?? 0);
+            await Until(f, pair.Id, async () => Tries("cache") > folder && Tries("note") > file || !(await Now()).SequenceEqual(before), when);
+            Check.Require((await Now()).SequenceEqual(before), $"{when}: an ignored item in Dropbox changed");
+            Check.Require(new[] { "cache", "note" }.All(name => Row(f, pair.Id, name)?.LastError == nameof(TextKey.FailKindDiffers)), $"{when}: a waiting item has no notice");
+            Check.Require(File.ReadAllBytes(Path.Combine(pc, "cache")).SequenceEqual(Bytes) && Directory.Exists(Path.Combine(pc, "note")), $"{when}: the PC's item changed");
+        }
     }
 }

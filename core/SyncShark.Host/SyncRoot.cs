@@ -26,12 +26,16 @@ internal sealed class SyncRoot(PairDef pair, ILog log)
 #endif
     internal PairLoop Entry { get; set; } = null!;
 
-    internal static string Physical(string path)
+    // A target that refuses to open does not hide the way to it: the link's own text names it. The links on the way are passed on, so that links to each other end.
+    internal static string Physical(string path, params string[] followed)
     {
         var dir = new DirectoryInfo(path);
         if (dir.Parent == null) return dir.FullName;
-        var child = new DirectoryInfo(Path.Combine(Physical(dir.Parent.FullName), dir.Name));
-        return child.LinkTarget == null ? child.FullName : child.ResolveLinkTarget(true)!.FullName;
+        var child = new DirectoryInfo(Path.Combine(Physical(dir.Parent.FullName, followed), dir.Name));
+        if (child.LinkTarget is not {} target || followed.Contains(child.FullName)) return child.FullName;
+        try { target = child.ResolveLinkTarget(true)!.FullName; }
+        catch (Exception e) when (LocalErrors.IsManagedIoFailure(e)) { target = Path.GetFullPath(target, child.Parent!.FullName); }
+        return Physical(target, [.. followed, child.FullName]); // The text can lead through another link.
     }
 
     internal static Dictionary<string, string> Paths(IReadOnlyList<PairDef> pairs) => pairs.ToDictionary(p => p.Id, p => Physical(p.LocalRoot));

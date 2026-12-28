@@ -20,6 +20,7 @@ public static class CliParityChecks
         await AccountRequests();
         Refusals();
         Values(catalog.RootElement);
+        StartWithWindows();
     }
 
     // The catalog, the help and the capability document say the same.
@@ -69,6 +70,11 @@ public static class CliParityChecks
         Check.Require(CliSyntax.Parse(["activity","--pair","p","--account","a","--search","hit"]) is {} activity &&
             CliSyntax.IsRead(activity.CommandKey) && CliSyntax.Method(activity.CommandKey) == "activity.page" &&
             CliSyntax.Parse(["activity","--confirm"]) == null && await Sends(activity,"activity.page"),"Activity was not a single host read");
+        Check.Require(CliSyntax.Parse(["devices","list","--account","a"]) is {} devices && CliSyntax.IsRead(devices.CommandKey) && await Sends(devices,"device.list"),
+            "The list of devices was misrouted, or a partial one was not shown");
+        Check.Require(CliSyntax.Parse(["activity","--pair","p","--account","a","--search","hit","--device","d"]) is {} other && await Sends(other,"activity.page"),
+            "Another device was not asked first, or its page was not read");
+        Check.Require(CliSyntax.Parse(["activity","--device","d"]) is {} unnamed && !await Sends(unnamed,"activity.page"), "A device without its account was read");
         Check.Require(CliSyntax.Parse(["bin","empty"]) is {} preview && !preview.Flag(OptionKeys.Confirm) &&
             CliSyntax.Parse(["bin","empty","--confirm"]) is {} confirm && confirm.Flag(OptionKeys.Confirm) &&
             CliSyntax.Method(confirm.CommandKey) == "bin.empty", "Bin confirmation must be explicit");
@@ -152,12 +158,46 @@ public static class CliParityChecks
             .SetEquals(Path.GetInvalidFileNameChars()), "--character does not take exactly the characters Windows refuses");
     }
 
+    // The command sets exactly the entries it names, in a registry key of its own, never the one Windows reads, and asks no host.
+    private static void StartWithWindows()
+    {
+        const string sync = "Sync Shark", tray = "Sync Shark Desktop", foreign = "other.exe";
+        string Program(string name, string arguments = "") => $"\"{Path.Combine(AppContext.BaseDirectory, name)}.exe\"{arguments}";
+        string syncOn = Program(sync), trayOn = Program(tray, " --tray"), refusal = Text.Get(TextKey.StartupEntryInUse) + Environment.NewLine;
+        string[] words = ["settings", "start-with-windows"];
+        foreach (var refused in new string[][] { [], ["--sync"], ["--sync", "yes"], ["--tray", "ON"], ["--choice", "on"] })
+            Check.Require(CliSyntax.Parse([.. words, .. refused]) == null, "Start with Windows accepted: " + string.Join(' ', refused));
+        var faults = new List<string>();
+        // The options, what each entry holds before and after, and how the command ends.
+        foreach (var (args, before, after, exit, said) in new (string Args, string?[] Before, string?[] After, int Exit, string Said)[] {
+            ("--sync on", [null, null], [syncOn, null], 0, ""), ("--tray on", [null, null], [null, trayOn], 0, ""),
+            ("--sync off", [syncOn, trayOn], [null, trayOn], 0, ""), ("--tray off", [syncOn, trayOn], [syncOn, null], 0, ""),
+            ("--sync on --tray on", [null, null], [syncOn, trayOn], 0, ""), ("--tray on --sync off", [syncOn, null], [null, trayOn], 0, ""),
+            ("--sync on", [foreign, trayOn], [foreign, trayOn], 1, refusal), ("--tray off", [syncOn, foreign], [syncOn, foreign], 1, refusal),
+            ("--sync on --tray on", [foreign, null], [foreign, trayOn], 1, refusal) })
+        {
+            var runKey = @"Software\" + Guid.NewGuid();
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(runKey);
+            try
+            {
+                foreach (var (name, value) in new[] { sync, tray }.Zip(before)) if (value != null) key.SetValue(name, value);
+                using var error = new StringWriter();
+                var ended = cli::SyncShark.Cli.StartupCommand.Run(CliSyntax.Parse([.. words, .. args.Split(' ')])!, runKey, error);
+                var held = new[] { key.GetValue(sync) as string, key.GetValue(tray) as string };
+                if (ended != exit || error.ToString() != said || !held.SequenceEqual(after))
+                    faults.Add($"{args} on [{string.Join(", ", before)}]: exit {ended}, [{string.Join(", ", held)}], {error}");
+            }
+            finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(runKey); }
+        }
+        Check.Require(faults.Count == 0, string.Join(Environment.NewLine, faults));
+    }
+
     // The first alias of an action whose command does not send the action's method, or null.
     private static async Task<string?> Unrouted(JsonElement root)
     {
         var options = root.GetProperty("options").EnumerateArray().ToDictionary(o => o.GetProperty("key").GetString()!);
         var commands = root.GetProperty("commands").EnumerateArray().GroupBy(c => c.GetProperty("key").GetString()!).ToDictionary(g => g.Key, g => g.First());
-        var actions = commands.Keys.Where(k => !CliSyntax.IsRead(k) && k is not (CommandKeys.Logs or CommandKeys.DiagnosticsExport or CommandKeys.Update or CommandKeys.SetupApprove or CommandKeys.HostStart)).ToHashSet();
+        var actions = commands.Keys.Where(k => !CliSyntax.IsRead(k) && k is not (CommandKeys.Logs or CommandKeys.DiagnosticsExport or CommandKeys.Update or CommandKeys.SetupApprove or CommandKeys.SettingsStartWithWindows or CommandKeys.HostStart)).ToHashSet();
         foreach (var op in root.GetProperty("operations").EnumerateArray().Where(o => CliCatalogResource.ChangesState(o.GetProperty("kind").GetString())))
         {
             if (op.GetProperty("cli").GetArrayLength() == 0) return "Action without a CLI command: " + op.GetProperty("method").GetString();
@@ -215,8 +255,10 @@ public static class CliParityChecks
             return previews.SequenceEqual([invocation.IsPreview]) && exit.ExitCode == CliSyntax.TransientExitCode && output.ToString().Length == 0 &&
                 JsonDocument.Parse(error.ToString()).RootElement.GetProperty("error").GetProperty("detail").GetString() == "nested";
         if (invocation.CommandKey == CommandKeys.DropboxRoutes) return previews is [false] && output.ToString().Contains("count");
+        if (invocation.CommandKey == CommandKeys.DevicesList)
+            return previews is [false] && exit.ExitCode == CliSyntax.TransientExitCode && output.ToString().Contains("Desk") && error.ToString().Trim() == Text.Get(TextKey.DeviceHistoryOffline);
         if (invocation.CommandKey == CommandKeys.Activity)
-            return previews is [false] && exit.ExitCode == CliSyntax.TransientExitCode && error.ToString().Trim() == ApiResult.Unreadable &&
+            return previews.Count == (invocation.Value(OptionKeys.Device) == null ? 1 : 2) && exit.ExitCode == CliSyntax.TransientExitCode && error.ToString().Trim() == ApiResult.Unreadable &&
                 JsonSerializer.Deserialize<ActivityPage>(output.ToString(),ApiWire.Json) is { Rows.Length: 0, Next.Action: ActivityRead.Older, Next.Positions: [{ Before:17, Head.RecordEnd:17 }], OlderAvailable: false };
         return Renames(invocation) || Excludes(invocation) ? previews is [true, false] : previews.Count != 0;
     }
@@ -227,6 +269,11 @@ public static class CliParityChecks
     // The host's answer to one call; a call of the expected method is checked and its preview flag kept.
     private static ApiResult Reply(CliInvocation invocation, string method, ApiCall call, List<bool> previews)
     {
+        if (call.Method == CliSyntax.Method(nameof(DeviceFollow))) {
+            Check.Require(previews.Count == 0 && ApiWire.Input<DeviceFollow>(call.Params) is { Account: "a", Device: "d", Ask: true, Once: true }, "The device was not asked once before its page");
+            previews.Add(false);
+            return new(ApiResult.Ok);
+        }
         if (call.Method == method) {
             if (invocation.CommandKey == CommandKeys.MuteNotice) Check.Require(ApiWire.Input<SetIgnored>(call.Params) is {Mute:true,Ignored:false,Notice:null},"Mute must not depend on a notice");
             if (invocation.CommandKey == CommandKeys.RestoreNotice) Check.Require(ApiWire.Input<SetIgnored>(call.Params) is {Mute:false,Ignored:false,Notice:Sample},"Restore omitted the listed reason");
@@ -243,10 +290,14 @@ public static class CliParityChecks
                 return new(ApiResult.Failed,new {route=request.Route,status=409,error_summary="sample",error=new {detail="nested"}});
             }
             if (invocation.CommandKey == CommandKeys.DropboxRoutes) return new(ApiResult.Ok,new {count=1});
+            if (invocation.CommandKey == CommandKeys.DevicesList) {
+                Check.Require(ApiWire.Input<DeviceList>(call.Params).Account == "a", "wrong account of the devices");
+                return new(ApiResult.Partial,new[] { new DeviceInfo("a","d","Desk",new Dictionary<string,string>()) },Refusal: TextKey.DeviceHistoryOffline);
+            }
             if (invocation.CommandKey == CommandKeys.Activity) {
                 var request = ApiWire.Input<ActivityRequest>(call.Params);
                 Check.Require(request is { Action: ActivityRead.Open, Pair: "p", Account: "a", Query.Search: "hit" } &&
-                    request.Query.Show == ActivityFilter.DefaultShow && call.Instance == Sample,"wrong Activity selection or instance");
+                    request.Query.Show == ActivityFilter.DefaultShow && request.Device == invocation.Value(OptionKeys.Device) && call.Instance == Sample,"wrong Activity selection or instance");
                 var next = request with { Action = ActivityRead.Older, Anchor = [], Positions = [new("p","log",42,17,42,Head:new("p","log",0,17),HeadAt:DateTimeOffset.UnixEpoch)] };
                 return new(ApiResult.Partial,new ActivityPage([],next,false),ApiResult.Unreadable);
             }

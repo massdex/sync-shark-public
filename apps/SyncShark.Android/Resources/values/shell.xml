@@ -32,7 +32,8 @@
   <style name="ThemeOverlay.SyncShark.Popup" parent="ThemeOverlay.Material3">
     <item name="android:popupMenuStyle">@style/ShellPopupMenu</item>
     <item name="android:listPopupWindowStyle">@style/ShellListPopup</item>
-    <item name="android:textColorPrimary">?attr/colorOnSurface</item>
+    <!-- colorOnSurface, and Material's grey of it for an entry that is switched off. -->
+    <item name="android:textColorPrimary">@color/m3_chip_assist_text_color</item>
     <item name="android:textColorSecondary">?attr/colorOnSurfaceVariant</item>
     <item name="android:colorControlActivated">?attr/colorPrimary</item>
   </style>

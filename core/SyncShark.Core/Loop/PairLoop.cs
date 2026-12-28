@@ -12,6 +12,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
 {
     /// <summary>Signals a change to the visible operation without invalidating full pair status.</summary>
     public Action? ActivityChanged { private get; init; }
+    /// <summary>The change reader of the drive the pair's folder is on now, asked once a session has opened the folder.</summary>
+    public Func<ILocalObserver>? Observer { private get; init; }
     /// <summary>Executing files in this pair's current session.</summary>
     public PairActivitySlot.WorkingFile[] Files => activity.Files;
     private volatile PairActivitySlot activity = new() { Phase = new(PairActivityKind.Starting) };
@@ -194,22 +196,27 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     private async Task<(bool Ended, Exception? Failure)> FinishSessionAsync(Exception? failure, Task? feed, CancellationToken ct)
     {
         var reason = observationLost?.Reason;
-        if (reason is nameof(TextKey.FailRootChanged) or nameof(TextKey.LocalRootMissing))
+        // A remote or legacy FailRootChanged must never be cleared by a local identity check.
+        var notice = reason == nameof(TextKey.FailRootChanged) ? nameof(TextKey.RootLocalIdentityChanged) : reason;
+        if (IsLocalRead(notice))
         {
             observationLost = null;
-            // A remote or legacy FailRootChanged must never be cleared by a local identity check.
-            var notice = reason == nameof(TextKey.FailRootChanged) ? TextKey.RootLocalIdentityChanged : TextKey.LocalRootMissing;
-            try { if (await UpdateRootNotice(notice.ToString(), ct)) Published = status with { Phase = PairPhase.Observing }; }
-            catch (InsufficientSpaceException full) { SessionFailed(full); }
-            SessionFailed(new ItemFailedException(current.LocalRoot, notice, null)); // Log every stop, whichever notice the guard keeps.
+            try { if (await UpdateRootNotice(notice, ct)) Published = status with { Phase = PairPhase.Observing }; }
+            catch (Exception unsaved) when (!ct.IsCancellationRequested) { SessionFailed(unsaved); }
+            SessionFailed(new ItemFailedException(current.LocalRoot, Enum.Parse<TextKey>(notice!), null)); // Log every stop, whichever notice the guard keeps.
             retries.Failed();
         }
         if (reason == nameof(TextKey.FailDriveRestored))
         {
             observationLost = null;
-            await RefuseRoot(ct, TextKey.FailDriveRestored);
+            while (true)
+                try { await RefuseRoot(ct, TextKey.FailDriveRestored); break; }
+                catch (Exception unsaved) when (!ct.IsCancellationRequested) { SessionFailed(unsaved); retries.Failed(); await RetrySession(unsaved, ct); }
             return (true, null);
         }
+        if (failure is ListingCursorResetException)
+            try { await SaveRepairAsync(ct); }
+            catch (Exception unsaved) when (!ct.IsCancellationRequested) { SessionFailed(unsaved); }
         await RetrySession(failure, ct);
         return (false, feed?.Exception?.InnerException);
     }
@@ -223,6 +230,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         Interlocked.CompareExchange(ref scope, new(current), opening);
         interrupted.UnionWith(current.Rules.Removals);
         if (await StartBindingAsync(ct) is not bool owned) return null;
+        volume = Observer?.Invoke() ?? volume;
         CheckActivity();
         var (reader, writer) = await provider(ct);
         // The start of the pair, not of a later session: a folder whose scan was skipped is scanned again, as after a Retry.
@@ -328,7 +336,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             return delay; }, clock, ct);
     }
 
-    // Keep a fixed observation boundary through retries; a fresh feed signal starts a new one.
+    // An end of the change journal stays until the reader has come up to it and a turn has run by it with nothing held, so a busy drive puts nothing off for ever:
+    // one that was not reached in its first turn serves the next turn too. A scan or a fresh feed signal starts a new one.
     private async Task RunTurnsAsync(IRemoteReader reader, IRemoteWriter writer, RemoteFeed.RemoteFeed remote, Task feed,
         CancellationTokenSource session, bool owned, CancellationToken ct, Action<Exception> activityFailed)
     {
@@ -337,7 +346,6 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         while (Volatile.Read(ref repair) == null)
         {
             sessionToken.ThrowIfCancellationRequested();
-            head ??= ReadHead();
             if (feed.IsCompleted) await feed;
             // Never decide from a tombstone page while its continuation is still being observed.
             if (remote.CompletedCursor is not { } cursor || journalDiskFull?.Invoke() == true)
@@ -347,6 +355,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 await Task.WhenAny(feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask());
                 wait.Cancel(); wake.Reader.TryRead(out _); continue;
             }
+            head ??= ReadHead(); // A new end is asked for only once Dropbox is complete, so it comes after what the PC did while the pages came.
             var now = clock.GetUtcNow();
             var caught = head != null && volume.CaughtUp(current.Id, head);
             var reading = Volatile.Read(ref scope);
@@ -366,15 +375,16 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 var acting = status with { Phase = PairPhase.Acting };
                 if (status.Phase != PairPhase.DiskFull) Published = acting;
                 (refreshHead, held) = await BatchPlanner.Turn(this, actor, batch,
-                    reader, remote, caught, owned, now, db, settings, log, activity, sessionToken);
+                    reader, remote, caught, owned, now, db, settings, log, activity, sessionToken,
+                    unreadHead is { } unread ? settings.Backoff.RetryDelay(unread.Count) : null);
                 Published = acting;
             }
             // One press between two batches: the rest of the pair syncs meanwhile, and no batch decided before a scan acts after it.
             if (caught && await ObservePressed(reader, owned, session)) { head = null; continue; }
             if (batch.Rows.Count != 0)
             {
-                if (held) await WaitForHead(head, null, caught ? Side.Remote : Side.Local, feed, sessionToken); // Wait for the feed to arrive, not for a timer.
-                if (refreshHead) head = null; // A replacement or moved subtree can look absent until its journal page completes.
+                if (held) await WaitForHead(head!, null, caught ? Side.Remote : Side.Local, feed, sessionToken); // Wait for the feed to arrive, not for a timer.
+                if (refreshHead || caught && !held) head = null; // A replacement, a moved subtree, or what moved during this turn can look absent until its journal page completes.
                 continue;
             }
             if (await SettleRanges(ct) || await StartRemoval(sessionToken)) continue;

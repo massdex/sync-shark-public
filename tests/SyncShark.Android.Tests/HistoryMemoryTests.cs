@@ -158,7 +158,7 @@ internal static class HistoryMemoryTests
         {
             await fixture.Store.Pairs.SetPausedAsync([id], true, default);
             if (opened) ShellNavigationTests.SeedRun(fixture, id);
-            ScreensTests.SeedActivity(fixture, id, leaf);
+            ScreensTests.SeedActivity(fixture, id, opened ? leaf : "folder/" + leaf);
             await ScreensTests.RefreshPairs(runner, main);
             runner.RunOnMainSync(() => main.PairHistory(chosen ? id : null));
             Check.Require(Chosen() == (chosen ? id : null, false), "the pair is chosen: " + id);
@@ -168,6 +168,19 @@ internal static class HistoryMemoryTests
                 await OpenRun();
                 Check.Require(Chosen() == (chosen ? id : null, true), "the run is open: " + id);
                 runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_pairs);
+            }
+            else
+            {
+                var editor = await UiWait.Opened<PairActivity>(runner, () => PairActivity.Open(main, id));
+                try
+                {
+                    await UiWait.Rendered(runner, editor, () => editor.FindViewById(Resource.Id.editor_fields)?.IsShown == true);
+                    runner.RunOnMainSync(() => editor.History(id, "folder", true));
+                    await UiWait.Rendered(runner, main, () => main.HasWindowFocus && Shows(leaf) &&
+                        UiWait.Tree(main.Page).OfType<ListView>().Any(v => v.IsShown && v.Adapter is ActivityRows { Count: 1 }),
+                        "only the chosen folder on return to Activity");
+                }
+                finally { runner.RunOnMainSync(() => { if (!editor.IsFinishing && !editor.IsDestroyed) editor.Finish(); }); }
             }
             await Remove();
             Check.Require(Chosen() == (null, false), "the removed pair stayed: " + id);

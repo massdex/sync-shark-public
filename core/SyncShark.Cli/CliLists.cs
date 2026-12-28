@@ -6,7 +6,7 @@ using static SyncShark.Cli.Shared.CommandKeys;
 
 namespace SyncShark.Cli;
 
-/// <summary>Prints what a read command lists: pairs and their rules, status, notices, online-only items, drives and Dropbox routes.</summary>
+/// <summary>Prints what a read command lists: pairs and their rules, status, notices, online-only items, drives, other devices and Dropbox routes.</summary>
 internal sealed class CliLists(CliCalls calls, CliInvocation cmd, TextWriter output, CancellationToken ct)
 {
     private string Key => cmd.CommandKey;
@@ -20,6 +20,9 @@ internal sealed class CliLists(CliCalls calls, CliInvocation cmd, TextWriter out
                 break;
             case FailedSaveNotices:
                 await WriteJson(new Empty());
+                break;
+            case DevicesList:
+                await WriteDevices();
                 break;
             case DrivesList:
                 await WriteDrives();
@@ -35,6 +38,14 @@ internal sealed class CliLists(CliCalls calls, CliInvocation cmd, TextWriter out
 
     private async Task WriteJson(object request) =>
         await output.WriteLineAsync(CliCalls.Value<JsonElement>(await calls.Call(Key, request)).GetRawText());
+
+    // An account that cannot be reached does not hide the devices of the others.
+    private async Task WriteDevices()
+    {
+        var result = await calls.Stream(Key, new DeviceList(cmd.Value(OptionKeys.Account)), null);
+        if (result.Status is ApiResult.Ok or ApiResult.Partial) await output.WriteLineAsync(CliCalls.Value<JsonElement>(result).GetRawText());
+        if (!result.IsOk()) throw new CallFailed(result);
+    }
 
     private async Task WriteDrives()
     {

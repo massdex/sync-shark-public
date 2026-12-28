@@ -21,12 +21,14 @@ internal sealed class LiveHost : IHostClient, IStructuredHost, IDisposable
     private volatile HostInfo? fullInfo;
 
     internal LiveHost(string? setupClaimPath = null, string? hostPipe = null,
-        Func<string, EngineSettings, CancellationToken, Task>? writeDiagnostic = null, EngineSettings? loaded = null)
+        Func<string, EngineSettings, CancellationToken, Task>? writeDiagnostic = null, EngineSettings? loaded = null, bool startedWithHost = false)
     {
         settings = loaded ?? SettingsParser.Load();
         this.writeDiagnostic = writeDiagnostic;
         setupClaim = setupClaimPath ?? ResourceNames.SetupLockPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
         pipeName = hostPipe ?? PipeName.Name;
+        // Windows starts the host beside this app and may be later with it: the first look then counts like one after a lost session.
+        if (startedWithHost) reconnectAttempt = 0;
         Logs = new(this);
     }
 

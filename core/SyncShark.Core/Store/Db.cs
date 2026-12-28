@@ -79,6 +79,37 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
 
     internal SettingsFile Settings => settings;
     internal StoreConnection Connect() => new(connectionString) { Committed = () => settings };
+    // One read sees the rows and settings of one commit: its snapshot and settings are taken under the gate, then the gate is released
+    // so a write started by a read callback cannot wait on it.
+    internal T Read<T>(Func<StoreConnection, T> run, CancellationToken ct)
+    {
+        gate.Wait(ct);
+        StoreConnection? c = null;
+        SqliteTransaction? tx = null;
+        try
+        {
+            c = Connect();
+            tx = c.Connection.BeginTransaction(deferred: true);
+            c.Transaction = tx;
+            c.Scalar(SqlKey.SettingsSaveTimestamp);
+            c.Settings = settings;
+        }
+        catch
+        {
+            c?.Dispose();
+            gate.Release();
+            throw;
+        }
+        gate.Release();
+        var connection = c!;
+        var transaction = tx!;
+        try { return run(connection); }
+        finally
+        {
+            transaction.Dispose();
+            connection.Dispose();
+        }
+    }
     // A store opened without the device's local files (checks and tools only) keeps the Windows rule.
     internal string LocalPath(string path) => localFiles?.LocalPath(path) ?? PathNames.NormalizeRelative(path);
     /// <summary>Opens or creates the store without a device, for checks and tools.</summary>
@@ -256,10 +287,12 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         Write<T>(c => Task.FromResult(run(c)), ct, publish: publish);
     /// <summary>Commits app settings together with any newly actionable name notices; a null choice keeps the saved one.</summary>
     public Task SetAppSettingsAsync(bool fixWindowsNames, ThemeMode? theme, StatusIconStyle? statusIcons, int? recycleBinTrimDays,
-        CancellationToken ct, IEnumerable<string>? turnedOn = null, bool? mobileData = null, bool? pinFilesHeader = null, bool? magicCapsule = null) => Write(c => {
+        CancellationToken ct, IEnumerable<string>? turnedOn = null, bool? mobileData = null, bool? pinFilesHeader = null, bool? magicCapsule = null,
+        string? deviceName = null) => Write(c => {
         var next = c.Settings with { FixWindowsNames = fixWindowsNames, Theme = theme ?? c.Settings.Theme, StatusIcons = statusIcons ?? c.Settings.StatusIcons,
             RecycleBinTrimDays = recycleBinTrimDays ?? c.Settings.RecycleBinTrimDays, MobileData = mobileData ?? c.Settings.MobileData,
-            PinFilesHeader = pinFilesHeader ?? c.Settings.PinFilesHeader, MagicCapsule = magicCapsule ?? c.Settings.MagicCapsule };
+            PinFilesHeader = pinFilesHeader ?? c.Settings.PinFilesHeader, MagicCapsule = magicCapsule ?? c.Settings.MagicCapsule,
+            DeviceName = deviceName ?? c.Settings.DeviceName };
         if (next == c.Settings) return c.Settings;
         c.Settings = next;
         foreach (var id in turnedOn ?? []) PairStore.NameNoticesDue(c, id);

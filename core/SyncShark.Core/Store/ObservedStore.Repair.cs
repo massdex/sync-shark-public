@@ -118,10 +118,12 @@ internal sealed partial class ObservedStore
             // Only what the listing looked at can be missing: seen by the rules it was opened with, and by those saved now.
             x.Connection.CreateFunction<long, string, bool, bool>("observed", (_, path, folder) =>
                 !scope.Hides(local ? path : null, local ? null : path, folder) && !before.Hides(local ? path : null, local ? null : path, folder), isDeterministic: true);
+            var missing = 0;
             using (var gone = x.Cmd(local ? SqlKey.MissingLocal : SqlKey.MissingRemote, ("p", p), ("k", range)))
             {
                 BindUnreadKeys(gone, side, gone: true);
-                n += gone.ExecuteNonQuery();
+                missing = gone.ExecuteNonQuery();
+                n += missing;
             }
             if (!local && localComplete)
             {
@@ -140,7 +142,7 @@ internal sealed partial class ObservedStore
                     n += merge.ExecuteNonQuery();
                 }
             }
-            if (!local) RefusedNameGone(x, p);
+            if (!local || missing != 0) RefusedNameGone(x, p);
             return n;
         }
 

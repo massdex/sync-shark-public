@@ -33,7 +33,7 @@ permissions:
 jobs:
   build:
     if: &fullCi ${{ !github.event.repository.private && inputs.android_signing != 'release' }}
-    name: build and run all checks
+    name: x64 build, gates and Desktop
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +45,9 @@ jobs:
       - name: Reject personal literals
         shell: pwsh
         run: ./tools/ci/check-personal-literals.ps1
+      - name: Check that the core jobs cover the whole registry
+        shell: pwsh
+        run: ./tools/ci/check-lane-selection.ps1
       - name: Install Zig 0.16.0
         shell: pwsh
         run: &installZig |
@@ -81,6 +84,18 @@ jobs:
           MavenCacheDirectory: *androidMavenPath
         shell: pwsh
         run: ./tools/ci/build-projects.ps1 -SourceRevision $env:GITHUB_SHA -DocReports "$env:RUNNER_TEMP/quality-ratchets"
+      # Only this job builds Android on Windows, so here each check has to say that it read the app; in the core jobs it says that it did not.
+      - name: Check layout and literals with the inputs of the Android compiler
+        if: ${{ always() && steps.build_projects.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $runner = './core/SyncShark.Core.Tests/bin/Release/net10.0-windows'
+          Copy-Item "$env:RUNNER_TEMP/quality-ratchets/SyncShark.Android.net10.0-android.compiler.txt" "$runner/layout-refs/SyncShark.Android.compiler.txt"
+          $failed = @(foreach ($check in 'CoreLayoutChecks', 'LiteralsChecks') {
+            & $runner/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE core/CLI-CAPABILITIES.md --check $check | Tee-Object -Variable results | Out-Host
+            if ($LASTEXITCODE -or -not ($results -match "^${check}: Android was read, \d+ own files")) { $check }
+          })
+          if ($failed) { throw "Failed: $failed" }
       - name: Check Explorer COM selection and commands offline
         shell: pwsh
         run: |
@@ -153,17 +168,30 @@ jobs:
           }
           if ($LASTEXITCODE -or !$base) { throw 'No candidate merge base with main.' }
           "QUALITY_RATCHET_BASE=$base" >> $env:GITHUB_ENV
-      - name: Activate the change journal on the pre-review TEMP volume
+      - name: Activate the change journal on the LOCALAPPDATA volume
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
         run: &enableJournal |
-          # Core checks need the journal; the gate puts their roots under LOCALAPPDATA. RUNNER_TEMP need not be NTFS.
+          # Core checks need the journal; their roots are under LOCALAPPDATA. RUNNER_TEMP need not be NTFS.
           $volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:LOCALAPPDATA))
           if ($volume.DriveFormat -ne 'NTFS') { throw "Pre-review fixtures require NTFS: $($volume.Name) is $($volume.DriveFormat)." }
           fsutil usn createjournal ($volume.Name.TrimEnd('\'))
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # HostChecks follows a link to the work drive and reads that journal too; without a second NTFS drive it says NOT RUN and its part fails.
+          $work = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:GITHUB_WORKSPACE))
+          "Fixture drive: $($volume.Name). Work drive: $($work.Name) is $($work.DriveFormat)."
+          if ($work.DriveFormat -eq 'NTFS') { fsutil usn createjournal ($work.Name.TrimEnd('\')) }
           exit $LASTEXITCODE
-      # The one run of the core registry, the documentation and clone comparisons and the release comparison.
-      # It uses the Release runner built above: that is what ships, and no core code differs in Debug.
+      - name: Refuse invalid parts of the core registry
+        if: ${{ always() && steps.build_projects.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          foreach ($options in @('--part', '0/2'), @('--part', '3/2'), @('--part', '1/2', '--check', 'StringsChecks'), @('--check', 'StringsChecks', '--part', '1/2')) {
+            $refusal = & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE core/CLI-CAPABILITIES.md @options 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $refusal -notmatch 'Invalid check runner options\.') { throw "The core runner did not refuse $($options -join ' '): $refusal" }
+          }
+          exit 0
+      # The documentation and clone comparisons and the release comparison; the core job runs the registry.
       - name: Run mandatory pre-review against the exported candidate
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
@@ -181,7 +209,7 @@ jobs:
           path: ${{ runner.temp }}/quality-ratchets/doc-measured.jsonl
           if-no-files-found: error
       - name: Run the solution's test projects
-        # Twice the measured 1,359-second Core run, rounded up; Desktop measured under 5 minutes on ARM64.
+        # Twice the measured 1,359-second run of the whole core registry, rounded up; Desktop measured under 5 minutes on ARM64.
         timeout-minutes: &testTimeout 46
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
@@ -232,7 +260,7 @@ jobs:
           if ($ownershipFailures.Count) { throw ($ownershipFailures -join "; ") }
   windows-arm64:
     if: *fullCi
-    name: Native ARM64 core and Desktop checks
+    name: ARM64 Desktop and drive
     runs-on: windows-11-arm
     steps:
       - uses: actions/checkout@v4
@@ -244,16 +272,11 @@ jobs:
       - name: Install pinned Zig cross-compiler
         shell: pwsh
         run: *installZig
-      - name: Activate the change journal on the fixture volume
-        shell: pwsh
-        run: *enableJournal
-      - name: Build native core and Desktop checks
+      - name: Build native drive and Desktop checks
         shell: pwsh
         run: |
           if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'Arm64' -or (dotnet --info | Out-String) -notmatch 'RID:\s+win-arm64') { throw 'ARM64 SDK required.' }
           $flags = @('-c','Release','-p:RestoreLockedMode=true',"-p:SyncSharkSourceRevision=$env:GITHUB_SHA","-p:SyncSharkZigPath=$env:ZIG_EXE")
-          dotnet build core/SyncShark.Core.Tests/SyncShark.Core.Tests.csproj @flags
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build core/SyncShark.DriveMount.Tests/SyncShark.DriveMount.Tests.csproj @flags
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build tests/SyncShark.Desktop.Tests/SyncShark.Desktop.Tests.csproj @flags
@@ -269,16 +292,71 @@ jobs:
         timeout-minutes: *testTimeout
         shell: pwsh
         run: *driveChecks
-      - name: Run native core checks
+
+  # Every core group runs once per Windows image, shared over the parts; check-lane-selection.ps1 holds the matrix complete.
+  core:
+    if: *fullCi
+    name: Core checks ${{ matrix.part }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+        part: ['1/2', '2/2']
+    env:
+      CORE_OS: ${{ matrix.os }}
+      CORE_PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: *dotnetSdkFile
+      - name: Activate the change journal on the fixture volume
+        shell: pwsh
+        run: *enableJournal
+      - name: Build the core checks
+        shell: pwsh
+        run: |
+          if ($env:CORE_OS -eq 'windows-11-arm' -and ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'Arm64' -or (dotnet --info | Out-String) -notmatch 'RID:\s+win-arm64')) { throw 'ARM64 SDK required.' }
+          dotnet build core/SyncShark.Core.Tests/SyncShark.Core.Tests.csproj -c Release -p:RestoreLockedMode=true "-p:SyncSharkSourceRevision=$env:GITHUB_SHA"
+          exit $LASTEXITCODE
+      - name: Run this part of the core checks
         timeout-minutes: *testTimeout
         shell: pwsh
         run: |
+          . ./tools/ci/CheckRegistryIndex.ps1
+          . ./tools/ci/PreReviewEvidence.ps1
+          if ($env:CORE_OS -eq 'windows-latest') {
+            # On x64 the fixture roots stay under LOCALAPPDATA, the volume whose journal is active.
+            $env:TEMP = $env:TMP = $env:SYNCSHARK_TEST_ROOT = (New-Item -ItemType Directory (Join-Path $env:LOCALAPPDATA "SyncShark/prereview/$([guid]::NewGuid().ToString('N'))")).FullName
+          }
           $inventory = (Get-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'core/CLI-CAPABILITIES.md')).FullName
           # The Windows Shell uses the process manifest for long-path recycling; dotnet.exe opts in unlike the shipped host.
-          & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE $inventory | Tee-Object -Variable coreResults
+          & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE $inventory --part $env:CORE_PART | Tee-Object -Variable coreResults
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          . ./tools/ci/MandatoryChecks.ps1
-          Assert-MandatoryCoreLayout -Lines $coreResults
+          $registered = @((Get-CheckRegistryIndex -Text (Get-Content -Raw core/SyncShark.Core.Tests/CheckRegistry.cs)).Groups.Keys)
+          $number, $count = [int[]]($env:CORE_PART -split '/')
+          $expected = @(for ($index = $number - 1; $index -lt $registered.Count; $index += $count) { $registered[$index] })
+          if (-not (Test-CoreRunnerEvidence $expected ($coreResults -join "`n"))) { throw "Part $env:CORE_PART did not report exactly its $($expected.Count) checks." }
+
+  # These two names stand for the whole Windows proof, so neither can succeed when one of its jobs failed or was skipped.
+  windows-checks:
+    if: ${{ always() && !github.event.repository.private && inputs.android_signing != 'release' }}
+    name: ${{ matrix.name }}
+    needs: [build, windows-arm64, core]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [build and run all checks, Native ARM64 core and Desktop checks]
+    steps:
+      - name: Require every Windows job
+        run: |
+          test "${{ needs.build.result }}" = success
+          test "${{ needs.windows-arm64.result }}" = success
+          test "${{ needs.core.result }}" = success
 
   release-fixtures:
     if: *fullCi
@@ -304,7 +382,6 @@ jobs:
         if: matrix.fixture == 'pre-review'
         shell: pwsh
         run: |
-          ./tools/ci/check-lane-selection.ps1
           ./tools/ci/Test-MandatoryChecks.ps1
           ./tools/Test-SyncSharkRouteDownload.ps1
       - name: Registration fixture

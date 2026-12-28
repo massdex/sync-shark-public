@@ -34,6 +34,7 @@ internal sealed class ActivityPages : IDisposable
     /// <summary>Whether the reader's own read is running. It ends every wait first, so a page read for a wait does not count.</summary>
     internal bool Reading => pending != null && waits.Count == 0;
     internal bool Visible => visible;
+    internal bool AtNewest => above.Count == 0 && before == null;
     /// <summary>The pairs whose logs are followed; none for recorded history only.</summary>
     internal IEnumerable<string> FollowedPairs => waits.Select(log => log.Pair);
     /// <summary>The selection the window was opened with.</summary>
@@ -49,7 +50,7 @@ internal sealed class ActivityPages : IDisposable
     }
 
     /// <summary>Reads the view's selection from its newest row; <paramref name="keepRows"/> keeps the shown rows until the reply.</summary>
-    internal Task Load(bool keepRows = false)
+    internal Task<bool> Load(bool keepRows = false)
     {
         Stop();
         above = [];
@@ -63,7 +64,7 @@ internal sealed class ActivityPages : IDisposable
         if (request != null) return ReadPage(request);
         State = ActivityState.Shown;
         view.Changed();
-        return Task.CompletedTask;
+        return Task.FromResult(false);
     }
 
     /// <summary>Repeats the failed read, or reads the failed logs of the window again.</summary>
@@ -72,7 +73,7 @@ internal sealed class ActivityPages : IDisposable
     /// <summary>Brings an unchanged selection up to date after a status read; <paramref name="logs"/> says a current log or pair name changed.</summary>
     internal Task Refresh(bool logs)
     {
-        if (page == null || Reading || !visible) return Task.CompletedTask;
+        if (page == null || page.Next.Device != null || Reading || !visible) return Task.CompletedTask;
         if (logs) Follow();
         else if (above.Count == 0) _ = Progress();
         return Task.CompletedTask;
@@ -83,6 +84,9 @@ internal sealed class ActivityPages : IDisposable
         if (!visible || Reading || page == null || demand <= 0 ||
             !ActivityReader.CanScroll(page, Display, moreWork, before, above.Count, direction == ActivityRead.Older))
             return Task.FromResult(false);
+        // Downloaded logs have no local waits. Read the current top, including new logs, instead of restoring its old keys.
+        if (page.Next.Device != null && direction == ActivityRead.Newer && demand >= above.Count)
+            return Load(keepRows: true);
         var request = ActivityReader.ScrollRequest(page.Next, direction, demand, above, Display, before);
         return request.Action == ActivityRead.Progress ? Progress(request) : ReadPage(request);
     }
@@ -199,7 +203,7 @@ internal sealed class ActivityPages : IDisposable
             Display = [];
             moreWork = false;
         }
-        view.Accepted();
+        view.Accepted(result?.Refusal);
         Show(page!);
         return true;
     }
@@ -216,9 +220,9 @@ internal sealed class ActivityPages : IDisposable
     // Every chosen log that can still grow has one wait. A closed log needs none, a marked one gets none before it was read again.
     private void Follow()
     {
-        if (page is not { Next: var next } || !visible) return;
+        if (page is not { Next: var next } || next.Device != null || !visible) return;
         if (above.Count == 0) _ = Progress();
-        if (above.Count != 0 || before != null || !(next.Query.Span?.IsRunning ?? next.Query.Until > view.Today)) EndWaits();
+        if (!AtNewest || !(next.Query.Span?.IsRunning ?? next.Query.Until > view.Today)) EndWaits();
         else {
             var known = next.Positions!.ToDictionary(p => (p.Pair, p.Log));
             var logs = known.Values.Where(p => p.Current).Select(p => (p.Pair, p.Log));

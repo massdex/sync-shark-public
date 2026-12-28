@@ -19,6 +19,7 @@ public sealed partial class Host
             var active = members.Keys;
             foreach (var id in active) heldRunners.TryAdd(id,default);
             await Task.WhenAll(active.Select(id => Cancel(id,RunHistory.Paused)));
+            await AttendSender();
             HoldReason = reason;
             if (changed) Changes.Changed();
         } finally { Gate.Release(); }
@@ -28,9 +29,12 @@ public sealed partial class Host
         foreach (var pair in pairs)
             if (heldRunners!.TryGetValue(pair.Id, out var requested)) await LaunchOrSwitchOff(pair, () => LaunchNow(pair,ct,requested));
         heldRunners = null;
+        await AttendSender();
         HoldReason = null;
         Changes.Changed();
     }
+    // The caller holds the gate. The sender stops with the pairs while the network rule holds them, and when the host stops.
+    private Task AttendSender() => started && Sender is { } sender ? sender.AttendAsync(held: stopped || heldRunners != null) : Task.CompletedTask;
     internal Task Rules(PairDef pair, Func<PairRules, PairRules> edit, CancellationToken ct)
     {
         if (LiveMember(pair.Id)?.Loop is {} loop) return loop.UpdateRulesAsync(edit, ct);

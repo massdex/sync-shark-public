@@ -1,0 +1,961 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Act;
+using SyncShark.Dropbox;
+using SyncShark.Host;
+using Fixture = SyncShark.Core.Tests.Host.HostContractChecks.Fixture;
+
+namespace SyncShark.Core.Tests.Host;
+
+/// <summary>Looking at another device of the account, whose pieces this file writes as that device would.</summary>
+internal static class DeviceViewChecks
+{
+    private const string Far = "f00d0000000000000000000000000006", Second = "f00d0000000000000000000000000005", Moved = "movedpair1234567", FirstRun = "f00d0000000000000000000000000003";
+    private static readonly EngineSettings Small = SettingsParser.Load() with { DeviceHistoryPieceBytes = 200 };
+    // Local days, because a period is one of local days. Before the fake clock's start, so no time is one of the future.
+    private static readonly DateTime Day = new(2024, 12, 20, 0, 0, 0, DateTimeKind.Local);
+
+    public static Task Run() => Check.All(
+        new(nameof(PausedWatch), PausedWatch), new(nameof(EachOther), EachOther), new(nameof(TwoViewers), TwoViewers),
+        new(nameof(BusyChoice), BusyChoice), new(nameof(QuietWatch), QuietWatch), new(nameof(LostWatch), LostWatch), new(nameof(SenderWait), SenderWait),
+        new(nameof(RefusedRequest), RefusedRequest), new(nameof(UnreadablePiece), UnreadablePiece), new(nameof(BlockedPage), BlockedPage),
+        new(nameof(OrderedPieces), OrderedPieces), new(nameof(Choice), Choice), new(nameof(ChoiceOffline), ChoiceOffline), new(nameof(Periods), Periods), new(nameof(OnlyThePeriod), OnlyThePeriod),
+        new(nameof(HalfSent), HalfSent), new(nameof(MovedPair), MovedPair), new(nameof(Unfinished), Unfinished), new(nameof(Live), Live), new(nameof(AnswerDuringFirstList), AnswerDuringFirstList),
+        new(nameof(NewName), NewName), new(nameof(Gap), Gap), new(nameof(Damaged), Damaged), new(nameof(Expired), Expired), new(nameof(FirstReport), FirstReport), new(nameof(LaterLog), LaterLog), new(nameof(Vanished), Vanished), new(nameof(Newer), Newer),
+        new(nameof(Offline), Offline), new(nameof(BadIds), BadIds), new(nameof(EmptyStore), EmptyStore), new(nameof(RefusedDisk), RefusedDisk), new(nameof(CommandLine), CommandLine));
+
+    /// <summary>One started host with two connected accounts, both of which reach the same fake Dropbox.</summary>
+    private sealed class Here : IAsyncDisposable
+    {
+        internal readonly FakeDropbox Cloud;
+        internal readonly Fixture F;
+        internal readonly Wire Reader, Writer;
+        internal readonly string[] Accounts = [Connections.CreateConnectionId("one"), Connections.CreateConnectionId("two")];
+        internal string Account => Accounts[0];
+        internal readonly Commands Commands;
+        internal HostApi Api = null!;
+        private readonly List<string> seen = [];
+
+        internal readonly FakeTimeProvider clock = new();
+        internal Here(FakeDropbox? shared = null)
+        {
+            Cloud = shared ?? new(clock);
+            IRemoteReader reader = Wire.Of<Viewer>(Cloud, seen, out Reader);
+            IRemoteWriter writer = Wire.Of<IRemoteWriter>(Cloud, seen, out Writer);
+            F = new(cloud: Cloud, accountFiles: new HomeSpace(reader, writer), clock: clock, systemDeviceName: "Desk");
+            Commands = new(F.Folder.FullName, F.Commands.Api, new(_ => null, (_, _) => { }, _ => { }));
+            foreach (var account in Accounts) Connect(account);
+        }
+        internal void Connect(string account)
+        {
+            var root = F.Folder.FullName;
+            Commands.Connections.SetConnected(root, ref root, account, true);
+        }
+        internal async Task<Here> Start()
+        {
+            await F.Start();
+            Open();
+            return this;
+        }
+        /// <summary>What a start of the app does.</summary>
+        internal void Open() => Api = new(F.Host, Commands);
+        internal string Own => new DeviceStore(F.Folder.FullName).DeviceId();
+        internal string Store => Path.Combine(F.Folder.FullName, ResourceNames.DownloadedHistoryFolder);
+        internal string[] Stored => Directory.Exists(Store) ? Directory.GetFileSystemEntries(Store, "*", SearchOption.AllDirectories) : [];
+        internal int Count(string call) { lock (seen) return seen.Count(name => name == call); }
+        internal int Asked => Count(nameof(IRemoteWriter.UploadAsync));
+        internal int Downloads => Count(nameof(IRemoteReader.DownloadAsync));
+        /// <summary>Waits until a page has done everything about what it heard, and listens again.</summary>
+        internal int Listens => Count(nameof(IRemoteReader.WaitForChangeAsync)) + Count(nameof(IRemoteBrowser.Poll));
+        internal Task Listening(int times, Task from) => HostWaits.Comes($"the page listened {times} times", HostWaits.Until($"listening {times}", () => Listens >= times), from);
+
+        internal async Task<(ApiResult Result, List<DeviceActivity> Told)> Bring(DateTime since, bool ask = false, string device = Far, string? account = null)
+        {
+            List<DeviceActivity> told = [];
+            var result = await Api.Call("device.follow", new DeviceFollow(account ?? Account, device, since, ask, Once: true), default, row => { told.Add(Read<DeviceActivity>(row)); return Task.CompletedTask; });
+            return (result, told);
+        }
+        internal Task<ApiResult> Page(ActivityRequest request) => Api.Call("activity.page", request, default, _ => Task.CompletedTask);
+        internal Task<ApiResult> Page(DateTime since, DateTime until, string show = ActivityFilter.AllActivity, string? pair = null, string search = "", string? device = Far, string? account = null) =>
+            Page(new ActivityRequest(ActivityRead.Open, new(since, until, show, search, [], []), device == null ? null : account ?? Account, pair, Device: device));
+        internal async Task<(DeviceInfo[] Devices, ApiResult Result)> Listed(string? account = null)
+        {
+            var result = await Api.Call("device.list", new DeviceList(account));
+            return (ApiExchange.Optional<DeviceInfo[]>(result) ?? [], result);
+        }
+        public ValueTask DisposeAsync() => F.DisposeAsync();
+    }
+
+    public interface Viewer : IRemoteReader, IRemoteBrowser;
+
+    /// <summary>The fake's reader or writer, which counts its calls and can have no connection.</summary>
+    public class Wire : DispatchProxy
+    {
+        private object inner = null!;
+        private List<string> seen = null!;
+        internal bool Down, Cut, Quiet;
+        internal bool? Retry;
+        internal Func<RemoteSeen, RemoteSeen>? Change;
+        internal TaskCompletionSource<bool>? Held;
+        internal IRemoteReader Home => (IRemoteReader)this;
+        internal Action<string>? Before;
+        internal static T Of<T>(object inner, List<string> seen, out Wire wire) where T : class
+        {
+            var made = Create<T, Wire>();
+            wire = (Wire)(object)made;
+            (wire.inner, wire.seen) = (inner, seen);
+            return made;
+        }
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            lock (seen) seen.Add(method!.Name);
+            if (Down && method.Name is not nameof(IRemoteReader.NewHash)) throw new HttpRequestException("no connection");
+            Before?.Invoke(method.Name);
+            if (method.Name is nameof(IRemoteReader.WaitForChangeAsync) or nameof(IRemoteBrowser.Poll))
+            {
+                var wait = Held?.Task.WaitAsync((CancellationToken)args![1]!) ?? (Quiet ? Task.FromResult(false)
+                    : ((IRemoteReader)inner).WaitForChangeAsync((string)args![0]!, (CancellationToken)args[1]!));
+                Quiet = false;
+                return method.Name == nameof(IRemoteBrowser.Poll) ? Polled(wait) : wait;
+            }
+            if (method.Name == nameof(IRemoteBrowser.Changes)) return Changes((string)args![0]!, (CancellationToken)args[1]!);
+            if (method.Name == nameof(IRemoteReader.ContinueAsync)) Retry = (bool)args![2]!;
+            var answer = method.Invoke(inner, args);
+            if (Change != null && answer is IAsyncEnumerable<RemotePage> listed) return Changed(listed, Change);
+            return Cut && answer is IAsyncEnumerable<RemotePage> pages ? First(pages) : answer;
+        }
+        private async IAsyncEnumerable<RemotePage> Changes(string cursor, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            RemotePage page;
+            do
+            {
+                page = await Home.ContinueAsync(cursor, ct, retry: false);
+                yield return page;
+                cursor = page.Cursor;
+            } while (page.HasMore);
+        }
+        private static async Task<(bool, TimeSpan?)> Polled(Task<bool> wait) => (await wait, null);
+        private static async IAsyncEnumerable<RemotePage> Changed(IAsyncEnumerable<RemotePage> pages, Func<RemoteSeen, RemoteSeen> change)
+        {
+            await foreach (var page in pages) yield return page with { Entries = [.. page.Entries.Select(change)] };
+        }
+        // The folder goes away after the first page of its list.
+        private static async IAsyncEnumerable<RemotePage> First(IAsyncEnumerable<RemotePage> pages)
+        {
+            await foreach (var page in pages)
+            {
+                yield return page;
+                throw new FileNotFoundException();
+            }
+        }
+    }
+
+    /// <summary>Another device: its log is a real file, and its pieces and record go to Dropbox in the format that every device shares.</summary>
+    private sealed class There(Here here, string id, string pair, string run)
+    {
+        private readonly ActivityFolder folder = new(new HomeSpace(here.Cloud, here.Cloud).ForHome());
+        private readonly Dictionary<string, string?> versions = [];
+        internal readonly string Log = Path.Combine(here.F.Folder.CreateSubdirectory("far-" + ResourceNames.NewId()).FullName, ResourceNames.LogFileName(pair + ResourceNames.LogNameSeparator + run));
+        internal string PathOf(int number) => DevicePaths.Piece(id, pair, run, number);
+        internal async Task Put(string path, byte[] content, DateTimeOffset written)
+        {
+            var result = await folder.WriteAsync(path, content, written, versions.GetValueOrDefault(path), default);
+            Check.Require(result.Outcome == Outcome.Done, $"The fixture could not write {path}: {result.Outcome}");
+            versions[path] = result.Facts!.Rev;
+        }
+        internal Task Name(string name, params (string Id, string Name)[] pairs) =>
+            Put(DevicePaths.Record(id), DeviceRecord.Of(id, name, pairs.ToDictionary(item => item.Id, item => item.Name), [], null).Write(), new(Day));
+        internal void Write(params (DateTimeOffset At, string Text)[] lines) => File.AppendAllText(Log, string.Concat(lines.Select(line => line.At.ToString(LogLine.TimestampFormat) + LogLine.FieldSeparator + line.Text + "\r\n")));
+        internal async Task<int> Send(Func<int, bool>? only = null)
+        {
+            var pieces = await ActivityPieces.CutAsync(Log, 0, Small, default).ToListAsync();
+            foreach (var piece in pieces) if (only?.Invoke(piece.Number) != false) await Put(PathOf(piece.Number), piece.Content, piece.Written);
+            return pieces.Count;
+        }
+    }
+
+    private static T Read<T>(JsonElement row) => row.Deserialize<T>(ApiExchange.Reply)!;
+    private static DateTimeOffset At(double hours) => new(Day.AddHours(hours));
+    private static (DateTimeOffset, string) File_(double hours, string path) => (At(hours), LogLine.Effect(nameof(Op.Upload), path, "", nameof(Outcome.Done), 5));
+    private static (DateTimeOffset, string) Starts(double hours, double? shown = null) => (At(shown ?? hours), new RunHistory(RunHistory.AutoSync, LogLine.Requested, At(hours), RunHistory.Running).Line());
+    private static (DateTimeOffset, string) Ends(double from, double to) => (At(to), new RunHistory(RunHistory.AutoSync, LogLine.Requested, At(from), RunHistory.Completed, Uploads: 3).Line());
+    private static ActivityPage PageOf(ApiResult result) => ApiExchange.Optional<ActivityPage>(result) ?? throw new InvalidDataException($"No page: {result.Status} {result.ShownReason()}");
+    private static string[] Rows(ApiResult result) => [.. PageOf(result).Rows.Select(row => $"{row.Line.At:O} {row.Line.Event} {row.Run} {row.PairName}")];
+    private static string[] Files(ApiResult result) => [.. PageOf(result).Rows.Where(row => row.Run == null).Select(row => row.Line.Event.Path)];
+    private static void Same(IEnumerable<string> found, IEnumerable<string> expected, string what) =>
+        Check.Require(found.SequenceEqual(expected), $"{what}: [{string.Join(" | ", found)}] instead of [{string.Join(" | ", expected)}]");
+    private static void Partly(ApiResult result, TextKey why, string what) => Check.Require(result.Status == ApiResult.Partial && result.Refusal == why, $"{what}: {result.Status} {result.Refusal}");
+
+    private static void Nothing(ApiResult result, TextKey why, string what)
+    {
+        Partly(result, why, what);
+        Check.Require(PageOf(result).Rows.Length == 0, what + " has rows");
+    }
+
+    /// <summary>The device sent a run over midnight of three days, a second log beside it, and files on every day.</summary>
+    private static async Task<(There One, There Two)> Days(Here here)
+    {
+        const string pair = "farpair123456789";
+        var one = new There(here, Far, pair, FirstRun);
+        var two = new There(here, Far, Moved, "f00d0000000000000000000000000004");
+        one.Write(Starts(-30), File_(-26, "first.txt"), File_(-1, "before midnight.txt"), File_(0, "at midnight.txt"), File_(3, "night.txt"), File_(23.99, "last of the day.txt"), File_(24, "next day.txt"), Ends(-30, 25), File_(26, "after the run.txt"));
+        two.Write(Starts(5), File_(6, "other.txt"), Ends(5, 7), File_(8, "other later.txt"));
+        await one.Name("Desk", (pair, "Pair A"), (Moved, "Pair B"));
+        Check.Require(await one.Send() > 2 && await two.Send() > 0, "The sample fits in too few pieces");
+        return (one, two);
+    }
+
+    /// <summary>The device with the name of its moved pair, and these lines in its log; nothing of the log is sent yet.</summary>
+    private static async Task<There> Written(Here here, string run, string pairName, params (DateTimeOffset, string)[] lines)
+    {
+        var far = new There(here, Far, Moved, run);
+        await far.Name("Desk", (Moved, pairName));
+        far.Write(lines);
+        return far;
+    }
+
+    /// <summary>The same device after it has sent its log.</summary>
+    private static async Task<There> Sent(Here here, string run, string pairName, params (DateTimeOffset, string)[] lines)
+    {
+        var far = await Written(here, run, pairName, lines);
+        await far.Send();
+        return far;
+    }
+
+    // One real sender and reader per host, with separate local stores and the same home space.
+    private static async Task EachOther()
+    {
+        await using var left = new Here();
+        await using var right = new Here(left.Cloud);
+        foreach (var side in new[] { left, right })
+        {
+            Directory.CreateDirectory(side.F.LogFolder);
+            var log = Path.Combine(side.F.LogFolder, ResourceNames.LogFileName(Moved + ResourceNames.LogNameSeparator + Second));
+            var account = LogLine.Of(LogLine.StageKind, LogLine.LogAccount, "", side.Account, LogLine.EndedOutcome);
+            File.WriteAllLines(log, new[] { (At(-1), account), Starts(-1), File_(1, "one.txt"), File_(24, "two.txt"), File_(25, "three.txt"), Ends(-1, 26) }
+                .Select(line => line.Item1.ToString(LogLine.TimestampFormat) + LogLine.FieldSeparator + line.Item2));
+            side.F.Host.Sender = new(side.F.Host, new(side.F.Folder.FullName), () => [side.Account]);
+            await side.Start();
+            await HostWaits.Until("the run was published", () => side.Cloud.History.Count == (side == left ? 2 : 4));
+        }
+        var (leftId, rightId) = (left.Own, right.Own);
+        Check.Require(leftId != rightId, "The devices share an ID");
+        // The sender already loaded each ID. The readers must not open the ID files again.
+        using (new FileStream(Path.Combine(left.F.Folder.FullName, ResourceNames.StateFolder, ResourceNames.DeviceIdFile), FileMode.Open, FileAccess.Read, FileShare.None))
+        using (new FileStream(Path.Combine(right.F.Folder.FullName, ResourceNames.StateFolder, ResourceNames.DeviceIdFile), FileMode.Open, FileAccess.Read, FileShare.None))
+        await using (var first = new Watching(left, device: rightId))
+        {
+            await using var second = new Watching(right, device: leftId);
+            foreach (var (side, other, watch) in new[] { (left, rightId, first), (right, leftId, second) })
+            {
+                var report = await watch.Next("the other device's report");
+                Check.Require(report.Device.Id == other && report.Device.Problem == null && report.Latest == At(26), "The other device did not arrive");
+                var page = await side.Page(Day, Day.AddDays(2), device: other);
+                Same(Files(page), ["three.txt", "two.txt", "one.txt"], "The real sender's files");
+                Check.Require(page.IsOk() && PageOf(page).Rows.Single(row => row.Run != null).Run is { Uploads: 3 } run && run.Start == At(-1), "The overlapping run was lost");
+                Same(Files(await side.Page(Day.AddDays(1), Day.AddDays(2), device: other)), ["three.txt", "two.txt"], "The second day");
+            }
+            await left.Listening(1, first.Call);
+            await right.Listening(1, second.Call);
+            Check.Require(left.Asked == 4 && right.Asked == 4 && first.Quiet && second.Quiet, "The two watches kept writing");
+        }
+        await left.F.Restart();
+        left.Open();
+        Check.Require((await left.Bring(Day.AddDays(1), device: right.Own)).Result.IsOk(), "The restarted reader did not reload the run");
+        Same(Files(await left.Page(Day.AddDays(1), Day.AddDays(2), device: right.Own)), ["three.txt", "two.txt"], "After restart");
+    }
+
+    private static async Task TwoViewers()
+    {
+        await using var here = await new Here().Start();
+        var (far, _) = await Days(here);
+        await using var first = new Watching(here, ask: false);
+        await first.Next("the first viewer");
+        var downloads = here.Downloads;
+        await using var second = new Watching(here, ask: false);
+        await second.Next("the second viewer");
+        Check.Require(here.Downloads == downloads, "The second viewer downloaded the same pieces");
+        await far.Name("Study", ("farpair123456789", "Pair C"));
+        foreach (var page in new[] { first, second })
+            Check.Require((await page.Next("the new name")).Device.Name == "Study", "Only one viewer saw the change");
+        Check.Require(here.Downloads == downloads + 1, "The viewers fetched the same version twice");
+    }
+
+    // The choice (4.1, 4.4, 7.1).
+    private static async Task Choice()
+    {
+        await using var here = await new Here().Start();
+        Check.Require(await here.Listed() is { Devices.Length: 0, Result.Status: ApiResult.Ok }, "Without the folder there was a device or a failure");
+        await Days(here);
+        await new There(here, here.Own, Moved, Second).Name("This one");
+        here.Cloud.User.CreateFolder(DevicePaths.Root + "/My photos");
+        here.Cloud.User.CreateFolder(DevicePaths.Folder(Second)); // Its record is gone.
+        int lists = here.Count(nameof(IRemoteReader.ChildrenAsync));
+        var (devices, result) = await here.Listed(here.Account);
+        Check.Require(here.Count(nameof(IRemoteReader.ChildrenAsync)) == lists + 1 && here.Count(nameof(IRemoteReader.ReadOneAsync)) == devices.Length, "The device choice listed whole logs for one record");
+        Check.Require(result.IsOk() && devices.Select(device => device.Id).Order().SequenceEqual(new[] { Far, Second }.Order()), "The wrong devices: " + string.Join(", ", devices.Select(device => device.Name)));
+        var desk = devices.Single(device => device.Id == Far);
+        Check.Require(desk is { Name: "Desk", Problem: null } && desk.Account == here.Account && desk.Word == DeviceWords.Device && desk.Bin == DeviceWords.Bin && desk.Pairs["farpair123456789"] == "Pair A" && desk.Pairs[Moved] == "Pair B",
+            $"The device does not describe itself: {desk}");
+        Check.Require(devices.Single(device => device.Id == Second) is { Name: Second, Problem: TextKey.DeviceHistoryIncomplete }, "A device without a record was left out or said nothing");
+        Check.Require((await here.Listed()).Devices.Count(device => device.Id == Far) == 2, "With all accounts, the device does not show once for each");
+        Check.Require(here.Stored.Length == 0 && here.Asked == 0, "The choice downloaded a log or asked a device");
+        Check.Require((await here.Listed("connection-000000000000000000000000")).Result.Status == ApiResult.Absent, "An account that is not connected gave a list");
+    }
+
+    private static async Task BusyChoice()
+    {
+        await using var here = await new Here().Start();
+        var far = await Sent(here, Second, "Pair", File_(1, "first.txt"));
+        foreach (var download in new[] { 1, 2 })
+        {
+            here.Open();
+            var hold = here.Downloads + download;
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            here.Cloud.DuringDownload = () =>
+            {
+                if (here.Downloads != hold) return;
+                started.SetResult();
+                release.Task.GetAwaiter().GetResult();
+            };
+            var bringing = here.Bring(Day);
+            try
+            {
+                await HostWaits.Comes("the held download", started.Task, bringing);
+                var list = await HostWaits.Comes("device list during a download", here.Listed(here.Account), bringing);
+                Check.Require(!bringing.IsCompleted && (download == 1
+                    ? list.Devices is [{ Name: Far, Problem: TextKey.DeviceHistoryIncomplete }]
+                    : list.Devices is [{ Name: "Desk", Problem: null }]), "The choice did not show what was known");
+            }
+            finally { release.SetResult(); await bringing; }
+            Check.Require((await bringing).Told.Single().Device.Name == "Desk", "The page never received the name");
+        }
+        here.Cloud.DuringDownload = null;
+        await far.Name("Study");
+        Check.Require((await here.Listed(here.Account)).Devices is [{ Name: "Study", Problem: null }], "A free device kept its old name");
+    }
+
+    private static async Task ChoiceOffline()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        await here.Listed(here.Account);
+        here.Reader.Down = true;
+        var (devices, result) = await here.Listed(here.Account);
+        Partly(result, TextKey.DeviceHistoryOffline, "The choice without a connection");
+        Check.Require(devices is [{ Name: "Desk" }], "The known device went away with the connection");
+        Check.Require(await here.Listed(here.Accounts[1]) is { Devices.Length: 0, Result: { Status: ApiResult.Partial, Refusal: TextKey.DeviceHistoryOffline } }, "One account showed the devices known of another");
+    }
+
+    // The same rows as the device's own Activity, for every period (4.1, 4.2, 7.2, 7.3).
+    private static async Task Periods()
+    {
+        await using var here = await new Here().Start();
+        var (one, two) = await Days(here);
+        await here.F.AddPaused("Pair A", id: "farpair123456789");
+        await here.F.AddPaused("Pair B", id: Moved);
+        Directory.CreateDirectory(here.F.LogFolder);
+        foreach (var log in new[] { one.Log, two.Log }) File.Copy(log, Path.Combine(here.F.LogFolder, Path.GetFileName(log)));
+        foreach (var (from, to) in new[] { (0, 1), (1, 2), (-1, 0), (-2, 2), (0, 2), (-1, 1) })
+        {
+            here.Open();
+            DateTime since = Day.AddDays(from), until = Day.AddDays(to);
+            Check.Require((await here.Bring(since)).Result.IsOk(), $"Days {from} to {to} did not come");
+            foreach (var show in new[] { ActivityFilter.AllActivity, ActivityFilter.FileChanges, ActivityFilter.Runs })
+                foreach (var (pair, search) in new[] { (null, ""), (Moved, ""), (null, "night"), (null, "pair b") })
+                {
+                    var own = await here.Page(since, until, show, pair, search, device: null);
+                    var far = await here.Page(since, until, show, pair, search);
+                    Check.Require(own.IsOk() && far.IsOk(), $"A page of days {from} to {to} is {own.Status} here and {far.Status} there");
+                    Same(Rows(far), Rows(own), $"{show} of days {from} to {to}, pair {pair}, search '{search}'");
+                }
+        }
+        Check.Require(Files(await here.Page(Day, Day.AddDays(1), pair: Moved)).All(path => path.StartsWith("other", StringComparison.Ordinal)), "One pair shows the files of another");
+        Check.Require((await here.Page(Day, Day.AddDays(1), pair: "unknown")).Status == ApiResult.Absent, "A pair the device does not have gave a page");
+    }
+
+    // Only the pieces that the period needs; a longer period brings the rest, and a page from before is opened again.
+    private static async Task OnlyThePeriod()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        var told = (await here.Bring(Day.AddDays(1))).Told;
+        int few = here.Downloads;
+        Check.Require(told is [{ Latest: { } latest, Device: { Name: "Desk", Problem: null } }] && latest == At(26), "The time of the newest line is " + told.SingleOrDefault()?.Latest);
+        var narrow = PageOf(await here.Page(Day.AddDays(1), Day.AddDays(2)));
+        var row = narrow.Rows.Single(item => item.Run != null && item.Line.Pair == "farpair123456789");
+        var detail = new ActivityRequest(ActivityRead.Open, narrow.Next.Query with { Span = row.Run, SpanEnd = row.Line.RecordEnd }, here.Account, row.Line.Pair, row.Line.Log, Device: Far);
+        var before = PageOf(await here.Page(detail));
+        Partly(await here.Page(Day.AddDays(-2), Day.AddDays(2)), TextKey.DeviceHistoryIncomplete, "A page of days that were not brought");
+        await here.Bring(Day.AddDays(1));
+        Check.Require(here.Downloads == few, "What was here already was downloaded again");
+        await here.Bring(Day.AddDays(-2));
+        Check.Require(here.Downloads > few, "The longer period needed no other piece, so the sample proves nothing");
+        Check.Require((await here.Page(Day.AddDays(-2), Day.AddDays(2))).IsOk(), "The longer period is not whole");
+        var moved = await here.Page(before.Next with { Action = ActivityRead.Newer });
+        Check.Require(moved.Status == ApiResult.Missing, "A detail used positions from before its lines moved");
+        var old = await here.Page(narrow.Next with { Action = ActivityRead.Newer });
+        Check.Require(old.Status == ApiResult.Missing, $"A bookmark from before the lines moved was read as if they had not: {old.Status}");
+    }
+
+    private static async Task HalfSent()
+    {
+        await using var here = await new Here().Start();
+        const string pair = "farpair123456789";
+        var far = new There(here, Far, pair, FirstRun);
+        await far.Name("Desk", (pair, "Pair A"));
+        far.Write(Starts(1), File_(2, "0.txt"));
+        int last = await far.Send() - 1;
+        var length = new FileInfo(far.Log).Length;
+        Check.Require(length / Small.DeviceHistoryPieceBytes == last, "The next line would start another piece");
+        await here.Bring(Day);
+        var half = await here.Page(Day, Day.AddDays(1));
+        var sent = Files(half).Reverse().ToArray();
+        Check.Require(half.IsOk() && sent.Length is > 0 and < 12, $"Half a send gave {sent.Length} files, {half.Status}");
+        Same(sent, Enumerable.Range(0, sent.Length).Select(number => $"{number}.txt"), "Half a send");
+        // The last piece grows and new ones follow; a page that is open goes on from where it was.
+        far.Write([.. Enumerable.Range(1, 11).Select(number => File_(2 + number, $"{number}.txt"))]);
+        Check.Require(await far.Send(number => number >= last) > 3, "The sample fits in too few pieces");
+        await here.Bring(Day);
+        var whole = await here.Page(Day, Day.AddDays(1));
+        Same(Files(whole).Reverse(), Enumerable.Range(0, 12).Select(number => $"{number}.txt"), "The whole send");
+        var resumed = await here.Page(PageOf(half).Next with { Action = ActivityRead.Newer });
+        Check.Require(resumed.IsOk(), "Lines that were only added ended the bookmark");
+        Same(Rows(resumed), Rows(half), "The original window after the last piece grew");
+    }
+
+    // A pair that has moved to another account keeps its old name with its old history.
+    private static async Task MovedPair()
+    {
+        await using var here = await new Here().Start();
+        var far = new There(here, Far, Moved, FirstRun);
+        var before = DeviceRecord.Of(Far, "Desk", new Dictionary<string, string> { [Moved] = "Old name" }, [], null);
+        await far.Put(DevicePaths.Record(Far), DeviceRecord.Of(Far, "Desk", new Dictionary<string, string>(), [Moved], before).Write(), new(Day));
+        far.Write(File_(1, "old.txt"));
+        await far.Send();
+        await here.Bring(Day);
+        var page = await here.Page(Day, Day.AddDays(1), pair: Moved);
+        Check.Require(page.IsOk() && PageOf(page).Rows is [{ PairName: "Old name", Line.Event.Path: "old.txt" }] && (await here.Listed(here.Account)).Devices.Single().Pairs[Moved] == "Old name", "The old history of a moved pair does not open under its old name");
+        Nothing(await here.Page(Day, Day.AddDays(1), account: here.Accounts[1]), TextKey.DeviceHistoryOffline, "The page of the same device under another account");
+    }
+
+    private static async Task Unfinished()
+    {
+        await using var here = await new Here().Start();
+        var far = await Sent(here, FirstRun, "Pair B", Starts(1), File_(2, "during.txt"));
+        await here.Bring(Day);
+        var page = PageOf(await here.Page(Day, Day.AddDays(1)));
+        Check.Require(page.Rows is [{ Run: null, Line.Event.Path: "during.txt" }], "A run without an end shows, or its finished file does not");
+        var progress = await here.Page(new ActivityRequest(ActivityRead.Progress, new(DateTime.Today, DateTime.Today.AddDays(1), ActivityFilter.FileChanges, "", [], []), here.Account, Device: Far, Take: 5, First: 0, Count: 5));
+        Check.Require(progress.IsOk() && PageOf(progress).Rows.Length == 0, "Files in progress of another device: " + progress.Status);
+    }
+
+    /// <summary>A page that stays open.</summary>
+    private sealed class Watching : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource stop = new();
+        private readonly Channel<DeviceActivity> told = Channel.CreateUnbounded<DeviceActivity>();
+        internal readonly Task<ApiResult> Call;
+        internal Watching(Here here, bool ask = true, string? account = null, string device = Far) => Call = here.Api.Call("device.follow", new DeviceFollow(account ?? here.Account, device, Day, ask), stop.Token, async row => await told.Writer.WriteAsync(Read<DeviceActivity>(row)));
+        internal Task<DeviceActivity> Next(string what) => HostWaits.Comes(what, told.Reader.ReadAsync().AsTask(), Call);
+        internal bool Quiet => !told.Reader.TryPeek(out _);
+        public async ValueTask DisposeAsync()
+        {
+            await stop.CancelAsync();
+            await ((Task)Call).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    // One request when the device is picked, and one for each group that brought something (7.2, 7.4).
+    private static async Task Live()
+    {
+        await using var here = await new Here().Start();
+        using var log = LogFiles.OpenApp(here.F.Folder.FullName);
+        var far = await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"));
+        await using (var page = new Watching(here))
+        {
+            Check.Require((await page.Next("the first list")).Latest == At(1), "The first list did not bring the file");
+            await here.Listening(1, page.Call);
+            Check.Require(here.Asked == 2, $"Picking and the first group made {here.Asked} requests");
+            var request = here.Cloud.Snapshot(DevicePaths.Root, recursive: false).Entries.Single(entry => entry.Facts is { IsFolder: false });
+            Check.Require(DevicePaths.RequestOf(PathNames.Name(request.Path)) == (Far, here.Own), "The request is not from this device to that one: " + request.Path);
+            far.Write(File_(2, "two.txt"));
+            await far.Send();
+            Check.Require((await page.Next("the next change")).Latest == At(2), "The change did not reach the open page");
+            Same(Files(await here.Page(Day, Day.AddDays(1))), ["two.txt", "one.txt"], "The open page");
+            await here.Listening(2, page.Call);
+            Check.Require(here.Count(nameof(IRemoteBrowser.Changes)) > 0 && here.Reader.Retry == false, "The viewer waits out a failed continuation");
+            Check.Require(here.Asked == 3, $"One more group made {here.Asked - 2} requests");
+            // What other devices do to their own folders and to the requests is no reason to ask.
+            await new There(here, Second, Moved, Second).Name("Third");
+            // A piece that does not arrive is told, but asks for nothing.
+            here.Reader.Before = call => { if (call == nameof(IRemoteReader.DownloadAsync)) throw new ItemFailedException("piece", TextKey.DownloadIncomplete, null); };
+            far.Write(File_(3, "three.txt"));
+            await far.Send();
+            Check.Require((await page.Next("the failed download")).Device.Problem == TextKey.DeviceHistoryIncomplete, "A failed download was not told");
+            await here.Listening(3, page.Call);
+            Check.Require(here.Asked == 3 && page.Quiet, "A failed download asked again");
+            Partly(await here.Page(Day, Day.AddDays(1), search: "three"), TextKey.DeviceHistoryIncomplete, "A search without the piece");
+            here.Reader.Before = null;
+        }
+        // Refresh: the piece is tried again; a command asks once and ends.
+        var again = await here.Bring(Day, ask: true);
+        Check.Require(again.Result.IsOk() && again.Told.Count == 1 && here.Asked == 4, $"Refresh ended {again.Result.Status} with {here.Asked - 3} requests");
+        // After a restart the request that is there already is replaced, not refused.
+        here.Open();
+        int asked = here.Asked;
+        var old = here.Cloud.History.Count;
+        await here.Bring(Day, ask: true);
+        Check.Require(here.Cloud.History.Count == old + 1 && here.Asked == asked + 2, "The request of an earlier start was not replaced");
+        // Two devices with nothing new: looking again writes only what the user asked for.
+        asked = here.Asked;
+        int listens = here.Listens;
+        await using (var idle = new Watching(here, ask: false))
+        {
+            var same = await idle.Next("the list with nothing new");
+            Check.Require(same is { Latest: not null, Device: { Id: Far, Problem: null } } && same.Device.Account == here.Account, $"With nothing new the report is {same}");
+            await here.Listening(listens + 1, idle.Call);
+            Check.Require(here.Asked == asked && idle.Quiet, "A list with nothing new made a request");
+        }
+        Check.Require(RunLogChecks.ProcessLines(here.F.Folder.FullName).Count(line => line.Contains(nameof(DeviceFollow), StringComparison.Ordinal) && line.Contains(LogFiles.Requested, StringComparison.Ordinal)) >= 3,
+            "Picking and Refresh are not in the app's log");
+    }
+
+    private static async Task QuietWatch()
+    {
+        await using var here = await new Here().Start();
+        var far = await Sent(here, Second, "Pair", File_(1, "first.txt"));
+        await here.Listed(here.Account);
+        var before = here.Downloads;
+        here.Reader.Quiet = true;
+        here.Reader.Before = name =>
+        {
+            if (name == nameof(IRemoteReader.DownloadAsync) && here.Downloads == before + 1)
+                throw new ItemFailedException("piece", TextKey.DownloadIncomplete, null);
+        };
+        await using (var page = new Watching(here, ask: false))
+        {
+            Check.Require((await page.Next("first failure")).Device.Problem == TextKey.DeviceHistoryIncomplete, "No missing piece");
+            await here.Listening(2, page.Call);
+            Check.Require(here.Downloads == before + 1 && here.Asked == 0 && page.Quiet, "An idle watch retried, wrote or reported");
+        }
+        var refresh = await here.Bring(Day, ask: true);
+        Check.Require(refresh.Result.IsOk() && refresh.Told.Single().Latest == At(1) && here.Downloads == before + 2 && here.Asked == 1, "Refresh missed the piece");
+    }
+
+    private static async Task PausedWatch()
+    {
+        await using var here = await new Here().Start();
+        var far = new There(here, Far, Moved, Second);
+        await far.Name("Desk");
+        var pause = here.Cloud.RetryAfter;
+        var before = here.clock.GetUtcNow();
+        here.Reader.Before = name =>
+        {
+            if (name == nameof(IRemoteBrowser.Poll) && here.Listens == 1)
+                throw new RefusedReadException("pause", null, System.Net.HttpStatusCode.TooManyRequests, new(Outcome.Transient, null, null, pause));
+        };
+        await using var page = new Watching(here, ask: false);
+        await page.Next("first list");
+        await HostWaits.Comes("provider pause", HostWaits.Until("pause", () => page.Call.IsCompleted || here.clock.AdvanceToNextTimer()), page.Call);
+        await here.Listening(2, page.Call);
+        Check.Require(here.clock.GetUtcNow() == before + pause && page.Quiet && here.Asked == 1, "The watch ignored the requested pause or repeated the group");
+    }
+
+    private static async Task LostWatch()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        var held = here.Reader.Held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var page = new Watching(here, ask: false);
+        Check.Require((await page.Next("first list")).Device.Problem == null, "Not online to begin with");
+        await here.Listening(1, page.Call);
+        held.SetException(new HttpRequestException("offline"));
+        Partly(await HostWaits.Comes("loss during watch", page.Call), TextKey.DeviceHistoryOffline, "The lost watch");
+        Nothing(await here.Page(Day, Day.AddDays(1), search: "absent"), TextKey.DeviceHistoryOffline, "Offline search");
+        Check.Require(here.Count(nameof(IRemoteBrowser.Poll)) == 1, "The viewer used the feed that waits out network loss");
+    }
+
+    private static async Task SenderWait()
+    {
+        await using var here = await new Here().Start();
+        var far = new There(here, Far, Moved, Second);
+        await far.Name("Desk");
+        var folder = new ActivityFolder((here.Reader.Home, here.Cloud));
+        var path = DevicePaths.Folder(Far);
+        var list = await folder.ListAsync(path, true, default).LastAsync();
+        await far.Name("Study");
+        var next = await folder.FollowAsync(path, list.Cursor, default).LastAsync();
+        Check.Require(next.Entries.Count != 0 && here.Count(nameof(IRemoteReader.WaitForChangeAsync)) == 1 && here.Reader.Retry == true, "The sender stopped waiting out network loss");
+    }
+
+    private static async Task RefusedRequest()
+    {
+        await using var here = await new Here().Start();
+        var (far, _) = await Days(here);
+        here.Writer.Down = true;
+        var (result, told) = await here.Bring(Day, ask: true);
+        Partly(result, TextKey.RequestFailed, "Only the request failed");
+        Check.Require(told.Single().Latest != null && here.Asked == 1 && Files(await here.Page(Day, Day.AddDays(1))).Contains("night.txt"), "Request failure lost history or retried");
+        await using (var page = new Watching(here))
+        {
+            await page.Next("the first list");
+            Check.Require((await page.Next("the refused request")).Device.Problem == TextKey.RequestFailed, "The refusal was not reported");
+            await here.Listening(1, page.Call);
+            here.Cloud.User.Create(PathNames.Child(DevicePaths.Folder(Far), "notes.txt"), [1]);
+            await here.Listening(2, page.Call);
+            Check.Require(here.Asked == 2 && page.Quiet, "An unrelated change repeated the failed request");
+            var later = new There(here, Far, Moved, Second);
+            later.Write(File_(9, "later.txt"));
+            await later.Send();
+            await here.Listening(3, page.Call);
+            Check.Require(here.Asked == 3 && Files(await here.Page(Day, Day.AddDays(1))).Contains("later.txt"), "The watch lost the next group");
+            await page.Next("the arrival");
+            var report = await page.Next("the group refusal");
+            Check.Require(report.Device.Problem == TextKey.RequestFailed, "The next refusal was not reported");
+            here.Writer.Down = false;
+            await far.Name("Study");
+            Check.Require((await page.Next("the next name")).Device is { Name: "Study", Problem: null }, "The watch did not recover");
+            await here.Listening(4, page.Call);
+            Check.Require(here.Asked == 4, "The next group did not ask exactly once");
+        }
+        here.Cloud.Faults.Add(new(nameof(IRemoteWriter.UploadAsync), 0, 1, FaultKind.LostAfterWrite));
+        var lost = (await here.Bring(Day, ask: true)).Result;
+        Partly(lost, TextKey.RequestFailed, "The request lost its reply");
+        Check.Require(lost.Reason == nameof(TextKey.FailDropboxOutcomeUnknown) && here.Asked == 5, "A lost write was replayed or lost its reason");
+    }
+
+    private static async Task UnreadablePiece()
+    {
+        await using var here = await new Here().Start();
+        var far = new There(here, Far, Moved, Second);
+        await far.Name("Desk", (Moved, "Pair"));
+        await here.Bring(Day);
+        var empty = await here.Page(Day, Day.AddDays(1), pair: Moved);
+        Check.Require(empty.IsOk() && PageOf(empty).Rows.Length == 0, "A named pair without pieces did not give an empty page");
+        far.Write(File_(1, "first.txt"));
+        await far.Send();
+        foreach (var missingVersion in new[] { true, false })
+        {
+            here.Reader.Change = item => item.Path == far.PathOf(0) && item.Facts is { } facts
+                ? item with { Facts = missingVersion ? facts with { Rev = null, Size = -1 } : facts with { Modified = 0, Size = -1 } } : item;
+            Partly((await here.Bring(Day)).Result, TextKey.DeviceHistoryIncomplete, "Unreadable metadata");
+            Nothing(await here.Page(Day, Day.AddDays(1)), TextKey.DeviceHistoryIncomplete, "Unreadable search");
+        }
+        here.Reader.Change = null;
+        Check.Require((await here.Bring(Day)).Result.IsOk(), "Valid metadata did not clear the failure");
+        Same(Files(await here.Page(Day, Day.AddDays(1))), ["first.txt"], "Recovered piece");
+    }
+
+    private static async Task BlockedPage()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        await here.Bring(Day.AddDays(-2));
+        var request = new ActivityRequest(ActivityRead.Open, new(Day, Day.AddDays(1), ActivityFilter.AllActivity, "", [], []), here.Account, Device: Far);
+        var page = await here.Api.Call("activity.page", request, default, _ => throw new InvalidDataException("A page waited for a progress reply"));
+        Check.Require(page.IsOk() && PageOf(page).Next.PreviousDay == Day.AddDays(-1), "The previous day was not delivered with the page");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var follow = here.Api.Call("device.follow", new DeviceFollow(here.Account, Far, Day, false), default, _ => { started.TrySetResult(); return release.Task; });
+        await HostWaits.Comes("a suspended progress reply", started.Task, follow);
+        try
+        {
+            var disconnect = here.Api.Call("account.disconnect", new AccountId(here.Account));
+            Check.Require((await HostWaits.Comes("disconnect during progress", disconnect)).IsOk(), "Disconnect failed");
+            here.Connect(here.Account);
+            Nothing(await here.Page(Day, Day.AddDays(1)), TextKey.DeviceHistoryOffline, "Old client after reconnect");
+        }
+        finally { release.SetResult(); }
+        Check.Require((await follow).Status == ApiResult.Absent, "A suspended watch answered after disconnect");
+    }
+
+    private static async Task OrderedPieces()
+    {
+        foreach (int count in new[] { 10, 20 })
+        {
+            await using var here = await new Here().Start();
+            var far = await Written(here, Second, "Pair", [.. Enumerable.Range(0, count).Select(i => File_(count - i, $"{i}.txt"))]);
+            int pieces = await far.Send();
+            Check.Require(pieces > 1 && (await here.Bring(Day)).Result.IsOk(), "Not enough pieces");
+            var page = await here.Page(Day, Day.AddDays(1));
+            Check.Require(Files(page).Length == count && PageOf(page).Next.Positions is [{ Log: Second }], "Cold joining moved lines instead of appending in piece order");
+            await here.Bring(Day);
+            Check.Require(here.Downloads == pieces + 1, "Unchanged pieces came twice");
+        }
+    }
+
+    private static async Task AnswerDuringFirstList()
+    {
+        await using var here = await new Here().Start();
+        var far = await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"));
+        // The answer comes after the list was taken and before the page follows it.
+        var answered = 0;
+        here.Reader.Before = call =>
+        {
+            if (call != nameof(IRemoteReader.DownloadAsync) || Interlocked.Exchange(ref answered, 1) != 0) return;
+            far.Write(File_(2, "answer.txt"));
+            far.Send().GetAwaiter().GetResult();
+        };
+        await using var page = new Watching(here);
+        await page.Next("the first list");
+        Check.Require((await page.Next("the answer")).Latest == At(2), "The answer fell between the list and the following");
+        await here.Listening(2, page.Call);
+        Check.Require(here.Asked == 3, $"The answer led to {here.Asked - 2} further requests");
+    }
+
+    private static async Task NewName()
+    {
+        await using var here = await new Here().Start();
+        var far = await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"));
+        await using var page = new Watching(here);
+        Check.Require((await page.Next("the first list")).Device.Name == "Desk", "The first name is wrong");
+        int downloads = here.Downloads;
+        await far.Name("Study", (Moved, "Pair C"));
+        var now = await page.Next("the new name");
+        Check.Require(now.Device is { Name: "Study", Problem: null } && now.Device.Pairs[Moved] == "Pair C" && now.Latest == At(1) && here.Downloads == downloads + 1, "A new name alone did not reach the open page");
+        Check.Require(PageOf(await here.Page(Day, Day.AddDays(1))).Rows is [{ PairName: "Pair C" }], "The rows keep the old name of the pair");
+    }
+
+    private static Task<There> Long(Here here) =>
+        Written(here, FirstRun, "Pair B", [.. Enumerable.Range(0, 20).Select(number => File_(-20 + number, $"{number}.txt"))]);
+
+    private static async Task Gap()
+    {
+        await using var here = await new Here().Start();
+        var far = await Long(here);
+        Check.Require(await far.Send(number => number != 1) > 3, "The sample fits in too few pieces");
+        var since = Day.AddDays(-2);
+        var (result, told) = await here.Bring(since);
+        Partly(result, TextKey.DeviceHistoryIncomplete, "A piece missing between two others");
+        Check.Require(told.Single().Device.Problem == TextKey.DeviceHistoryIncomplete, "The page is not told of the missing piece");
+        Partly(await here.Page(since, Day.AddDays(1), search: "nothing like it"), TextKey.DeviceHistoryIncomplete, "An empty search over a gap");
+        await far.Send(number => number == 1);
+        Check.Require((await here.Bring(since)).Result.IsOk(), "The piece came and the history is still not whole");
+        Same(Files(await here.Page(since, Day.AddDays(1))).Reverse(), Enumerable.Range(0, 20).Select(number => $"{number}.txt"), "With the piece put between the others");
+    }
+
+    private static async Task Damaged()
+    {
+        await using var here = await new Here().Start();
+        var far = await Long(here);
+        await far.Send();
+        var since = Day.AddDays(-2);
+        await far.Put(far.PathOf(1), "no gzip file at all, only text"u8.ToArray(), At(-10));
+        Partly((await here.Bring(since)).Result, TextKey.DeviceHistoryIncomplete, "A damaged piece");
+        var page = await here.Page(since, Day.AddDays(1), search: "nothing like it");
+        Partly(page, TextKey.DeviceHistoryIncomplete, "An empty search with a damaged piece");
+        Check.Require(Files(await here.Page(since, Day.AddDays(1))).Length is > 0 and < 20, "One damaged piece took the others with it");
+        await far.Put(DevicePaths.Record(Far), "{"u8.ToArray(), new(Day));
+        await far.Send();
+        Partly((await here.Bring(since)).Result, TextKey.DeviceHistoryIncomplete, "A damaged record");
+        Check.Require(PageOf(await here.Page(since, Day.AddDays(1))).Rows is { Length: 20 } rows && rows.All(row => row.PairName == "Pair B"), "A damaged record took the names or the rows that were here");
+        Check.Require((await here.Listed(here.Account)).Devices.Single() is { Name: "Desk", Problem: TextKey.DeviceHistoryIncomplete }, "The choice does not say that the record is damaged");
+    }
+
+    private static async Task Expired()
+    {
+        await using var here = await new Here().Start();
+        var far = await Long(here);
+        await far.Send(number => number > 1);
+        var since = Day.AddDays(-2);
+        Check.Require((await here.Bring(since)).Result.IsOk(), "A missing beginning counts as a gap");
+        var none = await here.Page(since, Day.AddDays(1), search: "nothing like it");
+        Check.Require(none.IsOk() && PageOf(none).Rows.Length == 0, "With everything here an empty search is not simply empty: " + none.Status);
+    }
+
+    // The page waits for the first report, so it comes even when the folder has nothing yet.
+    private static async Task FirstReport()
+    {
+        await using var here = await new Here().Start();
+        here.Cloud.User.CreateFolder(DevicePaths.Folder(Far));
+        await using var page = new Watching(here);
+        var first = await page.Next("the first report");
+        Check.Require(first is { Latest: null, Device: { Id: Far, Problem: TextKey.DeviceHistoryIncomplete } } && first.Device.Account == here.Account, $"With nothing in the folder the report is {first}");
+        var far = await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"));
+        var next = await page.Next("the name");
+        while (next.Latest == null) next = await page.Next("the first file");
+        Check.Require(next is { Device: { Name: "Desk", Problem: null } } && next.Latest == At(1), $"The problem stayed after everything had come: {next}");
+    }
+
+    // A log that comes while a page is open joins when the page is opened again, never as a log that is written here.
+    private static async Task LaterLog()
+    {
+        await using var here = await new Here().Start();
+        var far = await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"));
+        await here.Bring(Day);
+        var open = PageOf(await here.Page(Day, Day.AddDays(1)));
+        var later = new There(here, Far, Moved, "f00d0000000000000000000000000004");
+        later.Write(File_(2, "two.txt"));
+        await later.Send();
+        await here.Bring(Day);
+        var newer = await here.Page(open.Next with { Action = ActivityRead.Newer });
+        Check.Require(newer.IsOk() && PageOf(newer).Next.Positions is [{ Current: false }], "A log of the other device joined the bookmark as one that is written here: " + newer.Status);
+        var again = await here.Page(Day, Day.AddDays(1));
+        Same(Files(again), ["two.txt", "one.txt"], "Opened again");
+        Check.Require(PageOf(again).Next.Positions!.All(place => !place.Current), "A log of the other device counts as one that is written here");
+    }
+
+    // The folder goes away, before a list or between two of its pages: what is here stays, and it is never whole.
+    private static async Task Vanished()
+    {
+        await using var here = await new Here().Start();
+        var far = await Long(here);
+        await far.Send();
+        var since = Day.AddDays(-2);
+        await here.Bring(since);
+        var deleted = 0;
+        here.Cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync), 1, 1, FaultKind.ListingFailed));
+        Partly((await here.Bring(since)).Result, TextKey.DeviceHistoryIncomplete, "A list that broke off");
+        Partly(await here.Page(since, Day.AddDays(1), search: "nothing like it"), TextKey.DeviceHistoryIncomplete, "An empty search after it");
+        here.Reader.Cut = true;
+        Partly((await here.Bring(since)).Result, TextKey.DeviceHistoryIncomplete, "A folder that went away between two pages");
+        Partly(await here.Page(since, Day.AddDays(1), search: "nothing like it"), TextKey.DeviceHistoryIncomplete, "An empty search after that");
+        here.Reader.Cut = false;
+        Check.Require((await here.Bring(since)).Result.IsOk(), "A whole list did not cure it");
+        await using (var page = new Watching(here, ask: false))
+        {
+            await page.Next("the first list");
+            here.Reader.Before = call => { if (call == nameof(IRemoteReader.ContinueAsync) && deleted++ == 0) throw new FileNotFoundException(); };
+            here.Cloud.User.Delete(DevicePaths.Folder(Far));
+            var ended = await HostWaits.Comes("the page ended", page.Call);
+            Partly(ended, TextKey.DeviceHistoryIncomplete, "Following a folder that went away");
+        }
+        Partly((await here.Bring(since)).Result, TextKey.DeviceHistoryIncomplete, "A list of a folder that is gone");
+        var kept = await here.Page(since, Day.AddDays(1));
+        Partly(kept, TextKey.DeviceHistoryIncomplete, "The page after it");
+        Check.Require(Files(kept).Length == 20, "What was downloaded went with the folder");
+        Check.Require((await here.Listed(here.Account)).Devices.Length == 0, "A deleted device is still in the choice");
+        var unknown = await here.Bring(since, device: Second);
+        Check.Require(unknown is { Result: { Status: ApiResult.Failed, Refusal: TextKey.DeviceHistoryIncomplete }, Told.Count: 0 }, $"A device without a folder gave {unknown.Result.Status}");
+        Nothing(await here.Page(since, Day.AddDays(1), device: Second), TextKey.DeviceHistoryIncomplete, "The page of a device without a folder");
+    }
+
+    private static async Task Newer()
+    {
+        await using var here = await new Here().Start();
+        var far = await Long(here);
+        await far.Send();
+        await far.Put(DevicePaths.Record(Far), """{"format":2,"id":"x","name":"Desk","pairs":7}"""u8.ToArray(), new(Day));
+        Check.Require((await here.Listed(here.Account)).Devices.Single() is { Name: "Desk", Problem: TextKey.DeviceFormatNewer }, "The choice does not name the device of a later format");
+        int before = here.Downloads;
+        var (result, told) = await here.Bring(Day.AddDays(-2));
+        Partly(result, TextKey.DeviceFormatNewer, "A later format");
+        Check.Require(told.Single().Device is { Name: "Desk", Problem: TextKey.DeviceFormatNewer } && here.Downloads == before, "Pieces of a later format were read");
+        Check.Require(await here.Page(Day, Day.AddDays(1)) is { Status: ApiResult.Refused, Refusal: TextKey.DeviceFormatNewer }, "A page of a later format opened");
+    }
+
+    private static async Task Offline()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        Nothing(await here.Page(Day, Day.AddDays(1), pair: Moved), TextKey.DeviceHistoryOffline, "The page before anything was downloaded");
+        here.Reader.Down = here.Writer.Down = true;
+        Check.Require(await here.Bring(Day, ask: true) is { Result: { Status: ApiResult.Failed, Refusal: TextKey.DeviceHistoryOffline }, Told.Count: 0 }, "Without a connection and without history");
+        here.Reader.Down = here.Writer.Down = false;
+        await here.Bring(Day);
+        here.Reader.Down = here.Writer.Down = true;
+        var (result, told) = await here.Bring(Day, ask: true);
+        Partly(result, TextKey.DeviceHistoryOffline, "Without a connection");
+        Check.Require(told.Single() is { Latest: not null, Device: { Name: "Desk", Problem: TextKey.DeviceHistoryOffline } }, "The history that is here was not told");
+        foreach (var refused in new[] { true, false })
+        {
+            here.Writer.Down = refused;
+            await using var watch = new Watching(here);
+            Partly(await HostWaits.Comes("the offline report", watch.Call), TextKey.DeviceHistoryOffline, "The offline watch");
+            var news = await watch.Next("the cached history");
+            Check.Require(news.Latest != null && news.Device.Problem == (refused ? TextKey.RequestFailed : TextKey.DeviceHistoryOffline)
+                && watch.Quiet, "The offline report did not distinguish a failed request from a delivered one");
+        }
+        var page = await here.Page(Day, Day.AddDays(1));
+        Partly(page, TextKey.DeviceHistoryOffline, "The page without a connection");
+        Check.Require(Files(page).Contains("night.txt"), "The history that is here does not show");
+    }
+
+    private static async Task BadIds()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        foreach (var bad in new[] { "", "..", "../state", Far.ToUpperInvariant(), Far[1..], Far + "/x" })
+            Check.Require((await here.Bring(Day, ask: true, device: bad)).Result.Status == ApiResult.Invalid && (await here.Page(Day, Day.AddDays(1), device: bad)).Status == ApiResult.Invalid, $"'{bad}' was taken for another device");
+        Check.Require((await here.Bring(Day, ask: true, device: here.Own)).Result.Status == ApiResult.Invalid, "This device was followed as another one");
+        Check.Require((await here.Bring(Day, account: "..")).Result.Status == ApiResult.Absent, "An unknown account was followed");
+        Check.Require(await here.Page(new ActivityRequest(ActivityRead.Open, new(Day, Day.AddDays(1), ActivityFilter.AllActivity, "", [], []), Device: Far)) is { Status: ApiResult.Invalid, Refusal: TextKey.DeviceAccountRequired }, "A device was read without its account");
+        Check.Require(here.Asked == 0 && here.Stored.Length == 0, "A refused call wrote something");
+        // Names that no device writes, among those it does.
+        foreach (var name in new[] { "notes.txt", "..-" + Second + "-0.log.gz", Moved + "-" + Second + "-01.log.gz" }) here.Cloud.User.Create(PathNames.Child(DevicePaths.Folder(Far), name), [1]);
+        Check.Require((await here.Bring(Day)).Result.IsOk(), "A foreign file in the folder spoiled the history");
+        var inside = Path.Combine(here.Store, here.Account, Far);
+        Check.Require(here.Stored.Where(File.Exists).ToArray() is { Length: 2 } logs && logs.All(path => Path.GetDirectoryName(path) == inside), "The store holds something else: " + string.Join(", ", here.Stored));
+    }
+
+    // Empty after a start and after a disconnect, also when the account is connected again (7.3).
+    private static async Task EmptyStore()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        var id = here.Own;
+        await here.Bring(Day);
+        Check.Require(here.Stored.Length != 0, "Nothing was stored, so the check proves nothing");
+        here.Open();
+        Check.Require(here.Stored.Length == 0 && here.Own == id, "A start left downloaded history, or took the device's ID");
+        Nothing(await here.Page(Day, Day.AddDays(1)), TextKey.DeviceHistoryOffline, "The page after a start");
+        await here.Bring(Day);
+        await here.Bring(Day, account: here.Accounts[1]);
+        await using (var page = new Watching(here, ask: false))
+        {
+            await page.Next("the open page");
+            Check.Require((await here.Api.Call("account.disconnect", new AccountId(here.Account))).IsOk(), "The account was not disconnected");
+            Check.Require(here.Stored.All(path => !path.Contains(here.Account, StringComparison.Ordinal)), "A disconnect left the history of its account");
+            Check.Require(await HostWaits.Comes("the open page ended", page.Call) is { Status: ApiResult.Absent, Refusal: TextKey.AccountMissing }, "The open page of a disconnected account goes on");
+        }
+        Check.Require((await here.Page(Day, Day.AddDays(1), account: here.Accounts[1])).IsOk(), "The disconnect took the history of another account");
+        here.Connect(here.Account);
+        Nothing(await here.Page(Day, Day.AddDays(1)), TextKey.DeviceHistoryOffline, "The page of an account that is connected again");
+        Check.Require(here.Stored.All(path => !path.Contains(here.Account, StringComparison.Ordinal)), "Connected again, the account has its old downloads");
+        Check.Require((await here.Bring(Day)).Result.IsOk() && (await here.Page(Day, Day.AddDays(1))).IsOk(), "Connected again, the account cannot be looked at");
+    }
+
+    // A log whose lines could not be put in place counts for nothing, and comes whole at the next try.
+    private static async Task RefusedDisk()
+    {
+        await using var here = await new Here().Start();
+        var far = await Long(here);
+        await far.Send(number => number < 2);
+        var since = Day.AddDays(-2);
+        await here.Bring(since);
+        var log = here.Stored.Single(File.Exists);
+        await far.Send();
+        using (new FileStream(log, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Partly((await here.Bring(since)).Result, TextKey.DeviceHistoryIncomplete, "A log that could not be written");
+        await File.WriteAllTextAsync(log, "half a li"); // As a full disk can leave it.
+        Partly(await here.Page(since, Day.AddDays(1)), TextKey.DeviceHistoryIncomplete, "The page after it");
+        Check.Require((await here.Bring(since)).Result.IsOk(), "The log did not come again");
+        Same(Files(await here.Page(since, Day.AddDays(1))).Reverse(), Enumerable.Range(0, 20).Select(number => $"{number}.txt"), "The log that came again");
+    }
+
+    private static async Task CommandLine()
+    {
+        await using var here = await new Here().Start();
+        var far = await Sent(here, FirstRun, "Pair B", (new DateTimeOffset(DateTime.Today), LogLine.Effect(nameof(Op.Download), "today.txt", "", nameof(Outcome.Done), 5)));
+        async Task<(int Exit, string Output, string Error)> Command(params string[] args)
+        {
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            return (await FixtureCommand.Run(args, here.Api, output, error, default), output.ToString(), error.ToString());
+        }
+        var list = await Command("devices", "list", "--account", here.Account);
+        Check.Require(list.Exit == 0 && JsonSerializer.Deserialize<DeviceInfo[]>(list.Output, ApiExchange.Reply) is [{ Id: Far, Name: "Desk" }], $"devices list gave {list}");
+        var read = await Command("activity", "--account", here.Account, "--device", Far, "--search", "TODAY");
+        Check.Require(read.Exit == 0 && JsonSerializer.Deserialize<ActivityPage>(read.Output, ApiExchange.Reply) is { Rows: [{ PairName: "Pair B", Line.Event.Path: "today.txt" }] }, $"activity --device gave {read}");
+        Check.Require(here.Asked == 1, $"The command made {here.Asked} requests");
+        here.Reader.Down = here.Writer.Down = true;
+        var offline = await Command("activity", "--account", here.Account, "--device", Far);
+        Check.Require(offline.Exit != 0 && offline.Output.Contains("today.txt", StringComparison.Ordinal) && offline.Error.Contains(Text.Get(TextKey.DeviceHistoryOffline), StringComparison.Ordinal), $"Without a connection the command gave {offline}");
+    }
+}

@@ -93,7 +93,7 @@ internal sealed class BaseStore(Db db) : IBaseStore
             RecordKind.ExportOnly => SqlKey.ExportOnly,
             RecordKind.Split => SqlKey.Split,
             _ => throw new ArgumentOutOfRangeException(nameof(a))};
-        using var cmd = c.Cmd(statement, ("p", p), ("k", row.Key), ("note", note), ("old_error", row.LastError), ("next", a.NextTryMs), ("dirty", a.Kind == RecordKind.Unbase || a.Kind == RecordKind.Synced && a.Again), ("new", nextPath), ("path", row.Path),
+        using var cmd = c.Cmd(statement, ("p", p), ("k", row.Key), ("note", note), ("old_error", row.LastError), ("old_tries", row.Tries), ("next", a.NextTryMs), ("dirty", a.Kind == RecordKind.Unbase || a.Kind == RecordKind.Synced && a.Again), ("new", nextPath), ("path", row.Path),
             // The observer can tell the replacing file only after its record: the same baseline once more leaves the notice of the version that won.
             ("moved", MovedEdited(row.LastError)), ("replaced", !cleared && (NoticeKeys.ReplacedLocal(row.LastError) || row.LastError == nameof(TextKey.InfoNewestPcWon))));
         StoreConnection.Facts(cmd, row.Local, row.Remote, row.LocalName, row.RemoteName, "old_");

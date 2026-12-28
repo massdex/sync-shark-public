@@ -40,6 +40,13 @@ internal static class LayoutProbes
         Probe(nested, google + "LoopbackReturn.AcknowledgementPage(true); }", "C6 Google -> LoopbackReturn.AcknowledgementPage");
         Probe(nested, google + "SignIn.RequiredScopes; }", "C6 Google -> SignIn.RequiredScopes");
         Probe(nested, google + "Connections.CreateConnectionId(null!); }", "C6 Google -> Connections");
+        Probe("Google/DriveApi.cs", google + "Connections.IsGoogle(null); }", null);
+        Probe("Google/Nested/Google/DriveApi.cs", google + "Connections.IsGoogle(null); }", "C6 Google -> Connections.IsGoogle");
+        Probe("Google/DriveMedia.cs", google + "ResponseStream.Open(null!, null!, default, null); }", null);
+        Probe("Google/DriveApi.cs", google + "ResponseStream.OrdinaryAllowance; }", null);
+        Probe("Google/Nested/Google/DriveApi.cs", google + "ResponseStream.OrdinaryAllowance; }", "C6 Google -> ResponseStream.OrdinaryAllowance");
+        Probe("Google/Nested/Google/DriveMedia.cs", google + "ResponseStream.Open(null!, null!, default, null); }", "C6 Google -> ResponseStream.Open");
+        Probe(nested, google + "ResponseStream.Open(null!, null!, default, null); }", "C6 Google -> ResponseStream.Open");
         Probe(nested, "namespace SyncShark.Dropbox; class Probe {}", "C1 Google path");
         Probe("Probe.cs", "namespace SyncShark.Google; class Probe {}", "C1 Google path");
         Probe(nested, "namespace SyncShark.Google; public class Wire {}", "C1 public Google");
@@ -67,7 +74,23 @@ internal static class LayoutProbes
 
     internal static void Core(CSharpCompilation compilation, List<string> faults)
     {
-        (string Rule, string Module, string File, string Source)[] cases = [
+        // The one listing of Android's recorder, as it stands there; each change of it below is refused.
+        const string recorder = "using SyncShark.Core.Contracts; using SyncShark.Core.Store; class P { readonly Dictionary<string, IRepairSession> listings = []; " +
+            "async Task List(IObservedStore store, PairDef pair, LocalSeen folder, CancellationToken ct) { var listing = await store.OpenRepairAsync(pair.Id, false, PathNames.Key(RelativePaths.StoredPath(folder.Path)), ct); await listing.AddLocalAsync([folder], ct); } " +
+            "async Task Record(IRepairSession listing, LocalSeen name, CancellationToken ct) { await listing.AddLocalAsync([name], ct); await listing.MergeAsync(true, false, ct); } }";
+        (string? Rule, string Module, string File, string Source)[] cases = [
+            (null, "Android.Storage", "ObservationRecorder.cs", recorder),
+            ("C6 Android.Storage -> IObservedStore.OpenRepairAsync", "Android.Storage", "ObservationRecorder.cs", recorder.Replace("PathNames.Key(RelativePaths.StoredPath(folder.Path))", "null")),
+            ("C6 Android.Storage -> IObservedStore.OpenRepairAsync", "Android.Storage", "ObservationRecorder.cs", recorder.Replace("PathNames.Key", "PathNames.Folder")),
+            ("C6 Android.Storage -> IObservedStore.OpenRepairAsync", "Android.Storage", "ObservationRecorder.cs", recorder.Replace("pair.Id, false", "pair.Id, true")),
+            ("C6 Android.Storage -> IObservedStore.OpenRepairAsync", "Android.Storage", "ObservationRecorder.cs", recorder.Replace("Task List", "Task Other")),
+            ("C6 Android.Storage -> IObservedStore.OpenRepairAsync", "Android.Storage", "ChangeObserver.cs", recorder),
+            ("C6 Android.Storage -> IRepairSession.MergeAsync", "Android.Storage", "ObservationRecorder.cs", recorder.Replace("true, false", "true, true")),
+            ("C6 Android.Storage -> IRepairSession.MergeAsync", "Android.Storage", "ObservationRecorder.cs", recorder.Replace("Task Record", "Task Other")),
+            ("C6 Android.Storage -> IRepairSession.AddRemoteAsync", "Android.Storage", "ObservationRecorder.cs", "class P { void Record(SyncShark.Core.Store.IRepairSession listing) => listing.AddRemoteAsync([],default); }"),
+            ("C6 Android.Storage -> IObservedStore.ApplyRemoteAsync", "Android.Storage", "ObservationRecorder.cs", "class P { void M(SyncShark.Core.Store.IObservedStore store) => store.ApplyRemoteAsync(string.Empty,[],null,default); }"),
+            ("C6 Android.Storage -> DownloadNote.Clear", "Android.Storage", "SelectedFiles.cs", "class P { void M() => SyncShark.Core.Act.DownloadNote.Clear(string.Empty,null); }"),
+            ("C6 Android.Screens -> IObservedStore", "Android.Screens", "Probe.cs", "class P { SyncShark.Core.Store.IObservedStore? store; }"),
             ("C1", "Contracts", "Namespace.cs", "namespace Massdex.Probe { class A {} } class P { Massdex.Probe.A? field; }"),
             ("C2", "Repair", "DecideCall.cs", "class P { void M() => SyncShark.Core.Decide.Decider.For(null!); }"),
             ("C3 file write", "Host", "HostServer.cs", "class P { void M(string file) => File.Delete(file); }"),
@@ -108,8 +131,33 @@ internal static class LayoutProbes
             var path = file == "ReleaseUpdates.cs" ? Path.Combine(CoreLayoutChecks.Arguments.Root, "core", "SyncShark.Cli", "Shared", "Update", file) : file;
             var tree = CSharpSyntaxTree.ParseText(code, path: path); var model = compilation.AddSyntaxTrees(tree).GetSemanticModel(tree);
             if (model.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)) faults.Add($"Invalid {rule} fixture: {code}");
-            if (!LayoutRules.Violations(model, module, file).Any(f => f.StartsWith(rule, StringComparison.Ordinal))) faults.Add($"Undetected {rule} fixture: {code}");
+            var found = LayoutRules.Violations(model, module, file);
+            if (rule == null ? found.Any() : !found.Any(f => f.StartsWith(rule, StringComparison.Ordinal))) faults.Add($"{(rule == null ? "Refused" : "Undetected")} {rule} fixture: {code}");
         }
+    }
+
+    /// <summary>Runs a check on a small Android app on disk: a screen with the forbidden source and a storage file with the allowed one. Only the first may be a fault, and nothing may be read when an input is missing.</summary>
+    internal static void Android(Func<string, CSharpCompilation, SyntaxTree[], IEnumerable<string>> rules, string rule, string forbidden, string allowed, List<string> faults)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var app = AndroidSource.Folder(root.FullName);
+            string screen = Path.Combine("Screens", "Probe.cs"), storage = Path.Combine("Storage", "Probe.cs"), arguments = Path.Combine(root.FullName, "compiler.txt");
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(app, "Screens")).FullName, "Probe.cs"), forbidden);
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(app, "Storage")).FullName, "Probe.cs"), allowed);
+            string[] given = ["/target:library", "/nostdlib", .. CoreLayoutChecks.References().OfType<PortableExecutableReference>().Select(r => "/reference:" + r.FilePath), screen, storage];
+            File.WriteAllLines(arguments, given);
+            var found = AndroidSource.Faults(rule, root.FullName, arguments, rules).ToArray();
+            if (found is not [var fault] || !fault.Contains("Screens", StringComparison.Ordinal) || !fault.Contains(rule, StringComparison.Ordinal))
+                faults.Add($"Android probe for {rule}: {string.Join("; ", found)}");
+
+            // Without the last own source, and with a source and a reference that do not exist: the refusal has to name all three.
+            File.WriteAllLines(arguments, [.. given[..^1], "Absent.cs", "/reference:Absent.dll"]);
+            try { AndroidSource.Faults(rule, root.FullName, arguments, rules); faults.Add("Android was read without all its inputs"); }
+            catch (InvalidDataException error) when (new[] { storage, "Absent.cs", "Absent.dll" }.All(part => error.Message.Contains(part, StringComparison.OrdinalIgnoreCase))) { }
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     private static void Provider(CSharpCompilation compilation, List<string> faults)

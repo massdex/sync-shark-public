@@ -41,7 +41,7 @@ public sealed partial class HostApi
         var (app,pairs) = (listed.App,SettingsBackup.Validate(listed.App,listed.Pairs));
         var rows = new List<RestoreRow>();
         if (p.Pair == null) {
-            var saved = await SetAppSettings(new(app.FixWindowsNames,app.Theme,app.StatusIcons,app.RecycleBinTrimDays,app.MobileData,app.PinFilesHeader,app.MagicCapsule),ct);
+            var saved = await SetAppSettings(new(app.FixWindowsNames,app.Theme,app.StatusIcons,app.RecycleBinTrimDays,app.MobileData,app.PinFilesHeader,app.MagicCapsule,app.DeviceName),ct);
             if (!saved.IsOk()) return saved;
             foreach (var (account,drive) in app.Drives ?? new Dictionary<string,DrivePreference>())
                 if (host.DrivePreferences?.Drives?.ContainsKey(account) != true && await Restored(drive.Title,account,() => RestoreDrive(account,drive,ct)) is { Status: not ApiResult.Ok } failed)
@@ -78,6 +78,7 @@ public sealed partial class HostApi
         if (app.Theme is {} theme) yield return Line(ClientKey.ThemeChoice,ClientText.Get(theme.ToString()));
         if (app.StatusIcons is {} icons) yield return Line(ClientKey.StatusIconStyle,ClientText.Get(icons.ToString()));
         if (app.RecycleBinTrimDays is {} days) yield return Line(ClientKey.BinDays,days);
+        if (app.DeviceName is {} name) yield return Line(ClientKey.DeviceName,name);
         foreach (var choice in ClientText.PhoneChoices(app)) yield return new(ApiResult.Ok,choice);
         foreach (var (account,drive) in app.Drives ?? new Dictionary<string,DrivePreference>())
             yield return Line(ClientKey.AccountDrives,ClientText.BackupLine(Account(account),drive));

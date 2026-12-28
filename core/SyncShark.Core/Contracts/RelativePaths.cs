@@ -18,7 +18,20 @@ public static class RelativePaths
     public static string StoredPath(string listed) => string.Join('/', listed.Split('/').Select(part =>
         IsStoredPart(part) ? part : UnusableMark + part.Replace("\\", "%92").Replace("\0", "%00")));
 
-    /// <summary>Whether a part of the path has a spelling <see cref="StoredPath"/> makes: Dropbox listed the item, but not under this path.</summary>
+    /// <summary>One listed name, reserving refused spellings even when the name literally looks like one.</summary>
+    public static string StoredPart(string name, string id) =>
+        IsStoredPart(name) && !name.Contains('/') && !IsRespelledPart(name) ? name : RefusedSpelling(name, id);
+
+    /// <summary>A refused name or one of several claimants. Hex keeps case-sensitive IDs distinct under path folding.</summary>
+    public static string RefusedSpelling(string name, string id) => UnusableMark +
+        PathNames.Composed(name).Replace("%", "%37").Replace("/", "%47").Replace("\\", "%92").Replace("\0", "%00") +
+        "%00" + Convert.ToHexStringLower(Encoding.UTF8.GetBytes(id));
+
+    /// <summary>The name in a refused part. Only the last NUL separates the ID; restore literal percents last.</summary>
+    public static string RealName(string part) => part[UnusableMark.Length..part.LastIndexOf("%00", StringComparison.Ordinal)]
+        .Replace("%00", "\0").Replace("%92", "\\").Replace("%47", "/").Replace("%37", "%");
+
+    /// <summary>Whether a part of the path has a spelling <see cref="StoredPath"/> or <see cref="RefusedSpelling"/> makes.</summary>
     public static bool IsRespelled(string path) => path.Split('/').Any(IsRespelledPart);
     private static bool IsRespelledPart(string part) => part.StartsWith(UnusableMark, StringComparison.Ordinal) &&
         !IsStoredPart(part[UnusableMark.Length..].Replace("%92", "\\").Replace("%00", "\0"));
@@ -26,7 +39,7 @@ public static class RelativePaths
     /// <summary>The most UTF-8 bytes a name can have on Android: NAME_MAX of the Linux UAPI limits.h, which leaves out the NUL (byte.MaxValue).</summary>
     public const int AndroidNameBytes = byte.MaxValue;
 
-    /// <summary>Whether Android cannot use this part of a path: no name, one with a NUL, one that is too long, or a spelling <see cref="StoredPath"/> makes.</summary>
+    /// <summary>Whether Android cannot use this part of a path: no name, one with a NUL, one that is too long, or a spelling <see cref="StoredPath"/> or <see cref="RefusedSpelling"/> makes.</summary>
     public static bool AndroidRefuses(string part) => part is "" or "." or ".." || part.Contains('\0') || IsRespelledPart(part) || Encoding.UTF8.GetByteCount(part) > AndroidNameBytes;
     internal static string JoinSegments(ReadOnlySpan<char> span)
     {

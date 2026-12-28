@@ -133,14 +133,17 @@ internal sealed class AccountTree(TimeProvider clock)
             if (Delete(path, Get(path)?.Facts?.Rev).Outcome != Outcome.Done) throw new IOException(path);
         }
     }
-    // The root travels with the log offset, so cursors can be resumed after the reader restarts.
-    internal static string Cursor(string root, int pos) => pos.ToString(CultureInfo.InvariantCulture) + ":" + root;
-    internal (string Root, int Pos) Parse(string cursor)
+    // What a listing covers, and so what following it reports: everything below its folder, or only the folder's direct children.
+    private const char EverythingBelow = ':', DirectChildren = '>';
+    private static bool Covers(string root, bool recursive, string path) => recursive ? Below(path, root) : PathNames.Same(PathNames.Parent(path), root);
+    // The root and what the listing covers travel with the log offset, so cursors can be resumed after the reader restarts.
+    internal static string Cursor(string root, int pos, bool recursive) => pos.ToString(CultureInfo.InvariantCulture) + (recursive ? EverythingBelow : DirectChildren) + root;
+    internal (string Root, int Pos, bool Recursive) Parse(string cursor)
     {
-        int split = cursor.IndexOf(':');
+        int split = cursor.AsSpan().IndexOfAny(EverythingBelow, DirectChildren);
         if (split < 1 || !int.TryParse(cursor.AsSpan(0, split), NumberStyles.None, CultureInfo.InvariantCulture, out int pos) || pos > log.Count)
             throw new ListingCursorResetException(new InvalidDataException(cursor));
-        return (cursor[(split + 1)..], pos);
+        return (cursor[(split + 1)..], pos, cursor[split] == EverythingBelow);
     }
     // Seed after creating the entry: unreadable metadata is present, not a deletion or a new revision.
     internal void SeedUnreadable(string remotePath)
@@ -155,7 +158,7 @@ internal sealed class AccountTree(TimeProvider clock)
     {
         lock (tree) absent.Add(PathOf(remotePath), record);
     }
-    internal string HeadCursor(string remotePath) { lock (tree) return Cursor(PathOf(remotePath), log.Count); }
+    internal string HeadCursor(string remotePath) { lock (tree) return Cursor(PathOf(remotePath), log.Count, true); }
     internal (RemoteSeen[] Entries, string Cursor) Snapshot(string remotePath, bool includeDeleted = false, bool recursive = true)
     {
         string root = PathOf(remotePath);
@@ -165,23 +168,23 @@ internal sealed class AccountTree(TimeProvider clock)
             if (root.Length != 0 && Get(root)?.Facts?.IsFolder != true) throw new InventoryIncompleteException(root, null);
             var rows = tree.Values.AsEnumerable();
             if (includeDeleted) rows = rows.Concat(absent.Keys.Select(p => new RemoteSeen(p, null)));
-            var snapshot = rows.Where(r => recursive ? Below(r.Path, root) : PathNames.Same(PathNames.Parent(r.Path), root)).OrderBy(r => r.Path, StringComparer.Ordinal).ToArray();
-            return (snapshot, Cursor(root, log.Count));
+            var snapshot = rows.Where(r => Covers(root, recursive, r.Path)).OrderBy(r => r.Path, StringComparer.Ordinal).ToArray();
+            return (snapshot, Cursor(root, log.Count, recursive));
         }
     }
     internal RemotePage Continue(string cursor, int size)
     {
         lock (tree)
         {
-            var (root, pos) = Parse(cursor);
+            var (root, pos, recursive) = Parse(cursor);
             List<RemoteSeen> rows = [];
             while (pos < log.Count)
             {
                 var entry = log[pos];
-                if (Below(entry.Path, root)) { if (rows.Count == size) break; rows.Add(entry); }
+                if (Covers(root, recursive, entry.Path)) { if (rows.Count == size) break; rows.Add(entry); }
                 pos++;
             }
-            return new(rows, Cursor(root, pos), pos < log.Count);
+            return new(rows, Cursor(root, pos, recursive), pos < log.Count);
         }
     }
     /// <summary>Completes once the log has an entry after the cursor.</summary>

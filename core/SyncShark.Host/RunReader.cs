@@ -5,8 +5,10 @@ using SyncShark.Cli.Shared.Api;
 
 namespace SyncShark.Host;
 
-internal sealed class RunReader(Host host, LogFiles files)
+/// <summary>Reads the run logs of this device, or those downloaded from another one into the folder given.</summary>
+internal sealed class RunReader(Host host, LogFiles files, string? downloaded = null)
 {
+    private string Logs => downloaded ?? host.Logs;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> lastRepairs = new();
     internal void Evict(string id) => lastRepairs.TryRemove(id, out _);
     internal async Task<(SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string id,CancellationToken ct) {
@@ -25,7 +27,7 @@ internal sealed class RunReader(Host host, LogFiles files)
             RunInfo? previous=null;
             // Filesystems may truncate the last write to a whole second.
             var cutoff=input.Since is {} since ? DateTimeOffset.FromUnixTimeSeconds(since.ToUnixTimeSeconds()) : (DateTimeOffset?)null;
-            foreach(var (id,file) in files.Retained(host.Logs,input.Pair)) {
+            foreach(var (id,file) in files.Retained(Logs,input.Pair)) {
                 ct.ThrowIfCancellationRequested();
                 var current=host.CurrentLog(input.Pair);
                 bool active=current?.Id==id;
@@ -55,7 +57,7 @@ internal sealed class RunReader(Host host, LogFiles files)
         ActivityRequest? request,string? name,Func<string,bool>? field,Func<string,bool>? label,ActivityBlockWindow? window) {
         if (!Guid.TryParseExact(input.Log,ResourceNames.IdFormat,out _) || input.After < 0 || input.End < input.After || input.Until < input.Since ||
             input.Older != null && (input.After != 0 || input.Older.Before < 0)) return new(ApiResult.Invalid);
-        var path = files.Resolve(host.Logs,input.Pair,input.Log);
+        var path = files.Resolve(Logs,input.Pair,input.Log);
         if (path == null) return new(ApiResult.Invalid);
         try {
             var log = host.CurrentLog(input.Pair);

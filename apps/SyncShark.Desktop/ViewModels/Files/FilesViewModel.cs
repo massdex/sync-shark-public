@@ -114,6 +114,8 @@ public sealed partial class FilesViewModel : ViewModelBase
     public AsyncRelayCommand ToggleView { get; }
     public AsyncRelayCommand OpenOnline { get; }
 
+    internal Action<string>? SearchActivity { get; set; }
+
     internal void Scope(string id)
     {
         scope = id;

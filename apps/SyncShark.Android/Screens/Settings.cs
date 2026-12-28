@@ -243,7 +243,7 @@ internal sealed class Settings(Main ui)
         menuButton.ContentDescription = string.Format(ui.GetString(Resource.String.pair_action), name, ui.GetString(Resource.String.row_options));
         menuButton.Click += (_, _) =>
         {
-            var popup = ChoiceMenu.Popup(menuButton, name);
+            var popup = ChoiceMenu.Sheet(ui, name);
             ChoiceMenu.Add(popup, ClientText.Get(ClientKey.RefreshAccount), GlyphPaths.Refresh, () => { LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, nameof(ClientKey.RefreshAccount)); ui.Run(refresh, token); });
             ChoiceMenu.AddCopy(popup, ui, ClientText.Format(ClientKey.CopyConnectionId, account.Id), account.Id);
             if (connected) ChoiceMenu.AddLink(popup, ui, ClientKey.ManageDropbox, DropboxFolderLink.Account);

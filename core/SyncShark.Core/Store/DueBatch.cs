@@ -26,19 +26,17 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
         } // Unproven coverage leaves ordinary sync in charge.
     }
 
-    internal static (DueBatch Batch, long? NextDueMs) Read(Db db, string pairId, long nowMs, int limit, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        using var c = db.Connect();
-        using var tx = c.Connection.BeginTransaction(deferred: true);
-        c.Transaction = tx;
-        var pair = PairStore.One(c, pairId);
-        var scope = ObservedStore.Scope(c, pair);
-        var (selected, candidates) = ReadCandidates(c, pair, nowMs, limit);
-        var moves = Match(c, pair.Id, candidates, nowMs, ct, scope, row => selected.TryAdd(row.Key, row));
-        var (due, file) = selected.Count == 0 ? NextDue(c, pairId, nowMs) : default;
-        return (new(selected.Values.ToArray(), moves, pair, scope) { WaitingFile = file }, due);
-    }
+    internal static (DueBatch Batch, long? NextDueMs) Read(Db db, string pairId, long nowMs, int limit, CancellationToken ct) =>
+        db.Read(c =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var pair = PairStore.One(c, pairId);
+            var scope = ObservedStore.Scope(c, pair);
+            var (selected, candidates) = ReadCandidates(c, pair, nowMs, limit);
+            var moves = Match(c, pair.Id, candidates, nowMs, ct, scope, row => selected.TryAdd(row.Key, row));
+            var (due, file) = selected.Count == 0 ? NextDue(c, pairId, nowMs) : default;
+            return (new DueBatch(selected.Values.ToArray(), moves, pair, scope) { WaitingFile = file }, due);
+        }, ct);
 
     // The earliest next try, and its file when no other item has one: beside one min(), SQLite reads a column from the row of the minimum
     // (sqlite.org/lang_select.html, bare columns). Any other item counts, also one that is held or excluded: asking whether it could run

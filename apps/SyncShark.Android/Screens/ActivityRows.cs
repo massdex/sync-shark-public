@@ -168,7 +168,7 @@ internal class ActivityRows(Main ui, HistoryPage history, Action<HistoryRow> det
     }
     protected override void Menu(View anchor,HistoryRow entry)
     {
-        var popup=ChoiceMenu.Popup(anchor,Title(entry));
+        var popup=ChoiceMenu.Sheet(ui,Title(entry));
         if(entry.Line.IsPerFile && !string.IsNullOrEmpty(entry.Line.Event.Path)) ChoiceMenu.Add(popup,ClientText.Get(ClientKey.CopyRelativePath),GlyphPaths.Copy,()=>ui.Run(()=>{
             var clipboard=(global::Android.Content.ClipboardManager)ui.GetSystemService(Context.ClipboardService)!;
             clipboard.PrimaryClip=ClipData.NewPlainText(ClientText.Get(ClientKey.RelativePath),entry.Line.Event.Path);
@@ -181,7 +181,7 @@ internal class ActivityRows(Main ui, HistoryPage history, Action<HistoryRow> det
         popup.Show();
     }
     /// <summary>Keeps the row of an open menu lit.</summary>
-    internal static void Light(PopupMenu menu,View anchor)
+    internal static void Light(global::Android.App.Dialog menu,View anchor)
     {
         var row=anchor;
         while(row.FindViewById(Resource.Id.row_title)==null) row=(View)row.Parent!;

@@ -43,7 +43,7 @@ internal static class DrivePeerChecks
         var account=Connections.CreateConnectionId("fixture-account");
         var commands=new Commands(root,DropboxProviderChecks.BoundApi(http,TimeProvider.System),new CredentialStoreChecks.Vault().Store());
         commands.Connections.SetConnected(root,ref root,account,true);
-        var host=new Server(_=>throw new InvalidOperationException()); host.Drives.AttachDrives(new HostApi(host,commands));
+        var host=new Server(_=>throw new InvalidOperationException()) { PublishTopology = _ => { } }; host.Drives.AttachDrives(new HostApi(host,commands));
         return (host,commands,account);
     }
     /// <summary>A Windows shell that lives until its command ends or its input is closed.</summary>
@@ -68,7 +68,7 @@ internal static class DrivePeerChecks
     }
     // A stop gives up a set-up that can still be given up, and the next set-up waits for one that cannot.
     internal static async Task SetupCancellation() {
-        var host=new Server(_=>throw new InvalidOperationException());
+        var host=new Server(_=>throw new InvalidOperationException()) { PublishTopology = _ => { } };
         using var stop=new CancellationTokenSource();
         var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var ended=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -216,7 +216,7 @@ internal static class DrivePeerChecks
     }
     public static async Task Run()
     {
-        var host = new Server(_ => throw new InvalidOperationException());
+        var host = new Server(_ => throw new InvalidOperationException()) { PublishTopology = _ => { } };
         await CheckRuntimeSetup(host);
         await CheckOccupiedLetterBeforeSetup();
         await GoogleDriveRefused();

@@ -48,7 +48,8 @@ public static class LocalInventory
         path = PathNames.Composed(path);
         var facts = path == missed ? null : Read(Path.Combine(pair.LocalRoot, path));
         if (facts != null || System.Text.Ascii.IsValid(path)) return new(path, facts);
-        return PathNames.Resolve(pair.LocalRoot, path, Read, static name => LocalWrites.CheckedParts(name)) ?? new(path, LocalFacts.Unread(false));
+        return PathNames.Resolve(pair.LocalRoot, path, Read, static name => LocalWrites.CheckedParts(name)) ??
+            throw new IOException(Text.Get(TextKey.FailChanged, (TextArg.Path, path))); // Proved neither there nor gone: the callers keep what is known.
     }
 
     internal static LocalFacts? Read(string fullPath)

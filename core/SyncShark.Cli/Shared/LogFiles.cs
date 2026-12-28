@@ -323,11 +323,13 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
             }
         }
     }
-    internal IEnumerable<(string Id,FileInfo File)> Retained(string folder,string pair) {
+    internal IEnumerable<(string Id,FileInfo File)> Retained(string folder,string pair) =>
+        Kept(folder,pair+ResourceNames.LogNameSeparator+ResourceNames.LogPattern).Where(log => log.Pair == pair).Select(log => (log.Id,log.File));
+    /// <summary>Every run log in the folder, also of pairs that are gone.</summary>
+    internal static IEnumerable<(string Pair,string Id,FileInfo File)> Kept(string folder,string pattern = ResourceNames.LogPattern) {
         var root = new DirectoryInfo(folder); if (!root.Exists) yield break;
-        var prefix = pair+ResourceNames.LogNameSeparator;
-        foreach (var file in root.EnumerateFiles(prefix+ResourceNames.LogPattern)) {
-            if (LogId(file.Name, out var owner) is {} id && owner == pair) yield return (id,file);
+        foreach (var file in root.EnumerateFiles(pattern)) {
+            if (LogId(file.Name, out var pair) is {} id && pair != null) yield return (pair,id,file);
         }
     }
     internal async Task<(Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string folder,string pair,int buffer,CancellationToken ct) {
@@ -411,11 +413,13 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
         return new(copy,replace?FileMode.CreateNew:FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.Read|FileShare.Delete,1,true);
     }
     internal static bool Owned(string path) => LogId(path, out var pair) != null && pair != null;
-    // Process logs have no pair. Older pairs kept their original alphanumeric ids.
+    // Older pairs kept their original alphanumeric ids.
+    internal static bool IsPairId(string id) => id.Length != 0 && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c));
+    // Process logs have no pair.
     private static string? LogId(string path, out string? pair) {
         var ids = Path.GetFileNameWithoutExtension(path).Split(ResourceNames.LogNameSeparator);
         pair = ids.Length == 1 ? null : ids[0];
-        if (pair != null && (ids.Length != 2 || pair.Length == 0 || !pair.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c)))) return null;
+        if (pair != null && (ids.Length != 2 || !IsPairId(pair))) return null;
         var id = ids[^1];
         return path.EndsWith(ResourceNames.LogExtension,StringComparison.OrdinalIgnoreCase) && id.Length == ResourceNames.IdLength &&
             Guid.TryParseExact(id,ResourceNames.IdFormat,out _) ? id : null;

@@ -75,7 +75,7 @@ internal static class FolderPickerTests
             query.Text="";
         });
         Tap(Resource.Id.folder_save); Check.Require(kept==true,"Save did not keep the draft");
-        await LoadingPhone(runner,main,disk.Root,child);
+        await LoadingPhone(runner,main,disk.Root,child); runner.RunOnMainSync(()=>LittleRoom(main));
         ManyFolders(runner,main,(rows,model)=>new PhoneFolderPicker(main,_=>{},model,_=>Task.FromResult(rows),null!,null,()=>false).Show(disk.Root)); Tap(Resource.Id.folder_cancel);
         // Listed, then gone: the tap says why, and the folder on screen stays. Notices a log that gets more than the kind of the failure.
         var gone=Directory.CreateDirectory(Path.Combine(disk.Root,"picker-gone")).FullName; Open(); await Listed("picker-gone"); Directory.Delete(gone); var refused=UpdateCheckTests.Results(nameof(FolderChildren));
@@ -141,7 +141,7 @@ internal static class FolderPickerTests
         }
         async Task Own() {
             runner.RunOnMainSync(()=>Check.Require(Entry(storage)!.PerformClick(),storage)); await UiWait.Rendered(runner,main,()=>Row(name)!=null,"the app's own folder page");
-            runner.RunOnMainSync(()=>Check.Require(main.Title==action && Find<TextView>(Resource.Id.folder_hint).Text=="" && Names().First()==Path.GetFileName(root),"The folder page has another title or folder, or speaks of sync"));
+            runner.RunOnMainSync(()=>Check.Require(main.Title==action && main.Page.FindViewById(Resource.Id.folder_hint) is {Visibility:ViewStates.Gone} && Names().First()==Path.GetFileName(root),"The folder page has another title or folder, or speaks of sync"));
         }
         Task<string?> Window(Intent? data)=>Answered(Intent.ActionOpenDocumentTree,null,data,async ()=>{
             var folder=await Asked(); runner.RunOnMainSync(()=>Check.Require(Entry(choose)!.PerformClick(),choose)); return await End("the answer of Android's folder window",folder);
@@ -257,7 +257,7 @@ internal static class FolderPickerTests
             WalkerReads(runner,main); await WalkerMarks(runner,main,Tap); WalkerCreates(runner,main,Tap);
             PairBrowser? wide=null; ManyFolders(runner,main,(rows,model)=>{
                 wide=PairBrowser.AccountRoot(main,account,account); wide.Children=_=>Task.FromResult(rows); wide.Model=model; wide.Show(start,"",_=>{},()=>false);
-            }); runner.RunOnMainSync(wide!.Detach);
+            }); runner.RunOnMainSync(wide!.Detach); await StartsAtTop(runner,main);
             Open(); runner.RunOnMainSync(picker.Back);
             Check.Require(exits==1 && result==false,"Back committed or failed to return");
             Open(); Tap(Resource.Id.folder_cancel); Check.Require(exits==2 && result==false,"Cancel committed or failed to return");
@@ -297,6 +297,85 @@ internal static class FolderPickerTests
         } finally { runner.RunOnMainSync(picker.Detach); }
     }
 
+    /// <summary>A folder with more folders than fit starts with its path and its hint in sight, with touch and without, also when it is opened from the end of such a list and its rows are there at once. Without touch the focus never leaves the list while the folder opens.
+    /// Would notice a list that starts below its head, one that keeps the place of the folder before, and a focus that jumps to the bar, also when it comes back.</summary>
+    private static async Task StartsAtTop(Instrumentation runner,Main main)
+    {
+        const string start="long-list"; FolderChild[] rows=[..Enumerable.Range(0,200).Select(at=>new FolderChild("item-"+at,true))]; var last=rows[^1].Name;
+        bool found=false; runner.RunOnMainSync(()=>found=main.Window!.DecorView.IsInTouchMode);
+        try {
+            foreach(var touch in new[]{false,true}) {
+                var picker=PairBrowser.AccountRoot(main,start,start); picker.Children=_=>Task.FromResult(rows);
+                void Top(string folder) { UiWait.Rest(runner); runner.RunOnMainSync(()=>{
+                    var list=Find<ListView>(Resource.Id.folder_children); var first=list.GetChildAt(0)!;
+                    Check.Require(list.CanScrollVertically(1) && list.FirstVisiblePosition==0 && first.Top==0 && Find<TextView>(Resource.Id.folder_hint).Text==ClientText.Get(ClientKey.PickerTick) && Crumbs().Length!=0 && Names().First()==folder,
+                        $"{folder} does not start at its top, touch {touch}: line {list.FirstVisiblePosition} at {first.Top}");
+                }); }
+                // Android reports each change of focus right after it was made, also one that is undone later.
+                bool stayed=true; ListView? folders=null; var window=main.Window!.DecorView.ViewTreeObserver!; void Moved(object? sender,ViewTreeObserver.GlobalFocusChangeEventArgs e) => stayed&=folders!.HasFocus;
+                try {
+                    await UiWait.Rendered(runner,main,()=>main.HasWindowFocus,"Main has the window focus");
+                    bool inTouch=false; int[] at=new int[2]; int width=0,height=0;
+                    runner.RunOnMainSync(()=>{ var decor=main.Window!.DecorView; inTouch=decor.IsInTouchMode; decor.GetLocationOnScreen(at); width=decor.Width; height=decor.Height; });
+                    // An open window takes a requested mode in only at a new layout, so leave or enter it with a real key or touch.
+                    if(inTouch!=touch) {
+                        if(touch) {
+                            var when=global::Android.OS.SystemClock.UptimeMillis();
+                            using var down=MotionEvent.Obtain(when,global::Android.OS.SystemClock.UptimeMillis(),MotionEventActions.Down,at[0]+width/2f,at[1]+height/2f,0)!;
+                            using var cancel=MotionEvent.Obtain(when,global::Android.OS.SystemClock.UptimeMillis(),MotionEventActions.Cancel,at[0]+width/2f,at[1]+height/2f,0)!;
+                            try { runner.SendPointerSync(down); runner.SendPointerSync(cancel); } finally { down.Recycle(); cancel.Recycle(); }
+                        } else runner.SendKeyDownUpSync(Keycode.DpadDown);
+                    }
+                    await UiWait.Rendered(runner,main,()=>main.Window!.DecorView.IsInTouchMode==touch,"touch "+touch);
+                    runner.RunOnMainSync(()=>picker.Show(start,"",_=>{},()=>false)); Top(start);
+                    runner.RunOnMainSync(()=>{ var row=Reach(last)!; folders=Find<ListView>(Resource.Id.folder_children); window.GlobalFocusChange+=Moved; Check.Require((touch || row.RequestFocus()) && row.PerformClick(),last); }); Top(last);
+                    runner.RunOnMainSync(()=>Check.Require(touch || stayed && Find<ListView>(Resource.Id.folder_children).HasFocus,"The focus left the list of the opened folder"));
+                } finally { runner.RunOnMainSync(()=>{ window.GlobalFocusChange-=Moved; picker.Detach(); }); }
+            }
+        } finally { runner.SetInTouchMode(found); }
+    }
+
+    /// <summary>With text at 1.5, between all the bars of the pair page, with its title, its way back, the bell, Cancel and Save: a whole folder row can be scrolled to on a phone on its side. On an upright one with its keyboard open the search stays whole above the list, and a whole row can be scrolled to while the title has one line; with a title of two lines only the picture and the name of a folder have room.
+    /// Would notice a path, a sign or a hint that keeps its room above the list, and a sign that got smaller.</summary>
+    private static void LittleRoom(Main main)
+    {
+        const int longer=720,shorter=360; // The picture profile of large text, in dp.
+        const int bars=24,keyboard=280; // The status bar and the line for gestures, each, and a keyboard above that line.
+        var config=new global::Android.Content.Res.Configuration(main.Resources!.Configuration){FontScale=1.5f};
+        using var context=new ContextThemeWrapper(main.CreateConfigurationContext(config),Resource.Style.ShellTheme);
+        var inflater=LayoutInflater.From(context)!; inflater.Factory2=main.LayoutInflater.Factory2; // Texts get the line height of the app.
+        var chosen=ClientText.Get(ClientKey.DropboxFolderBrowserTitle);
+        foreach(var (upright,title,lines) in new[]{(false,chosen,1),(true,"here",1),(true,chosen,2)}) {
+            var shell=inflater.Inflate(Resource.Layout.screen_shell,null)!; var bar=shell.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!;
+            // As the screens of the app set up their bar: long words take a second line.
+            bar.ChildViewAdded+=(_,e)=>{ if(e.Child is TextView words) { words.SetSingleLine(false); words.SetMaxLines(2); } };
+            bar.Title=title; bar.Subtitle=main.GetString(Resource.String.picker_storage); bar.NavigationIcon=ActivityIcon.Sign(context,GlyphPaths.Next);
+            var bell=bar.Menu!.Add(0,Resource.Id.notices_action,0,ClientText.Get(ClientKey.Notices))!; bell.SetShowAsAction(ShowAsAction.Always); bell.SetActionView(Resource.Layout.notice_bell);
+            DetailSheet.Pair(shell.FindViewById<LinearLayout>(Resource.Id.page_buttons)!,ClientText.Get(ClientKey.Cancel),()=>{},ClientText.Get(ClientKey.Save),()=>{}); shell.FindViewById(Resource.Id.page_actions)!.Visibility=ViewStates.Visible;
+            var body=shell.FindViewById<FrameLayout>(Resource.Id.screen_body)!; var root=inflater.Inflate(Resource.Layout.folder_task,body,false)!; body.AddView(root);
+            FolderNavigation.Signs(root); var hint=root.FindViewById<TextView>(Resource.Id.folder_hint)!; hint.Text=ClientText.Get(ClientKey.PickerUntick);
+            var items=new FolderItems(root,_=>{}); FolderNavigation.Search(root,"",()=>{});
+            FolderNavigation.Crumbs(root,ClientText.Get(ClientKey.DropboxTop),"","above/here",PathNames.Child,_=>{},here:false);
+            items.Update("here","here",[..Enumerable.Range(0,20).Select(at=>(new FolderChild("folder-"+at,true),"here/folder-"+at))],false,(_,_,_)=>new("state",true,false,()=>{}),()=>{});
+            var list=root.FindViewById<ListView>(Resource.Id.folder_children)!; float unit=context.Resources!.DisplayMetrics!.Density;
+            void Lay(int below) {
+                int width=(int)((upright ? shorter : longer)*unit),height=(int)((upright ? longer : shorter)*unit); shell.SetPadding(0,(int)(bars*unit),0,(int)(below*unit));
+                shell.Measure(View.MeasureSpec.MakeMeasureSpec(width,MeasureSpecMode.Exactly),View.MeasureSpec.MakeMeasureSpec(height,MeasureSpecMode.Exactly)); shell.Layout(0,0,width,height);
+            }
+            Lay(bars); int stands=UiWait.Tree(bar).OfType<TextView>().Single(v=>v.Text==title).Layout!.LineCount; Check.Require(stands==lines,$"\"{title}\" stands on {stands} lines, upright {upright}");
+            int target=context.Resources.GetDimensionPixelSize(Resource.Dimension.touch_target); var search=root.FindViewById(Resource.Id.folder_search)!;
+            Check.Require(new[]{search,root.FindViewById(Resource.Id.folder_new)!}.All(sign=>sign.Width>=target && sign.Height>=target) && hint.Layout!.Height<=hint.Height,"A sign beside the path is smaller than a finger, or the hint is cut off");
+            if(upright) {
+                Check.Require(search.PerformClick(),nameof(Resource.Id.folder_search)); Lay(bars); var box=root.FindViewById(Resource.Id.folder_search_box)!; int whole=box.Height; Lay(bars+keyboard);
+                Check.Require(whole>0 && box.Height==whole && box.Top>=0 && box.Bottom<=list.Top && list.Bottom<=body.Height,"The open search is not whole above the folders");
+            }
+            list.SetSelection(list.HeaderViewsCount+1); Lay(upright ? bars+keyboard : bars);
+            var row=Enumerable.Range(0,list.ChildCount).Select(at=>list.GetChildAt(at)!).SingleOrDefault(v=>v.FindViewById<TextView>(Resource.Id.row_title)?.Text=="folder-0");
+            bool Whole(View part) { using var seen=new global::Android.Graphics.Rect(); part.GetDrawingRect(seen); list.OffsetDescendantRectToMyCoords(part,seen); return part.Height>0 && seen.Top>=0 && seen.Bottom<=list.Height; }
+            Check.Require(row!=null && (lines==2 ? new[]{row.FindViewById(Resource.Id.row_icon)!,row.FindViewById(Resource.Id.row_title)!} : [row]).All(Whole),$"No whole folder, upright {upright}, a title of {lines} lines: {row?.Top}-{row?.Bottom} of {list.Height} below a bar of {bar.Height}, at {unit}");
+        }
+    }
+
     /// <summary>A folder page with many folders builds only the rows that fit, also after scrolling through it; each row shows its own folder and tick, and the last one can be ticked. Files have no row there.
     /// Would notice a row for each folder, and a used row that keeps the folder or the tick of before.</summary>
     private static void ManyFolders(Instrumentation runner,Main main,Action<FolderChild[],Func<string,FolderChild,Action,FolderRow>> show)
@@ -306,12 +385,12 @@ internal static class FolderPickerTests
         runner.RunOnMainSync(()=>show(rows,(path,_,refresh)=>{ var name=path[(path.LastIndexOf('/')+1)..]; return new(name,ticked.Contains(name),false,()=>{ if(!ticked.Remove(name))ticked.Add(name); refresh(); }); }));
         UiWait.Rest(runner);
         runner.RunOnMainSync(()=>{
-            var list=Find<ListView>(Resource.Id.folder_children); var lines=(FolderLines)list.Adapter!;
+            var list=Find<ListView>(Resource.Id.folder_children); var lines=(FolderLines)((HeaderViewListAdapter)list.Adapter!).WrappedAdapter!; var line=(View row)=>lines[list.GetPositionForView(row)-list.HeaderViewsCount];
             // The rows on screen, each read against the folder it stands for.
             View[] Seen() {
                 View[] seen=[..InlineTreeTests.Laid(list).Where(v=>v.Id==Resource.Id.row_title).Select(v=>(View)v.Parent!.Parent!).Where(v=>v.Id!=Resource.Id.folder_system)];
-                foreach(var row in seen.Where(row=>lines[list.GetPositionForView(row)].Opens)) {
-                    var name=lines[list.GetPositionForView(row)].Child!.Name;
+                foreach(var row in seen.Where(row=>line(row).Opens)) {
+                    var name=line(row).Child!.Name;
                     Check.Require(row.FindViewById<TextView>(Resource.Id.row_title)!.Text==name && row.FindViewById<TextView>(Resource.Id.row_detail)!.Text==name && InlineTreeTests.Tick(row).Checked==ticked.Contains(name),"A row shows another folder or tick than its own: "+name);
                 }
                 return seen;
@@ -570,6 +649,7 @@ internal static class FolderPickerTests
             Directory.Delete(target,true);Directory.Delete(Path.Combine(saved.LocalRoot,only));
             await StageLimit.Run("store clears the saved Phone folder",token=>fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,null)],null,token));
         }
+        await BackWhileHeld(runner,main,fixture,saved);
         await SavedDropbox(runner,main,fixture,saved);
         await CreatedDropbox(runner,main,fixture);
     }
@@ -592,22 +672,84 @@ internal static class FolderPickerTests
         } finally { Directory.Delete(Path.Combine(parent,name)); }
     }
 
+    /// <summary>Does this while the Dropbox tree of the account is locked, so that no list of it is answered.</summary>
+    private static async Task WhileHeld(FakeDropbox cloud,Func<Task> work)
+    {
+        using var release=new ManualResetEventSlim(); var locked=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder=StageLimit.Run("the held Dropbox tree is let go",token=>Task.Run(()=>{
+            if(!Monitor.TryEnter(cloud.Tree.Lock,Check.HangLimit)) throw new TimeoutException("the lock of the Dropbox tree");
+            try { locked.SetResult(); release.Wait(token); } finally { Monitor.Exit(cloud.Tree.Lock); }
+        }));
+        try { await StageLimit.Run("the Dropbox tree is held",token=>locked.Task.WaitAsync(token)); await work(); }
+        finally { release.Set(); await holder; }
+    }
+
+    /// <summary>On the phone page two folders are ticked instead of the pair's folder, and one is unticked again while Dropbox does not answer yet. Back does nothing until the answer is there: then the tap counts, or after a failed list both ticks are as before. After that Back asks and closes the page.
+    /// Would notice a Back that offers to discard the ticks while the tap is still being worked out.</summary>
+    private static async Task BackWhileHeld(Instrumentation runner,Main main,TestHost fixture,PairDef saved)
+    {
+        const string first="held-first",second="held-second"; string top=Path.GetFileName(saved.LocalRoot); string[] folders=[first,second];
+        var cloud=fixture.Accounts[saved.ConnectionId]; var made=new List<Action>(); PairActivity activity=null!; int? injected=null; // The list takes each made item away again; injected is the next listing's number for a failure that no tap used.
+        void Tap(string name,bool ticked) => runner.RunOnMainSync(()=>Check.Require(Tick(name)!=ticked && ((CompoundButton)ListRow.Trailing(Row(name)!).GetChildAt(0)!).PerformClick() && Tick(name)==ticked,"Cannot tap "+name));
+        bool Asks() => WindowInspector.GlobalWindowViews.Any(v=>v.FindViewById<TextView>(global::Android.Resource.Id.Message)?.Text==activity.GetString(Resource.String.picker_discard));
+        bool Busy() => activity.Window!.Attributes!.Flags.HasFlag(WindowManagerFlags.NotTouchable);
+        try {
+            foreach(var name in folders) {
+                string local=Path.Combine(saved.LocalRoot,name),address=PathNames.RootedDropboxPath(saved.RemoteRoot,name);
+                Directory.CreateDirectory(local); made.Add(()=>Directory.Delete(local)); cloud.User.CreateFolder(address); made.Add(()=>cloud.User.Delete(address));
+            }
+            await StageLimit.Run("store takes the pair's rules away",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,_=>saved.Rules with {FirstSynced=true,Exclusions=[],Removals=[]},token));
+            foreach(bool fails in new[]{false,true}) {
+                activity=await UiWait.Opened<PairActivity>(runner,()=>PairActivity.Open(main,saved.Id));
+                await UiWait.Rendered(runner,activity,()=>activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true && activity.Pairs.Any(p=>p.Definition.Id==saved.Id && p.Definition.Rules is {Exclusions.Count:0,Removals.Count:0}),"the pair without rules");
+                if(fails) { injected=cloud.Faults.Begin(nameof(IRemoteReader.ChildrenAsync))+1; cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync),0,1,FaultKind.ListingFailed)); }
+                await WhileHeld(cloud,async()=>{
+                    runner.RunOnMainSync(()=>FolderSettingsTests.Expand(activity,SyncShark.Cli.Shared.OptionKeys.LocalValue));
+                    await UiWait.Rendered(runner,activity,()=>Row(first)!=null && Row(second)!=null,"the phone's rows");
+                    Tap(top,false); Tap(first,true); Tap(second,true); Tap(second,false);
+                    bool touchMode=activity.FindViewById(Resource.Id.screen_shell)!.IsInTouchMode;
+                    try {
+                        runner.RunOnMainSync(()=>{
+                            Check.Require(Busy(),"The tap does not wait for the list of Dropbox");
+                            activity.Message(nameof(BackWhileHeld));
+                            Check.Require(activity.FindViewById(Resource.Id.screen_message)!.IsImportantForAccessibility
+                                && !activity.FindViewById(Resource.Id.screen_bar)!.IsImportantForAccessibility && !activity.FindViewById(Resource.Id.peer_frame)!.IsImportantForAccessibility
+                                && !activity.FindViewById(Resource.Id.page_actions)!.IsImportantForAccessibility && !activity.FindViewById(Resource.Id.peer_navigation)!.IsImportantForAccessibility
+                                && !activity.FindViewById(Resource.Id.folder_cancel)!.IsImportantForAccessibility && !activity.FindViewById(Resource.Id.folder_save)!.IsImportantForAccessibility,
+                                "The message line is hidden from accessibility while the tap waits, or the bars, page or buttons are offered");
+                            Check.Require(!activity.FindViewById(Resource.Id.folder_cancel)!.RequestFocusFromTouch() && !activity.FindViewById(Resource.Id.folder_save)!.RequestFocusFromTouch(),"Cancel or Save takes the focus while the tap is worked out");
+                            activity.OnBackPressedDispatcher.OnBackPressed();
+                            Check.Require(!Asks() && Row(second)!=null,"Back leaves the page while a tap is still being worked out");
+                        });
+                    } finally { runner.SetInTouchMode(touchMode); }
+                });
+                await UiWait.Rendered(runner,activity,()=>!Busy(),"the tap ends");
+                runner.RunOnMainSync(()=>{
+                    Check.Require(Tick(first)==true && Tick(second)==fails,"The page has other ticks after "+(fails ? "a failed list" : "the tap"));
+                    activity.OnBackPressedDispatcher.OnBackPressed(); Check.Require(Asks(),"Back does not ask about the ticks"); ScreensTests.ClickDialog(global::Android.Resource.Id.Button1);
+                });
+                await UiWait.Rendered(runner,activity,()=>Row(second)==null && activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true,"the page closes");
+                runner.RunOnMainSync(activity.Finish); await UiWait.Rendered(runner,main,()=>main.HasWindowFocus,"back from the editor"); activity=null!;
+            }
+        } finally {
+            try {
+                if(activity!=null) runner.RunOnMainSync(activity.Finish);
+                await StageLimit.Run("store restores the saved rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,_=>saved.Rules,token));
+            } finally {
+                if(injected is {} occurrence) cloud.Faults.Take(nameof(IRemoteReader.ChildrenAsync),0,occurrence);
+                foreach(var takeAway in made) takeAway();
+            }
+        }
+    }
+
     private static async Task CheckSavedListing(Instrumentation runner,PairActivity activity,Main main,PairDef saved,FakeDropbox cloud,string both,string only) {
         cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync),0,2,FaultKind.ListingFailed));
         runner.RunOnMainSync(()=>FolderSettingsTests.FirstSync(activity,false));
         // The Dropbox side cannot answer while its tree is locked: the phone's own rows are shown all the same, and the mark follows.
-        using(var release=new ManualResetEventSlim()) {
-            var locked=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var holder=StageLimit.Run("the held Dropbox tree is let go",token=>Task.Run(()=>{
-                if(!Monitor.TryEnter(cloud.Tree.Lock,Check.HangLimit)) throw new TimeoutException("the lock of the Dropbox tree");
-                try { locked.SetResult(); release.Wait(token); } finally { Monitor.Exit(cloud.Tree.Lock); }
-            }));
-            try {
-                await StageLimit.Run("the Dropbox tree is held",token=>locked.Task.WaitAsync(token));
-                runner.RunOnMainSync(()=>FolderSettingsTests.Expand(activity,SyncShark.Cli.Shared.OptionKeys.LocalValue));
-                await UiWait.Rendered(runner,activity,()=>Row(only)!=null,"the phone's rows do not wait for Dropbox");
-            } finally { release.Set(); await holder; }
-        }
+        await WhileHeld(cloud,async()=>{
+            runner.RunOnMainSync(()=>FolderSettingsTests.Expand(activity,SyncShark.Cli.Shared.OptionKeys.LocalValue));
+            await UiWait.Rendered(runner,activity,()=>Row(only)!=null,"the phone's rows do not wait for Dropbox");
+        });
         await UiWait.Rendered(runner,activity,()=>Row(both)?.FindViewById<TextView>(Resource.Id.row_detail)!.GetCompoundDrawablesRelative()[0]!=null,"the mark from the Dropbox side");
         runner.RunOnMainSync(()=>{
             var row=Row(both)!;var detail=row.FindViewById<TextView>(Resource.Id.row_detail)!;

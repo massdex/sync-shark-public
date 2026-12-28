@@ -105,7 +105,7 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
     public async Task<Stream> DownloadAsync(string remotePath, string rev, CancellationToken ct)
     {
         await ReadCall(nameof(DownloadAsync), ct);
-        lock (tree.Lock) return tree.Revision(rev) is { } v && v.Facts.Id == tree.Get(PathOf(remotePath))?.Facts?.Id ? DuringDownload is { } pause ? new GatedBody(v.Bytes, pause) : new MemoryStream(v.Bytes, false) : throw new FileNotFoundException(remotePath);
+        lock (tree.Lock) return tree.Revision(rev) is { } v ? DuringDownload is { } pause ? new GatedBody(v.Bytes, pause) : new MemoryStream(v.Bytes, false) : throw new FileNotFoundException(remotePath);
     }
     /// <inheritdoc/>
     public IContentHash NewHash() => new ContentHash();

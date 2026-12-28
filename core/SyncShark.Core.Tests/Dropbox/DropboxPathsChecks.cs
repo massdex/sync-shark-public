@@ -18,8 +18,28 @@ internal static class DropboxPathsChecks
         return pages.Single().Entries.Single().Path;
     }
 
+    private static void RefusedNames()
+    {
+        var keys = new HashSet<string>(PathNames.Comparer);
+        var failures = new List<string>();
+        foreach (var (name, escaped) in new[] { ("/", "%47"), ("\\", "%92"), (".", "."), ("..", ".."), ("\0", "%00"),
+            ("%47", "%3747"), ("?:a%0041", "?:a%370041"), ("a", "a"), ("e\u0301\0%00", "é%00%3700") })
+        {
+            foreach (var (id, hex) in new[] { ("A", "41"), ("a", "61"), ("é", "c3a9") })
+            {
+                var part = RelativePaths.RefusedSpelling(name, id);
+                if (part != "?:" + escaped + "%00" + hex || !keys.Add(part) || !RelativePaths.IsRespelled(part) ||
+                    PathNames.NormalizeInventoryPath(part) != part || RelativePaths.RealName(part) != PathNames.Composed(name) ||
+                    RelativePaths.StoredPart(name, id) != (name is "a" or "%47" ? name : part))
+                    failures.Add($"{escaped} with id {id} was stored as {part}");
+            }
+        }
+        Check.Require(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
     public static async Task Run()
     {
+        RefusedNames();
         Check.Require(await Listed("/a/B/File") == "/a/B/File", "root mapping");
         try
         {

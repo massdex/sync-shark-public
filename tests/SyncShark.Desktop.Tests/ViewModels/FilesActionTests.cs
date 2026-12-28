@@ -45,6 +45,32 @@ public sealed class FilesActionTests
 
     private Task Run(ClientKey label) => files.RowActions.Single(a => a.Label == ClientText.Get(label)).Command.ExecuteAsync();
 
+    /// <summary>Deleted items have unknown former kind; the same rows offer both history actions.</summary>
+    [Fact]
+    public async Task Activity_by_name_follows_version_history_and_logs_only_the_press()
+    {
+        string? search = null;
+        files.SearchActivity = name => search = name;
+        var file = Row("Sample.txt", parent: "Parent");
+        async Task CheckSelection(bool offered, params FilesRow[] rows)
+        {
+            files.Selection(rows);
+            var labels = files.RowActions.Select(a => a.Label).ToList();
+            var versions = labels.IndexOf(ClientText.Get(ClientKey.FilesVersions));
+            Assert.Equal(offered, versions >= 0);
+            Assert.Equal(offered ? versions + 1 : -1, labels.IndexOf("Search Activity by Name"));
+            if (!offered) return;
+            await FailureLog.Presses(() => Run(ClientKey.FilesSearchActivity), nameof(ClientKey.FilesSearchActivity));
+            Assert.Equal(rows.Single().Name, search);
+        }
+        await CheckSelection(true, file);
+        await CheckSelection(true, Row("Gone", deleted: true));
+        await CheckSelection(false, Row("Folder", folder: true));
+        await CheckSelection(false, file, Row("Other.txt"));
+        files.Scope("");
+        await CheckSelection(false, Row("Account"));
+    }
+
     /// <summary>A folder read, a preview, an action and an account read that fail in .NET show our words and leave the cause in the log.</summary>
     [Fact]
     public async Task A_failure_shows_our_words_and_logs_the_cause()

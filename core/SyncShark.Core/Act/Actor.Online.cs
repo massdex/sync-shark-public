@@ -165,6 +165,26 @@ public sealed partial class Actor
         catch(Exception e) { return (!online,filled,held,e); }
     }
 
+    // Where an item that is missing at its name stands now, if it was moved to a left-out place of the pair. Null: it counts as deleted.
+    private string? LeftOutPlace(ItemRow r,CancellationToken ct)
+    {
+        if(r is not {Local:null,Remote:{} remote,Base:{LocalFileId:{} id and not 0} saved} || saved.IsFolder!=remote.IsFolder) return null;
+        try { return LocalWalk.PlaceOf(pair,id,ct) is {} place && !StageNames.IsStage(PathNames.Name(place)) && scope().ExcludesOutsideBin(place,saved.IsFolder) ? place : null; }
+        catch(Exception e) when(!ct.IsCancellationRequested) { throw new ItemFailedException(On(r,Side.Local),TextKey.FailLocalUnreadable,e); }
+    }
+
+    // Dropbox's copy of a file moved to a left-out place goes only once the contents are there.
+    private void FillLeftOut(ItemRow r,CancellationToken ct)
+    {
+        if(LeftOutPlace(r,ct) is not {} place) return;
+        var (_,filled,held,error)=LeaveSync(pair,place,r.Base!.LocalFileId!.Value,
+            ()=>files.MakeRoom(pair,2*r.Remote!.Size,ct) ? true : throw new ItemFailedException(place,TextKey.FailLocalNoSpace,null),ct);
+        held?.Dispose();
+        ct.ThrowIfCancellationRequested();
+        if(error!=null) throw error is ItemFailedException {Cause:TextKey.FailLocalNoSpace} || InsufficientSpaceException.IsDiskFull(error) ? error
+            : new ItemFailedException(place,filled==null ? TextKey.FailLocalUnreadable : TextKey.DownloadIncomplete,error);
+    }
+
     // Runs one Release inside the provider's transfer pool, like a download; a full disk stops releases not yet admitted.
     private async Task<Task<Recorded>?> PooledRelease(Step s,PairActivitySlot.WorkingFile work,CancellationToken ct,CancellationToken spaceExhausted)
     {

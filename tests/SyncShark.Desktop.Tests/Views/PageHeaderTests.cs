@@ -35,6 +35,9 @@ public sealed class PageHeaderTests(WpfTestApp wpf)
                     Assert.Equal(shell.Accounts.Rows.Select(r => r.Id), buttons.Select(b => b.CommandParameter));
                 }
                 if (page.ViewModel != shell.Runs) continue;
+                var device = Assert.IsType<ComboBox>(header.AfterFilter);
+                Assert.Null(header.AfterAccount);
+                Assert.True(device.TranslatePoint(new Point(device.ActualWidth,0),header).X <= ((ComboBox)header.FindName("Account")).TranslatePoint(new Point(),header).X);
                 var list = FindVisualChildren<ListBox>(main).Single(b => b.Name == "HistoryList");
                 var row = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
                 var time = FindVisualChildren<TextBlock>(row).Single(b => b.Name == "Time");

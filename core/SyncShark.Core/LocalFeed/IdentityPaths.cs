@@ -12,9 +12,6 @@ public sealed class IdentityPaths
 {
     private const uint FileIdType = 0; // winbase.h FILE_ID_TYPE.FileIdType
 
-    // The legacy handle reports the low 32 bits of FILE_ID_INFO's volume serial.
-    private static bool SameVolume(uint legacySerial, ulong nativeSerial) => legacySerial == unchecked((uint)nativeSerial);
-
     // A retired id opens as file or path not found, or as ERROR_INVALID_PARAMETER on current Windows. 87 is observed,
     // not documented (the OpenFileById reference names no error for a missing id), and a malformed descriptor or
     // handle answers it too.
@@ -27,8 +24,9 @@ public sealed class IdentityPaths
         return !control.IsInvalid;
     }
 
-    /// <summary>The current full path of a file identity, or all its hard-link names when enumerateLinks is set; empty when the identity is gone.</summary>
-    // The verified volume and opened identity stay held through path and optional link resolution.
+    /// <summary>The current full path of a file identity, or all its hard-link names when enumerateLinks is set; empty when the identity is gone.
+    /// Each name is as Windows gives it, but under a root that is reached through a link it starts with the root path as it was given.</summary>
+    // The verified root, whose handle names the volume to OpenFileById, and the opened identity stay held through path and optional link resolution.
     public static IReadOnlyList<string> NamesById(string rootPath,
         DirectoryIdentity expectedRoot, ulong fileId, bool enumerateLinks, CancellationToken cancellationToken)
     {
@@ -36,16 +34,14 @@ public sealed class IdentityPaths
         ArgumentNullException.ThrowIfNull(expectedRoot);
         cancellationToken.ThrowIfCancellationRequested();
         var fullRoot = Path.GetFullPath(rootPath);
-        var volumeRoot = Path.GetPathRoot(fullRoot);
-        if (volumeRoot is not [_, ':', ..])
+        if (Path.GetPathRoot(fullRoot) is not [_, ':', ..])
             throw new ItemFailedException(rootPath, TextKey.RootLocalNetworkUnsupported, null);
         using var rootHandle = DriveIdentity.Open(rootPath, expectedRoot: expectedRoot);
-        using var volume = OpenVolume(volumeRoot, rootPath, expectedRoot);
-        using var handle = OpenById(volume, fileId);
+        using var handle = OpenById(rootHandle, fileId);
         if (handle.IsInvalid)
         {
             var error = Marshal.GetLastWin32Error();
-            if (Retired(volume, expectedRoot, error)) return [];
+            if (Retired(rootHandle, expectedRoot, error)) return [];
             throw new Win32Exception(error);
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -57,29 +53,22 @@ public sealed class IdentityPaths
         try { path = FinalPath(handle); }
         catch (IOException e) { throw new ChangedUnderneathException(LocalIdentity.FileIdText(fileId), e); }
         if ((information.FileAttributes & FileAttributes.Directory) != 0 ||
-            !enumerateLinks) return [path];
-        var links = ResolveLinkNames(volume, handle, fileId, cancellationToken);
+            !enumerateLinks) return AsGiven(fullRoot, rootHandle, [path]);
+        var links = ResolveLinkNames(rootHandle, handle, fileId, cancellationToken);
         if(links.Count != information.NumberOfLinks) throw new ChangedUnderneathException(path);
-        return links;
+        return AsGiven(fullRoot, rootHandle, links);
     }
 
-    // The volume is part of root authentication, not a failed lookup of a child ID.
-    private static SafeFileHandle OpenVolume(string volumeRoot, string rootPath, DirectoryIdentity expectedRoot)
+    internal static string? PlaceInPair(PairDef pair, string full) => PathNames.RelativeUnderLocalRoot(DriveIdentity.ToExtendedWindowsPath(pair.LocalRoot), @"\\?\" + full);
+
+    // Windows names an item by its physical path, which a root behind a link does not start with.
+    private static IReadOnlyList<string> AsGiven(string root, SafeFileHandle rootHandle, IReadOnlyList<string> names)
     {
-        SafeFileHandle? volume = null;
-        try
-        {
-            volume = DriveIdentity.Open(volumeRoot);
-            if (!SameVolume(DriveIdentity.Basic(volume).VolumeSerialNumber, expectedRoot.VolumeSerialNumber))
-                throw new ChangedUnderneathException(rootPath);
-            return volume;
-        }
-        catch (Exception error) when (LocalErrors.IsFileFailure(error))
-        {
-            volume?.Dispose();
-            throw new ChangedUnderneathException(rootPath, error);
-        }
-        catch { volume?.Dispose(); throw; }
+        string? physical = null;
+        return [.. names.Select(name => Under(root, name) == null && Under(physical ??= FinalPath(rootHandle), name) is { } inside ? Path.Join(root, name.AsSpan(name.Length - inside.Length)) : name)];
+
+        // Only the extended form of a path keeps a final dot or space.
+        static string? Under(string folder, string name) => PathNames.RelativeUnderLocalRoot(@"\\?\" + folder, @"\\?\" + name);
     }
 
     private static IReadOnlyList<string> ResolveLinkNames(SafeFileHandle volume, SafeFileHandle handle, ulong fileId,

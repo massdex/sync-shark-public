@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace SyncShark.Core.Tests.Layout;
 
-/// <summary>Checks core project references and linked sources, and inspects each project's compiled code.</summary>
+/// <summary>Checks core project references and linked sources, and inspects the compiled code of each project and of the Android app.</summary>
 internal static class CoreLayoutChecks
 {
     internal static CheckArguments Arguments { get; } = CheckArguments.Parse(Environment.GetCommandLineArgs()[1..]);
@@ -27,8 +27,23 @@ internal static class CoreLayoutChecks
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var libraries = References().ToArray();
         foreach (var project in projects) Inspect(core, project, libraries, seen, faults);
+        faults.AddRange(AndroidSource.Faults(nameof(CoreLayoutChecks), Arguments.Root, AndroidSource.Given, Android));
+        const string write = "class Probe { void M(string file) => System.IO.File.Delete(file); }";
+        LayoutProbes.Android(Android, "C3 file write", write, write.Replace("Probe", "Owner"), faults);
         Check.Require(faults.Count == 0, string.Join(Environment.NewLine, faults));
         return Task.CompletedTask;
+    }
+
+    // The app's own files, each in the module that its folder names.
+    private static IEnumerable<string> Android(string root, CSharpCompilation compilation, SyntaxTree[] own)
+    {
+        foreach (var tree in own)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            var folders = Path.GetRelativePath(AndroidSource.Folder(root), tree.FilePath).Split(Path.DirectorySeparatorChar)[..^1];
+            foreach (var error in model.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)) yield return error.ToString();
+            foreach (var fault in LayoutRules.Violations(model, string.Join('.', folders.Prepend("Android")), Path.GetFileName(tree.FilePath))) yield return $"{tree.FilePath}: {fault}";
+        }
     }
 
     // One project's references, linked sources and compiled code.
@@ -82,7 +97,7 @@ internal static class CoreLayoutChecks
             "SyncShark.Cli" when parts[1] == "Shared" => "Shared",
             "SyncShark.Dropbox" when parts[1] == "Google" => "Google",
             _ => parts[0].Split('.')[^1] };
-        return LayoutRules.Violations(compilation.GetSemanticModel(tree), module, parts[^1], installer).Select(fault => $"{tree.FilePath}: {fault}");
+        return LayoutRules.Violations(compilation.GetSemanticModel(tree), module, parts[^1], installer, parts is ["SyncShark.Dropbox", "Google", _]).Select(fault => $"{tree.FilePath}: {fault}");
     }
 
     // Shared also builds without WINDOWS. The branches the Windows parse drops obey the same rules.
@@ -123,6 +138,7 @@ internal static class CoreLayoutChecks
         "SyncShark.Host.Presentation" => "Host",
         var ns when GoogleNamespace(ns) => "Google",
         var ns when ns.StartsWith("SyncShark.Dropbox.", StringComparison.Ordinal) => "Dropbox",
+        var ns when ns == "SyncShark.Android" || ns.StartsWith("SyncShark.Android.", StringComparison.Ordinal) => ns["SyncShark.".Length..],
         var ns when ns.StartsWith("SyncShark.", StringComparison.Ordinal) => ns.Split('.')[^1],
         _ => ""
     };

@@ -15,7 +15,6 @@ namespace SyncShark.Dropbox;
 public sealed class Connections
 {
     private readonly object membership = new();
-    private const string StateFolder = "state";
     private const string FileName = "dropbox-connection.jsonl";
     private const string SlotA = "dropbox-connection-a.json";
     private const string SlotB = "dropbox-connection-b.json";
@@ -106,7 +105,7 @@ public sealed class Connections
     private static string FilePath(string productRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(productRoot, nameof(productRoot));
-        return Path.Combine(productRoot, StateFolder, FileName);
+        return Path.Combine(productRoot, ResourceNames.StateFolder, FileName);
     }
 
     private static string StagePath(string target) =>
@@ -236,13 +235,13 @@ public sealed class Connections
 
     private static bool SlotsExist(string productRoot)
     {
-        var state = Path.Combine(productRoot, StateFolder);
+        var state = Path.Combine(productRoot, ResourceNames.StateFolder);
         return File.Exists(Path.Combine(state, SlotA)) || File.Exists(Path.Combine(state, SlotB));
     }
 
     private static IReadOnlyList<string> SlotSet(string productRoot)
     {
-        var state = Path.Combine(productRoot, StateFolder);
+        var state = Path.Combine(productRoot, ResourceNames.StateFolder);
         var a = ReadSlot(Path.Combine(state, SlotA));
         var b = ReadSlot(Path.Combine(state, SlotB));
         return ConnectionListFormat.SelectSlot(a, b);

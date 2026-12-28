@@ -29,8 +29,10 @@ public static class Program
                 return CliSyntax.SuccessExitCode;
             }
             var commands = new Commands();
-            var host = new Host(account => commands.ProviderFor(account, lifetime.Token));
+            var host = new Host(account => commands.ProviderFor(account, lifetime.Token)) { SystemDeviceName = System.Net.Dns.GetHostName() }; // MachineName is cut and in capitals.
             activeHost = host;
+            host.Sender = new(host, new(commands.ProductRoot), () =>
+                commands.Connections.Read(commands.ProductRoot).Where(id => !Dropbox.Connections.IsGoogle(id)).ToArray());
             await host.AttachAsync(root, RequestStop, lifetime.Token);
             var api = new HostApi(host,commands);
             host.Drives.AttachDrives(api);

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
 
 namespace SyncShark.Core.Tests.Store;
 
@@ -9,12 +11,58 @@ internal static class SettingsFileChecks
 
     public static async Task Run()
     {
-        foreach (var check in new Func<string, Task>[] { SurvivesRestart, PreservesMobileData, KeepsOtherPlatforms, RepairState, Migration, DriveTypeMigration, NoticeMigration, UnstampedPairs, Refusals, EngineMove, FileMove, Remove, FailedSave, FailedCommit, InterruptedSave, StampCollision, LaunchAppearanceSaved, DefaultRulesOnce })
+        foreach (var check in new Func<string, Task>[] { Selection, SurvivesRestart, PreservesMobileData, KeepsOtherPlatforms, RepairState, Migration, DriveTypeMigration, NoticeMigration, UnstampedPairs, Refusals, EngineMove, FileMove, Remove, FailedSave, FailedCommit, InterruptedSave, StampCollision, LaunchAppearanceSaved, DefaultRulesOnce })
         {
             var temp = Directory.CreateTempSubdirectory();
             try { await check(temp.FullName); }
             finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
         }
+    }
+
+    private static async Task Selection(string root)
+    {
+        var plain = new PairDef("a", "Pair A", "local", "/Parent", "dropbox", "account", new([], []), null, null);
+        var pair = plain with { RemoteRootId = "Id", Roots = new(1, "file", "bound", "space") };
+        Check.Require(pair.SameEndpoints(pair with { RemoteRoot = "/Renamed" }) && !pair.SameEndpoints(pair with { RemoteRootId = "id" }) &&
+            !pair.SameEndpoints(plain) && !plain.SameEndpoints(pair) && plain.SameEndpoints(plain with { RemoteRoot = "/parent" }) &&
+            !pair.SameEndpoints(pair with { ConnectionId = "other" }), "A label or different account replaced the chosen ID");
+        Frames(plain, pair);
+        var path = Path.Combine(root, "store.db"); var backup = Path.Combine(root, "backup.json");
+        await using (var db = await Db.OpenAsync(path, default))
+        {
+            await db.Pairs.AddAsync(plain, default);
+            await using (var output = File.Create(backup)) await SettingsBackup.WriteAsync(db, output, default);
+            var bytes = await File.ReadAllBytesAsync(SettingsPath(root));
+            var stamp = JsonDocument.Parse(bytes).RootElement.GetProperty("saveTimestamp").GetString();
+            var legacy = new { version = 2, fixWindowsNames = false, pairs = new { a = new { name = plain.Name, localRoot = plain.LocalRoot,
+                remoteRoot = plain.RemoteRoot, provider = plain.Provider, connectionId = plain.ConnectionId, exclusions = Array.Empty<object>(), ignores = Array.Empty<object>() } }, saveTimestamp = stamp };
+            var backupBytes = await File.ReadAllBytesAsync(backup);
+            Check.Require(bytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(legacy, new JsonSerializerOptions { WriteIndented = true })) &&
+                bytes.SequenceEqual(backupBytes), "Unselected settings or backup bytes changed");
+            await db.Pairs.AcceptRootsAsync(pair, pair.Roots!, new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), default);
+            await using var saved = File.Create(backup);
+            await SettingsBackup.WriteAsync(db, saved, default);
+        }
+        await using var reopened = await Db.OpenAsync(path, default);
+        var copy = await SettingsBackup.ReadAsync(backup, default);
+        Check.Require(reopened.Pairs.Find("a") is { RemoteRootId: "Id", Roots.RemoteRootId: "bound" } &&
+            SettingsBackup.Validate(copy.App, copy.Pairs) is [{ RemoteRootId: "Id", Roots: null }], "Selection lost without runtime roots");
+    }
+
+    private static void Frames(PairDef plain, PairDef pair)
+    {
+        var add = new AddPair(plain.Name, plain.LocalRoot, plain.RemoteRoot, plain.ConnectionId);
+        var keep = AcceptRoots.For(plain, null, null);
+        byte[] Frame(object value) => ApiWire.Frame(PipeFrame.Call, value);
+        Check.Require(Frame(add).SequenceEqual(Frame(new { add.Name, add.Local, add.Remote, add.Account, add.FirstSync, add.OneSide })) &&
+            Frame(keep).SequenceEqual(Frame(new { keep.Id, keep.Choice, keep.Differs, keep.OneSide })) &&
+            Frame(plain).SequenceEqual(Frame(new { plain.Id, plain.Name, plain.LocalRoot, plain.RemoteRoot, plain.Provider,
+                plain.ConnectionId, plain.Rules, plain.Roots, plain.LastError, plain.FirstSyncDone })), "Legacy frame bytes changed");
+        T RoundTrip<T>(T value) where T : class => ApiWire.Input<T>(JsonDocument.Parse(Frame(value).AsMemory(1)).RootElement);
+        var chosen = AcceptRoots.For(pair, null, null);
+        Check.Require(RoundTrip(add with { RemoteRootId = "Id" }).RemoteRootId == "Id" && RoundTrip(chosen).RemoteRootId == "Id" &&
+            RoundTrip(new AcceptRoots(pair.Id, OptionKeys.FirstSyncValue, Account: "other", Remote: "/Parent", RemoteRootId: "id")).RemoteRootId == "id" &&
+            RoundTrip(pair).RemoteRootId == "Id", "A selection changed in transit");
     }
 
     private const string Version6 = "ALTER TABLE item DROP COLUMN base_missed; DROP INDEX item_notices_muted; DROP VIEW notice; ALTER TABLE item DROP COLUMN notices_muted; " +
@@ -173,7 +221,7 @@ internal static class SettingsFileChecks
             foreach (var p in new[] { pair, timed, paused }) await db.Pairs.AddAsync(p, default);
         var text = System.IO.File.ReadAllText(SettingsPath(root));
         using var document = JsonDocument.Parse(text);
-        Check.Require(new[] { "theme", "statusIcons", "recycleBinTrimDays", "mobileData", "pinFilesHeader", "magicCapsule" }.All(key => !document.RootElement.TryGetProperty(key, out _)),
+        Check.Require(new[] { "theme", "statusIcons", "recycleBinTrimDays", "mobileData", "pinFilesHeader", "magicCapsule", "deviceName" }.All(key => !document.RootElement.TryGetProperty(key, out _)),
             "Unset app settings must be omitted");
         Check.Require(text.Contains("\"Pair A\"") && text.Contains(".tmp") && !text.Contains("since") && !text.Contains("firstSyncs") && !text.Contains("resumeAt"),
             "The settings file lacks the definition or holds sync state");
@@ -223,16 +271,16 @@ internal static class SettingsFileChecks
             var path = Path.Combine(folder, "store.db");
             var settings = SettingsPath(folder);
             await File.WriteAllTextAsync(settings, "{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{},\"drives\":{\"a\":{\"letter\":\"X\",\"title\":\"Drive\"}}," +
-                $"\"theme\":\"dark\",\"statusIcons\":\"symbol\",\"recycleBinTrimDays\":7,\"mobileData\":true,\"pinFilesHeader\":{(pinned ? "true" : "false")},\"magicCapsule\":{(pinned ? "false" : "true")}}}");
+                $"\"theme\":\"dark\",\"statusIcons\":\"symbol\",\"recycleBinTrimDays\":7,\"mobileData\":true,\"pinFilesHeader\":{(pinned ? "true" : "false")},\"magicCapsule\":{(pinned ? "false" : "true")},\"deviceName\":\"Desk\"}}");
             await using (var db = await Db.OpenAsync(path, default))
             {
                 Check.Require(db.AppSettings is { Theme: ThemeMode.Dark, StatusIcons: StatusIconStyle.Symbol, RecycleBinTrimDays: 7, MobileData: true, Drives.Count: 1 } all &&
-                    all.PinFilesHeader == pinned && all.MagicCapsule == !pinned, "A settings file with the choices of every platform was not read whole");
+                    all.PinFilesHeader == pinned && all.MagicCapsule == !pinned && all.DeviceName == "Desk", "A settings file with the choices of every platform was not read whole");
                 await db.SetAppSettingsAsync(true, null, null, null, default);
             }
             using var file = JsonDocument.Parse(await File.ReadAllTextAsync(settings));
             Check.Require(file.RootElement.GetProperty("pinFilesHeader").GetBoolean() == pinned && file.RootElement.GetProperty("magicCapsule").GetBoolean() == !pinned && file.RootElement.GetProperty("mobileData").GetBoolean() &&
-                file.RootElement.GetProperty("drives").GetProperty("a").GetProperty("title").GetString() == "Drive" && file.RootElement.GetProperty("fixWindowsNames").GetBoolean(),
+                file.RootElement.GetProperty("drives").GetProperty("a").GetProperty("title").GetString() == "Drive" && file.RootElement.GetProperty("deviceName").GetString() == "Desk" && file.RootElement.GetProperty("fixWindowsNames").GetBoolean(),
                 "An unrelated settings save lost another platform's choice");
             await using (var db = await Db.OpenAsync(path, default))
                 await db.SetAppSettingsAsync(true, null, null, null, default, pinFilesHeader: !pinned, magicCapsule: pinned);
@@ -325,6 +373,7 @@ internal static class SettingsFileChecks
             ("""{"version":1,"fixWindowsNames":false,"pairs":{},"mobileData":"false"}""", settings),
             ("""{"version":1,"fixWindowsNames":false,"pairs":{},"pinFilesHeader":"true"}""", settings),
             ("""{"version":1,"fixWindowsNames":false,"pairs":{},"magicCapsule":"true"}""", settings),
+            ("""{"version":1,"fixWindowsNames":false,"pairs":{},"deviceName":" "}""", settings),
             ("""{"version":1,"fixWindowsNames":false,"pairs":{},"unknown":false}""", settings),
             (NullRule("exclusions"), settings), (NullRule("ignores"), settings),
             ("{}", settings), ("{\"version\":2,\"fixWindowsNames\":true}", unreadable), ("{\"version\":3,\"fixWindowsNames\":true}", newer), ("{\"version\":1,\"fixWindowsNames\":false}", settings), ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":null}", settings),

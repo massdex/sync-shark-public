@@ -62,6 +62,8 @@ internal static class CheckRegistry
         new(nameof(Dropbox.SignInChecks), Dropbox.SignInChecks.Run),
         new(nameof(Dropbox.GoogleSignInChecks), Dropbox.GoogleSignInChecks.Run),
         new(nameof(Dropbox.DriveApiChecks), Dropbox.DriveApiChecks.Run),
+        new(nameof(Dropbox.DriveProviderChecks), Dropbox.DriveProviderChecks.Run),
+        new(nameof(Dropbox.DriveInventoryChecks), Dropbox.DriveInventoryChecks.Run),
         new(nameof(Dropbox.SignInChecks.SlowVerification), Dropbox.SignInChecks.SlowVerification),
         new(nameof(Dropbox.CredentialStoreChecks), Dropbox.CredentialStoreChecks.Run),
         new(nameof(Dropbox.ConnectionsChecks), Dropbox.ConnectionsChecks.Run),
@@ -100,6 +102,7 @@ internal static class CheckRegistry
         new(nameof(Loop.StopDuringFolderCheck), Loop.StopDuringFolderCheck.Run),
         new(nameof(Loop.CaughtUpBoundaryCheck), Loop.CaughtUpBoundaryCheck.Run),
         new(nameof(Loop.UnreadableJournalEndCheck), Loop.UnreadableJournalEndCheck.Run),
+        new(nameof(Loop.BusyPairEndCheck), Loop.BusyPairEndCheck.Run),
         new(nameof(Loop.UnusableRenameCheck), Loop.UnusableRenameCheck.Run),
         new(nameof(Loop.UnusableLocalNamesCheck), Loop.UnusableLocalNamesCheck.Run),
         new(nameof(Loop.ListedNamesCheck.StuckPair), Loop.ListedNamesCheck.StuckPair),
@@ -115,6 +118,7 @@ internal static class CheckRegistry
         new(nameof(Loop.ReusedNumberCheck), Loop.ReusedNumberCheck.Run),
         new(nameof(Loop.UnreadMoveCheck), Loop.UnreadMoveCheck.Run),
         new(nameof(Loop.GoneWhileUnreadCheck), Loop.GoneWhileUnreadCheck.Run),
+        new(nameof(Loop.RuleSavedDuringTurnCheck), Loop.RuleSavedDuringTurnCheck.Run),
         new(nameof(Loop.SaveDuringReadCheck), Loop.SaveDuringReadCheck.Run),
         new(nameof(Loop.RefusedRangeCheck), Loop.RefusedRangeCheck.Run),
         new(nameof(Loop.PressedRetryCheck), Loop.PressedRetryCheck.Run),
@@ -239,6 +243,10 @@ internal static class CheckRegistry
         new(nameof(Host.EmptyBinChecks), Host.EmptyBinChecks.Run),
         new(nameof(Host.BinEmptyingCheck), Host.BinEmptyingCheck.Run),
         new(nameof(Host.ActivityStatusChecks), Host.ActivityStatusChecks.Run),
-        new(nameof(Host.PairActivityContractChecks), Host.PairActivityContractChecks.Run)
+        new(nameof(Host.PairActivityContractChecks), Host.PairActivityContractChecks.Run),
+        new(nameof(Host.DeviceFormatChecks), Host.DeviceFormatChecks.Run),
+        new(nameof(Host.DeviceSendChecks), Host.DeviceSendChecks.Run),
+        new(nameof(Host.DeviceSendChecks.RandomSync), () => Host.DeviceSendChecks.RandomSync(options.Seed ?? 0)),
+        new(nameof(Host.DeviceViewChecks), Host.DeviceViewChecks.Run)
     ];
 }

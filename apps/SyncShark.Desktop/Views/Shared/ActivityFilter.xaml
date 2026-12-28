@@ -7,7 +7,7 @@
     <ComboBoxItem Tag="{x:Static p:ActivityFilter.Runs}" Content="{t:Text Key=ActivityRuns}"/>
     <ComboBoxItem Tag="{x:Static p:ActivityFilter.AllActivity}" Content="{t:Text Key=ActivityAll}"/>
   </x:Array>
-  <!-- Retention shows only while selected: Explorer's history scope selects it, and no other page can. -->
+  <!-- Retention shows only while selected: Explorer's history scope and the search of Activity from Files select it. -->
   <x:Array x:Key="PeriodChoices" x:Shared="False" Type="ComboBoxItem">
     <ComboBoxItem Tag="{x:Static p:ActivityFilter.Today}" Content="{t:Text Key=Today}"/>
     <ComboBoxItem Tag="{x:Static p:ActivityFilter.SevenDays}" Content="{t:Text Key=ActivityWeek}"/>

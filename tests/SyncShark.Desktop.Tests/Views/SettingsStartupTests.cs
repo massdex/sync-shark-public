@@ -127,7 +127,7 @@ public sealed class SettingsStartupTests(WpfTestApp wpf)
             click.Toggle();
             view.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
             Assert.False(toggle.IsChecked);
-            Assert.Equal(ClientText.Get(ClientKey.StartupEntryInUse), error.Text);
+            Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.StartupEntryInUse), error.Text);
             Assert.True(error.IsVisible);
             Assert.Null(settings.ErrorMessage);
             var tabs = Assert.Single(((Grid)view.Content).Children.OfType<TabControl>());
@@ -145,6 +145,142 @@ public sealed class SettingsStartupTests(WpfTestApp wpf)
         }
         finally { window.Close(); Registry.CurrentUser.DeleteSubKey(runKey); directory.Delete(true); app.Resources.MergedDictionaries[0] = palette; }
     });
+
+    private const string SyncEntry = "Sync Shark", TrayEntry = "Sync Shark Desktop";
+    private const string SyncSwitch = "SyncStartupToggle", TraySwitch = "StartupToggle";
+
+    /// <summary>The sync switch starts the host itself at sign-in, shows that it does, and takes its entry away again.</summary>
+    [Fact]
+    public void The_sync_switch_writes_shows_and_removes_its_entry() => WithStartup(ThemeMode.Light, (key, view) =>
+    {
+        var sync = new Row(view, SyncSwitch);
+        Assert.False(sync.IsOn);
+        sync.Press();
+        Assert.Equal(Program("Sync Shark.exe"), key.GetValue(SyncEntry)); Assert.True(sync.IsOn); Assert.Null(sync.Error);
+        sync.Press();
+        Assert.Null(key.GetValue(SyncEntry)); Assert.False(sync.IsOn); Assert.Null(sync.Error);
+    });
+
+    /// <summary>Turning one switch on or off changes nothing of the other.</summary>
+    [Theory, InlineData(SyncSwitch, TraySwitch, TrayEntry), InlineData(TraySwitch, SyncSwitch, SyncEntry)]
+    public void Each_switch_leaves_the_entry_of_the_other_alone(string pressed, string other, string otherEntry) => WithStartup(ThemeMode.Light, (key, view) =>
+    {
+        var (own, kept) = (new Row(view, pressed), new Row(view, other));
+        own.Press(); Assert.True(own.IsOn); Assert.Null(key.GetValue(otherEntry)); Assert.False(kept.IsOn);
+        own.Press(); kept.Press();
+        var command = Assert.IsType<string>(key.GetValue(otherEntry));
+        own.Press(); Assert.True(own.IsOn); Assert.Equal(command, key.GetValue(otherEntry));
+        own.Press(); Assert.False(own.IsOn); Assert.Equal(command, key.GetValue(otherEntry)); Assert.True(kept.IsOn);
+    });
+
+    /// <summary>The commands that older versions left start sync too: they count as on, become the command of today when turned on, and go when turned off.</summary>
+    [Theory, InlineData("Sync Shark.exe", " --notify-ready"), InlineData("syncshark.exe", " host start")]
+    public void An_older_sync_entry_counts_as_on_is_renewed_and_goes_when_turned_off(string program, string arguments) => WithStartup(ThemeMode.Light, (key, view) =>
+    {
+        var older = Program(program) + arguments;
+        var sync = new Row(view, SyncSwitch);
+        // A refused press leaves the switch off, so the next one turns on over the older entry that has taken the place of the foreign one.
+        key.SetValue(SyncEntry, "other.exe"); sync.Press(); Assert.NotNull(sync.Error);
+        key.SetValue(SyncEntry, older); sync.Press();
+        Assert.Equal(Program("Sync Shark.exe"), key.GetValue(SyncEntry)); Assert.True(sync.IsOn); Assert.Null(sync.Error);
+        sync.Press();
+        Assert.Null(key.GetValue(SyncEntry)); Assert.False(sync.IsOn);
+    });
+
+    /// <summary>An old tray entry without the tray argument opens the window at sign-in, so turning the switch on writes the command of today over it.</summary>
+    [Fact]
+    public void An_older_tray_entry_starts_in_the_tray_once_turned_on() => WithStartup(ThemeMode.Light, (key, view) =>
+    {
+        var tray = new Row(view, TraySwitch);
+        key.SetValue(TrayEntry, "other.exe"); tray.Press(); Assert.NotNull(tray.Error);
+        key.SetValue(TrayEntry, Program("Sync Shark Desktop.exe")); tray.Press();
+        Assert.Equal(Program("Sync Shark Desktop.exe") + " --tray", key.GetValue(TrayEntry)); Assert.True(tray.IsOn); Assert.Null(tray.Error);
+        Assert.Null(key.GetValue(SyncEntry));
+    });
+
+    /// <summary>Another program's command under the name is kept, and only the switch it stopped says so.</summary>
+    [Theory, InlineData(SyncSwitch, SyncEntry, ThemeMode.Light), InlineData(TraySwitch, TrayEntry, ThemeMode.Light),
+        InlineData(SyncSwitch, SyncEntry, ThemeMode.Dark), InlineData(TraySwitch, TrayEntry, ThemeMode.Dark)]
+    public void A_foreign_command_is_refused_beside_its_switch(string refused, string entry, ThemeMode mode) => WithStartup(mode, (key, view) =>
+    {
+        key.SetValue(entry, "other.exe");
+        var row = new Row(view, refused);
+        row.Press();
+        FolderChangesRenderTests.PictureFile(view, "Startup-refused-" + refused, mode.ToString());
+        Assert.False(row.IsOn); Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.StartupEntryInUse), row.Error);
+        Assert.Equal("other.exe", key.GetValue(entry));
+    });
+
+    /// <summary>A switch that failed shows nothing beside the other, and the other's success does not clear it.</summary>
+    [Theory, InlineData(SyncSwitch, SyncEntry, TraySwitch), InlineData(TraySwitch, TrayEntry, SyncSwitch)]
+    public void The_failure_of_one_switch_shows_nothing_beside_the_other(string failing, string entry, string other) => WithStartup(ThemeMode.Light, (key, view) =>
+    {
+        key.SetValue(entry, "other.exe");
+        var (failed, working) = (new Row(view, failing), new Row(view, other));
+        failed.Press();
+        Assert.NotNull(failed.Error); Assert.Null(working.Error);
+        working.Press();
+        Assert.True(working.IsOn); Assert.Null(working.Error); Assert.NotNull(failed.Error);
+    });
+
+    /// <summary>Both switches of the group lie inside the page, wide and at the narrowest the window allows beside its menu.</summary>
+    [Theory, InlineData(ThemeMode.Light, false), InlineData(ThemeMode.Dark, false), InlineData(ThemeMode.Light, true), InlineData(ThemeMode.Dark, true)]
+    public void The_start_with_Windows_group_fits_the_page(ThemeMode mode, bool narrow) => WithStartup(mode, (_, view) =>
+    {
+        if (narrow)
+        {
+            var window = Window.GetWindow(view);
+            var page = (double)view.FindResource("ShellMinWidth") - ((GridLength)view.FindResource("ExpandedRailColumn")).Value;
+            window.Width = page + window.ActualWidth - view.ActualWidth; window.UpdateLayout();
+        }
+        var tray = new Row(view, TraySwitch);
+        tray.Press(); Assert.True(tray.IsOn);
+        Assert.IsType<CheckBox>(view.FindName(TraySwitch)).BringIntoView(); view.UpdateLayout();
+        FolderChangesRenderTests.PictureFile(view, "Startup-" + (narrow ? "narrow" : "wide"), mode.ToString());
+        foreach (var name in new[] { SyncSwitch, TraySwitch })
+        {
+            var toggle = Assert.IsType<CheckBox>(view.FindName(name));
+            var place = toggle.TransformToAncestor(view).TransformBounds(new Rect(toggle.RenderSize));
+            Assert.InRange(place.Left, 0, view.ActualWidth); Assert.InRange(place.Right, 0, view.ActualWidth);
+        }
+    });
+
+    private static string Program(string file) => "\"" + Path.Combine(AppContext.BaseDirectory, file) + "\"";
+
+    // The General tab over a registry key of its own, never the one Windows reads.
+    private void WithStartup(ThemeMode mode, Action<RegistryKey, SettingsView> check) => wpf.Run(app => XamlSmokeTests.WithThemes(app, mode, themes =>
+    {
+        var runKey = @"Software\" + Guid.NewGuid();
+        using var key = Registry.CurrentUser.CreateSubKey(runKey);
+        try
+        {
+            var page = new SettingsView { DataContext = new SettingsViewModel(themes, new RecordingExternalActions(), runKey) };
+            ReviewRegressionTests.WithView(page, _ => check(key, page));
+        }
+        finally { Registry.CurrentUser.DeleteSubKey(runKey); }
+    }));
+
+    // One switch as the user sees it: its state, and the reason shown in its own row.
+    private sealed class Row(SettingsView view, string name)
+    {
+        private readonly CheckBox toggle = Assert.IsType<CheckBox>(view.FindName(name));
+        internal bool IsOn => toggle.IsChecked == true;
+        internal string? Error
+        {
+            get
+            {
+                view.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind); view.UpdateLayout();
+                var row = Assert.IsType<Massdex.SyncShark.Desktop.Presentation.SettingRow>(toggle.Parent);
+                var text = (TextBlock)row.Template.FindName("ErrorText", row);
+                return text.IsVisible ? text.Text : null;
+            }
+        }
+        internal void Press()
+        {
+            ((IToggleProvider)new CheckBoxAutomationPeer(toggle).GetPattern(PatternInterface.Toggle)!).Toggle();
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind); view.UpdateLayout();
+        }
+    }
 
     [Fact]
     public void Preference_failures_do_not_clear_or_replace_another_rows_error() => wpf.Run(app =>

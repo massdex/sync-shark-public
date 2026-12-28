@@ -10,7 +10,7 @@ internal static class FileWrites
     internal static IEnumerable<string> Faults(SemanticModel model, SyntaxNode node, ISymbol symbol, INamedTypeSymbol type, string module, string file, bool installer)
     {
         var name = symbol.Name;
-        if (module == "Act" || module == "Dropbox" && file is "Connections.cs" or "CredentialStore.cs" || module == "Shared" && file == "LogFiles.cs" ||
+        if (module is "Act" or "Android.Storage" or "Android.Update" || module == "Dropbox" && file is "Connections.cs" or "CredentialStore.cs" || module == "Shared" && file == "LogFiles.cs" ||
             module == "Store" && file == "SettingsFile.cs") yield break;
         if (symbol is IPropertySymbol { SetMethod: not null } && type.ContainingNamespace.ToDisplayString() == "System.IO" && type.Name is "FileSystemInfo" or "FileInfo" or "DirectoryInfo" &&
             node.Ancestors().OfType<AssignmentExpressionSyntax>().Any(assign => assign.Left == node || assign.Left is MemberAccessExpressionSyntax access && access.Name == node)) yield return $"C3 file property {name}";

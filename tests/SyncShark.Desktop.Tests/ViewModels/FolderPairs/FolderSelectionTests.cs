@@ -11,6 +11,7 @@ public sealed class FolderSelectionTests
         var pair=TestSupport.TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a").Definition;
         pair=pair with {Rules=pair.Rules with {Exclusions=[new("Leaf",Kept.Local)]}};
         Assert.True(FolderListings.SameRules(pair,pair with {Name="Pair B"}));
+        Assert.True(FolderListings.SameRules(pair,pair with {Rules=pair.Rules with {Exclusions=[new("Leaf",Kept.Local)]}}));
         Assert.False(FolderListings.SameRules(pair,pair with {Rules=pair.Rules with {Exclusions=[new("Leaf",Kept.Remote)]}}));
         Assert.False(FolderListings.SameRules(pair,null));
     }

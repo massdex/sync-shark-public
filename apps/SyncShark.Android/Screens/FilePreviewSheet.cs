@@ -9,7 +9,6 @@ using Android.Views;
 using Android.Widget;
 using SyncShark.Cli.Shared;
 using SyncShark.Host.Presentation;
-using Path = System.IO.Path;
 
 namespace SyncShark.Android.Screens;
 
@@ -104,8 +103,7 @@ internal sealed class FilePreviewSheet
         finally { body.RemoveView(reading); }
     }
 
-    private FileStream Cache() => new(Path.Combine(ui.CacheDir!.AbsolutePath, Guid.NewGuid().ToString("N")), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read,
-        bufferSize: 0, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+    private static FileStream Cache() => Storage.SelectedFiles.CacheCopy(FileShare.Read, FileOptions.Asynchronous);
 
     // The bitmap takes the page's shape inside the screen, so its memory is bounded by the screen, however long the page is.
     private static (Bitmap Page, int Count) FirstPage(FileStream pdf, int width, int height)

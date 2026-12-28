@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using SyncShark.Android.Storage;
+using SyncShark.Cli.Shared;
 using SyncShark.Core.Store;
 
 namespace SyncShark.Android.Tests;
@@ -49,7 +50,8 @@ internal static class ObserverLossTests
         const string before = "before", after = "after";
         await world.Open(); await world.Add(Id);
         Directory.CreateDirectory(At(world, before));
-        var original = await SyncedThenStopped(world, before + "/" + Leaf);
+        var (original, watched) = await SyncedThenStopped(world, before + "/" + Leaf);
+        await WatchesGone(watched);
         if (!running) Directory.Move(At(world, before), At(world, after));
         await world.Open();
         using (new WatchLimit(world, left: 1)) // The pair's own folder.
@@ -72,14 +74,17 @@ internal static class ObserverLossTests
     }
 
     // What is moved into a folder without a watch is not reported there: its old name is not deleted, while an ordinary deletion still is.
-    internal static async Task MovedIntoUnwatched(TestHost world, MovedItem change, bool running)
+    // Once there are watches again it is one move, also when nothing touches the folder and the user presses Retry on its notice.
+    internal static async Task MovedIntoUnwatched(TestHost world, MovedItem change, bool running, bool retry = false)
     {
+        if (change == MovedItem.LeftOutFile) { await LeftOutIntoUnwatched(world, running); return; }
         const string into = "into", source = "source", inner = source + "/" + Leaf;
         await world.Open(); await world.Add(Id);
         foreach (var name in new[] { into, source }) Directory.CreateDirectory(At(world, name));
         if (change == MovedItem.File) Directory.Delete(At(world, source));
         var (old, target) = change switch { MovedItem.File => (Leaf, into + "/" + Leaf), MovedItem.Folder => (inner, into + "/" + inner), _ => (inner, into + "/" + Leaf) };
-        var original = await SyncedThenStopped(world, old);
+        var (original, watched) = await SyncedThenStopped(world, old);
+        await WatchesGone(watched);
         void Move()
         {
             if (change == MovedItem.Folder) { Directory.Move(At(world, source), At(world, into + "/" + source)); return; }
@@ -97,15 +102,46 @@ internal static class ObserverLossTests
             await DeletionsRan(world);
             Check.Require(original != null && await InDropbox(world, old) == original, "What moved into a folder without a watch counted as deleted");
             Check.Require(world.RepairCount(LogLine.InProgressOutcome) == walks, "The move walked the pair");
+            Check.Require(change != MovedItem.File || world.Store.Pairs.VisibleNotice(Id, old) != null, "The old name of the moved file has no notice while it waits");
         }
-        Touch(world, into);
+        if (retry) await world.Call("item.retry", new ItemPath(Id, into, nameof(TextKey.FailLocalUnreadable)));
+        else Touch(world, into);
         await Until("the moved file arrives", async () => (await InDropbox(world, target))?.Hash == original!.Hash);
         if (change == MovedItem.FileOfDeletedFolder) return; // Its folder is kept in Dropbox for the file that waits there, so it comes back.
+        // Before the wait below: an old name that is still held has tries of its own, so its pair never settles.
+        Check.Require((await InDropbox(world, target))?.Id == original!.Id, "The moved item was sent as a new one, beside its old copy");
         await world.Settle();
         Check.Require((await InDropbox(world, target))?.Id == original!.Id && await InDropbox(world, old) == null, "The item was not moved once its new place could be read");
+        Check.Require(new[] { into, old }.All(path => world.Store.Pairs.VisibleNotice(Id, path) == null), "A notice stayed after the move");
     }
 
-    internal enum MovedItem { File, Folder, FileOfDeletedFolder }
+    // A left-out file is moved there and only Retry is pressed: its exclusion goes along to the new place, and the file is never sent.
+    private static async Task LeftOutIntoUnwatched(TestHost world, bool running)
+    {
+        const string into = "into", target = into + "/" + Leaf;
+        await world.Open(); await world.Add(Id);
+        Directory.CreateDirectory(At(world, into));
+        File.WriteAllText(At(world, Leaf), Leaf);
+        await StageLimit.Run("the store takes the rules", ct => world.Store.Pairs.SetRulesAsync(Id, rules => rules with { Exclusions = [new(Leaf)] }, ct));
+        var watched = await StartedWatches(world);
+        await world.Stop();
+        await WatchesGone(watched);
+        if (!running) File.Move(At(world, Leaf), At(world, target));
+        await world.Open();
+        using (new WatchLimit(world, left: 1)) // The pair's own folder.
+        {
+            await world.Start();
+            await Refused(world, into);
+            if (running) File.Move(At(world, Leaf), At(world, target));
+            await DeletionsRan(world);
+        }
+        await world.Call("item.retry", new ItemPath(Id, into, nameof(TextKey.FailLocalUnreadable)));
+        await Until("the exclusion goes along", () => Task.FromResult(world.Definition(Id).Rules.Exclusions.Select(e => e.Path).SequenceEqual([target])));
+        await world.Settle();
+        Check.Require(await InDropbox(world, target) == null && await InDropbox(world, Leaf) == null, "The left-out file was sent from its new place");
+    }
+
+    internal enum MovedItem { File, Folder, FileOfDeletedFolder, LeftOutFile }
 
     // The pair's own folder is not one folder among others: without its watch nothing is observed.
     internal static async Task RefusedRoot(TestHost world)
@@ -160,7 +196,7 @@ internal static class ObserverLossTests
         const string before = "before", closed = "closed", after = closed + "/after";
         await world.Open(); await world.Add(Id);
         foreach (var name in new[] { before, closed }) Directory.CreateDirectory(At(world, name));
-        var original = await SyncedThenStopped(world, before + "/" + Leaf);
+        var (original, _) = await SyncedThenStopped(world, before + "/" + Leaf);
         Directory.Move(At(world, before), At(world, after));
         await world.Open();
         await WithoutFacts(world, closed, after, async () => {
@@ -203,6 +239,30 @@ internal static class ObserverLossTests
         await Record((after, false));
         Check.Require(Row(before) is not { Local: not null } && Row(after)?.Local == folder.Facts, "The folder kept its old name after it was found at the new one");
         await LogsUnlisted(world, pair, after);
+    }
+
+    // A file took the place of a folder, and first only a folder that stood in it is reported. Its name cannot be proved, so it stays the folder
+    // it was, unread, until the file above it is reported.
+    internal static async Task UnprovedName(TestHost world)
+    {
+        const string above = "above", child = above + "/caf\u00e9";
+        await world.Open(); await world.Add(Id);
+        LocalFacts? Stored(string path) => world.Store.Pairs.Find(Id, PathNames.Key(path))?.Local;
+        Directory.CreateDirectory(At(world, child));
+        var known = world.Seen(child);
+        await StageLimit.Run("the store takes the phone's rows", ct => world.Store.Observed.ApplyLocalAsync(Id, [world.Seen(above), known], null, ct));
+        Check.Require(Stored(child) is { IsFolder: true, Size: >= 0, FileId: not 0 } stored && stored == known.Facts, "The fixture's folder was not stored");
+        // Moved, not deleted: a deleted folder's number could be given to the file.
+        Directory.Move(At(world, above), Path.Combine(world.Disk.Root, "replaced"));
+        File.WriteAllText(At(world, above), above);
+        var pair = world.Definition(Id);
+        Task Record(string path) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair,
+            new(pair, DriveType.Fixed), [(path, false)], new(1, 1), world.Disk.Files, _ => true, ct));
+
+        await Record(child);
+        Check.Require(Stored(child) is { IsFolder: true, Size: < 0 } unread && unread.FileId == known.Facts!.FileId, "A name that cannot be proved was not kept as the unread folder it was: " + Stored(child));
+        await Record(above);
+        Check.Require(Stored(above) is { IsFolder: false, Size: >= 0 } && Stored(child) == null, "The folder stayed below the file that took the place above it");
     }
 
     // A folder without permission is never watched: each try to list it, by a walk or after a change, logs the system's reason once.
@@ -302,6 +362,111 @@ internal static class ObserverLossTests
         await world.Settle();
         RequireObserved();
         Check.Require(world.Definition(Id).Rules.FirstSyncs.Count == 0 && world.Store.Pairs.VisibleNotice(Id, again) == null, "The folder was not scanned, or kept its notice, once it could be read");
+    }
+
+    // A left-out folder is ticked again and can be listed, but gets no watch, while Dropbox lists it whole. Nothing in it syncs until it
+    // can be read. What was changed in it on either side while it was left out is then decided by the user's choices. With Respect deletes a file
+    // that has two versions then keeps both until the user names one in its notice.
+    internal static async Task UnwatchedRange(TestHost world, string differs, string oneSide)
+    {
+        const string again = "again", gone = again + "/gone", edited = again + "/edited", phone = again + "/phone", cloud = again + "/cloud", edit = "edited on the phone";
+        await world.Open(); await world.Add(Id);
+        Directory.CreateDirectory(At(world, again));
+        foreach (var file in new[] { gone, edited }) File.WriteAllText(At(world, file), file);
+        var watched = await StartedWatches(world);
+        RemoteFacts? first = await InDropbox(world, gone), second = await InDropbox(world, edited);
+        Check.Require(first != null && second != null, "The fixture's files were not synced");
+        await world.Save(Id, again, FolderStateChange.NotSynced);
+        await world.Settle();
+        await world.Stop(); // The folder has a watch until the pair starts again.
+        await WatchesGone(watched);
+        File.WriteAllText(At(world, phone), phone); // Before the deletion: a deleted file's number could be given to it.
+        File.Delete(At(world, gone));
+        File.WriteAllText(At(world, edited), edit);
+        // Each fault on its own: one that was found first does not hide the others.
+        var faults = new List<string>();
+        void Expect(bool met, string fault) { if (!met) faults.Add(fault); }
+        await world.Open();
+        world.Accounts[Id].User.Create(PathNames.RootedDropboxPath(world.Definition(Id).RemoteRoot, cloud), [1]);
+        using (new WatchLimit(world, left: 1)) // The pair's own folder.
+        {
+            await world.Start(); await world.Settle();
+            await world.Call("pair.setExclusion", new SetExclusion(Id, [new(again, FolderStateChange.Synced, differs, oneSide)]));
+            await Refused(world, again);
+            await DeletionsRan(world); // The scan has ended too: the pair does one after the other.
+            Expect(await InDropbox(world, gone) == first && await InDropbox(world, edited) == second && await InDropbox(world, cloud) != null && await InDropbox(world, phone) == null &&
+                !File.Exists(At(world, gone)) && !File.Exists(At(world, cloud)) && File.Exists(At(world, phone)) && File.ReadAllText(At(world, edited)) == edit,
+                "Something in the folder was synced or deleted before it could be read");
+        }
+        Touch(world, again);
+        await world.Settle();
+        if (oneSide == FolderStateChange.Respect)
+        {
+            Expect(File.ReadAllText(At(world, edited)) == edit && await InDropbox(world, edited) == second &&
+                world.Store.Pairs.VisibleNotice(Id, edited)?.LastError == nameof(TextKey.FailChooseVersion), "The two versions of the edited file did not wait for a choice");
+            var chosen = await world.Reply("item.chooseDropbox", new ItemPath(Id, edited, nameof(TextKey.FailChooseVersion)));
+            Expect(chosen.Status == ApiResult.Ok, "The version in Dropbox could not be chosen: " + chosen.Status);
+            await world.Settle();
+        }
+        bool phoneWins = differs == OptionKeys.PcValue, match = oneSide == FolderStateChange.Match, inDropboxStays = !match || !phoneWins;
+        // The files of one side: with Match exactly only those of the side that wins stay, and with Respect deletes the deletion on the phone counts.
+        foreach (var (path, stays) in new[] { (gone, inDropboxStays && oneSide != FolderStateChange.Respect), (cloud, inDropboxStays), (phone, !match || phoneWins) })
+        {
+            bool onPhone = File.Exists(At(world, path)), inDropbox = await InDropbox(world, path) != null;
+            Expect(onPhone == stays && inDropbox == stays, $"{path} should {(stays ? "be on both sides" : "be gone")}: on the phone={onPhone}, in Dropbox={inDropbox}");
+        }
+        Expect(!File.Exists(At(world, phone)) || File.ReadAllText(At(world, phone)) == phone && (await InDropbox(world, phone))?.Size == phone.Length, "Another file stands at the name of the phone's new one");
+        var winner = phoneWins ? edit : edited;
+        Expect(File.ReadAllText(At(world, edited)) == winner && (await InDropbox(world, edited))?.Size == winner.Length, "The other version of the edited file won");
+        Expect(world.Definition(Id).Rules.FirstSyncs.Count == 0 && world.Store.Pairs.VisibleNotice(Id, again) == null, "The folder did not finish, or kept its notice, once it could be read");
+        Check.Require(faults.Count == 0, string.Join(" / ", faults));
+    }
+
+    // A left-out folder is ticked again with the choice that Dropbox wins, and is read. A folder in it gets no watch, which keeps the choice pending.
+    // At the next start the folder itself gets none, and a file in it is edited. That edit came after the scan, so the choice does not decide it:
+    // it stays, also when Dropbox has an older edit of the same file.
+    internal static async Task ClosedAgain(TestHost world, bool bothSides)
+    {
+        const string again = "again", inner = again + "/inner", edited = again + "/edited", phone = again + "/phone", edit = "edited on the phone";
+        await world.Open(); await world.Add(Id);
+        Directory.CreateDirectory(At(world, inner));
+        File.WriteAllText(At(world, edited), edited);
+        var watched = await StartedWatches(world);
+        await world.Save(Id, again, FolderStateChange.NotSynced);
+        await world.Settle();
+        await world.Stop(); // The folders have a watch until the pair starts again.
+        await WatchesGone(watched);
+        File.WriteAllText(At(world, phone), phone);
+        void RequirePending() => Check.Require(world.Definition(Id).Rules.FirstSyncs is
+            [{ Path: again, Differs: FirstRunPolicy.DropboxWins, OneSide: OneSidePolicy.RespectDeletes, Scanned: true }], "The user's choice is not pending after its scan, so the case does not test it");
+        await world.Open();
+        using (new WatchLimit(world, left: 2)) // The pair's own folder and the ticked one.
+        {
+            await world.Start(); await world.Settle();
+            await world.Call("pair.setExclusion", new SetExclusion(Id, [new(again, FolderStateChange.Synced, OptionKeys.DropboxValue, FolderStateChange.Respect)]));
+            await Refused(world, inner);
+            await Until("the ticked folder is read", async () => await InDropbox(world, phone) != null);
+            RequirePending();
+            await world.Stop();
+        }
+        await WatchesGone(watched);
+        await world.Open();
+        using (new WatchLimit(world, left: 1)) // The pair's own folder.
+        {
+            await world.Start();
+            await Refused(world, again);
+            RequirePending();
+            File.WriteAllText(At(world, edited), edit);
+            if (bothSides) world.Accounts[Id].User.Edit(PathNames.RootedDropboxPath(world.Definition(Id).RemoteRoot, edited), [1], DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds());
+            var before = await InDropbox(world, edited);
+            await DeletionsRan(world);
+            Check.Require(await InDropbox(world, edited) == before && File.ReadAllText(At(world, edited)) == edit, "The file was synced before its folder could be read");
+            RequirePending();
+        }
+        Touch(world, again);
+        await world.Settle();
+        Check.Require(File.ReadAllText(At(world, edited)) == edit && (await InDropbox(world, edited))?.Size == edit.Length, "An edit made after the scan lost to the choice of the user");
+        Check.Require(world.Definition(Id).Rules.FirstSyncs.Count == 0 && new[] { again, inner }.All(path => world.Store.Pairs.VisibleNotice(Id, path) == null), "The folder did not finish, or a notice stayed, once it could be read");
     }
 
     // The pair's own folder cannot be listed when a folder in it is scanned: that is no failure of the folder, so the scan fails as a whole.
@@ -406,6 +571,35 @@ internal static class ObserverLossTests
 
         await Record(_ => true);
         Check.Require(Stored(folder) == now && Stored(inner) is { Size: >= 0 }, "The folder was not read after its listing succeeded");
+
+        // After Retry its scan leaves the folder unread: the pair can act before the round that follows, so nothing in the folder may be readable until then.
+        const string arrived = folder + "/arrived";
+        File.WriteAllText(At(world, arrived), arrived);
+        await store.ApplyLocalAsync(Id, [new(folder, LocalFacts.Unread(true, listedId: now.FileId))], null, default);
+        await world.Store.Pairs.SetRulesAsync(Id, rules => rules with { FirstSyncs = [] }, default);
+        await using var observer = new ChangeObserver(store, SettingsParser.Load(), world.Disk.Files);
+        var scan = await SyncShark.Core.Loop.Repair.RunAsync(pair, observer, store, world.Accounts[Id], false, folder, world, default);
+        Check.Require(scan.LocalComplete && scan.RemoteComplete && Stored(arrived) == null, "The scan did not end, or a file in the folder was readable before the round");
+        RequireUnread("after the scan");
+        string? lost = null;
+        await observer.AttachAsync(pair, () => new(pair, DriveType.Fixed), scan.LocalStart, () => { }, (cause, _) => lost = cause, default);
+        Check.Require(lost == null && Stored(folder) == now && Stored(arrived) is { Size: >= 0 }, "The round after the scan did not read the folder: " + lost);
+
+        // Retry of an unread folder whose name holds a backslash: the round looks a recorded spelling up on the phone, where it is not the name, so the
+        // folder is not handed to it. The scan reads the folder as it did before, and the folder is not stored as gone.
+        const string slash = @"back\slash", leaf = "arrived";
+        Directory.CreateDirectory(At(world, slash));
+        File.WriteAllText(At(world, slash + "/" + leaf), leaf);
+        LocalFacts slashNow = world.Disk.Files.Read(pair, slash)!;
+        string storedSlash = RelativePaths.StoredPath(slash), storedLeaf = RelativePaths.StoredPath(slash + "/" + leaf);
+        await store.ApplyLocalAsync(Id, [new(storedSlash, LocalFacts.Unread(true, listedId: slashNow.FileId))], null, default);
+        await using var slashObserver = new ChangeObserver(store, SettingsParser.Load(), world.Disk.Files);
+        var slashScan = await SyncShark.Core.Loop.Repair.RunAsync(pair, slashObserver, store, world.Accounts[Id], false, storedSlash, world, default);
+        Check.Require(slashScan.LocalComplete && slashScan.RemoteComplete, "The scan of the folder whose name holds a backslash did not end");
+        string? slashLost = null;
+        await slashObserver.AttachAsync(pair, () => new(pair, DriveType.Fixed), slashScan.LocalStart, () => { }, (cause, _) => slashLost = cause, default);
+        Check.Require(slashLost == null && Stored(storedSlash) == slashNow && Stored(storedLeaf) is { Size: >= 0 },
+            "Retry did not read the folder whose name holds a backslash, or stored it as gone: " + slashLost);
     }
 
     private static string At(TestHost world, string path) => Path.Combine(world.Parent, path);
@@ -414,20 +608,45 @@ internal static class ObserverLossTests
     private static async Task<RemoteFacts?> InDropbox(TestHost world, string path) =>
         (await world.Accounts[Id].ReadOneAsync(PathNames.RootedDropboxPath(world.Definition(Id).RemoteRoot, path), default)).Facts;
 
-    // Makes the file and syncs it before the service stops: what Dropbox then holds of it.
-    private static async Task<RemoteFacts?> SyncedThenStopped(TestHost world, string file)
+    // Makes the file and syncs it before the service stops: what Dropbox then holds of it, and what the session watched.
+    private static async Task<(RemoteFacts? Sent, string[] Watched)> SyncedThenStopped(TestHost world, string file)
     {
         File.WriteAllText(At(world, file), file);
-        await world.Start(); await world.Settle();
+        var watched = await StartedWatches(world);
         var sent = await InDropbox(world, file);
         await world.Stop();
-        return sent;
+        return (sent, watched);
     }
 
     // An unread row keeps a retry deadline, so a pair that has one never settles: wait for the outcome itself.
     private static Task Until(string outcome, Func<Task<bool>> reached) => StageLimit.Run(outcome, async ct => {
         while (!await reached()) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
     });
+
+    // Starts the pair: the folders its session watches, each as the end of its mark. The queue's and the watch's number before that can be used again.
+    private static async Task<string[]> StartedWatches(TestHost world)
+    {
+        var others = MovedFileDeleteTests.WatchMarks().ToHashSet();
+        await world.Start(); await world.Settle();
+        string[] watched = [.. MovedFileDeleteTests.WatchMarks().Except(others).Select(mark => mark[mark.IndexOf(" ino:", StringComparison.Ordinal)..])];
+        Check.Require(watched.Length != 0, "The session's watches are not listed");
+        return watched;
+    }
+
+    // A stopped session closes its queue a little after its end, and a WatchLimit made before that leaves too many watches free. This waits until the
+    // session's marks are gone from the listing, which does not prove that the system has given their places back at that moment.
+    private static async Task WatchesGone(string[] watched)
+    {
+        string[] left = [];
+        try
+        {
+            await Until("the watches of the session before are gone", () => {
+                left = [.. MovedFileDeleteTests.WatchMarks().Where(mark => watched.Any(folder => mark.EndsWith(folder, StringComparison.Ordinal)))];
+                return Task.FromResult(left.Length == 0);
+            });
+        }
+        catch (TimeoutException e) { throw new TimeoutException(e.Message + ", left: " + string.Join(" / ", left), e); }
+    }
 
     private static Task Refused(TestHost world, string folder) => Until("notice of " + folder, () => Task.FromResult(
         world.Store.Pairs.Find(Id, PathNames.Key(folder))?.Local is { IsFolder: true, Size: < 0 } && world.Store.Pairs.VisibleNotice(Id, folder) != null));

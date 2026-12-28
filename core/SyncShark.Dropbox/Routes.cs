@@ -74,10 +74,14 @@ public static class Routes
         if (Info(route).MaxEntries is not int limit || route == DropboxProtocol.Search)
             return false;
         using var body = JsonDocument.Parse(argument);
-        var entries = DropboxErrors.Field(body.RootElement,
-            route == DropboxProtocol.CreateFolderBatch ? DropboxProtocol.Paths
-            : DropboxProtocol.Entries);
-        return entries.ValueKind == JsonValueKind.Array && entries.GetArrayLength() > limit;
+        var counted = DropboxErrors.Field(body.RootElement, route switch
+        {
+            DropboxProtocol.CreateFolderBatch => DropboxProtocol.Paths,
+            DropboxProtocol.UploadSessionStartBatch => DropboxProtocol.NumSessions,
+            _ => DropboxProtocol.Entries
+        });
+        return counted.ValueKind == JsonValueKind.Array ? counted.GetArrayLength() > limit
+            : counted.ValueKind == JsonValueKind.Number && counted.TryGetUInt64(out var count) && count > (ulong)limit;
     }
 
     /// <summary>The content request limit in bytes, converted from the catalog's MiB

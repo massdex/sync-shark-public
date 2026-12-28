@@ -72,7 +72,7 @@ public sealed class FolderTreeBrowser(PairsViewModel page,IStructuredHost host,P
                 foreach(var child in children) if(FolderPicker.Found(child,FolderPicker.Location) is {} path) rows.Add((child,path));
             },request.Token);
             if(request.IsCancellationRequested)return;
-            matches=FolderPicker.ResultOrder(rows,r=>r.Child.Name,r=>r.Path,ExplorerOrder.Names).Select(r=>new FolderNode(page,pair,SetExclusion.Remote,PathNames.RootedDropboxPath(FolderPicker.Location,r.Path),r.Child.Name,true,appeared:r.Child.Appeared)).ToArray();
+            matches=FolderPicker.ResultOrder(rows,r=>r.Child.Name,r=>r.Path,ExplorerOrder.Names).Select(r=>new FolderNode(page,pair,SetExclusion.Remote,PathNames.RootedDropboxPath(FolderPicker.Location,r.Path),r.Child.Name,true)).ToArray();
             if(!result.IsOk())ErrorMessage=HostOutcomeText.Display(result);
         }catch(OperationCanceledException) when(request.IsCancellationRequested){}catch(Exception ex) when(ex is not OutOfMemoryException){if(!request.IsCancellationRequested)ErrorMessage=Report(ex);}
         finally{if(searching==request){searching=null;Changed();}}

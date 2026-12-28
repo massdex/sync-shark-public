@@ -114,7 +114,9 @@ public sealed partial class Actor
         Recorded? Kept()=>caught && KindChange(r) ? Status(s,RecordKind.Failed,nameof(TextKey.FailKindDiffers)) : null;
         if(side==Side.Local)
         {
-            if(!await SafeFolder(r,side,caught,ct,removed)) return Kept();
+            var safe=await SafeFolder(r,side,caught,ct,removed);
+            if(Stale) return Status(s,RecordKind.Waiting);
+            if(!safe) return Kept();
             if(removed.Any(x=>GoesByItem(x.Read))) return null;
             using var removing=PairActivitySlot.Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:On(r,side)) {IsFolder=true});
             if (await RecycleFolder(On(r,side),r.Local!,removed,ct) is {} copy && !replacement)
@@ -155,8 +157,8 @@ public sealed partial class Actor
     {
         var place=On(s.Row,Side.Remote);
         using var removing=PairActivitySlot.Show(new(PairActivityKind.Delete,WriteSide:Side.Remote,WritePath:place) {IsFolder=true});
-        var (held,answer)=await SendDelete(Address(place),s.Row.Remote!.Id,null,look,()=>true,ct);
-        if(!held) return kept();
+        var (held,answer)=await SendDelete(Address(place),s.Row.Remote!.Id,null,look,()=>!SavedRules().Excludes(null,place,true) && !Stale,ct);
+        if(!held) return Stale ? Status(s,RecordKind.Waiting) : kept();
         if(answer.Error is nameof(TextKey.FailDropboxTooManyFiles)) { log.Result(s.Op.ToString(),nameof(TextKey.FailDropboxTooManyFiles),s.Row.Path); return null; }
         return answer.Outcome==Outcome.Done ? Deleted(s,Side.Remote) : RemoteError(s,answer);
     }
@@ -165,15 +167,16 @@ public sealed partial class Actor
     // ignored and unread content stays; one with a record was synced and then deleted, as outside a first sync.
     // A losing conflict folder, on the PC any with nothing left out in it that a file of Dropbox replaces and in Dropbox one that never synced
     // as a folder, has its own items as its children. The whole-pair deleted-name folder is the one whole-folder case.
-    private async Task<Recorded> FolderDelete(Step s,Side side,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool loser=false,bool replacement=false)
+    // One below a folder that met a file goes item by item too when a rule lies in it, and stays without a notice of its own while it holds anything.
+    private async Task<Recorded> FolderDelete(Step s,Side side,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool loser=false,bool replacement=false,bool ownedRoot=false,bool below=false,bool? leftOutBelow=null)
     {
         var r=s.Row;
         // A folder with something left out in it stays, also in a first sync, so nothing in it goes for the file of Dropbox.
         if(side==Side.Local && KindChange(r) && MayHoldLeftOut(r)) return Status(s,RecordKind.Failed,nameof(TextKey.FailKindDiffers));
-        var perItem=r.Base==null && scope().Range(r.Key) is {} range && !(range is {Path.Length:0,OneSide:OneSidePolicy.RespectDeletes} && side==Side.Local && r.Remote==null && await observed.IsDeletedNameAsync(pair.Id,r.Key,ct));
+        var perItem=below && scope().HasRuleAtOrUnder(Side.Remote,r.Key) || r.Base==null && scope().Range(r.Key) is {} range && !(range is {Path.Length:0,OneSide:OneSidePolicy.RespectDeletes} && side==Side.Local && r.Remote==null && await observed.IsDeletedNameAsync(pair.Id,r.Key,ct));
         replacement |= KindChange(r);
         loser|=KindChange(r) && (side==Side.Local || r.Base is not {IsFolder:true});
-        if(side==Side.Remote && (await observed.MovedOutAsync(pair.Id,[r.Key],ct)).Count!=0) return Status(s,RecordKind.Refused); // Its own move takes that item along first.
+        if(side==Side.Remote && (await observed.MovedOutAsync(pair.Id,[r.Key],ct)).Count!=0) return Status(s,RecordKind.Refused); // Its own move takes that item along first, or the folder is back on the PC.
         // Without their records Dropbox's folder wins over the PC's file in the next turns, and all of it comes down. Where a choice of a first sync would decide that, all stays.
         if(side==Side.Remote && scope().Range(r.Key) is not ({OneSide:OneSidePolicy.CopyOnly} or {Differs:FirstRunPolicy.LocalWins}) && await BothChanged(r,side,ct))
         {
@@ -184,20 +187,31 @@ public sealed partial class Actor
         var moved=side==Side.Local ? await observed.MovedInDropboxAsync(pair.Id,r.Key,ct) : new Dictionary<string,long>();
         Recorded Held() { var soon=Status(s,RecordKind.Waiting); return soon with {NextTryMs=Math.Max(soon.NextTryMs,moved.Values.Min())}; }
         if(moved.ContainsKey(r.Key)) return Held();
-        if(!perItem && moved.Count==0 && await Whole(s,side,caught,ct,replacement) is {} done) return done;
+        // A child can have moved even if the folder was deleted. What a parent's look found does not cover a folder below it,
+        // so null asks again there and false stops once a full look found none.
+        var leftOut=false;
+#if WINDOWS
+        leftOut=ownedRoot && side==Side.Remote && (LeftOutPlace(r,ct)!=null || (leftOutBelow ??
+            await observed.SubtreeAsync(pair.Id,r.Key,ct,r.Key).AnyAsync(child=>LeftOutPlace(child,ct)!=null,ct)));
+#endif
+        if(!leftOut && !perItem && moved.Count==0 && await Whole(s,side,caught,ct,replacement) is {} done) return done;
         if(!caught && (r.Base==null || KindChange(r) || perItem)) return Status(s,RecordKind.Waiting);
         if(r.Base==null && !perItem && !loser) return await KeptFolder(s,side,ct);
         var children = await OwnedChildren(s, side, loser, ct); children.RemoveAll(c=>moved.ContainsKey(c.Row.Key));
         bool Folder(Step c) => (side==Side.Local?c.Row.Local?.IsFolder:c.Row.Remote?.IsFolder)==true;
         var batch=new List<Recorded>();
-        if(side==Side.Remote) await RemoteBatch(children.Where(c=>!Folder(c)).ToList(),batch,ct,admitted:true);
+        if(side==Side.Remote) await RemoteBatch(children.Where(c=>!Folder(c)).ToList(),batch,ct,ownedRoot,admitted:true);
         try
         {
             foreach(var child in children.Where(c=>side==Side.Local || Folder(c)))
             {
+                // A Save can interrupt the walk. Even in a fresh turn a child may still be awaiting its scan.
+                if(Excluded(child) || scope().Range(child.Row.Key) is {Scanned:false}) {batch.Add(Status(child,RecordKind.Waiting)); continue;}
                 Exception? error=null;
                 using var file=new PairActivitySlot.WorkingFile();
-                try {batch.Add(await One(child,file,caught,ct,diskFull,childOfRemoval:true,loser:loser,replacement:replacement));}
+                try {batch.Add(side==Side.Remote
+                    ? await FolderDelete(child,side,caught,ct,diskFull,loser,replacement,ownedRoot,below,leftOut ? null : false)
+                    : await One(child,file,caught,ct,diskFull,childOfRemoval:true,ownedRoot:ownedRoot,loser:loser,replacement:replacement,below:below));}
                 catch(Exception e) when(!diskFull(e) && !ct.IsCancellationRequested) {error=e; batch.Add(Error(child,e,side));}
                 Report(child,side,batch[^1],error);
             }
@@ -206,9 +220,15 @@ public sealed partial class Actor
         finally { await Record(ct.IsCancellationRequested ? batch.Where(x=>x.Kind is RecordKind.Synced or RecordKind.Unbase).ToList() : batch,CancellationToken.None); }
         if(batch.Any(x=>x.Kind==RecordKind.Failed && x.Note==nameof(TextKey.RecycleFailed))) return Status(s,RecordKind.Failed,nameof(TextKey.RecycleFailed));
         if(moved.Count!=0) return Held();
-        if(batch.Any(x=>x.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Waiting or RecordKind.Failed)) return Status(s,RecordKind.Waiting);
-        if(perItem) return await EmptiedFolder(s,side,ct);
-        if(batch.Count!=0 && await Whole(s,side,caught,ct,replacement) is {} after) return after;
+        if(batch.Any(x=>x.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Waiting or RecordKind.Failed))
+        {
+            var soon=Status(s,RecordKind.Waiting);
+            // Walked before what is below it is due again, the folder would look at all of it, or start a failed download, at once.
+            return soon with {NextTryMs=batch.Where(x=>side==Side.Local ? x.Kind is RecordKind.Refused or RecordKind.Waiting or RecordKind.Failed : x.Kind==RecordKind.Waiting && x.Read.Remote?.IsFolder==true || x.Kind==RecordKind.Failed &&
+                SavedNotice.Read(x.Note).Reason is nameof(TextKey.DownloadIncomplete) or nameof(TextKey.FailLocalUnreadable) or nameof(TextKey.FailLocalNoSpace)).Select(x=>x.NextTryMs).Append(soon.NextTryMs).Max()};
+        }
+        if(perItem) return await EmptiedFolder(s,side,below,ct);
+        if((leftOut || batch.Count!=0) && await Whole(s,side,caught,ct,replacement) is {} after) return after;
         if(!caught && await SafeFolder(r,side,true,ct)) return Status(s,RecordKind.Waiting);
         return await KeptFolder(s,side,ct);
     }
@@ -259,13 +279,15 @@ public sealed partial class Actor
         }
         return children;
     }
-    // The folder's own effect after its items: only when a complete look finds it empty; otherwise it is held with its notice.
-    private async Task<Recorded> EmptiedFolder(Step s,Side side,CancellationToken ct)
+    // The folder's own effect after its items: only when a complete look finds it empty; otherwise it is held with its notice, or without one below a folder that met a file.
+    private async Task<Recorded> EmptiedFolder(Step s,Side side,bool below,CancellationToken ct)
     {
         var r=s.Row;
-        Recorded Kept()=>Status(s,RecordKind.Failed,KindChange(r) ? nameof(TextKey.FailKindDiffers) : nameof(TextKey.InfoFolderKept));
+        Recorded Kept()=>below ? Status(s,RecordKind.Refused) : Status(s,RecordKind.Failed,KindChange(r) ? nameof(TextKey.FailKindDiffers) : nameof(TextKey.InfoFolderKept));
         if(side==Side.Remote) return await DeleteRemoteFolder(s,token=>Empty(r,side,token),Kept,ct) ?? Status(s,RecordKind.Waiting);
-        if(!await Empty(r,side,ct)) return Kept();
+        var empty=await Empty(r,side,ct);
+        if(Stale) return Status(s,RecordKind.Waiting);
+        if(!empty) return Kept();
         using(PairActivitySlot.Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:On(r,side)) {IsFolder=true})) await files.RecycleEmptied(pair,On(r,side),r.Local!,ct);
         return Deleted(s,side);
     }

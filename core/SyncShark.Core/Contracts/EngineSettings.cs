@@ -63,4 +63,8 @@ public sealed record EngineSettings(string CaseRenameSuffix,
     public int TokenRefreshMarginMinutes { get; init; }
     /// <summary>Days the recovery bin keeps an item unless the user chooses otherwise. Source: owner decision, 30 days.</summary>
     public int RecycleBinTrimDays { get; init; }
+    /// <summary>Bytes of a run log that one piece in the device history covers. Every device numbers pieces by it, so pieces already sent keep their meaning only while it stays. Source: the approved design of the device history, 256 KB, chosen from a replay of 16 days of logs.</summary>
+    public int DeviceHistoryPieceBytes { get; init; }
+    /// <summary>Minutes between two tries to send this device's history to one account when no device asks for it. Source: the approved design of the device history, 5 minutes, chosen from the same replay.</summary>
+    public int DeviceHistorySendMinutes { get; init; }
 }

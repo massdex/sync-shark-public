@@ -87,7 +87,7 @@ internal static class PortableCompositionChecks
 
     private static Task Compose() => WithCommands(_ => throw new InvalidOperationException("Building a provider must not call Dropbox"), async (root, commands, credentials) =>
     {
-        var host = new SyncShark.Host.Host(id => commands.ProviderFor(id, default), new PortableNames(), (_, _) => throw new NotSupportedException());
+        var host = new SyncShark.Host.Host(id => commands.ProviderFor(id, default), new PortableNames(), (_, _) => throw new NotSupportedException()) { PublishTopology = _ => { } };
         var api = new HostApi(host, commands);
         // The typed call carries this API's own instance and answers with the wire-shaped reply a pipe client decodes.
         var hello = await api.Call("host.get", new Empty());
@@ -137,7 +137,7 @@ internal static class PortableCompositionChecks
             commands.Connections.SetConnected(root,ref root,a,true); credentials.Save(a,"first");
             commands.Connections.SetConnected(root,ref root,b,true); credentials.Save(b,"second");
             var building = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var host = new SyncShark.Host.Host(id => { if (id == a) building.SetResult(); return commands.ProviderFor(id,cancel.Token); },new PortableNames(),(_,_)=>throw new NotSupportedException());
+            var host = new SyncShark.Host.Host(id => { if (id == a) building.SetResult(); return commands.ProviderFor(id,cancel.Token); },new PortableNames(),(_,_)=>throw new NotSupportedException()) { PublishTopology = _ => { } };
             commands.Verified[b] = ("second","root","home"); await host.Providers.ProviderAsync(b,cancel.Token);
             commands.Verified[a] = ("first","root","home"); var reader = (await commands.ProviderFor(a,cancel.Token)).Reader; commands.Verified.TryRemove(a,out _);
             await commands.Accounts(cancel.Token,a);
@@ -254,7 +254,7 @@ internal static class PortableCompositionChecks
             _ => ConnectedAccount(request)
         }, async (root, commands, id) =>
         {
-            var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException());
+            var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException()) { PublishTopology = _ => { } };
             await using var store = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
             host.Attach(store, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => { });
             await host.StartAsync(default);
@@ -296,7 +296,7 @@ internal static class PortableCompositionChecks
         {
             await WithRetainedAccount(async request => { await verifying.Task; return await ConnectedAccount(request); }, async (root, commands, id) =>
             {
-                var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException());
+                var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException()) { PublishTopology = _ => { } };
                 await using var store = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
                 bool intakeStopped = false;
                 host.Attach(store, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => intakeStopped = true);

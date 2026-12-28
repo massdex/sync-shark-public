@@ -27,6 +27,47 @@ internal static partial class VolumeFeedChecks
         }
     }
 
+    // A journal that still holds all its records and ends at this head. A reader that has read all of it waits there until it is stopped.
+    private abstract class FixedJournal(JournalPosition head) : IVolumeJournal
+    {
+        protected JournalPosition Head => head;
+        internal readonly TaskCompletionSource Ended=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public (ulong,JournalPosition) Retained(string root) => (0,head);
+        public abstract Task<NtfsUsnPage> ReadAsync(string root,JournalPosition from,JournalPosition? end,int bytes,CancellationToken ct);
+        protected Task WaitAtEnd(CancellationToken ct) { Ended.TrySetResult(); return Task.Delay(Timeout.Infinite,ct); }
+    }
+
+    private sealed class HeldRead(JournalPosition head) : FixedJournal(head)
+    {
+        internal int Starts;
+        internal readonly TaskCompletionSource Entered=new(TaskCreationOptions.RunContinuationsAsynchronously), Go=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override async Task<NtfsUsnPage> ReadAsync(string root,JournalPosition from,JournalPosition? end,int bytes,CancellationToken ct)
+        {
+            if(end==null) await WaitAtEnd(ct);
+            Starts++; Entered.TrySetResult();
+            await Go.Task.WaitAsync(ct);
+            return new(NtfsUsnPageStatus.Complete,Head.NextUsn,null,[]);
+        }
+    }
+
+    // A pair that waits to be attached is detached after each failed start: the reading for the attached pair goes on and does not start again.
+    private static async Task DetachedStranger(CancellationToken ct)
+    {
+        JournalPosition start=new(7,128), head=start with {NextUsn=256};
+        using var pc=new Convergence.PcUser(); var pair=LocalWalkChecks.Pair(pc.Root);
+        var journal=new HeldRead(head); var store=new Recorder(); await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
+        await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(_,_)=>throw new InvalidDataException(),ct);
+        async Task Read()
+        {
+            await journal.Entered.Task.WaitAsync(ct);
+            feed.Detach("not attached");
+            journal.Go.SetResult();
+            await journal.Ended.Task.WaitAsync(ct);
+        }
+        await RunUntil(feed,Read(),ct);
+        Check.Require(journal.Starts==1 && feed.CaughtUp(pair.Id,head),$"Detaching a pair that was not attached started the reading again: {journal.Starts} starts");
+    }
+
     internal static async Task MatchedActivity(CancellationToken ct)
     {
         JournalPosition start=new(7,128), head=start with {NextUsn=256};
@@ -41,7 +82,7 @@ internal static partial class VolumeFeedChecks
         {
             UsnRecord deletion=new(parent^1,matches ? parent : parent^2,start.NextUsn,0x200,0,leaf);
             var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,head.NextUsn,null,
-                matches ? [deletion,new(unchecked((ulong)id),parent,start.NextUsn+1,0x2,0,mixed)] : [deletion]));
+                matches ? [deletion,new(unchecked((ulong)id),parent,start.NextUsn+1,0x80000002,0,mixed)] : [deletion])); // DATA_EXTEND | CLOSE
             var store=new Recorder();
             if(matches) store.Known[id]=[PathNames.Composed(mixed)];
             await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
@@ -66,13 +107,13 @@ internal static partial class VolumeFeedChecks
     }
 
     // A rename that Windows reports without the new name, to a name that an ordinary path would shorten, on the pair's own files and in a folder.
-    private static async Task UnnamedRename(CancellationToken ct)
+    private static async Task UnnamedRename(Func<Convergence.PcUser,string> root,CancellationToken ct)
     {
         JournalPosition start=new(7,128), head=start with {NextUsn=256};
-        using var pc=new Convergence.PcUser(); var pair=LocalWalkChecks.Pair(pc.Root);
-        var root=LocalWalk.Expected(pair.Roots!).FileId;
-        var folder=Directory.CreateDirectory(pc.At("folder")).FullName; var folderId=LocalStat.Read(folder)!.FileId;
-        foreach(var (parent,parentId) in new[]{("",root),("folder/",unchecked((ulong)folderId))})
+        using var pc=new Convergence.PcUser(); var pair=LocalWalkChecks.Pair(root(pc));
+        var rootId=LocalWalk.Expected(pair.Roots!).FileId;
+        var folder=Directory.CreateDirectory(Path.Combine(pair.LocalRoot,"folder")).FullName; var folderId=LocalStat.Read(folder)!.FileId;
+        foreach(var (parent,parentId) in new[]{("",rootId),("folder/",unchecked((ulong)folderId))})
         foreach(var name in new[]{"a.","a "})
         {
             var exact=@"\\?\"+Path.Join(pair.LocalRoot,parent.Replace('/','\\'),name); File.WriteAllText(exact,"original");
@@ -94,19 +135,17 @@ internal static partial class VolumeFeedChecks
     }
 
     // Reads of a few records each, from any position.
-    private sealed class ShortReads(JournalPosition head, UsnRecord[] records, int count) : IVolumeJournal
+    private sealed class ShortReads(JournalPosition head, UsnRecord[] records, int count) : FixedJournal(head)
     {
         internal readonly List<ulong> Starts=[];
-        internal readonly TaskCompletionSource Ended=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public (ulong,JournalPosition) Retained(string root) => (0,head);
-        public async Task<NtfsUsnPage> ReadAsync(string root,JournalPosition from,JournalPosition? end,int bytes,CancellationToken ct)
+        public override async Task<NtfsUsnPage> ReadAsync(string root,JournalPosition from,JournalPosition? end,int bytes,CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Starts.Add(from.NextUsn);
             var left=records.Where(r=>r.Usn>=from.NextUsn).ToArray();
             // A reader that does not move on would read one position for ever.
-            if(end==null || Starts.Count>records.Length+1) { Ended.TrySetResult(); await Task.Delay(Timeout.Infinite,ct); }
-            return new(NtfsUsnPageStatus.Complete,left.Length>count ? left[count].Usn : head.NextUsn,null,[.. left.Take(count)]);
+            if(end==null || Starts.Count>records.Length+1) await WaitAtEnd(ct);
+            return new(NtfsUsnPageStatus.Complete,left.Length>count ? left[count].Usn : Head.NextUsn,null,[.. left.Take(count)]);
         }
     }
 
@@ -117,7 +156,7 @@ internal static partial class VolumeFeedChecks
         JournalPosition start=new(7,first), head=start with {NextUsn=256};
         using var pc=new Convergence.PcUser(); var pair=LocalWalkChecks.Pair(pc.Root);
         var root=LocalWalk.Expected(pair.Roots!).FileId; ulong renamed=root^1, other=root^2;
-        UsnRecord[] records=[new(other,root,first,0x2,0,"other"),new(renamed,root,first+1,0x1000,0,"old"),new(other,root,first+2,0x2,0,"other"),new(renamed,root,first+3,0x2000,0,"new")];
+        UsnRecord[] records=[new(other,root,first,0x80000002,0,"other"),new(renamed,root,first+1,0x1000,0,"old"),new(other,root,first+2,0x80000002,0,"other"),new(renamed,root,first+3,0x2000,0,"new")]; // DATA_EXTEND | CLOSE
         foreach(var (count,expected) in new (int,ulong[])[]{(1,[first,first+1,first+2,first+3,256]),(2,[first,first+1,first+3,256]),(3,[first,first+1,256]),(4,[first,256])})
         {
             var journal=new ShortReads(head,records,count); var store=new Recorder();
@@ -233,9 +272,8 @@ internal static partial class VolumeFeedChecks
     private static async Task RootPages(CancellationToken ct, bool replaced)
     {
         using var pc = new Convergence.PcUser();
-        var pair = LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("pair")).FullName);
+        var (pair, root) = PairIn(pc);
         var peer = LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("peer")).FullName) with { Id = "peer" };
-        var root = LocalWalk.Expected(pair.Roots!).FileId;
         var other = LocalWalk.Expected(peer.Roots!).FileId;
         JournalPosition start = new(7, 128), head = start with { NextUsn = 256 };
         UsnRecord self = new(root, 0, start.NextUsn, 0x1000, FileAttributes.Directory, null);
@@ -352,7 +390,7 @@ internal static partial class VolumeFeedChecks
         await db.Base.RecordAsync(pair.Id, [new(db.Pairs.Find(pair.Id, key)!, RecordKind.Synced, local, remote, null, null, 0)], ct);
         var baseline = db.Pairs.Find(pair.Id, key);
         var journal = new ReplayJournal(head, new(NtfsUsnPageStatus.Complete, head.NextUsn, null,
-            [new(unchecked((ulong)local.FileId), LocalWalk.Expected(pair.Roots!).FileId, start.NextUsn, 1, 0, "item")]));
+            [new(unchecked((ulong)local.FileId), LocalWalk.Expected(pair.Roots!).FileId, start.NextUsn, 0x80000001, 0, "item")])); // DATA_OVERWRITE | CLOSE
         var reader = new PairLoopChecks.Reader(cloud);
         int repairs = 0;
         var log = new RepairChecks.Log(line => {
@@ -449,8 +487,154 @@ internal static partial class VolumeFeedChecks
         Check.Require(journal.Reads.SequenceEqual([(start,head),(start,grown),(head,grown),(grown,null)]),$"Unexpected reads: {string.Join(',',journal.Reads)}");
     }
 
+    // A page-by-page journal: each page is served at its first record's USN, and the read after the last page waits at the head.
+    private sealed class PagesJournal(JournalPosition head, UsnRecord[][] pages, Action<int>? beforeRead = null) : FixedJournal(head)
+    {
+        public override async Task<NtfsUsnPage> ReadAsync(string root,JournalPosition from,JournalPosition? end,int bytes,CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if(end==null) await WaitAtEnd(ct);
+            var index=Array.FindIndex(pages,page=>page[0].Usn==from.NextUsn);
+            if(index<0) throw new InvalidDataException($"No page starts at {from.NextUsn}");
+            beforeRead?.Invoke(index);
+            return new(NtfsUsnPageStatus.Complete,index+1<pages.Length ? pages[index+1][0].Usn : Head.NextUsn,null,pages[index]);
+        }
+    }
+
+    private static async Task RunPages(PairDef pair,Recorder store,PagesJournal journal,JournalPosition start,CancellationToken ct)
+    {
+        await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
+        await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(cause,_)=>throw new InvalidDataException(cause),ct);
+        await RunUntil(feed,journal.Ended.Task,ct);
+    }
+
+    private static Dictionary<string,LocalFacts?> Rows(Recorder store,string pairId)
+    {
+        var rows=store.Seen.GetValueOrDefault(pairId);
+        return rows==null ? new(PathNames.Comparer) : new(rows,PathNames.Comparer);
+    }
+
+    // A pair at the device's "pair" folder, and that folder's number.
+    private static (PairDef Pair,ulong Root) PairIn(Convergence.PcUser pc)
+    {
+        var pair=LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("pair")).FullName);
+        return (pair,LocalWalk.Expected(pair.Roots!).FileId);
+    }
+
+    // A file is not read on its first write: Create, Extend and Truncate alone leave no row before its Close, which alone stores it, an empty file too.
+    private static async Task ClosedFiles(CancellationToken ct)
+    {
+        // winioctl.h USN_REASON_DATA_EXTEND 0x2, DATA_TRUNCATION 0x4, FILE_CREATE 0x100, CLOSE 0x80000000.
+        foreach(var stopped in new[]{false,true})
+        {
+            using var pc=new Convergence.PcUser();
+            var (pair,root)=PairIn(pc);
+            var openPath=Path.Combine(pair.LocalRoot,"open"); File.WriteAllText(openPath,"abcdef");
+            var emptyPath=Path.Combine(pair.LocalRoot,"empty"); File.WriteAllBytes(emptyPath,[]);
+            var otherPath=Path.Combine(pair.LocalRoot,"other"); File.WriteAllText(otherPath,"ok");
+            var openId=unchecked((ulong)LocalStat.Read(openPath)!.FileId);
+            var emptyId=unchecked((ulong)LocalStat.Read(emptyPath)!.FileId);
+            var otherId=unchecked((ulong)LocalStat.Read(otherPath)!.FileId);
+            JournalPosition start=new(7,128), head=start with {NextUsn=200};
+            UsnRecord[][] pages=[
+                [new(openId,root,128,0x100,0,"open")],
+                [new(openId,root,129,0x2,0,"open"), new(otherId,root,130,0x80000100,0,"other")],
+                [new(openId,root,131,0x4,0,"open"), new(emptyId,root,132,0x80000000,0,"empty")],
+                [new(openId,root,133,0x80000000,0,"open")]];
+            var store=new Recorder();
+            var before=new List<Dictionary<string,LocalFacts?>>();
+            var openLookups=new List<int>();
+            void Snapshot(int _) { before.Add(Rows(store,pair.Id)); openLookups.Add(store.Lookups.GetValueOrDefault((pair.Id,(long)openId))); }
+            var first=head with {NextUsn=131};
+            if(!stopped) await RunPages(pair,store,new PagesJournal(head,pages,Snapshot),start,ct);
+            else
+            {
+                await RunPages(pair,store,new PagesJournal(first,[pages[0],pages[1]],Snapshot),start,ct);
+                Check.Require(store.Saves.Last().Position==first,$"A stop before the close saved the wrong position: {store.Saves.Last().Position}");
+                await RunPages(pair,store,new PagesJournal(head,[pages[2],pages[3]],Snapshot),first,ct);
+            }
+            var rows=Rows(store,pair.Id);
+            Check.Require(before.Count==4 && before.Take(3).All(r=>!r.ContainsKey("open")) && openLookups.Take(4).All(n=>n==0) && store.Lookups.GetValueOrDefault((pair.Id,(long)openId))==1,
+                $"An open file was read before its Close (stopped: {stopped}): looks {string.Join(",",openLookups)}, lookups {store.Lookups.GetValueOrDefault((pair.Id,(long)openId))}");
+            Check.Require(before[2].GetValueOrDefault("other")==LocalStat.Read(otherPath) && before[2].GetValueOrDefault("empty")==null && before[3].GetValueOrDefault("empty")==LocalStat.Read(emptyPath),
+                $"Another file did not go on meanwhile (stopped: {stopped})");
+            Check.Require(rows.GetValueOrDefault("open")==LocalStat.Read(openPath) && rows.GetValueOrDefault("empty")==LocalStat.Read(emptyPath) && rows.GetValueOrDefault("other")==LocalStat.Read(otherPath),
+                $"The Close did not store the file or the empty file (stopped: {stopped}): open={rows.GetValueOrDefault("open")}, empty={rows.GetValueOrDefault("empty")}");
+        }
+    }
+
+    // A rename, a deletion, a new hard link and a new folder count at once beside an open file's Create and Content, which wait for its Close.
+    private static async Task OpenFileBesideSignals(CancellationToken ct)
+    {
+        using var pc=new Convergence.PcUser();
+        var (pair,root)=PairIn(pc);
+        var beforePath=Path.Combine(pair.LocalRoot,"before"); File.WriteAllText(beforePath,"old");
+        var gonePath=Path.Combine(pair.LocalRoot,"gone"); File.WriteAllText(gonePath,"gone");
+        var linkedPath=Path.Combine(pair.LocalRoot,"linked"); File.WriteAllText(linkedPath,"link");
+        var writingPath=Path.Combine(pair.LocalRoot,"writing"); File.WriteAllText(writingPath,"partial");
+        var beforeId=unchecked((ulong)LocalStat.Read(beforePath)!.FileId);
+        var goneId=unchecked((ulong)LocalStat.Read(gonePath)!.FileId);
+        var linkedId=unchecked((ulong)LocalStat.Read(linkedPath)!.FileId);
+        var writingId=unchecked((ulong)LocalStat.Read(writingPath)!.FileId);
+        var store=new Recorder();
+        await store.ApplyLocalAsync(pair.Id,[new("before",LocalStat.Read(beforePath)),new("gone",LocalStat.Read(gonePath)),new("linked",LocalStat.Read(linkedPath))],null,default);
+        var afterPath=Path.Combine(pair.LocalRoot,"after"); File.Move(beforePath,afterPath);
+        File.Delete(gonePath);
+        var aliasPath=Path.Combine(pair.LocalRoot,"alias"); IdentityPathsChecks.Link(aliasPath,linkedPath);
+        var freshPath=Directory.CreateDirectory(Path.Combine(pair.LocalRoot,"fresh")).FullName;
+        var freshId=DriveIdentity.Read(freshPath).Identity.FileId;
+        JournalPosition start=new(7,128), head=start with {NextUsn=200};
+        UsnRecord[] records=[
+            new(writingId,root,128,0x100,0,"writing"), // USN_REASON_FILE_CREATE without CLOSE
+            new(writingId,root,129,0x2,0,"writing"), // USN_REASON_DATA_EXTEND without CLOSE
+            new(beforeId,root,130,0x1000,0,"before"), // USN_REASON_RENAME_OLD_NAME
+            new(beforeId,root,131,0x2000,0,"after"), // USN_REASON_RENAME_NEW_NAME
+            new(goneId,root,132,0x200,0,"gone"), // USN_REASON_FILE_DELETE
+            new(linkedId,root,133,0x10000,0,"alias"), // USN_REASON_HARD_LINK_CHANGE
+            new(freshId,root,134,0x100,FileAttributes.Directory,"fresh")]; // USN_REASON_FILE_CREATE of a folder
+        await RunPages(pair,store,new PagesJournal(head,[records]),start,ct);
+        var rows=Rows(store,pair.Id);
+        Check.Require(!rows.ContainsKey("writing") && !store.Lookups.Keys.Any(k=>k.Id==(long)writingId), "An open file was read before its close: " + rows.GetValueOrDefault("writing"));
+        Check.Require(rows.TryGetValue("before",out var old) && old==null && rows.GetValueOrDefault("after")==LocalStat.Read(afterPath),
+            $"A rename did not count at once: before={rows.GetValueOrDefault("before")}, after={rows.GetValueOrDefault("after")}");
+        Check.Require(rows.ContainsKey("gone") && rows["gone"]==null, "A deletion did not count at once: " + rows.GetValueOrDefault("gone"));
+        Check.Require(rows.GetValueOrDefault("linked")==LocalStat.Read(linkedPath) && rows.GetValueOrDefault("alias")==LocalStat.Read(aliasPath),
+            $"A new hard link did not count at once: linked={rows.GetValueOrDefault("linked")}, alias={rows.GetValueOrDefault("alias")}");
+        Check.Require(rows.GetValueOrDefault("fresh") is {IsFolder:true}, "A new folder did not count at once: " + rows.GetValueOrDefault("fresh"));
+    }
+
+    // An overwrite of a known file is not read on its Content alone; its Close updates the row.
+    private static async Task OverwrittenFile(CancellationToken ct)
+    {
+        using var pc=new Convergence.PcUser();
+        var (pair,root)=PairIn(pc);
+        var path=Path.Combine(pair.LocalRoot,"known"); File.WriteAllText(path,"old");
+        var id=unchecked((ulong)LocalStat.Read(path)!.FileId);
+        var original=LocalStat.Read(path);
+        var store=new Recorder();
+        await store.ApplyLocalAsync(pair.Id,[new("known",original)],null,default);
+        File.WriteAllText(path,"replaced content");
+        var replaced=LocalStat.Read(path);
+        Check.Require(original!=replaced,"The overwrite did not change the file's facts");
+        JournalPosition start=new(7,128), head=start with {NextUsn=200};
+        UsnRecord[][] pages=[
+            [new(id,root,128,0x1,0,"known")], // USN_REASON_DATA_OVERWRITE
+            [new(id,root,129,0x2,0,"known")], // USN_REASON_DATA_EXTEND
+            [new(id,root,130,0x4,0,"known")], // USN_REASON_DATA_TRUNCATION
+            [new(id,root,131,0x80000000,0,"known")]]; // USN_REASON_CLOSE
+        var before=new List<Dictionary<string,LocalFacts?>>();
+        await RunPages(pair,store,new PagesJournal(head,pages,index=>before.Add(Rows(store,pair.Id))),start,ct);
+        Check.Require(before.Count==4 && before.All(rows=>rows.GetValueOrDefault("known")==original),
+            $"The known file's row changed before its Close: {string.Join(" | ", before.Select(rows=>rows.GetValueOrDefault("known")?.Size))}");
+        Check.Require(Rows(store,pair.Id).GetValueOrDefault("known")==replaced, "The Close did not update the known file's row: " + Rows(store,pair.Id).GetValueOrDefault("known"));
+    }
+
     internal static async Task ReplayOutcomes(CancellationToken ct)
     {
+        await Check.All(
+            new(nameof(ClosedFiles), () => ClosedFiles(ct)),
+            new(nameof(OpenFileBesideSignals), () => OpenFileBesideSignals(ct)),
+            new(nameof(OverwrittenFile), () => OverwrittenFile(ct)));
         await RootPages(ct, false);
         await RootPages(ct, true);
         await MovedParent(ct);

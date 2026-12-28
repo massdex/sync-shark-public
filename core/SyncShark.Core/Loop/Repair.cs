@@ -170,10 +170,12 @@ public sealed class Repair
             void Inspect(RemoteSeen entry, RemoteSeen? row)
             {
                 if (entry.Facts == null || !PathNames.Same(PathNames.Parent(entry.Path), path)) throw new InvalidDataException();
-                if (!entry.Facts.IsFolder || recursive) return;
+                if (recursive) return;
                 var name = PathNames.Name(entry.Path);
-                recursive = entry.Facts.Size < 0 || RelativePaths.IsRespelled(name) || StageNames.IsStage(name);
-                if (recursive || row == null) return;
+                // A held name can stand for other paths that only the recursive listing protects.
+                recursive = entry.Facts.Size == -1 || RelativePaths.IsRespelled(name) ||
+                    entry.Facts.IsFolder && (entry.Facts.Size < 0 || StageNames.IsStage(name));
+                if (recursive || !entry.Facts.IsFolder || row == null) return;
                 var childKey = PathNames.Fold(row.Path);
                 if (scope.CoversKey(Side.Remote, childKey)) return;
                 recursive = child != null;

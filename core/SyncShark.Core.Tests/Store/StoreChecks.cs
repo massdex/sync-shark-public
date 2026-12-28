@@ -24,6 +24,9 @@ internal static class StoreChecks
                 await RecordingChecks.ScannedTimes(db, pair);
                 await SyncShark.Cases.Tests.Store.ScanEndCases.Run(db, temp.FullName);
                 await ObservationChecks.Observations(db, pair);
+                await ObservationChecks.RoundWithSettingsWrite(temp.FullName);
+                await ObservationChecks.ChoiceStaysWithFolder(temp.FullName);
+                await ObservationChecks.LookAtMovedLeftOutFile(temp.FullName);
                 await ObservationChecks.RemotePageWithReservedName(db, pair.Id);
                 await RepairSessionChecks.Repair(db, pair.Id);
                 await RepairSessionChecks.RangeEvidence(db, pair);

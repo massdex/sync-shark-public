@@ -1,14 +1,21 @@
+using System.Text.Json.Serialization;
+
 namespace SyncShark.Core.Contracts;
 
 /// <summary>One sync pair: its name, both roots, the account, its rules, the identities its roots were bound to, and the error that holds the whole pair.</summary>
 public sealed record PairDef(string Id, string Name, string LocalRoot, string RemoteRoot, string Provider, string ConnectionId, PairRules Rules, RootIds? Roots, string? LastError)
 {
     /// <summary>The local volume classification recorded with this binding, not part of the client definition.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
+    [JsonIgnore]
     public DriveType? LocalDriveType { get; init; }
 
+    /// <summary>The chosen folder identity, independent of the current label and runtime binding.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RemoteRootId { get; init; }
+
     /// <summary>Whether both definitions map the same local folder to the same account and folder.</summary>
-    public bool SameEndpoints(PairDef other) => ConnectionId == other.ConnectionId && PathNames.SameSpelling(LocalRoot, other.LocalRoot) && PathNames.Same(RemoteRoot, other.RemoteRoot);
+    public bool SameEndpoints(PairDef other) => ConnectionId == other.ConnectionId && PathNames.SameSpelling(LocalRoot, other.LocalRoot) &&
+        (RemoteRootId == null && other.RemoteRootId == null ? PathNames.Same(RemoteRoot, other.RemoteRoot) : RemoteRootId == other.RemoteRootId);
 
     /// <summary>Whether both pairs use the same namespace of the same account on the same service.</summary>
     public bool SameAccountSpace(PairDef other) => (Provider, ConnectionId, Roots?.RemoteNamespaceId) == (other.Provider, other.ConnectionId, other.Roots?.RemoteNamespaceId);

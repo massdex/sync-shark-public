@@ -89,7 +89,8 @@ public static class CliSyntax
     {
         if (command.Key == CommandKeys.SettingsBinDays && (!int.TryParse(values[OptionKeys.Days], System.Globalization.NumberStyles.None,
             System.Globalization.CultureInfo.InvariantCulture, out var days) || days < 1)) return false;
-        // The usage brackets each flag on its own, but a folder answers for one pair.
+        // The usage brackets each flag on its own, but one of them has to be there, and a folder answers for one pair.
+        if (command.Key == CommandKeys.SettingsStartWithWindows && values.Count == 0) return false;
         if (command.Key == CommandKeys.SettingsRestore && values.ContainsKey(OptionKeys.Pair) != values.ContainsKey(OptionKeys.Local)) return false;
         if (command.Key == CommandKeys.NoticesExclude && values.GetValueOrDefault(OptionKeys.Keep) == OptionKeys.PcValue) {
             problem = Text.Get(TextKey.NoticeKeepPcRefused);

@@ -36,7 +36,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         var targets=item==null?notices.scope:new[]{item};
         long count=NoticeOffer.Count(targets.Select(t=>t.Item));
         var refused=WithoutRetry();
-        var popup=ChoiceMenu.Popup(anchor,item?.Title ?? string.Format(ui.GetString(Resource.String.bulk_actions),count));
+        var popup=ChoiceMenu.Sheet(ui,item?.Title ?? string.Format(ui.GetString(Resource.String.bulk_actions),count));
         foreach(var choice in offered) {
             bool ignore=choice.Word==NoticeOffer.Ignore, mute=choice.Word==NoticeOffer.Mute;
             var able=choice==NoticeAction.Retry ? targets.Where(t=>!refused.Contains(t.Pair.Definition.Id)).ToArray() : targets;

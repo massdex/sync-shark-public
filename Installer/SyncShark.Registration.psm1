@@ -6,6 +6,8 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:RegistrationFacts = '@REGISTRATION_FACTS@'
+# The programs and the command that start sync at sign-in.
+$script:HostProgram = '@HOST@'; $script:CliProgram = '@CLI@'; $script:HostStart = '@HOSTSTART@'
 $script:RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
 function Get-SyncSharkNormalizedPath([string]$Path) {
@@ -79,23 +81,21 @@ function Update-SyncSharkUserPath([string]$Runtime, [string]$Operation) {
 }
 
 # Older Desktop switches used the application name for their startup value. Never rename a host or foreign command, or the
-# value the user already has under the current name. The old values keep the tray switch of their time.
-function Rename-SyncSharkStartup([string]$Executable, [string]$OldName, [string]$Name) {
-    if (-not (Test-Path -LiteralPath $script:RunKey)) { return }
-    $entries = Get-ItemProperty -LiteralPath $script:RunKey
-    if (-not $entries) { return }
-    $old = $entries.PSObject.Properties[$OldName]
-    if ($old -and -not $entries.PSObject.Properties[$Name] -and $old.Value -in @("`"$Executable`"", "`"$Executable`" --tray")) {
+# value the user already has under the current name. The old values keep the tray switch of their time; under the current
+# name an own command becomes the one of today.
+function Rename-SyncSharkStartup([string]$OldName, [string]$Name, [string[]]$Commands) {
+    if ((Test-SyncSharkStartup $OldName $Commands) -and -not (Get-ItemProperty -LiteralPath $script:RunKey).PSObject.Properties[$Name]) {
         Rename-ItemProperty -LiteralPath $script:RunKey -Name $OldName -NewName $Name
     }
+    if (Test-SyncSharkStartup $Name $Commands) { Set-ItemProperty -LiteralPath $script:RunKey -Name $Name -Value $Commands[1] }
 }
 
-# Desktop's Start with Windows value; true only for its exact own command. The key and its values are optional.
-function Test-SyncSharkStartup([string]$Executable, [string]$Name, [string]$TrayArgument) {
+# One Start with Windows value; true only for an exact own command. The key and its values are optional.
+function Test-SyncSharkStartup([string]$Name, [string[]]$Commands) {
     if (-not (Test-Path -LiteralPath $script:RunKey)) { return $false }
     $entries = Get-ItemProperty -LiteralPath $script:RunKey
     $startup = if ($entries) { $entries.PSObject.Properties[$Name] }
-    return [bool]($startup -and $startup.Value -in @("`"$Executable`"", "`"$Executable`" $TrayArgument"))
+    return [bool]($startup -and $startup.Value -in $Commands)
 }
 
 # The Apps & Features values when the entry is this installation's, an empty set when it holds nothing yet, and nothing when
@@ -218,7 +218,13 @@ function Invoke-SyncSharkAppRegistration {
         InstallLocation = $runtime; UninstallString = $uninstall }
     $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) (Join-Path $facts.vendor ($facts.appName + '.lnk'))
     $startupName = [IO.Path]::GetFileNameWithoutExtension($DesktopExecutable)
-    $ownStartup = Test-SyncSharkStartup $executable $startupName $facts.contract.TrayArgument
+    $hostProgram = Join-Path $runtime $script:HostProgram
+    # What the two switches of Settings write, and the forms older versions left.
+    $startups = @{
+        $startupName = "`"$executable`"", "`"$executable`" $($facts.contract.TrayArgument)"
+        ([IO.Path]::GetFileNameWithoutExtension($hostProgram)) = "`"$hostProgram`"", "`"$hostProgram`" --notify-ready", "`"$(Join-Path $runtime $script:CliProgram)`" $script:HostStart"
+    }
+    $ownStartups = @($startups.Keys | Where-Object { Test-SyncSharkStartup $_ $startups[$_] })
     $shell = New-Object -ComObject WScript.Shell
     $link = $null
     try {
@@ -234,7 +240,7 @@ function Invoke-SyncSharkAppRegistration {
                 $link.TargetPath = $executable; $link.Arguments = ''; $link.WorkingDirectory = $runtime
                 $link.Save()
                 Update-SyncSharkUserPath $runtime $Operation
-                Rename-SyncSharkStartup $executable $facts.appName $startupName
+                Rename-SyncSharkStartup $facts.appName $startupName $startups[$startupName]
                 Register-ExplorerPackage $runtime $Version $DesktopExecutable $facts $Candidate
             }
             'Verify' {
@@ -248,13 +254,13 @@ function Invoke-SyncSharkAppRegistration {
             'Remove' {
                 Update-SyncSharkUserPath $runtime $Operation
                 if ($link) { Remove-Item -LiteralPath $shortcut }
-                if ($ownStartup) { Remove-ItemProperty -LiteralPath $script:RunKey -Name $startupName }
+                foreach ($name in $ownStartups) { Remove-ItemProperty -LiteralPath $script:RunKey -Name $name }
                 Remove-ExplorerPackage $facts
                 # Keep the Apps & Features retry entry until Explorer removal has verified absence.
                 if ($entry) { Remove-Item -LiteralPath $key }
             }
             'VerifyAbsent' {
-                if ($link -or $entry -or $ownStartup) { throw ([Massdex.SyncShark.SetupMessages]::Text('registration.remains', [object[]]@())) }
+                if ($link -or $entry -or $ownStartups.Count) { throw ([Massdex.SyncShark.SetupMessages]::Text('registration.remains', [object[]]@())) }
                 Assert-ExplorerAbsent $facts
             }
         }

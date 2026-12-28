@@ -30,9 +30,11 @@ public sealed partial class HostApi
         BindReads(browser);
         BindFiles(browser);
         BindBackup();
+        BindDevices(browser);
         dispatch.Bind<Empty>(HostDispatch.HostGet, (_,_) => {
             var generation = host.Changes.Generation;
-            return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, dispatch.Methods, host.StartupState, host.Refusal ?? host.StorageReason,generation,host.AppSettings)));
+            var settings = host.AppSettings;
+            return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, dispatch.Methods, host.StartupState, host.Refusal ?? host.StorageReason,generation,settings,host.DeviceName(settings))));
         });
         dispatch.Bind<EmptyBin>(CommandKeys.BinEmpty, EmptyPrivateBin);
         dispatch.Bind<Empty>(CommandKeys.HostStop, (_,_) => {
@@ -74,7 +76,11 @@ public sealed partial class HostApi
         dispatch.Bind<HostSettings>(HostDispatch.HostSetSettings, SetAppSettings);
         dispatch.Bind<AccountList>(nameof(AccountList),(p,ct) => commands.Accounts(ct,p.Id));
         dispatch.Bind<ConnectAccount>(HostDispatch.AccountConnect, Connect);
-        dispatch.Bind<AccountId>(HostDispatch.AccountDisconnect,(p,ct) => commands.Disconnect(host,p,ct));
+        dispatch.Bind<AccountId>(HostDispatch.AccountDisconnect,async (p,ct) => {
+            try { return await commands.Disconnect(host,p,ct); }
+            // Also when the call ends early: the account can be gone by then.
+            finally { if (!Connections.IsGoogle(p.Id)) await devices.ForgetAsync(p.Id); }
+        });
         dispatch.Bind<RemovePair>(HostDispatch.PairRemove, changes.Remove);
         dispatch.Bind<AddPair>(HostDispatch.PairAdd,(p,ct) => PairEndpoints.Add(host,p,ct));
         dispatch.BindProgress<RepairPair>(HostDispatch.PairRepair,repairs.Run);
@@ -83,12 +89,13 @@ public sealed partial class HostApi
     }
     private Task<ApiResult> SetAppSettings(HostSettings p, CancellationToken ct) => host.Mutate(async () => {
         if (p.RecycleBinTrimDays is < 1) throw new ArgumentException(nameof(p.RecycleBinTrimDays));
+        if (p.DeviceName is {} name && string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid,Refusal:TextKey.DeviceNameRequired);
         var store = await host.OpenStore(ct);
         var current = store.AppSettings;
         var fixNames = p.FixWindowsNames ?? current.FixWindowsNames;
         var turnedOn = !current.FixWindowsNames && fixNames
             ? (await host.List(ct)).Where(pair => pair.Rules.FixWindowsNames == null).Select(pair => pair.Id).ToArray() : [];
-        await store.SetAppSettingsAsync(fixNames, p.Theme, p.StatusIcons, p.RecycleBinTrimDays, ct, turnedOn, p.MobileData, p.PinFilesHeader, p.MagicCapsule);
+        await store.SetAppSettingsAsync(fixNames, p.Theme, p.StatusIcons, p.RecycleBinTrimDays, ct, turnedOn, p.MobileData, p.PinFilesHeader, p.MagicCapsule, p.DeviceName);
         foreach (var id in turnedOn) host.Loop(id)?.Wake();
         return new(ApiResult.Ok);
     },ct);
@@ -101,7 +108,6 @@ public sealed partial class HostApi
         dispatch.BindProgress<FolderChanges>(nameof(FolderChanges), browser.Changes);
         dispatch.BindProgress<ItemThumbnails>(nameof(ItemThumbnails), browser.Thumbnails);
         dispatch.Bind<Watch>(CommandKeys.HostWatch,async (p,ct) => new(ApiResult.Ok,await host.Changes.Watch(p,ct)));
-        dispatch.BindProgress<ActivityRequest>(nameof(ActivityRequest),new ActivityReads(host).Read);
         dispatch.Bind<RunList>(nameof(RunList),async (p,ct) => {
             await host.Pair(p.Pair,ct);
             return await ReplyPage.Fill(host.RunReader.Runs(p,ct),ct);

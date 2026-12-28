@@ -8,7 +8,7 @@ function Get-CheckRegistryIndex {
         param($match)
         if ($match.Value[0] -eq '"') { $match.Value } else { ' ' }
     })
-    $groups = @{}
+    $groups = [ordered]@{} # Registry order: a part of the core run is chosen by position.
     $methods = @{}
     foreach ($match in [regex]::Matches($clean, 'new\(nameof\((?<label>[\w.]+)\),\s*(?:\(\) => )?(?<class>[\w.]+)\.(?<method>\w+)')) {
         $label = $match.Groups['label'].Value

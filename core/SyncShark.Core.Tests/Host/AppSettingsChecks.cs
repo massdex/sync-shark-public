@@ -16,9 +16,11 @@ internal static class AppSettingsChecks
         await MobileData();
         await PhoneChoice("pinFilesHeader", on => new(PinFilesHeader: on));
         await PhoneChoice("magicCapsule", on => new(MagicCapsule: on));
+        await DeviceName();
         await TrimUsesSavedDays();
         await DrivePreferencesSurvive();
         await UnreadableFileRefuses();
+        await DamagedDatabaseRefuses();
         await SettingsWithoutDatabase();
         await SaveMakesNamesDue();
     }
@@ -99,6 +101,34 @@ internal static class AppSettingsChecks
         }
     }
 
+    // The name is saved and read back after a restart; the app's log says that a setting changed, not the name itself.
+    private static async Task DeviceName()
+    {
+        await using (var unnamed = new HostContractChecks.Fixture())
+        {
+            await unnamed.Start();
+            Check.Require((await Info(unnamed)).DeviceName == null, "A system that gives no name was given one");
+        }
+        await using var f = new HostContractChecks.Fixture(systemDeviceName: "SYSTEM-1");
+        Check.Require((await Info(f)).DeviceName == null, "A host that has not read the settings yet answered with a name");
+        await f.Start();
+        Check.Require(await Info(f) is { Settings.DeviceName: null, DeviceName: "SYSTEM-1" }, "A device that was never renamed reported a chosen name, or not the system's");
+        var earlier = f.Host.AppSettings;
+        using (LogFiles.OpenApp(f.Folder.FullName))
+        {
+            await f.Call(0, "settings", "device-name", "--name", "Desk by the window");
+            Check.Require(f.Host.DeviceName(earlier) == "SYSTEM-1", "The name does not come from the reading of the settings that it was asked for");
+            var lines = RunLogChecks.ProcessLines(f.Folder.FullName);
+            Check.Require(lines.Count(line => line.Contains("HostSetSettings", StringComparison.Ordinal)) == 1 && !lines.Any(line => line.Contains("Desk", StringComparison.Ordinal)),
+                "A new device name was not logged once, or its text was: " + string.Join(" | ", lines));
+        }
+        var refused = await f.Call(CliSyntax.UsageExitCode, "settings", "device-name", "--name", " ");
+        Check.Require(refused.Contains(Text.Get(TextKey.DeviceNameRequired), StringComparison.Ordinal), "An empty device name was refused without its reason: " + refused);
+        await f.Call(0, "settings", "theme", "--choice", "dark");
+        await f.Restart();
+        Check.Require(await Info(f) is { Settings.DeviceName: "Desk by the window", DeviceName: "Desk by the window" }, "A refused name, another setting or a restart changed the device name");
+    }
+
     private static async Task TrimUsesSavedDays()
     {
         using var pc = new Convergence.PcUser();
@@ -176,6 +206,21 @@ internal static class AppSettingsChecks
             "An unreadable settings file did not refuse the start, or was replaced");
     }
 
+    // The user reads our general sentence; the database's own words are only in the log.
+    private static async Task DamagedDatabaseRefuses()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        var path = ResourceNames.DatabasePath(f.Folder.FullName);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "not a database");
+        using var log = LogFiles.OpenApp(f.Folder.FullName);
+        await f.Host.AttachAsync(f.Folder.FullName, () => { }, default);
+        var info = await Info(f);
+        Check.Require(f.Host.Store == null && info.State == ApiResult.Refused && info.Reason == Text.Get(TextKey.RequestFailed), $"A damaged database answered {info.State} {info.Reason}");
+        Check.Require(RunLogChecks.ProcessLines(f.Folder.FullName).Any(line => line.Contains("SqliteException: ", StringComparison.Ordinal)),
+            "The startup log lost the database's reason");
+    }
+
     // Without a database the current settings file still applies; unreadable and unsupported files refuse the start.
     private static async Task SettingsWithoutDatabase()
     {
@@ -189,7 +234,7 @@ internal static class AppSettingsChecks
                 var path = Path.Combine(engine, ResourceNames.SettingsFile);
                 if (text is null) Directory.CreateDirectory(path); // File.Exists hides this open error.
                 else await File.WriteAllTextAsync(path, text);
-                var host = new global::SyncShark.Host.Host(_ => throw new NotSupportedException(), new TestDoubles.PortableNames(), (_, _) => throw new NotSupportedException());
+                var host = new global::SyncShark.Host.Host(_ => throw new NotSupportedException(), new TestDoubles.PortableNames(), (_, _) => throw new NotSupportedException()) { PublishTopology = _ => { } };
                 using var log = LogFiles.OpenApp(data.FullName);
                 await host.AttachAsync(data.FullName, () => { }, default);
                 Check.Require(refused ? host.Refusal?.Contains(ResourceNames.SettingsFile, StringComparison.Ordinal) == true && host.Store == null : host.Refusal == null && host.FixWindowsNames,
@@ -207,7 +252,8 @@ internal static class AppSettingsChecks
 
     private static string SettingsFile(HostContractChecks.Fixture f) => Path.Combine(f.Folder.FullName, ResourceNames.SettingsFile);
 
+    private static async Task<HostInfo> Info(HostContractChecks.Fixture f) =>
+        (HostInfo)(await new HostApi(f.Host, f.Commands).Call(ApiWire.CallFrame("host.get", new Empty(), null), default)).Value!;
     private static async Task<AppSettings> Saved(HostContractChecks.Fixture f) =>
-        (await new HostApi(f.Host, f.Commands).Call(ApiWire.CallFrame("host.get", new Empty(), null), default)).Value
-            is HostInfo { Settings: { } settings } ? settings : throw new InvalidDataException("host.get reported no app settings");
+        (await Info(f)).Settings ?? throw new InvalidDataException("host.get reported no app settings");
 }

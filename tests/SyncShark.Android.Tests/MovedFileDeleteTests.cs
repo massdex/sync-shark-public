@@ -156,12 +156,15 @@ internal static class MovedFileDeleteTests
         Check.Require(marks.Length == 1, "Expected exactly one new destination watch");
     }
 
-    private static IEnumerable<string> WatchMarks()
+    internal static IEnumerable<string> WatchMarks()
     {
         foreach (var file in new DirectoryInfo("/proc/self/fd").EnumerateFiles())
         {
             if (file.LinkTarget != "anon_inode:inotify") continue;
-            foreach (var line in File.ReadLines("/proc/self/fdinfo/" + file.Name))
+            string[] lines;
+            try { lines = File.ReadAllLines("/proc/self/fdinfo/" + file.Name); }
+            catch (FileNotFoundException) { continue; } // Closed since it was listed.
+            foreach (var line in lines)
                 if (line.StartsWith("inotify wd:", StringComparison.Ordinal)) yield return $"fd={file.Name} {line}";
         }
     }

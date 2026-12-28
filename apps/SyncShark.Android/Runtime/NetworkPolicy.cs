@@ -60,7 +60,7 @@ public static class NetworkPolicy
             SyncService.MagicCapsule(saved);
             bool? before = File.Exists(old) ? false : null;
             // Mobile data is on until the user turns it off.
-            return await Appearance.Take(saved?.MobileData, before, allowed => new HostSettings(MobileData: allowed), _ => File.Delete(old)) ?? true;
+            return await Appearance.Take(saved?.MobileData, before, allowed => new HostSettings(MobileData: allowed), _ => FolderAccess.DeleteNote(old)) ?? true;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

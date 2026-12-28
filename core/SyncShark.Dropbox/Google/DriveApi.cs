@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using SyncShark.Dropbox;
 
 namespace SyncShark.Google;
 
@@ -10,11 +11,15 @@ namespace SyncShark.Google;
 /// Omit to use the shared, cookieless Google client.</param>
 public sealed class DriveApi(HttpClient? http = null)
 {
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    private static readonly Lazy<HttpClient> Client = new(() => CreateClient(SettingsParser.Load()));
+    internal static HttpClient CreateClient(EngineSettings settings) => new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
-        UseCookies = false
+        UseCookies = false,
+        PlaintextStreamFilter = (context, _) => ValueTask.FromResult<Stream>(new ProviderActivityStream(context.PlaintextStream,
+            ResponseStream.OrdinaryAllowance, ResponseStream.OrdinaryAllowance, settings.Clock, settings.StreamCopyBufferBytes))
     });
+
     private static readonly JsonDocument Catalog = EmbeddedJson.Load(typeof(DriveApi).Assembly,
         "SyncShark.GoogleRoutes.json");
     internal static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false };
@@ -28,17 +33,42 @@ public sealed class DriveApi(HttpClient? http = null)
         Value(obj, key) is { } value && !string.IsNullOrWhiteSpace(value) ? value :
             throw new InvalidDataException(Text.Get(TextKey.GoogleAccessRefused));
 
+    /// <summary>Hashes ordinary Drive content, including offline copies.</summary>
+    public static IContentHash NewHash() => new DriveHash();
+
+    /// <summary>Bind a verified account once; its pairs and their observers share transfer admission.</summary>
+    public Func<PairDef, (IRemoteReader Reader, IRemoteWriter Writer)> Bind(string account,
+        Func<CancellationToken, Task<string>> open, EngineSettings settings, TextKey pending,
+        Func<string, string[], string[], CancellationToken, Task<IReadOnlyList<ItemRow>>> readRows)
+    {
+        if (!Connections.IsGoogle(account)) throw new InvalidDataException(Text.Get(TextKey.GoogleAccountMismatch));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(settings.StoreBatchRows);
+        var api = http == null ? new DriveApi(CreateClient(settings)) : this;
+        var transfers = DriveMedia.Transfers(api, settings, open);
+        return pair =>
+        {
+            if (pair.Provider != Connections.GoogleService || pair.ConnectionId != account || string.IsNullOrWhiteSpace(pair.RemoteRootId) ||
+                PathNames.TrimDropboxRoot(pair.RemoteRoot).Length != 0 || pair.RemoteRootId == "root")
+                throw new InvalidDataException(Text.Get(TextKey.FolderUnavailable));
+            var provider = new DriveProvider(api, pair, open, settings.StoreBatchRows, pending, readRows,
+                transfers.Download, transfers.Admit, transfers.Finished);
+            return (provider, provider);
+        };
+    }
+
     // Never propagate the wire body, request URI or transport exception to diagnostics.
-    internal async Task<JsonDocument> SendAsync(string url, string? access, CancellationToken ct,
-        Dictionary<string, string>? form = null)
+    private static HttpRequestException Unavailable(Exception error, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        return new HttpRequestException(Text.Get(TextKey.GoogleUnavailable), null, (error as HttpRequestException)?.StatusCode);
+    }
+
+    internal async Task<JsonDocument> SendAsync(string url, string? access, CancellationToken ct,
+        Dictionary<string, string>? form = null, (Action SlowDown, int Limit)? transfer = null)
+    {
+        using var response = await RequestAsync(url, access, ct, form, transfer);
         try
         {
-            using var request = new HttpRequestMessage(form == null ? HttpMethod.Get : HttpMethod.Post, url);
-            if (form != null) request.Content = new FormUrlEncodedContent(form);
-            if (access != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
-            using var response = await (http ?? Client).SendAsync(request, ct);
             var status = response.StatusCode;
             if (status == HttpStatusCode.OK)
                 return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), Strict, ct);
@@ -50,12 +80,57 @@ public sealed class DriveApi(HttpClient? http = null)
             }
             throw new HttpRequestException(Text.Get(TextKey.GoogleUnavailable), null, status);
         }
-        catch (RemoteReadStoppedException) { throw; }
-        catch (Exception e) when (e is not OutOfMemoryException)
+        catch (JsonException) when (response.StatusCode == HttpStatusCode.OK && !ct.IsCancellationRequested)
         {
+            throw new HttpRequestException(Text.Get(TextKey.GoogleUnavailable), null, response.StatusCode);
+        }
+        catch (RemoteReadStoppedException) { throw; }
+        catch (Exception e) when (e is not OutOfMemoryException) { throw Unavailable(e, ct); }
+    }
+
+    internal async Task<HttpResponseMessage> RequestAsync(string url, string? access, CancellationToken ct,
+        Dictionary<string, string>? form = null,
+        (Action SlowDown, int Limit)? transfer = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            using var request = new HttpRequestMessage(form == null ? HttpMethod.Get : HttpMethod.Post, url);
+            if (form != null) request.Content = new FormUrlEncodedContent(form);
+            if (access != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
+            var completion = transfer == null ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead;
+            var response = await (http ?? Client.Value).SendAsync(request, completion, ct);
+            if (response.StatusCode == HttpStatusCode.OK || transfer == null && (form != null || response.StatusCode != HttpStatusCode.Forbidden))
+                return response;
+            using (response)
+            {
+                // A quota refusal says nothing about folder access. Transfers keep the original status.
+                var limited = response.StatusCode == HttpStatusCode.TooManyRequests ||
+                    response.StatusCode == HttpStatusCode.Forbidden && await RateLimitedAsync(response.Content, transfer?.Limit, ct);
+                if (limited) transfer?.SlowDown();
+                throw new HttpRequestException(Text.Get(TextKey.GoogleUnavailable), null,
+                    limited && transfer == null ? HttpStatusCode.TooManyRequests : response.StatusCode);
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { throw Unavailable(e, ct); }
+    }
+
+    private static async Task<bool> RateLimitedAsync(HttpContent content, int? limit, CancellationToken ct)
+    {
+        const string project = "rateLimitExceeded", user = "userRateLimitExceeded";
+        try
+        {
+            if (limit is { } bytes) await content.LoadIntoBufferAsync(bytes, ct);
+            using var body = await JsonDocument.ParseAsync(await content.ReadAsStreamAsync(ct), Strict, ct);
+            return body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("error", out var error) &&
+                error.ValueKind == JsonValueKind.Object && error.TryGetProperty("errors", out var reasons) &&
+                reasons.ValueKind == JsonValueKind.Array && reasons.EnumerateArray().Any(e => Value(e, "reason") is project or user);
+        }
+        catch (Exception e) when (e is JsonException or IOException or HttpRequestException)
+        {
+            // An unreadable refusal still carries its HTTP status, but proves no rate limit.
             ct.ThrowIfCancellationRequested();
-            throw new HttpRequestException(Text.Get(TextKey.GoogleUnavailable), null,
-                (e as HttpRequestException)?.StatusCode);
+            return false;
         }
     }
 
@@ -72,24 +147,47 @@ public sealed class DriveApi(HttpClient? http = null)
         return (Required(user, "displayName"), Bytes("usage"), Bytes("limit"));
     }
 
-    private static bool Folder(JsonElement item) => Value(item, "mimeType") == Route("folderType") &&
+    internal static bool Available(JsonElement item) => item.ValueKind == JsonValueKind.Object &&
         item.TryGetProperty("trashed", out var trashed) && trashed.ValueKind == JsonValueKind.False &&
         !item.TryGetProperty("driveId", out _);
 
-    internal async Task<string> ResolveAsync(string access, string parentId, CancellationToken ct)
+    internal static string? Parent(JsonElement item) => item.TryGetProperty("parents", out var parents) &&
+        parents.ValueKind == JsonValueKind.Array && parents.GetArrayLength() == 1 &&
+        parents[0].ValueKind == JsonValueKind.String ? parents[0].GetString() : null;
+
+    internal static string FileUrl(string id) => id is "." or ".." || string.IsNullOrWhiteSpace(id)
+        ? throw new ArgumentException(nameof(id)) : $"{Route("files")}/{Uri.EscapeDataString(id)}";
+
+    /// <summary>Proves the exact selection is under this account's My Drive. Empty selects My Drive itself.</summary>
+    public async Task<string> ResolveAsync(string access, string parentId, CancellationToken ct)
     {
-        if (parentId is "." or ".." || parentId.Length != 0 && string.IsNullOrWhiteSpace(parentId))
-            throw new ArgumentException(nameof(parentId));
-        var id = parentId.Length == 0 ? "root" : Uri.EscapeDataString(parentId);
-        using var reply = await FolderRequestAsync($"{Route("files")}/{id}?fields={Route("folderFields")}", access, ct);
+        var (root, _) = await FolderAsync(access, "", ct);
+        if (parentId.Length == 0) return root;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var id = parentId; id != root;)
+        {
+            if (!seen.Add(id)) throw new InvalidDataException(Text.Get(TextKey.FolderUnavailable));
+            var (_, parent) = await FolderAsync(access, id, ct, checkName: true);
+            if (string.IsNullOrWhiteSpace(parent)) throw new InvalidDataException(Text.Get(TextKey.FolderUnavailable));
+            id = parent;
+        }
+        return parentId;
+    }
+
+    private async Task<(string Id, string? Parent)> FolderAsync(string access, string parentId, CancellationToken ct, bool checkName = false)
+    {
+        var url = FileUrl(parentId.Length == 0 ? "root" : parentId);
+        using var reply = await FolderRequestAsync($"{url}?fields={Route("folderFields")}", access, ct);
         var folder = reply.RootElement;
         var actual = Value(folder, "id");
-        if (!Folder(folder) || string.IsNullOrWhiteSpace(actual) || actual == "root" ||
-            parentId.Length != 0 && actual != parentId || !folder.TryGetProperty("capabilities", out var caps) ||
-            caps.ValueKind != JsonValueKind.Object || !caps.TryGetProperty("canListChildren", out var canList) ||
-            canList.ValueKind != JsonValueKind.True)
+        if (!Available(folder) || Value(folder, "mimeType") != Route("folderType") ||
+            string.IsNullOrWhiteSpace(actual) || actual == "root" || parentId.Length != 0 && actual != parentId ||
+            !folder.TryGetProperty("capabilities", out var caps) || caps.ValueKind != JsonValueKind.Object ||
+            !caps.TryGetProperty("canListChildren", out var canList) || canList.ValueKind != JsonValueKind.True)
             throw new InvalidDataException(Text.Get(TextKey.FolderUnavailable));
-        return actual;
+        if (checkName && (Value(folder, "name") is not { Length: > 0 } name || IgnoreRule.IsIgnored(name, true, [IgnoreRule.Reserved])))
+            throw new InvalidDataException(Text.Get(TextKey.FolderUnavailable));
+        return (actual, Parent(folder));
     }
 
     private async Task<JsonDocument> FolderRequestAsync(string url, string access, CancellationToken ct)
@@ -105,38 +203,70 @@ public sealed class DriveApi(HttpClient? http = null)
     public async Task<string> FoldersAsync(string access, string parentId, Func<string, string, Task> emit,
         CancellationToken ct)
     {
-        var parent = await ResolveAsync(access, parentId, ct);
+        var (parent, _) = await FolderAsync(access, parentId, ct);
+        await ListParentAsync(access, parent, true, (id, name, _, _) => emit(id, name), null, ct);
+        return parent;
+    }
+
+    /// <summary>Streams one parent's inventory. Discard removes provisional rows before a rejected continuation restarts.</summary>
+    public Task ListParentAsync(string access, string parent,
+        Func<(string Id, string Name, string Type, string? Version, string? Head, string? Size, string? Modified, string? Hash), Task> emit,
+        Action discard, CancellationToken ct) => ListParentAsync(access, parent, false, (id, name, type, child) => emit((
+            id, name, type, Value(child, "version"),
+            Value(child, "headRevisionId"), Value(child, "size"), Value(child, "modifiedTime"), Value(child, "sha256Checksum"))), discard, ct);
+
+    // One Drive parent listing owns page tokens, validates each returned child and restarts from the same query on a discarded token, so splitting that session would divide progress and completeness.
+    private async Task ListParentAsync(string access, string parent, bool foldersOnly, Func<string, string, string, JsonElement, Task> emit,
+        Action? discard, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
         var literal = parent.Replace("\\", "\\\\").Replace("'", "\\'");
-        var query = $"'{literal}' in parents and mimeType = '{Route("folderType")}' and trashed = false";
-        var url = $"{Route("files")}?fields={Route("listFields")}&q={Uri.EscapeDataString(query)}";
+        var filter = foldersOnly ? $" and mimeType = '{Route("folderType")}'" : "";
+        var query = $"'{literal}' in parents{filter} and trashed = false";
+        var fields = foldersOnly ? Route("listFields") : $"nextPageToken,incompleteSearch,files({Route("itemFields")})";
+        var url = $"{Route("files")}?fields={fields}&q={Uri.EscapeDataString(query)}";
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         string? token = null;
         do
         {
             var page = token == null ? url : url + "&pageToken=" + Uri.EscapeDataString(token);
-            using var reply = await FolderRequestAsync(page, access, ct);
+            JsonDocument result;
+            try { result = await FolderRequestAsync(page, access, ct); }
+            catch (HttpRequestException e) when (token != null && discard != null && e.StatusCode == HttpStatusCode.BadRequest)
+            {
+                discard();
+                discard = null;
+                token = null;
+                seen.Clear();
+                continue;
+            }
+            using var reply = result;
             var root = reply.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("incompleteSearch", out var incomplete) ||
-                incomplete.ValueKind != JsonValueKind.False || !root.TryGetProperty("files", out var children) ||
-                children.ValueKind != JsonValueKind.Array) throw Incomplete();
-            foreach (var child in children.EnumerateArray())
+            foreach (var child in Children(root))
             {
                 ct.ThrowIfCancellationRequested();
                 var id = Value(child, "id");
                 var name = Value(child, "name");
-                if (!Folder(child) || string.IsNullOrWhiteSpace(id) || id == parent || string.IsNullOrEmpty(name) ||
-                    !child.TryGetProperty("parents", out var parents) || parents.ValueKind != JsonValueKind.Array ||
-                    parents.GetArrayLength() != 1 || parents[0].ValueKind != JsonValueKind.String ||
-                    !parents[0].ValueEquals(parent)) throw Incomplete();
-                await emit(id, name);
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrEmpty(name)) throw Incomplete();
+                var type = Available(child) && id != parent && Parent(child) == parent ? Value(child, "mimeType") : null;
+                if (foldersOnly && type != Route("folderType")) throw Incomplete();
+                await emit(id, name, type ?? "", child);
             }
             if (!root.TryGetProperty("nextPageToken", out _)) break;
             var next = Value(root, "nextPageToken");
-            if (string.IsNullOrWhiteSpace(next) || next == token) throw Incomplete();
+            if (string.IsNullOrWhiteSpace(next) || !seen.Add(next)) throw Incomplete();
             token = next;
         } while (true);
         ct.ThrowIfCancellationRequested();
-        return parent;
     }
 
-    private static InventoryIncompleteException Incomplete() => new(Text.Get(TextKey.FolderListIncomplete), null);
+    private static JsonElement.ArrayEnumerator Children(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("incompleteSearch", out var incomplete) ||
+            incomplete.ValueKind != JsonValueKind.False || !root.TryGetProperty("files", out var children) ||
+            children.ValueKind != JsonValueKind.Array) throw Incomplete();
+        return children.EnumerateArray();
+    }
+
+    internal static InventoryIncompleteException Incomplete() => new(Text.Get(TextKey.FolderListIncomplete), null);
 }

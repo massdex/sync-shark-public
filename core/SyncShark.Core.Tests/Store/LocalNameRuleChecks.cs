@@ -36,7 +36,7 @@ internal static class LocalNameRuleChecks
             Directory.CreateDirectory(Path.GetDirectoryName(ResourceNames.DatabasePath(data))!);
             string reopened;
             await using (var created = await Db.OpenAsync(ResourceNames.DatabasePath(data), new PortableNames(), default)) reopened = await Pair(created, temp.FullName);
-            var host = new global::SyncShark.Host.Host(_ => throw new NotSupportedException(), new PortableNames(), (_, _) => throw new NotSupportedException());
+            var host = new global::SyncShark.Host.Host(_ => throw new NotSupportedException(), new PortableNames(), (_, _) => throw new NotSupportedException()) { PublishTopology = _ => { } };
             await host.AttachAsync(data, () => { }, default);
             Check.Require(host.Refusal == null && host.Store != null, "The host did not reopen its existing store");
             await using (var store = host.Store!)

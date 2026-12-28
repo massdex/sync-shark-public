@@ -256,7 +256,7 @@ internal static class DropboxProviderChecks
             DropboxProtocol.UploadSessionFinishBatch), "upload batch limit");
         Check.Require(await p.RootIdAsync("/", default) == ("ns:n", "n")
             && await p.RootIdAsync("/A", default) == ("id:a", "n"), "root identity");
-        var host = new SyncShark.Host.Host(_ => Task.FromResult<(IRemoteReader, IRemoteWriter, IAccountFiles?)>((p, p, p)));
+        var host = new SyncShark.Host.Host(_ => Task.FromResult<(IRemoteReader, IRemoteWriter, IAccountFiles?)>((p, p, p))) { PublishTopology = _ => { } };
         var pair = host.Providers.ObserverProvider("account");
         var other = host.Providers.ObserverProvider("account");
         Check.Require(await (await pair(default)).Reader.WaitForChangeAsync("c", default),

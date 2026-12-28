@@ -89,7 +89,7 @@ public sealed class PcUser : IDeviceFixture
     public void Pin(PairLoop loop, string path, bool pinned) => loop.Pin(path, pinned);
     public async Task Reset(PairDef pair, FakeDropbox account, string database, CancellationToken ct) {
         // Exercise the host's own first-sync command instead of writing the store.
-        var host = new SyncShark.Host.Host(_ => Task.FromResult<(IRemoteReader, IRemoteWriter, IAccountFiles?)>((account, account, null)));
+        var host = new SyncShark.Host.Host(_ => Task.FromResult<(IRemoteReader, IRemoteWriter, IAccountFiles?)>((account, account, null))) { PublishTopology = _ => { } };
         host.Attach(await Db.OpenAsync(database, ct, clock), null, database, Root, () => { });
         try {
             await host.Pause(null, true, ct);

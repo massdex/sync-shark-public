@@ -38,7 +38,7 @@ internal static class ShellNavigationTests
             "A name-refusal text did not name Android");
         runner.RunOnMainSync(() => FoundationTests.Rows(main));
         runner.RunOnMainSync(() => ActivityIconTests.Run(main));
-        runner.RunOnMainSync(() => { RowFacts(main); PageFrame(main); OneChoice(main); ManyChoices(main); QuestionButtons(main); MenuEntries(main); NothingToShow(main); });
+        runner.RunOnMainSync(() => { RowFacts(main); PageFrame(main); OneChoice(main); ManyChoices(main); QuestionButtons(main); MenuEntries(main); LargeMenu(main); LongName(main); NothingToShow(main); });
         await Undo(runner,main);
         Check.Require(ScreenHost.DisplayRefusal(new(ApiResult.Failed,Reason:EventFile))==EventFile && ScreenHost.DisplayRefusal(new(ApiResult.Partial,Reason:EventFile))==null &&
             ScreenHost.DisplayRefusal(new(ApiResult.NotReady,Reason:EventFile))==null &&
@@ -85,11 +85,55 @@ internal static class ShellNavigationTests
     }
     private static void MenuEntries(Main main)
     {
-        int taps=0; var menu=ChoiceMenu.Popup(main.Navigation,EventFile);
+        int taps=0; var menu=ChoiceMenu.Sheet(main,EventFile);
         ChoiceMenu.Add(menu,"signed",GlyphPaths.Pause,()=>taps++); ChoiceMenu.Add(menu,"plain",null,()=>{},"hint"); ChoiceMenu.Add(menu,"off",GlyphPaths.Stop,()=>{},enabled:false);
-        var items=Enumerable.Range(0,menu.Menu!.Size()).Select(i=>menu.Menu.GetItem(i)!).ToArray();
-        Check.Require(items.Select(i=>i.ToString()).SequenceEqual([EventFile,"signed","plain","hint","off"]) && items.Select(i=>i.IsEnabled).SequenceEqual([false,true,true,false,false]),"The name and the hint of a menu cannot be chosen");
-        Check.Require(items[1].Icon!.IntrinsicWidth==items[2].Icon!.IntrinsicWidth && menu.Menu.PerformIdentifierAction(items[1].ItemId,default) && taps==1,"Labels start at one line, and an entry does its action");
+        var body=Laid(menu); View head=body.GetChildAt(0)!,signed=body.GetChildAt(1)!,plain=body.GetChildAt(2)!;
+        Check.Require(MenuName(body)==EventFile && Entries(body).SequenceEqual([("signed",true),("plain",true),("off",false)]),"A menu holds "+MenuName(body)+": "+string.Join(", ",Entries(body)));
+        Check.Require(UiWait.Tree(head).Where(v=>v.Clickable).Select(v=>v.Id).SequenceEqual([Resource.Id.sheet_close]) && !head.PerformClick(),"The name of a menu can be chosen");
+        var hint=plain.FindViewById<TextView>(Resource.Id.row_detail)!;
+        Check.Require(hint.Text=="hint" && hint.Visibility==ViewStates.Visible && VisualHome.Fits(hint) && signed.FindViewById(Resource.Id.row_detail)!.Visibility==ViewStates.Gone,"The hint of an entry is not shown, or stands at another one");
+        // The sign of an entry is shown in its row; a missing one keeps its place, so that all labels start at one line.
+        var signIcon=signed.FindViewById(Resource.Id.row_icon)!; var plainIcon=plain.FindViewById(Resource.Id.row_icon)!;
+        Check.Require(signIcon.Visibility==ViewStates.Visible && plainIcon.Visibility==ViewStates.Invisible,"A sign is shown on its entry, and a missing sign keeps its place: "+signIcon.Visibility+" and "+plainIcon.Visibility);
+        // Where the words of a row begin: the text column holds them from its start, at the left where one reads from left to right and at the right where one reads from right to left.
+        bool rtl=signed.LayoutDirection==global::Android.Views.LayoutDirection.Rtl;
+        int Start(View row) { var words=row.FindViewById(Resource.Id.row_title)!; var column=(View)words.Parent!; return row.Left+column.Left+(rtl ? words.Right : words.Left); }
+        Check.Require(Start(signed)==Start(plain) && (rtl ? Start(signed)<=signed.Left+signIcon.Left : Start(signed)>=signed.Left+signIcon.Right) && signIcon.Width>0,"Labels start at "+Start(signed)+" and "+Start(plain));
+        Check.Require(signed.PerformClick() && taps==1,"An entry does its action once");
+    }
+    // Lays a menu out as wide as a narrow phone, and at most as high as given; gives what holds its name and its entries.
+    private static ViewGroup Laid(Dialog menu,int? height=null)
+    {
+        var body=menu.FindViewById<ViewGroup>(Resource.Id.sheet_body)!; var panel=(View)body.Parent!.Parent!;
+        float density=body.Resources!.DisplayMetrics!.Density; int width=(int)(360*density);
+        panel.Measure(View.MeasureSpec.MakeMeasureSpec(width,MeasureSpecMode.Exactly),height is {} low ? View.MeasureSpec.MakeMeasureSpec((int)(low*density),MeasureSpecMode.AtMost) : View.MeasureSpec.MakeMeasureSpec(0,MeasureSpecMode.Unspecified));
+        panel.Layout(0,0,width,panel.MeasuredHeight);
+        return body;
+    }
+    /// <summary>At text size 1.5 on a narrow and low screen the last action below a name of 240 letters can be scrolled into view.
+    /// Would notice a name that takes the whole height, so that no action has room.</summary>
+    private static void LongName(Main main)
+    {
+        var config=new Configuration(main.Resources!.Configuration){FontScale=1.5f};
+        using var context=new ContextThemeWrapper(main.CreateConfigurationContext(config),Resource.Style.ShellTheme);
+        var menu=ChoiceMenu.Sheet(context,new string('W',240));
+        foreach(var label in new[]{"first","last"}) ChoiceMenu.Add(menu,label,null,()=>{});
+        var body=Laid(menu,360); var scroll=(View)body.Parent!; var last=body.GetChildAt(body.ChildCount-1)!;
+        scroll.ScrollTo(0,body.Height);
+        Check.Require(last.Height>0 && last.Top>=scroll.ScrollY && last.Bottom<=scroll.ScrollY+scroll.Height,"The last action stands at "+last.Top+" to "+last.Bottom+", in view are "+scroll.Height+" from "+scroll.ScrollY);
+    }
+    /// <summary>At text size 1.5 on a narrow phone the longest entries of the menus and their hints show all their words.
+    /// Would notice an entry or a hint that is held to one line, so that two actions look the same or a hint loses what still happens.</summary>
+    private static void LargeMenu(Main main)
+    {
+        var config=new Configuration(main.Resources!.Configuration){FontScale=1.5f};
+        using var context=new ContextThemeWrapper(main.CreateConfigurationContext(config),Resource.Style.ShellTheme);
+        var menu=ChoiceMenu.Sheet(context,EventFile);
+        foreach(var (label,hint) in new (ClientKey,ClientKey?)[]{(ClientKey.ConfirmKeepRoots,null),(ClientKey.ConfirmResetRoots,null),(ClientKey.ConfirmKeepRootsTitle,null),(ClientKey.ConfirmResetRootsTitle,null),
+            (ClientKey.DuplicatePairFields,null),(ClientKey.NoticeIgnore,ClientKey.IgnoreHint),(ClientKey.NoticeMuteFile,ClientKey.MuteHint)})
+            ChoiceMenu.Add(menu,ClientText.Get(label),null,()=>{},hint is {} more ? ClientText.Get(more) : null);
+        var words=UiWait.Tree(Laid(menu)).OfType<TextView>().Where(v=>!string.IsNullOrEmpty(v.Text)).ToArray();
+        Check.Require(words.Length==10 && words.All(VisualHome.Fits),"Cut off in a menu: "+string.Join(" | ",words.Where(v=>!VisualHome.Fits(v)).Select(v=>v.Text)));
     }
     private static void NothingToShow(Main main)
     {
@@ -158,16 +202,21 @@ internal static class ShellNavigationTests
                 history.Scope?.Matches(nameof(SeedRun)+"/"+EventFile)==true && !history.Scope.Matches(EventFile),nameof(TargetedFilters));
         });
     }
-    // Opens a choice trigger and selects one label from the anchored menu it shows.
+    // Opens a choice trigger and selects one label from the menu it shows.
     internal static void Pick(Instrumentation runner,Func<View?> trigger,string label)
     {
         runner.RunOnMainSync(()=>Check.Require(trigger()!.PerformClick(),label));UiWait.Rest(runner);
         Press(runner,label);
     }
     // Selects one label from the menu that is open.
-    private static void Press(Instrumentation runner,string label)
+    internal static void Press(Instrumentation runner,string label)
     {
         runner.RunOnMainSync(()=>{
+            if(OpenMenu() is {} menu) {
+                int entry=Enumerable.Range(1,menu.ChildCount-1).Single(i=>menu.GetChildAt(i)!.FindViewById<TextView>(Resource.Id.row_title)!.Text==label);
+                Check.Require(menu.GetChildAt(entry) is {Enabled:true} row && row.PerformClick(),label);
+                return;
+            }
             var list=WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<ListView>().Last(v=>v.IsShown);
             int position=Enumerable.Range(0,list.Count).Single(i=>list.GetItemAtPosition(i)?.ToString()==label);
             Check.Require(list.PerformItemClick(list.GetChildAt(position-list.FirstVisiblePosition),position,list.GetItemIdAtPosition(position)),label);
@@ -458,9 +507,9 @@ internal static class ShellNavigationTests
         // The menu for all of these rows while the status holds these pairs, with its two entries.
         async Task Menu(NoticeRows.Target[] rows,PairInfo[] status,int retry,int ignore,string step) {
             runner.RunOnMainSync(()=>{ Serve(main,status); sheet.scope=rows; new Screens.NoticeActions(main,sheet).Menu(sheet.overlay.FindViewById(Resource.Id.notice_close)!,null); });
-            await UiWait.Rendered(runner,main,()=>OpenMenu(main) is {HasWindowFocus:true,ChildCount:3},step);
+            await UiWait.Rendered(runner,main,()=>OpenMenu() is {HasWindowFocus:true,ChildCount:3},step);
             runner.RunOnMainSync(()=>{
-                var entries=Enumerable.Range(1,2).Select(i=>global::Android.Runtime.Extensions.JavaCast<IMenuItem>(OpenMenu(main)!.GetItemAtPosition(i))!).Select(i=>(i.ToString(),i.IsEnabled)).ToArray();
+                var entries=Entries(OpenMenu()!);
                 Check.Require(entries.SequenceEqual([(ClientText.Format(ClientKey.NoticeRetryAll,retry),retry!=0),(ClientText.Format(ClientKey.NoticeIgnoreAll,ignore),true)]),step+": "+string.Join(", ",entries));
             });
         }
@@ -480,7 +529,7 @@ internal static class ShellNavigationTests
                 host.Accounts.Remove(id);
             }
             await Menu(targets,pairs,3,15,"four pairs");
-            runner.RunOnMainSync(()=>Check.Require(OpenMenu(main) is {} list && list.PerformItemClick(list.GetChildAt(1),1,list.GetItemIdAtPosition(1)),"Retry All"));
+            runner.RunOnMainSync(()=>Check.Require(OpenMenu()?.GetChildAt(1)?.PerformClick()==true,"Retry All"));
             await UiWait.Rendered(runner,main,()=>!sheet.working && ScreensTests.Question()!=null,"the question of Retry All");
             var sent=await Sent();
             runner.RunOnMainSync(()=>{
@@ -495,7 +544,7 @@ internal static class ShellNavigationTests
             foreach(var (status,retry) in new[]{(pairs,0),(pairs.Select(p=>pairs[0] with {Definition=pairs[0].Definition with {Id=p.Definition.Id}}).ToArray(),12)}) {
                 await Menu(targets[2..],status,retry,12,"a paused and a held pair, "+retry+" to retry");
                 runner.SendKeyDownUpSync(Keycode.Back);
-                await UiWait.Rendered(runner,main,()=>OpenMenu(main)==null,"the menu closes");
+                await UiWait.Rendered(runner,main,()=>OpenMenu()==null,"the menu closes");
             }
         } finally {
             runner.RunOnMainSync(()=>sheet.overlay?.Dismiss());
@@ -534,13 +583,13 @@ internal static class ShellNavigationTests
                 await ScreensTests.OnScreen(runner,()=>{ Serve(main,old); return sheet.Load(); },"the row of "+step);
                 await UiWait.Rendered(runner,main,()=>sheet.RowsReady && List() is {Count:1,IsLayoutRequested:false} list && list.GetChildAt(0) is {IsLaidOut:true},"the row on screen, "+step);
                 runner.RunOnMainSync(()=>{ Serve(main,status); Check.Require(List().GetChildAt(0)!.FindViewById(Resource.Id.activity_menu)!.PerformClick(),"the menu of the row"); });
-                await UiWait.Rendered(runner,main,()=>OpenMenu(main)?.HasWindowFocus==true,"the menu of "+step);
+                await UiWait.Rendered(runner,main,()=>OpenMenu()?.HasWindowFocus==true,"the menu of "+step);
                 runner.RunOnMainSync(()=>{
-                    var entries=Entries(OpenMenu(main)!);
-                    Check.Require(entries.Single(e=>e.ToString()==label).IsEnabled==able && entries.Count(e=>e.IsEnabled)==(able ? 2 : 1),"The menu of "+step+": "+string.Join(", ",entries.Select(e=>e+" "+e.IsEnabled)));
+                    var entries=Entries(OpenMenu()!);
+                    Check.Require(entries.Single(e=>e.Label==label).Enabled==able && entries.Count(e=>e.Enabled)==(able ? 2 : 1),"The menu of "+step+": "+string.Join(", ",entries));
                 });
                 runner.SendKeyDownUpSync(Keycode.Back);
-                await UiWait.Rendered(runner,main,()=>OpenMenu(main)==null,"the menu closes, "+step);
+                await UiWait.Rendered(runner,main,()=>OpenMenu()==null,"the menu closes, "+step);
                 runner.RunOnMainSync(()=>{ Serve(main,status); Check.Require(((ViewGroup)List().GetChildAt(0)!).GetChildAt(0)!.PerformClick(),"the row"); });
                 await UiWait.Rendered(runner,main,()=>ScreensTests.SheetActionButtons().Length==2,"the sheet of "+step);
                 runner.RunOnMainSync(()=>{
@@ -551,9 +600,11 @@ internal static class ShellNavigationTests
             }
         } finally { runner.RunOnMainSync(()=>{ ScreensTests.Reach(main,real); sheet.overlay?.Dismiss(); if(before.Length!=0)Serve(main,before); }); }
     }
-    // The entries of the open menu; the lists of the page and of the sheet are none.
-    private static ListView? OpenMenu(Main main)=>ScreensTests.Visible().OfType<ListView>().LastOrDefault(v=>v.Id!=Resource.Id.notice_items && v.RootView!=main.Window!.DecorView);
-    private static IMenuItem[] Entries(ListView menu)=>[..Enumerable.Range(0,menu.Count).Select(n=>global::Android.Runtime.Extensions.JavaCast<IMenuItem>(menu.GetItemAtPosition(n))!)];
+    /// <summary>What holds the name and then the entries of the menu of actions in front, or null. Only a menu has its name in the part that scrolls.</summary>
+    internal static ViewGroup? OpenMenu()=>WindowInspector.GlobalWindowViews.LastOrDefault(v=>v.IsShown)?.FindViewById<ViewGroup>(Resource.Id.sheet_body) is {} body &&
+        body.FindViewById(Resource.Id.sheet_title)!=null ? body : null;
+    internal static string? MenuName(ViewGroup menu)=>menu.FindViewById<TextView>(Resource.Id.sheet_title)!.Text;
+    internal static (string Label,bool Enabled)[] Entries(ViewGroup menu)=>[..Enumerable.Range(1,menu.ChildCount-1).Select(i=>menu.GetChildAt(i)!).Select(row=>(row.FindViewById<TextView>(Resource.Id.row_title)!.Text!,row.Enabled))];
     // One pair that runs, one that stopped with its own notice, one that is paused and one that waits for the network: the first two can take a Retry.
     private static PairInfo[] RetryPairs(PairInfo pair)
     {
@@ -682,14 +733,13 @@ internal static class ShellNavigationTests
         // The menu of this account has its name on top, which is no choice, and then exactly these entries.
         async Task Offers(string account,params string[] labels) {
             runner.RunOnMainSync(()=>Check.Require(Menu(account)!.PerformClick(),"the menu of "+account));
-            await UiWait.Rendered(runner,main,()=>OpenMenu(main)?.HasWindowFocus==true,"the menu of "+account);
+            await UiWait.Rendered(runner,main,()=>OpenMenu()?.HasWindowFocus==true,"the menu of "+account);
             runner.RunOnMainSync(()=>{
-                var entries=Entries(OpenMenu(main)!);
-                Check.Require(entries.Select(e=>e.ToString()).SequenceEqual([account,..labels]) && entries.Select(e=>e.IsEnabled).SequenceEqual([false,..labels.Select(_=>true)]),
-                    "The menu of "+account+": "+string.Join(", ",entries.Select(e=>e+" "+e.IsEnabled)));
+                var entries=Entries(OpenMenu()!);
+                Check.Require(MenuName(OpenMenu()!)==account && entries.SequenceEqual(labels.Select(label=>(label,true))),"The menu of "+account+": "+MenuName(OpenMenu()!)+": "+string.Join(", ",entries));
             });
             runner.SendKeyDownUpSync(Keycode.Back);
-            await UiWait.Rendered(runner,main,()=>OpenMenu(main)==null,"the menu closes: "+account);
+            await UiWait.Rendered(runner,main,()=>OpenMenu()==null,"the menu closes: "+account);
         }
         async Task Answer(int button) {
             await UiWait.Rendered(runner,main,()=>main.HasWindowFocus && Dots()?.IsShown==true,"the connected account");
@@ -844,13 +894,13 @@ internal static class ShellNavigationTests
                     scroll.ScrollTo(0,0);
                     Check.Require(Menu(gone)!.PerformClick(),"the menu of "+gone);
                 });
-                await UiWait.Rendered(runner,main,()=>OpenMenu(main)?.HasWindowFocus==true,"the menu before the pairs change");
+                await UiWait.Rendered(runner,main,()=>OpenMenu()?.HasWindowFocus==true,"the menu before the pairs change");
                 runner.RunOnMainSync(()=>{
                     Serve(main,before[0]);
                     Stand("The accounts below the open menu",Lost(1),Kept("0"));
                 });
                 await UiWait.Rendered(runner,main,()=>Menu(gone)?.IsLaidOut==true,"the accounts below the open menu");
-                runner.RunOnMainSync(()=>Check.Require(OpenMenu(main)?.HasWindowFocus==true,"A change of the pairs closed the open menu"));
+                runner.RunOnMainSync(()=>Check.Require(OpenMenu()?.HasWindowFocus==true,"A change of the pairs closed the open menu"));
                 await Copied(runner,main,()=>Press(runner,ClientText.Format(ClientKey.CopyConnectionId,gone)),gone);
                 runner.RunOnMainSync(()=>{
                     drawn=Menu(gone)!; Serve(main,null);

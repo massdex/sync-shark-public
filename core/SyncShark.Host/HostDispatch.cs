@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Dropbox;
@@ -138,15 +139,19 @@ internal sealed class HostDispatch(Host host)
     private static ApiResult Worded(string status,Exception error) {
         var ours = LogFiles.Ours(error);
         var key = ours ? Sentence(error) : null;
-        // Only whole catalogue sentences from argument checks are safe to show.
-        if (!ours || error is ArgumentException && key == null)
+        // Only a whole catalogue sentence, with or without its filled places, is safe to show; a bare word gives the general sentence.
+        if (key == null && (!ours || !SentenceForm(error.Message)))
             key = TextKey.RequestFailed;
         if (key == TextKey.RequestFailed || error.InnerException != null)
             LogLine.Result(LogFiles.App, nameof(HostDispatch), error.GetType().Name, error:error);
-        return new(status,Reason:key == TextKey.RequestFailed ? Text.Get(TextKey.RequestFailed) : error.Message,Refusal:key);
+        // Both apps read the stale code of a Save in Reason and list the folders again; the user reads Refusal.
+        return new(status,Reason:key == TextKey.RequestFailed && error.Message != ApiResult.Stale ? Text.Get(TextKey.RequestFailed) : error.Message,Refusal:key);
     }
     /// <summary>The key of a failure whose text is one whole sentence of ours, so that every client can show it.</summary>
     internal static TextKey? Sentence(Exception error) => Text.All.Where(t => t.Value == error.Message).Select(t => (TextKey?)t.Key).FirstOrDefault();
+    private static bool SentenceForm(string message) =>
+        Text.All.Values.Any(template => Regex.IsMatch(message,
+            "^" + string.Join(".*", Regex.Split(template, @"\{[^{}]+\}").Select(Regex.Escape)) + "$", RegexOptions.Singleline));
     private static void Terminal(string key,object? input,ApiResult reply) {
         string variant = input switch {
             string local => local, DriveSet d => d.Preference == null ? CommandKeys.DrivesDisable : CommandKeys.DrivesEnable,

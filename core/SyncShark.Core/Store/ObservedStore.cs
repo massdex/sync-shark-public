@@ -73,7 +73,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
             var candidate = path[..(path.Length - leaf.Length)] + original;
             if (r is null && c.Find(p, PathNames.Key(candidate))?.RemoteName == leaf)
                 return 0;
-            if (r != null && c.Scalar(SqlKey.Hop, ("p", p), ("k", PathNames.Key(candidate)), ("id", r.Id))is string mapped)
+            // Only a device that has the item under another spelling is changing its capitals; for every other one this is the item's new name.
+            if (r != null && c.Scalar(SqlKey.Hop, ("p", p), ("k", PathNames.Key(candidate)), ("id", r.Id), ("original", original))is string mapped)
                 path = mapped;
         }
 
@@ -178,7 +179,10 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
                 }
                 var destinations = Elsewhere(old, id, folder);
                 // A rule root renamed on one side while the other side still holds the old path keeps its rule there too.
-                var copy = scope.IsRuleRoot(old.Key) && (local ? now?.Remote : (object?)now?.Local) != null;
+                // Only a renamed file with a folder on the other side is another item: the folder's choices stay with the folder.
+                var other = local ? (object?)now?.Remote : now?.Local;
+                var otherFolder = local ? now?.Remote?.IsFolder : now?.Local?.IsFolder;
+                var copy = other != null && (scope.IsRuleRoot(old.Key) || !folder && otherFolder == true);
                 if (destinations.Count == 1 && known?.Any(path => PathNames.Key(path) == PathNames.Key(destinations[0])) != true)
                 {
                     // A save can rename the file to a backup. Keep its name without following a moved parent as well.
@@ -259,6 +263,11 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     public Task<IReadOnlySet<string>> ApplyLocalAsync(string pairId, IReadOnlyList<(ItemRow Read, LocalSeen Seen)> looks, CancellationToken ct) => db.Write<IReadOnlySet<string>>(c =>
     {
         var same = looks.Where(look => c.Find(pairId, look.Read.Key) is { } now && (now.LocalName, now.Local) == (look.Read.LocalName, look.Read.Local)).ToArray();
+        var scope = Scope(c, pairId);
+        var names = c.Rows(SqlKey.PathsById, r => ((long)r["local_file_id"], (string)r["path"]), ("p", pairId), ("ids", System.Text.Json.JsonSerializer.Serialize(
+            same.Where(l => l.Read.Local is { FileId: 0 }).Select(l => l.Seen.Facts?.FileId ?? 0).Where(id => id != 0)))).ToLookup(n => n.Item1, n => PathNames.Key(n.Item2));
+        same = [.. same.Where(l => l.Read.Local is not { FileId: 0 } || l.Seen.Facts is not { } now || !names[now.FileId].Any(key =>
+            key != l.Read.Key && scope.IsRuleRoot(key) && c.Find(pairId, key)?.Local is { IsFolder: false }))];
         StoreLocal(c, pairId, [.. same.Select(look => look.Seen)], null, ct);
         return same.Select(look => look.Read.Key).ToHashSet();
     }, ct);
@@ -281,6 +290,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
             foreach (var s in seen.Where(s => s.Facts is { Size: < 0 } && before.IsRuleRoot(PathNames.Key(s.Path))))
                 Apply(c, cmd, pairId, scope, s.Path, s.Facts, null, Side.Local, false);
         }
+        if (seen.Any(s => s.Facts == null)) RefusedNameGone(c, pairId);
         if (cursor != null) SaveLocalCursor(c, pairId, cursor);
         return scope;
     }
@@ -399,7 +409,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         ct.ThrowIfCancellationRequested();
         using var c = db.Connect();
         Scope(c, pairId);
-        return Task.FromResult<IReadOnlyDictionary<string, long>>(c.Rows(SqlKey.MovedInDropbox, r => ((string)r["key"], (long)r["next_try"]), ("p", pairId), ("k", key)).ToDictionary());
+        return Task.FromResult<IReadOnlyDictionary<string, long>>(c.Rows(SqlKey.MovedInDropbox, r => ((string)r["key"], (long)r["next_try"]), ("p", pairId), ("k", key), ("reason", nameof(TextKey.FailNameForbidden))).ToDictionary());
     }
 
     public Task<bool> IsDeletedNameAsync(string pairId, string key, CancellationToken ct)

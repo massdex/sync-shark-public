@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Reflection;
+using System.Text;
 using SyncShark.Cli.Shared;
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
@@ -8,6 +10,7 @@ using SyncShark.Core.Loop;
 using SyncShark.Core.Tests.Convergence;
 using SyncShark.Core.Tests.LocalFeed;
 using SyncShark.Core.Tests.Loop;
+using SyncShark.Core.Tests.TestDoubles;
 using SyncShark.Host;
 using FileVersion = (string Rev, string Hash, long Size);
 
@@ -27,7 +30,14 @@ internal static class OnlineOnlyMoveChecks
         await Check.All(
             new(nameof(Leaves), Leaves), new(nameof(Refused), Refused), new(nameof(Passes), Passes), new(nameof(Unknown), Unknown),
             new(nameof(Edited), Edited), new(nameof(Cancelled), Cancelled), new(nameof(SavedRules), SavedRules), new(nameof(OtherAccount), OtherAccount),
-            new(nameof(Closing), Closing), new(nameof(Synced), Synced));
+            new(nameof(Closing), Closing), new(nameof(Synced), Synced),
+            new(nameof(ClosedFile), ClosedFile), new(nameof(ClosedTree), ClosedTree), new(nameof(LiveTree), LiveTree), new(nameof(FailedFill), FailedFill),
+            new("Deleted parent", () => DeletedParent("box/a")), new("Deleted parent offline", () => DeletedParent("box/a", offline: true)),
+            new("Deleted grandparents", () => DeletedParent("box/sub/a")), new("Deleted parent after live folder move", () => DeletedParent("box/sub/a", live: true)),
+            new("Deleted parent beside moved file", DeletedParentBesideMoved), new("Deleted moved parent with deleted child", DeletedParentMoved),
+            new("Deleted parent denied lookup below", DeniedLookupBelow),
+            new(nameof(NoRoom), NoRoom), new(nameof(RealDelete), RealDelete), new(nameof(EmptyTree), EmptyTree), new(nameof(DeniedLookup), DeniedLookup),
+            new(nameof(SwappedNames), SwappedNames), new(nameof(FileBehindLink), FileBehindLink), new(nameof(TreeBehindLink), TreeBehindLink));
     }
 
     // The loop never runs, as in a paused pair, and the answer itself deletes nothing in Dropbox.
@@ -92,6 +102,12 @@ internal static class OnlineOnlyMoveChecks
         Directory.CreateDirectory(f.At("folder")); f.Cold("folder/inside", Body); f.Mark("folder", null);
         await f.Move("folder", "out/folder", Passed);
         Check.Require(f.IsCold("out/folder/inside"), "A folder was downloaded");
+        // The app itself asks for it there, also once it carries Explorer's mark for what is left out.
+        ExplorerMarks.ReconcilePin(f.Pair, "out/folder/inside", f.Id("out/folder/inside"), true, f.Log);
+        Check.Require(f.IsMarked("out/folder/inside"), "The file at the left-out place has no excluded mark");
+        var (_, filled, held, error) = Actor.LeaveSync(f.Pair, "out/folder/inside", f.Id("out/folder/inside"), () => true, default);
+        using (held) Check.Require(filled == true && error == null, $"A marked file at a left-out place was not filled: {error}");
+        f.RequireFull("out/folder/inside", Body);
         f.Full("leaves", Body);
         await f.Move("leaves", "../outside", Passed);
 
@@ -110,7 +126,7 @@ internal static class OnlineOnlyMoveChecks
         Check.Require(drive.Excludes(binned, null, false) && !drive.ExcludesOutsideBin(binned, false) && !drive.ExcludesOutsideBin("a", false) &&
             new[] { "OUT/a", "b.skip", "skipped/c" }.All(path => drive.ExcludesOutsideBin(path, false)), "A bin counts as left out, or a left-out or ignored name does not");
         await f.RequireAnswers();
-        Check.Require(f.Downloads == 0 && f.IsCold("cold"), "A move that needs no contents downloaded them");
+        Check.Require(f.Downloads == 1 && f.IsCold("cold"), "A move that needs no contents downloaded them");
     }
 
     // Nothing is known of the file yet, so the move goes on; another file is never filled for it.
@@ -246,6 +262,268 @@ internal static class OnlineOnlyMoveChecks
         await f.RequireAnswers();
     }
 
+    // Moved while the app was closed: the next start downloads the file at its new place, and only then Dropbox's copy goes.
+    private static async Task ClosedFile()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "a", "b");
+        await f.WhileClosed(("a", "out/a"), ("b", "b.skip"));
+        var before = f.Downloads;
+        await f.Running(until => until("Dropbox's copies went", () => !f.InDropbox("a") && !f.InDropbox("b") && f.Quiet));
+        f.RequireArrived(("a", "out/a"), ("b", "b.skip"));
+        Check.Require(f.Downloads == before + 2, "Each file was not downloaded once");
+    }
+
+    // A live move of a single file already fills it. Moving its folder leaves the file online-only.
+    private static async Task DeletedParent(string file, bool offline = false, bool live = false)
+    {
+        await using var f = await Fixture.Arrived(linked: false, file);
+        var move = live ? ("box/sub", "out/sub") : (file, "out/a");
+        if (live)
+        {
+            f.Root.Connect();
+            await f.Move(move.Item1, move.Item2, Passed);
+            f.Moved.Add(move);
+            Check.Require(f.IsCold("out/sub/a"), "The folder move downloaded the file");
+        }
+        else await f.WhileClosed(move);
+        Directory.Delete(f.At("box"), true);
+        if (offline)
+        {
+            f.Reader.BeforeDownloadAsync = _ => throw new IOException("offline");
+            await f.Running(until => until("the download failed or Dropbox's copy went", () => (f.Row(file)?.Tries == 1 || !f.InDropbox(file)) && f.Quiet), later: false);
+            Check.Require(f.InDropbox("box") && f.InDropbox(file) && f.IsCold("out/a") && SavedNotice.Read(f.Row(file)?.LastError).Reason == nameof(TextKey.DownloadIncomplete),
+                "The failed download lost its Dropbox copy or its notice");
+            f.Reader.BeforeDownloadAsync = null;
+        }
+        await f.Running(until => until("Dropbox's folder went", () => !f.InDropbox("box") && f.Quiet));
+        f.RequireArrived((file, live ? "out/sub/a" : "out/a"));
+        if (live) await f.RequireAnswers();
+    }
+
+    // A folder that was really deleted beside a moved file still goes as one delete, and the moved file arrives with its contents.
+    private static async Task DeletedParentBesideMoved()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "box/a", "box/gone/x", "box/gone/y");
+        await f.WhileClosed(("box/a", "out/a"));
+        Directory.Delete(f.At("box"), true);
+        await f.Running(until => until("Dropbox's folder went", () => !f.InDropbox("box") && f.Quiet));
+        Check.Require(f.Deleted.Count(name => name == "box/gone") == 1 && !f.Deleted.Any(name => name.StartsWith("box/gone/", StringComparison.Ordinal)),
+            "The folder beside the moved file was not sent as one delete: " + string.Join(", ", f.Deleted));
+        f.RequireArrived(("box/a", "out/a"));
+    }
+
+    // A folder moved to the left-out place: a subfolder that was really deleted still goes as one delete.
+    private static async Task DeletedParentMoved()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "box/gone/x", "box/gone/y");
+        Directory.Delete(f.At("box/gone"), true);
+        await f.WhileClosed(("box", "out/box"));
+        await f.Running(until => until("Dropbox's folder went", () => !f.InDropbox("box") && f.Quiet));
+        Check.Require(f.Deleted.Count(name => name == "box/gone") == 1 && !f.Deleted.Any(name => name.StartsWith("box/gone/", StringComparison.Ordinal)),
+            "The deleted subfolder was not sent as one delete: " + string.Join(", ", f.Deleted));
+    }
+
+    // A child below a folder that was not moved cannot be asked where it stands: nothing of the folder is deleted until it can be.
+    private static async Task DeniedLookupBelow()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "dir/a", "box/first", "box/sub/inside");
+        await f.WhileClosed(("dir/a", "out/a"), ("box/sub", "out/sub"));
+        Directory.Delete(f.At("box"), true);
+        List<(string Path, byte[] Acl)> denied = [];
+        f.Reader.BeforeDownloadAsync = _ =>
+        {
+            if (denied.Count == 0) denied.Add((f.At("out/sub"), AclFixture.Deny(f.At("out/sub"), AclFixture.MetadataAccess)));
+            return Task.CompletedTask;
+        };
+        try
+        {
+            await f.Running(until => until("the folder has its notice", () => f.Row("box")?.LastError == nameof(TextKey.FailLocalUnreadable) && f.Quiet), later: false);
+            Check.Require(!f.Deleted.Any(name => name == "box" || name.StartsWith("box/", StringComparison.Ordinal)) &&
+                f.InDropbox("box") && f.InDropbox("box/first") && f.InDropbox("box/sub/inside"),
+                "Something of the folder was deleted before the child's place could be asked: " + string.Join(", ", f.Deleted));
+        }
+        finally { foreach (var (path, acl) in denied) AclFixture.Restore(path, acl); f.Reader.BeforeDownloadAsync = null; }
+        await f.Running(until => until("Dropbox's folder went", () => !f.InDropbox("box") && f.Quiet));
+        f.RequireArrived(("dir/a", "out/a"), ("box/sub/inside", "out/sub/inside"));
+        Check.Require(!f.InDropbox("box/first"), "box/first stayed in Dropbox");
+    }
+
+    private static async Task ClosedTree()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "box/cold", "box/full", "box/deep/cold", "box/deep/full");
+        await f.Running(until =>
+        {
+            foreach (var name in new[] { "box/full", "box/deep/full" }) File.ReadAllBytes(f.At(name));
+            return until("the opened files are on the PC", () => f.Quiet && !LocalFacts.IsPointer(f.Row("box/full")!.Local) && !LocalFacts.IsPointer(f.Row("box/deep/full")!.Local));
+        });
+        await f.WhileClosed(("box", "out/box"));
+        var before = f.Downloads;
+        await f.Running(until => until("Dropbox's folder went", () => !f.InDropbox("box") && f.Quiet));
+        f.RequireArrived(new[] { "box/cold", "box/full", "box/deep/cold", "box/deep/full" }.Select(name => (name, "out/" + name)).ToArray());
+        Check.Require(f.Downloads == before + 2, "Something other than the two online-only files was downloaded, or one of them twice");
+    }
+
+    private static async Task LiveTree()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "box/inside", "box/deep/inside");
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously), release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Reader.BeforeDownloadAsync = _ => { started.TrySetResult(); return release.Task; };
+        await f.Running(async until =>
+        {
+            try
+            {
+                await f.Move("box", "out/box", Passed);
+                f.Moved.Add(("box", "out/box"));
+                await until("a download at the left-out place started", () => started.Task.IsCompleted);
+                Check.Require(new[] { "box/inside", "box/deep/inside" }.All(name => f.IsCold("out/" + name) && f.IsMarked("out/" + name) && f.InDropbox(name)),
+                    "Before its download a file was not online-only with the excluded mark, or Dropbox's copy had gone");
+            }
+            finally { release.TrySetResult(); }
+            await until("Dropbox's folder went", () => !f.InDropbox("box") && f.Quiet);
+        });
+        f.RequireArrived(("box/inside", "out/box/inside"), ("box/deep/inside", "out/box/deep/inside"));
+        await f.RequireAnswers();
+    }
+
+    // Folder and file are due together in each round: the notice stays, also ignored, and the folder does not start the download again before the file's own pause ends.
+    private static async Task FailedFill()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "box/inside");
+        await f.WhileClosed(("box", "out/box"));
+        f.Reader.BeforeDownloadAsync = _ => throw new IOException("offline");
+        for (var tries = 1; tries <= 2; tries++)
+        {
+            var before = f.Downloads;
+            await f.Running(until => until($"download {tries} failed", () => f.Row("box/inside")?.Tries == tries && f.Quiet), later: false);
+            Check.Require(f.Downloads == before + 1 && f.IsCold("out/box/inside") && f.InDropbox("box/inside"), $"Round {tries}: not one download, or a copy went");
+            Check.Require(SavedNotice.Read(f.Row("box/inside")!.LastError).Reason == nameof(TextKey.DownloadIncomplete), $"Round {tries}: the notice is {f.Row("box/inside")!.LastError ?? "gone"}");
+            // Taking the ignore back succeeds only while the notice is ignored.
+            Check.Require(await f.Db.Pairs.IgnoreAsync(f.Pair.Id, "box/inside", default, hidden: tries == 1), "The notice was not ignored any more");
+            if (tries == 1) f.PassEveryPause();
+        }
+        var due = DueBatch.Read(f.Db, f.Pair.Id, f.Db.NowMs, int.MaxValue, default).NextDueMs!.Value;
+        Check.Require(DueBatch.Read(f.Db, f.Pair.Id, due, int.MaxValue, default).Batch.Rows.Any(r => r.Key == PathNames.Key("box/inside")), "The folder's next try comes before the file's");
+        f.Reader.BeforeDownloadAsync = null;
+        await f.Running(until => until("Dropbox's folder went", () => !f.InDropbox("box") && f.Quiet));
+        f.RequireArrived(("box/inside", "out/box/inside"));
+    }
+
+    // A file that cannot fit is not started and keeps its copy in Dropbox; the rest of the round goes on.
+    private static async Task NoRoom()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "large", "ordinary");
+        long free = 2 * f.Contents("large").Length - 1;
+        f.FreeSpace = () => (Interlocked.Read(ref free), 1);
+        await f.WhileClosed(("large", "out/large"));
+        File.Delete(f.At("ordinary"));
+        var before = f.Downloads;
+        await f.Running(until => until("the ordinary deletion went and the large file has its notice",
+            () => !f.InDropbox("ordinary") && f.Row("large")?.LastError == nameof(TextKey.FailLocalNoSpace) && f.Quiet), later: false);
+        Check.Require(f.Downloads == before && f.InDropbox("large") && f.IsCold("out/large"), "A download without room was tried, or a copy of the file went");
+        Interlocked.Exchange(ref free, int.MaxValue);
+        await f.Running(until => until("Dropbox's copy went", () => !f.InDropbox("large") && f.Quiet));
+        f.RequireArrived(("large", "out/large"));
+    }
+
+    // What is really deleted goes at once and without a download, also out of a folder that was moved; an ordinary folder still goes in one step.
+    private static async Task RealDelete()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "box/gone", "box/held", "old/a", "old/deep/b", "single");
+        File.Delete(f.At("box/gone")); File.Delete(f.At("single")); Directory.Delete(f.At("old"), true);
+        await f.WhileClosed(("box", "out/box"));
+        f.Reader.BeforeDownloadAsync = _ => throw new IOException("offline");
+        var before = f.Downloads;
+        await f.Running(until => until("the deleted items went", () => !f.InDropbox("box/gone") && !f.InDropbox("single") && !f.InDropbox("old") && f.Row("box/held")?.Tries == 1 && f.Quiet), later: false);
+        Check.Require(f.Downloads == before + 1 && f.InDropbox("box/held") && f.IsCold("out/box/held"), "A deleted file was downloaded, or a copy of the moved file went");
+        Check.Require(f.Deleted.Order(StringComparer.Ordinal).SequenceEqual(["box/gone", "old", "single"]), "Dropbox was asked to delete " + string.Join(", ", f.Deleted));
+    }
+
+    private static async Task EmptyTree()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "box/empty/", "box/deep/held", "none/");
+        await f.WhileClosed(("box", "out/box"), ("none", "out/none"));
+        f.Reader.BeforeDownloadAsync = _ => throw new IOException("offline");
+        await f.Running(until => until("the empty folders went", () => !f.InDropbox("none") && !f.InDropbox("box/empty") && f.Row("box/deep/held")?.Tries == 1 && f.Quiet), later: false);
+        Check.Require(f.InDropbox("box/deep/held") && f.IsCold("out/box/deep/held"), "The file whose download failed lost a copy");
+        f.Reader.BeforeDownloadAsync = null;
+        await f.Running(until => until("Dropbox's folder went", () => !f.InDropbox("box") && f.Quiet));
+        f.RequireArrived(("box/deep/held", "out/box/deep/held"));
+    }
+
+    // A look that fails says nothing about the item, so nothing of it is deleted. The access ends during the first download: by then the turn has
+    // decided on every deletion, and the journal reader cannot find the items unread first.
+    private static async Task DeniedLookup()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "a", "box/first", "box/sub/inside");
+        await f.WhileClosed(("a", "out/a"), ("box", "out/box"));
+        List<(string Path, byte[] Acl)> denied = [];
+        f.Reader.BeforeDownloadAsync = _ =>
+        {
+            if (denied.Count == 0) foreach (var path in new[] { f.At("out/a"), f.At("out/box/sub") }) denied.Add((path, AclFixture.Deny(path, AclFixture.MetadataAccess)));
+            return Task.CompletedTask;
+        };
+        var before = f.Downloads;
+        try
+        {
+            await f.Running(until => until("both items have their notice", () => new[] { "a", "box/sub" }.All(name => f.Row(name)?.LastError == nameof(TextKey.FailLocalUnreadable)) && f.Quiet), later: false);
+            Check.Require(f.Downloads == before + 1 && !f.InDropbox("box/first") && f.InDropbox("a") && f.InDropbox("box/sub/inside"), "An item that could not be looked up was downloaded or deleted");
+        }
+        finally { foreach (var (path, acl) in denied) AclFixture.Restore(path, acl); }
+        await f.Running(until => until("Dropbox's copies went", () => !f.InDropbox("a") && !f.InDropbox("box") && f.Quiet));
+        f.RequireArrived(("a", "out/a"), ("box/first", "out/box/first"), ("box/sub/inside", "out/box/sub/inside"));
+    }
+
+    // Between the look and the download two moved files exchange their names: the first one is not taken for the other, and each arrives with its own contents.
+    private static async Task SwappedNames()
+    {
+        await using var f = await Fixture.Arrived(linked: false, "a", "b");
+        await f.WhileClosed(("a", "out/a"), ("b", "out/b"));
+        var swapped = 0;
+        f.FreeSpace = () =>
+        {
+            if (Interlocked.Exchange(ref swapped, 1) == 0)
+            {
+                File.Move(f.At("out/a"), f.At("out/c")); File.Move(f.At("out/b"), f.At("out/a")); File.Move(f.At("out/c"), f.At("out/b"));
+                f.Moved.Clear(); f.Moved.AddRange([("a", "out/b"), ("b", "out/a")]);
+            }
+            return (int.MaxValue, 1);
+        };
+        var before = f.Downloads;
+        await f.Running(until => until("one file went and the other has its notice", () => new[] { "a", "b" }.Where(f.InDropbox).ToArray() is [var left] &&
+            f.Row(left)?.LastError == nameof(TextKey.FailLocalUnreadable) && f.Quiet), later: false);
+        Check.Require(f.Downloads == before + 1, "Another file was downloaded for the one that was looked up");
+        await f.Running(until => until("Dropbox's copies went", () => !f.InDropbox("a") && !f.InDropbox("b") && f.Quiet));
+        f.RequireArrived(("a", "out/b"), ("b", "out/a"));
+    }
+
+    private static Task FileBehindLink() => BehindLink("a", "a");
+    private static Task TreeBehindLink() => BehindLink("box", "box/deep/inside");
+
+    // The way to the pair's folder goes through a link: the moved item is found all the same, and nothing is deleted before its contents are here.
+    private static async Task BehindLink(string moved, string file)
+    {
+        await using var f = await Fixture.Arrived(linked: true, file);
+        await f.WhileClosed((moved, "out/" + moved));
+        f.Reader.BeforeDownloadAsync = _ => throw new IOException("offline");
+        await f.Running(until => until("the download failed or Dropbox's copy went", () => (f.Row(file)?.Tries == 1 || !f.InDropbox(file)) && f.Quiet), later: false);
+        Check.Require(f.Deleted.IsEmpty && f.InDropbox(file) && f.IsCold("out/" + file), "Without its contents on the PC, Dropbox was asked to delete " + string.Join(", ", f.Deleted));
+        f.Reader.BeforeDownloadAsync = null;
+        await f.Running(until => until("Dropbox's copy went", () => !f.InDropbox(moved) && f.Quiet));
+        f.RequireArrived((file, "out/" + file));
+    }
+
+    /// <summary>The account's writer; it tells of each deletion before it is made.</summary>
+    public class Deletions : DispatchProxy
+    {
+        internal IRemoteWriter Account = null!;
+        internal Action<string> Before = null!;
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method!.Name == nameof(IRemoteWriter.DeleteAsync)) foreach (var item in (IReadOnlyList<DeleteItem>)args![0]!) Before(item.RemotePath);
+            return method.Invoke(Account, BindingFlags.DoNotWrapExceptions, null, args, null);
+        }
+    }
+
     /// <summary>A connected pair with a left-out folder and ignored names, over a fake account whose downloads are counted, and an app log of its own.</summary>
     private sealed class Fixture : IAsyncDisposable
     {
@@ -256,6 +534,14 @@ internal static class OnlineOnlyMoveChecks
         internal Db Db = null!;
         internal PairLoopChecks.Reader Reader = null!;
         internal SyncRoot Root = null!;
+        /// <summary>The free room the app sees, in blocks and their size; null: the real one.</summary>
+        internal Func<(long, long)>? FreeSpace;
+        /// <summary>What was moved, and the pair-relative names Dropbox was asked to delete.</summary>
+        internal readonly List<(string From, string To)> Moved = [];
+        internal readonly ConcurrentQueue<string> Deleted = new();
+        private readonly ConcurrentQueue<string> early = new();
+        private TimeProvider clock = null!;
+        private IRemoteWriter writer = null!;
         private VolumeFeed idle = null!;
         private LogFiles app = null!;
         private readonly List<(string From, string To, string What)> expected = [];
@@ -265,14 +551,19 @@ internal static class OnlineOnlyMoveChecks
         /// <summary>The downloads that were asked for, also those that failed.</summary>
         internal long Downloads => Reader.Calls[nameof(IRemoteReader.DownloadAsync)];
 
-        internal static async Task<Fixture> Open(Func<PairRules, PairRules>? rules = null)
+        internal static async Task<Fixture> Open(Func<PairRules, PairRules>? rules = null, TimeProvider? clock = null, bool linked = false)
         {
-            var f = new Fixture();
-            var (pair, cloud) = await RepairChecks.Bound(f.Pc);
+            var f = new Fixture { clock = clock ?? TimeProvider.System };
+            var cloud = new FakeDropbox(f.clock);
+            var folder = Directory.CreateDirectory(f.Pc.At(linked ? "real/pair" : "pair")).FullName;
+            if (linked) { f.Pc.Junction("", "alias", "real"); folder = Path.Combine(f.Pc.Root, "alias", "pair"); }
+            var pair = await RepairChecks.Bound(folder, cloud);
             var left = new PairRules([new("out")], [new(IgnoreRule.KindName.FileExtension, ".skip"), new(IgnoreRule.KindName.FolderName, "skipped")]);
             (f.Pair, f.Cloud) = (pair with { Id = ResourceNames.NewId(), Rules = rules?.Invoke(left) ?? left }, cloud);
-            f.Db = await RepairChecks.Stored(f.Pc, f.Pair);
+            f.Db = await RepairChecks.Stored(f.Pc, f.Pair, f.clock);
             f.Reader = new(cloud);
+            f.writer = DispatchProxy.Create<IRemoteWriter, Deletions>();
+            ((Deletions)f.writer).Account = cloud; ((Deletions)f.writer).Before = f.Deleting;
             f.idle = new VolumeFeed(Path.GetPathRoot(f.Pair.LocalRoot)!, f.Db.Observed, f.Log);
             f.Root = new SyncRoot(f.Pair, f.Log);
             f.Loop = f.NewLoop(f.idle);
@@ -281,8 +572,80 @@ internal static class OnlineOnlyMoveChecks
             f.app = LogFiles.OpenApp(f.Pc.At("logs"));
             return f;
         }
-        internal PairLoop NewLoop(VolumeFeed volume) => new(Pair, Db, volume, Pc.Files, _ => new((Reader, Cloud)), SettingsParser.Load(), Log, TimeProvider.System,
+        internal PairLoop NewLoop(VolumeFeed volume) => new(Pair, Db, volume, FreeSpace == null ? Pc.Files : new LocalWrites { RecoveryRoot = Pc.OwnBin,
+            DownloadNotes = ResourceNames.DownloadNotes(Pc.At(ResourceNames.DatabaseFile)), FreeSpace = FreeSpace }, _ => new((Reader, writer)), SettingsParser.Load(), Log, clock,
             () => Root.State(true), Root.SetBound);
+        /// <summary>A pair that is in sync with these online-only files on a clock of its own; a name that ends in a slash is an empty folder.
+        /// Linked: the folder above the pair's folder is a link.</summary>
+        internal static async Task<Fixture> Arrived(bool linked, params string[] names)
+        {
+            var f = await Open(r => r with { NewFilesOnlineOnly = true }, new FakeTimeProvider(), linked);
+            try
+            {
+                foreach (var folder in names.SelectMany(name => PathNames.Ancestors(name)).Distinct().Order(StringComparer.Ordinal)) f.Cloud.User.CreateFolder(f.Remote(folder));
+                foreach (var name in names.Where(name => !name.EndsWith('/'))) f.Cloud.User.Create(f.Remote(name), f.Contents(name));
+                await f.Running(until => until("the files arrived online-only", () => f.Quiet && names.All(name => name.EndsWith('/') ? Directory.Exists(f.At(name)) : File.Exists(f.At(name)) && f.IsCold(name))));
+                return f;
+            }
+            catch { await f.DisposeAsync(); throw; }
+        }
+        internal byte[] Contents(string name) => Encoding.UTF8.GetBytes(name);
+        internal ItemRow? Row(string name) => Db.Pairs.Find(Pair.Id, PathNames.Key(name));
+        internal bool Quiet => RepairChecks.Quiet(Loop, Db, Pair, default);
+        internal bool IsMarked(string name) => File.GetAttributes(At(name)).HasFlag(LocalFacts.Excluded);
+        /// <summary>Runs the app's loop with its journal reader, as one start of the app. Unless later is false the clock goes on, so that waiting tries come.</summary>
+        internal async Task Running(Func<Func<string, Func<bool>, Task>, Task> work, bool later = true)
+        {
+            Root.Connect();
+            await using var volume = new VolumeFeed(Path.GetPathRoot(Pair.LocalRoot)!, Db.Observed, Log);
+            Loop = NewLoop(volume);
+            using var stop = new CancellationTokenSource();
+            var pump = volume.RunAsync(stop.Token); var running = Loop.RunAsync(stop.Token);
+            try
+            {
+                await work((awaited, done) => RepairChecks.Until(awaited, pump, running, stop.Token, () =>
+                {
+                    if (done()) return true;
+                    if (later) ((FakeTimeProvider)clock).AdvanceToNextTimer();
+                    return false;
+                }));
+            }
+            finally { await RepairChecks.Stopped(Task.WhenAll(running, pump), stop); }
+        }
+        /// <summary>Another program moves the items while the app is closed, so nobody asks the app.</summary>
+        internal async Task WhileClosed(params (string From, string To)[] moves)
+        {
+            Root.Disconnect();
+            foreach (var (from, to) in moves) Check.Require(await Command("move /y \"%SS_TEST_FROM%\" \"%SS_TEST_TO%\"", from, to) == 0, $"{from} was not moved to {to}");
+            Moved.AddRange(moves);
+        }
+        /// <summary>Moves the clock behind every pause that a failed or waiting item can have.</summary>
+        internal void PassEveryPause()
+        {
+            using var timer = clock.CreateTimer(_ => { }, null, 2 * TimeSpan.FromSeconds(SettingsParser.Load().Backoff.MaximumBackoffSeconds), Timeout.InfiniteTimeSpan);
+            while (((FakeTimeProvider)clock).AdvanceToNextTimer()) { }
+        }
+        // At this moment every file that the deletion takes from Dropbox has to be complete at its new place.
+        private void Deleting(string remotePath)
+        {
+            var name = remotePath[(Pair.RemoteRoot.Length + 1)..];
+            Deleted.Enqueue(name);
+            foreach (var (from, to) in Moved)
+            {
+                var place = At(name == from || from.StartsWith(name + "/", StringComparison.Ordinal) ? to : name.StartsWith(from + "/", StringComparison.Ordinal) ? to + name[from.Length..] : "none");
+                var files = File.Exists(place) ? [place] : Directory.Exists(place) ? Directory.GetFiles(place, "*", SearchOption.AllDirectories) : [];
+                foreach (var file in files.Where(file => LocalFacts.IsOnlineOnlyAttributes(File.GetAttributes(file)))) early.Enqueue($"{file} when {name} was deleted");
+            }
+        }
+        internal void RequireArrived(params (string From, string To)[] files)
+        {
+            foreach (var (from, to) in files)
+            {
+                RequireFull(to, Contents(from));
+                Check.Require(!InDropbox(from), from + " stayed in Dropbox");
+            }
+            Check.Require(early.IsEmpty, "Still online-only: " + string.Join(", ", early));
+        }
         internal string At(string name) => Path.GetFullPath(Path.Combine(Pair.LocalRoot, name));
         /// <summary>The item's full name as Windows gives it, in the spelling of the log.</summary>
         internal string Logged(string name) => LogLine.EscapeField(Path.GetFullPath(Path.Combine(SyncRoot.Physical(Pair.LocalRoot), name)));

@@ -82,6 +82,8 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         Check.Require(legacy == user with { UserOnly = false } && user.UserOnly && PairLoop.Fold(user,true,null,true) == user &&
             PairLoop.Fold(user,false,"automatic") == legacy && PairLoop.Fold(legacy,true,"later",true) == legacy &&
             PairLoop.Fold(user,true,null) == legacy, "Only exclusively user requests may be cancelled");
+        foreach (var pressed in new[] { false, true }) await RefusedPosition(pressed);
+        await UnsavedPositionReset();
         await CancelScan();
         foreach (var press in new[] { false, true }) await CancelInFirstSync(press);
         foreach (var walk in new[] { false, true }) await LostPosition(walk);
@@ -207,6 +209,52 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         void Require(RepairOwedChecks f, int walks, int lists) => Check.Require(settled && f.volume.Walks == walks && f.reader.Calls[nameof(f.reader.ListAsync)] == lists &&
             f.starts.Count == 0 && f.db.Pairs.VisibleNotice(pair.Id, folder) == null && !f.time.AdvanceToNextTimer(),
             $"{(restart ? "A new start" : "A Retry")} must scan the folder once and settle the range without a whole Repair or a deadline: {f.volume.Walks} walks, {f.reader.Calls[nameof(f.reader.ListAsync)]} listings");
+    }
+
+    private static async Task RefusedPosition(bool pressed)
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        var expected = Expected(nameof(ListingCursorResetException), pressed);
+        await using (var f = await Open(pc, cloud, pair))
+        {
+            await f.db.Observed.ApplyRemoteAsync(pair.Id, [], "refused", default);
+            f.onLine = fields => {
+                if (pressed && fields is ["Wait", nameof(PairLoop), ..]) f.loop.RequestRepair(userOnly: true);
+            };
+            await f.Drive(() => f.loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+            Check.Require(f.reader.Calls[nameof(f.reader.ContinueAsync)] == 1 && f.starts.Count == 0 && f.Owed == expected &&
+                await f.db.Observed.RemoteCursorAsync(pair.Id, default) == "refused", "The refusal lost the pending listing or changed the position");
+        }
+        await using var next = await Open(pc, cloud);
+        await next.Drive(() => next.loop.Activity?.Kind == PairActivityKind.WaitForRetry || next.loop.Status.Phase == PairPhase.Idle);
+        Check.Require(next.loop.Status.Phase == PairPhase.Idle && next.starts.Single() == expected && next.Owed == null &&
+            next.reader.Calls[nameof(next.reader.ListAsync)] == 1 && next.reader.Calls[nameof(next.reader.ContinueAsync)] == 1 &&
+            await next.db.Observed.RemoteCursorAsync(pair.Id, default) == cloud.HeadCursor(pair.RemoteRoot),
+            "Restart sent the refused position again or did not complete exactly one listing");
+    }
+
+    private const string RejectState = "CREATE TRIGGER reject BEFORE UPDATE OF state_json ON pair BEGIN SELECT RAISE(ABORT,'blocked'); END";
+    private static async Task UnsavedPositionReset()
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        await using var f = await Open(pc, cloud, pair);
+        await f.db.Observed.ApplyRemoteAsync(pair.Id, [], "refused", default);
+        SettingsFileChecks.Raw(f.db, RejectState);
+        var blocked = false; var waited = false;
+        f.onLine = fields => blocked |= fields is ["Wait", nameof(PairLoop), _, var detail, ..] && detail.Contains("blocked");
+        await f.Drive(() => {
+            if (f.loop.Activity?.Kind == PairActivityKind.WaitForRetry) {
+                if (!waited) {
+                    Check.Require(blocked && f.Owed == null && f.starts.Count == 0, "The refused save did not wait before listing");
+                    SettingsFileChecks.Raw(f.db, "DROP TRIGGER reject");
+                    waited = true;
+                }
+                f.time.AdvanceToNextTimer();
+            }
+            return f.loop.Status.Phase == PairPhase.Idle;
+        });
+        Check.Require(waited && f.loop.Status.Phase == PairPhase.Idle && f.starts.Single() == Expected(nameof(ListingCursorResetException), false) &&
+            f.reader.Calls[nameof(f.reader.ListAsync)] == 1 && f.Owed == null, "The same loop did not recover the unsaved listing exactly once");
     }
 
     private static async Task CancelScan()
@@ -635,15 +683,14 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
     {
         using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
         await using var f = await Open(pc, cloud, pair);
-        const string reject = "CREATE TRIGGER reject BEFORE UPDATE OF state_json ON pair BEGIN SELECT RAISE(ABORT,'blocked'); END";
-        SettingsFileChecks.Raw(f.db, reject);
+        SettingsFileChecks.Raw(f.db, RejectState);
         try { await f.loop.UpdateRulesAsync(r => r with { Ignores = [Hidden] }, default); throw new InvalidDataException("Rule edit succeeded"); }
         catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode == 19) { }
         Check.Require(f.Owed == null && f.db.Pairs.Find(pair.Id)!.Rules.Ignores.Count == 0 && await f.loop.SaveRepairAsync(default) == null,
             "A failed transaction published rules or queued work");
         SettingsFileChecks.Raw(f.db, "DROP TRIGGER reject");
         f.loop.RequestRepair(false, nameof(VolumeFeed)); await f.loop.SaveRepairAsync(default);
-        SettingsFileChecks.Raw(f.db, reject);
+        SettingsFileChecks.Raw(f.db, RejectState);
         var retried = false;
         await f.Drive(() => {
             if (f.loop.Activity?.Kind == PairActivityKind.WaitForRetry && !retried) {

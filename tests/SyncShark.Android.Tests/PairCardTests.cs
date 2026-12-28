@@ -256,11 +256,10 @@ internal static class PairCardTests
                 runner.RunOnMainSync(()=>Check.Require(list.GetChildAt(0)!.FindViewById(Resource.Id.pair_menu)!.PerformClick(),"pair menu"));
                 await UiWait.Rendered(runner,main,()=>!main.HasWindowFocus,"the pair menu opens");
                 runner.RunOnMainSync(()=>{
-                    var menu=WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<ListView>().Last(v=>v.IsShown);
-                    var labels=Enumerable.Range(0,menu.Count).Select(i=>menu.GetItemAtPosition(i)!.ToString()!).ToArray();
-                    string[] expected=[pair.Definition.Name,edit,Of(repairs?ClientKey.CancelRepair:ClientKey.RepairNow),..(paused?new[]{Of(ClientKey.ResumeSync)}:new[]{Of(ClientKey.PauseSync),timed}),..end];
-                    Check.Require(labels.SequenceEqual(expected),"The pair menu holds "+string.Join(" | ",labels));
-                    Check.Require(global::Android.Runtime.Extensions.JavaCast<IMenuItem>(menu.GetItemAtPosition(2))!.IsEnabled!=paused,"A paused pair cannot start a Repair");
+                    var menu=ShellNavigationTests.OpenMenu()!; var entries=ShellNavigationTests.Entries(menu);
+                    string[] expected=[edit,Of(repairs?ClientKey.CancelRepair:ClientKey.RepairNow),..(paused?new[]{Of(ClientKey.ResumeSync)}:new[]{Of(ClientKey.PauseSync),timed}),..end];
+                    Check.Require(ShellNavigationTests.MenuName(menu)==pair.Definition.Name && entries.Select(e=>e.Label).SequenceEqual(expected),"The pair menu holds "+string.Join(" | ",entries));
+                    Check.Require(entries[1].Enabled!=paused,"A paused pair cannot start a Repair");
                 });
                 runner.SendKeyDownUpSync(Keycode.Back);
                 await UiWait.Rendered(runner,main,()=>main.HasWindowFocus,"the pair menu closes");

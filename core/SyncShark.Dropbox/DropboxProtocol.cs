@@ -28,6 +28,7 @@ public static class DropboxProtocol
     public const string UploadSessionStart = "files/upload_session/start";
     public const string UploadSessionAppend = "files/upload_session/append_v2";
     public const string UploadSessionFinish = "files/upload_session/finish";
+    internal const string UploadSessionStartBatch = "files/upload_session/start_batch";
     public const string CreateFolder = "files/create_folder_v2";
     public const string CreateFolderBatch = "files/create_folder_batch";
     public const string CreateFolderBatchCheck = "files/create_folder_batch/check";
@@ -115,6 +116,7 @@ public static class DropboxProtocol
     public const string TagInProgress = "in_progress";
     public const string Entries = "entries";
     internal const string Paths = "paths";
+    internal const string NumSessions = "num_sessions";
     public const string Cursor = "cursor";
     public const string HasMore = "has_more";
     public const string Metadata = "metadata";

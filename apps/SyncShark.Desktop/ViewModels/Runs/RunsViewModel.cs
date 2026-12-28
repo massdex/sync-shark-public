@@ -2,6 +2,7 @@ using SyncShark.Core.Contracts;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Services;
+using EngineText = SyncShark.Core.Contracts.Text;
 using LogFiles = SyncShark.Cli.Shared.LogFiles;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Runs;
@@ -11,7 +12,8 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
 {
     private readonly ActivityPages pages;
     private readonly ActivityRows rows;
-    private IReadOnlyCollection<PairInfo> facts=[];
+    private IReadOnlyCollection<PairInfo> facts=[], own=[]; // The shown device's pairs, and this device's.
+    private (string,string)? shownDevice;
     private PairOption? selectedPair;
     private string show=ActivityFilter.DefaultShow, period=ActivityFilter.DefaultPeriod, search="";
     private HistoryPath? pathScope;
@@ -25,21 +27,33 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     {
         PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ErrorMessage)) OnPropertyChanged(nameof(HeaderStatus)); };
         rows=new(Row);
-        External=external;
         settings??=SettingsParser.Load();
         RetentionDays=settings.LogRetentionDays;
         pages=new(dispatcher,commands,this,settings.StoragePageSize);
-        SyncNowCommand=PairActions.PairAction(commands,target=>target as PairInfo ?? RepairTarget,text=>{ActionMessage=text; OnPropertyChanged(nameof(ActionMessage));},
-            available:()=>CanAct,canStart:()=>!SyncNowCommand!.IsExecuting);
+        Devices=new(dispatcher,commands) {Account=()=>Account(),AccountNames=()=>AccountNames(),Usable=()=>CanAct,
+            Picked=()=>ApplyPairsAsync(own,CanAct),Arrived=()=>ApplyPairsAsync(own,CanAct,refresh:pages.AtNewest)};
+        shownDevice=Devices.Selected;
+        Devices.PropertyChanged+=(_,e)=>{
+            if (e.PropertyName==nameof(Devices.Loading)) OnPropertyChanged(nameof(RowsExpected));
+            if (e.PropertyName==nameof(Devices.Subtitle)) { OnPropertyChanged(nameof(FollowText)); if (ReadError==null) OnPropertyChanged(nameof(HeaderStatus)); }
+            if (e.PropertyName!=nameof(Devices.Message)) return;
+            foreach(var name in new[]{nameof(ReadError),nameof(HeaderStatus),nameof(RunsEmptyState),nameof(EmptyText)}) OnPropertyChanged(name);
+            Retry?.RaiseCanExecuteChanged();
+        };
+        External=external;
+        SyncNowCommand=PairActions.PairAction(commands,target=>target as PairInfo ?? RepairTarget,text=>{if(Devices.Away)return; ActionMessage=text; OnPropertyChanged(nameof(ActionMessage));},
+            available:()=>CanAct && !Devices.Away,canStart:()=>!SyncNowCommand!.IsExecuting);
         SyncNowCommand.CanExecuteChanged+=(_,_)=>OnPropertyChanged(nameof(RepairTarget));
         Choices = new(Changed);
         ClearFilters=Command(()=>{ResetFilters(); SelectOption(PairOptions.FirstOrDefault()); Changed();});
-        Retry = Command(() => { LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, ClientKey.Retry.ToString()); return pages.Retry(); }, () => CanAct && !Reading);
+        // An accepted page of a run of another device has nothing to repeat, also when it says that a part is missing.
+        Retry = Command(() => { LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, ClientKey.Retry.ToString()); if (Devices.Message == null) return pages.Retry(); Devices.Start(); return Task.CompletedTask; }, () => CanAct && (Devices.Message != null || !Reading && (marker == null || !Devices.Away || pages.State == ActivityState.Unreadable)));
         Previous=Command(()=>{LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, nameof(Previous));lastDay=PreviousDay;return Load();},()=>CanAct && marker==null && HasOlder);
         Reset=Command(()=>{LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, nameof(ClientKey.ActivityLatest));OperationCategory=null;marker=null;lastDay=null;return Load();},()=>CanAct);
     }
 
     internal Func<string> Account { get; init; } = () => string.Empty;
+    internal Func<IReadOnlyDictionary<string,string>?> AccountNames { get; init; } = () => null;
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
     internal Func<string,Task>? OpenPair { get; set; }
     internal IExternalActions External { get; }
@@ -47,8 +61,11 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     internal int RetentionDays { get; init; }
     public string RetentionText => ClientText.Format(ClientKey.DayCount,RetentionDays);
 
-    /// <summary>The shown pair's live Repair action; the aggregate has none.</summary>
-    public PairInfo? RepairTarget => facts.FirstOrDefault(p=>p.Definition.Id==SelectedPair?.PairId);
+    /// <summary>The devices whose activity this page can show.</summary>
+    public DeviceChoice Devices { get; }
+
+    /// <summary>The shown pair's live Repair action; the aggregate and another device's pairs have none.</summary>
+    public PairInfo? RepairTarget => Devices.Away ? null : facts.FirstOrDefault(p=>p.Definition.Id==SelectedPair?.PairId);
     public AsyncRelayCommand SyncNowCommand {get;}
     public AsyncRelayCommand ClearFilters {get;}
     public AsyncRelayCommand Retry {get;}
@@ -60,6 +77,8 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     public bool HasOlder=>PreviousDay.HasValue;
     public bool CanAct {get;private set;}
     public bool Reading => pages.Reading;
+    /// <summary>Whether rows may still arrive for an empty list.</summary>
+    public bool RowsExpected => Reading || Devices.Loading;
     public string? ActionMessage {get;private set;}
 
     public ActivityChoices Choices { get; }
@@ -82,32 +101,37 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     private string? UnreadableText => pages.State==ActivityState.Unreadable ? ClientText.Get(ClientKey.ActivityUnreadable) : null;
     /// <summary>Why the list is empty, or what is wrong with it; null while its rows are complete.</summary>
     public string? RunsEmptyState => pages.State switch {
-        ActivityState.Reading => ClientText.Get(ClientKey.ActivityReading), ActivityState.NoMatch => ClientText.Get(ClientKey.ActivityNoMatch), _ => UnreadableText };
-    public string? ReadError => ErrorMessage ?? UnreadableText;
+        ActivityState.Reading => ClientText.Get(ClientKey.ActivityReading), ActivityState.NoMatch => EmptyText, _ => UnreadableText };
+    /// <summary>What an empty list says. Another device's list claims no match only once everything it could show was read.</summary>
+    public string EmptyText => !Devices.Away ? ClientText.Get(ClientKey.ActivityNoMatch)
+        : pages.State==ActivityState.NoMatch && ReadError==null ? ClientText.Get(ClientKey.DeviceNoMatch) : string.Empty;
+    public string? ReadError => Devices.Message ?? ErrorMessage ?? UnreadableText;
     public string HeaderStatus => ReadError ?? FollowText;
     public bool Snapshot => !pages.FollowedPairs.Any();
-    public string FollowText => Snapshot ? ClientText.Get(ClientKey.ActivitySnapshot)
-        : ClientText.Format(ClientKey.ActivityFollowing,string.Join(", ",PairOptions.IntersectBy(pages.FollowedPairs,p => p.PairId).Select(p => p.Name)));
+    public string FollowText => Devices.Subtitle ?? (Snapshot ? ClientText.Get(ClientKey.ActivitySnapshot)
+        : ClientText.Format(ClientKey.ActivityFollowing,string.Join(", ",PairOptions.IntersectBy(pages.FollowedPairs,p => p.PairId).Select(p => p.Name))));
     private DateTime Today => Clock.GetLocalNow().Date;
+    internal string HistoryPeriod => RetentionDays==ActivityFilter.Days(ActivityFilter.ThirtyDays)?ActivityFilter.ThirtyDays:ActivityFilter.Retention;
     private (DateTime Since, DateTime Until) Bounds => ActivityFilter.Bounds(lastDay??Today, Period == ActivityFilter.Retention ? RetentionDays : ActivityFilter.Days(Period));
     public string PeriodText => marker!=null ? HostOutcomeText.ForPair(marker.PairName,marker.Line.Log!) : ClientText.Format(ClientKey.PeriodFormat,Bounds.Since.ToShortDateString(),(lastDay??Today).ToShortDateString());
 
     internal void SetVisible(bool value)
     {
         pages.SetVisible(value);
+        Devices.SetVisible(value);
         if (value && CanAct && pages.Opened == null) _ = Load();
     }
     internal Task<bool> Scroll(ActivityRead direction, int demand) => pages.Scroll(direction, demand);
     public void SelectPair(string pairId){if(PairOptions.FirstOrDefault(p=>p.PairId==pairId) is {} p)SelectedPair=p;}
 
-    /// <summary>Takes Home's filters together; navigation compares them with the current selection.</summary>
-    internal void SetHomeFilters(string show, string period, int? category) => ResetFilters(show, period, category: category);
+    /// <summary>Takes the filters from Home or Files together, before navigation compares selections.</summary>
+    internal void SetHomeFilters(string show, string period, int? category, string search = "") => ResetFilters(show, period, category: category, search: search);
 
     // Every filter but the pair, together: a filter left out here would survive a change of selection.
-    private void ResetFilters(string show=ActivityFilter.DefaultShow,string period=ActivityFilter.DefaultPeriod,HistoryPath? scope=null,int? category=null)
+    private void ResetFilters(string show=ActivityFilter.DefaultShow,string period=ActivityFilter.DefaultPeriod,HistoryPath? scope=null,int? category=null,string search="")
     {
         Choices.Clear();
-        this.show=show;this.period=period;search="";pathScope=scope;operationCategory=category;marker=null;lastDay=null;
+        this.show=show;this.period=period;this.search=search;pathScope=scope;operationCategory=category;marker=null;lastDay=null;
         foreach(var name in new[]{nameof(Show),nameof(Period),nameof(Search),nameof(ScopeText),nameof(FilterActive)}) OnPropertyChanged(name);
     }
     private void SelectOption(PairOption? option)
@@ -130,14 +154,25 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     internal Task ApplyPairsAsync(IReadOnlyCollection<PairInfo> pairs,bool usable,bool refresh=false,string? requestedPair=null, (string Path,bool Folder)? scope=null,bool keepRows=false,bool replace=false)
     {
         if (!usable) OperationCategory=null;
-        var targetPair=requestedPair??selectedPair?.PairId;
+        own=pairs;
+        if (requestedPair!=null && Devices.Away) Devices.Leave(); // Home, the tray and Explorer ask for a pair of this device.
+        if (Devices.Away) pairs=Devices.Pairs;
+        bool wordsChanged = Choices.UseDevice(Devices.Chosen?.Word);
+        bool switched=shownDevice!=Devices.Selected;
+        if (switched) {
+            shownDevice=Devices.Selected;
+            pathScope=null;marker=null;lastDay=null;Detail=null;ActionMessage=null;
+            OnPropertyChanged(nameof(ScopeText));OnPropertyChanged(nameof(ActionMessage));
+        }
+        var targetPair=requestedPair??(switched?null:selectedPair?.PairId);
         var options=PairOption.For(PairOptions,usable ? pairs : [],targetPair,includeAll:true);
         IEnumerable<(string,string,string?)> Members(IEnumerable<PairInfo> items,bool logs) => items.Where(p=>string.IsNullOrEmpty(targetPair)||p.Definition.Id==targetPair)
             .Select(p=>(p.Definition.Id,p.Definition.ConnectionId,logs?p.CurrentLog:null));
-        bool changed=replace || CanAct!=usable || !Members(facts,false).ToHashSet().SetEquals(Members(pairs,false));
+        bool changed=replace || switched || wordsChanged || CanAct!=usable || !Members(facts,false).ToHashSet().SetEquals(Members(pairs,false));
         bool relabel = !ReferenceEquals(PairOptions,options);
         bool rotated = !changed && !Members(facts,true).ToHashSet().SetEquals(Members(pairs,true));
         facts=pairs;CanAct=usable;OnPropertyChanged(nameof(CanAct));
+        if(replace || !usable) Devices.Stop();
         if(relabel){PairOptions=options;OnPropertyChanged(nameof(PairOptions));}
         var pair=options.FirstOrDefault(p=>p.PairId==targetPair)??options.FirstOrDefault();
         if(pair!=selectedPair){
@@ -146,7 +181,7 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
             SelectOption(pair);
         }
         if(scope is {} target){
-            ResetFilters(period:RetentionDays==ActivityFilter.Days(ActivityFilter.ThirtyDays)?ActivityFilter.ThirtyDays:ActivityFilter.Retention,scope:new(target.Path,target.Folder));
+            ResetFilters(period:HistoryPeriod,scope:new(target.Path,target.Folder));
             Detail=null;
         }
         SyncNowCommand.RaiseCanExecuteChanged();Retry.RaiseCanExecuteChanged();Reset.RaiseCanExecuteChanged();
@@ -161,7 +196,10 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     {
         ClearError();
         if (!CanAct) Detail = null;
-        return pages.Load(keepRows);
+        if (Devices.NewerFormat) Detail = marker = null;
+        var read = pages.Load(keepRows);
+        if (CanAct) Devices.Follow(DateTime.SpecifyKind(Bounds.Since, DateTimeKind.Local));
+        return read;
     }
     private ActivityRequest Selection() {
         var (start,end)=Bounds;
@@ -171,14 +209,15 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
                 ? null : marker?.Line.RecordEnd);
         var account = Account();
         return new(ActivityRead.Open, query, account.Length == 0 ? null : account,
-            selectedPair == PairOption.All ? null : selectedPair?.PairId, marker?.Line.Log);
+            selectedPair == PairOption.All ? null : selectedPair?.PairId, marker?.Line.Log, Device: Devices.Chosen?.Id);
     }
 
-    ActivityRequest? IActivityView.Selection => CanAct ? Selection() : null;
+    ActivityRequest? IActivityView.Selection => CanAct && !Devices.NewerFormat ? Selection() : null;
     IReadOnlyCollection<PairInfo> IActivityView.Pairs => facts;
     (int First,int Count) IActivityView.Viewport => Viewport;
     DateTime IActivityView.Today => Today;
-    void IActivityView.Accepted() => ClearError();
+    // The follow answers for the period; for a run only its own page says whether its beginning is here.
+    void IActivityView.Accepted(TextKey? missing) => ErrorMessage = marker != null && missing is { } key ? EngineText.Get(key) : null;
     void IActivityView.Sampled() => rows.Update(pages.Display, facts);
     void IActivityView.Changed() => Render();
 
@@ -186,19 +225,23 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     {
         rows.Update(pages.Display, facts);
         if (Detail is { } selected && selected != marker && !Reading && !Runs.Contains(selected)) Detail = null;
-        foreach (var name in new[]{nameof(Reading),nameof(Detail),nameof(PeriodText),nameof(RunsEmptyState),nameof(Snapshot),nameof(FollowText),nameof(HeaderStatus),
+        foreach (var name in new[]{nameof(Reading),nameof(Detail),nameof(PeriodText),nameof(RunsEmptyState),nameof(EmptyText),nameof(RowsExpected),nameof(Snapshot),nameof(FollowText),nameof(HeaderStatus),
             nameof(ReadError),nameof(PreviousDay),nameof(HasOlder)}) OnPropertyChanged(name);
         Retry.RaiseCanExecuteChanged();
         Previous.RaiseCanExecuteChanged();
     }
     private RunLineRowViewModel Row(HistoryRow row, PairInfo? pair)
     {
-        var shown = new RunLineRowViewModel(row.Line, new(row.Line.Pair!, row.PairName), row.Run);
+        var shown = new RunLineRowViewModel(row.Line, new(row.Line.Pair!, row.PairName), row.Run, Devices.Chosen);
         if (row.Run != null) shown.ShowEvents = Command(() => ShowRunEvents(shown));
-        if (!row.Line.IsWorking) shown.OpenPairCommand = Command(() => OpenPair!(row.Line.Pair!), () => OpenPair != null);
-        return shown.WithPathActions(pair?.Definition, External);
+        if (!row.Line.IsWorking && !Devices.Away) shown.OpenPairCommand = Command(() => OpenPair!(row.Line.Pair!), () => OpenPair != null);
+        return shown.WithPathActions(Devices.Away ? null : pair?.Definition, External);
     }
 
     /// <summary>Stops the reads and leaves the host.</summary>
-    public void Dispose() => pages.Dispose();
+    public void Dispose()
+    {
+        Devices.Dispose();
+        pages.Dispose();
+    }
 }

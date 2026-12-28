@@ -7,6 +7,9 @@ public partial class SettingsView : UserControl {
     private void GeneralLoaded(object sender,System.Windows.RoutedEventArgs e) {
         if (DataContext is ViewModels.Settings.SettingsViewModel settings) settings.Approval.Action.Execute(null);
     }
+    private void DeviceNameLostFocus(object sender, System.Windows.RoutedEventArgs e) {
+        if (DataContext is ViewModels.Settings.SettingsViewModel settings) settings.CommitDeviceName();
+    }
     private void DriveSettingsLoaded(object sender,System.Windows.RoutedEventArgs e) {
         if (((System.Windows.FrameworkElement)sender).DataContext is ViewModels.Settings.DriveSettings drives) drives.Refresh.Execute(e);
     }

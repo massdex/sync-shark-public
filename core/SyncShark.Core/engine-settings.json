@@ -21,5 +21,7 @@
   "DropboxConnectAllowanceSeconds": 20,
   "HostPipeConnectTimeoutMilliseconds": 300,
   "TokenRefreshMarginMinutes": 5,
-  "RecycleBinTrimDays": 30
+  "RecycleBinTrimDays": 30,
+  "DeviceHistoryPieceBytes": 262144,
+  "DeviceHistorySendMinutes": 5
 }

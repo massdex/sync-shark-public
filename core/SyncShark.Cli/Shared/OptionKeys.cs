@@ -26,9 +26,13 @@ public static class OptionKeys
     /// <summary>The selected desktop client file.</summary>
     public const string ClientFile = nameof(ClientFile);
     public const string Account = nameof(Account);
+    /// <summary>ID of another device.</summary>
+    public const string Device = nameof(Device);
     /// <summary>Whole days to retain recovery entries.</summary>
     public const string Days = nameof(Days);
     public const string Choice = nameof(Choice);
+    /// <summary>What Windows starts at sign-in.</summary>
+    public const string Sync = nameof(Sync), Tray = nameof(Tray);
     public const string FirstSync = nameof(FirstSync);
     public const string Local = nameof(Local);
     public const string Name = nameof(Name);

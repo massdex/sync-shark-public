@@ -1,4 +1,5 @@
 using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Tests.Loop;
 using SyncShark.Core.Tests.TestDoubles;
 using System.Security.AccessControl;
 namespace SyncShark.Core.Tests.LocalFeed;
@@ -9,9 +10,15 @@ internal static partial class VolumeFeedChecks
         using(var replayDeadline=new CancellationTokenSource(Check.HangLimit))
         {
             await MatchedActivity(replayDeadline.Token);
-            await UnnamedRename(replayDeadline.Token);
+            await UnnamedRename(pc=>pc.Root,replayDeadline.Token);
+            await UnnamedRename(pc=>
+            {
+                Directory.CreateDirectory(pc.At("real/pair")); pc.Junction("","alias","real");
+                return Path.Combine(pc.Root,"alias","pair");
+            },replayDeadline.Token);
             await RenameHalves(replayDeadline.Token);
             await ReplayOutcomes(replayDeadline.Token);
+            await DetachedStranger(replayDeadline.Token);
         }
         // A fixture with only a few journal records; the limit ends only a wait for something that never comes.
         using var deadline = new CancellationTokenSource(Check.HangLimit);
@@ -19,6 +26,149 @@ internal static partial class VolumeFeedChecks
         catch (OperationCanceledException) when (deadline.IsCancellationRequested) {
             throw new TimeoutException("VolumeFeedChecks timed out waiting for the journal rename or catch-up boundary");
         }
+        await Check.All([
+            new(nameof(MovedFromRefusedPlace), () => MovedFromRefusedPlace()),
+            new(nameof(SecondLinkKept), () => SecondLinkKept()),
+            new(nameof(MovedOutStaysUnread), () => MovedOutStaysUnread()),
+            new(nameof(FailedLookupStaysUnread), () => FailedLookupStaysUnread()),
+            new(nameof(StillLinkedAtOldName), StillLinkedAtOldName),
+            new(nameof(SyncedOldNameStaysUnread), () => SyncedOldNameStaysUnread())]);
+    }
+
+    private static UsnRecord Record(long fileId, ulong parentId, JournalPosition at, uint reason, string? name) =>
+        new(unchecked((ulong)fileId), parentId, at.NextUsn, reason, 0, name);
+
+    private static async Task ApplyPage(SyncedPair f, JournalPosition start, JournalPosition head, params UsnRecord[] records)
+    {
+        var journal = new ReplayJournal(head, new(NtfsUsnPageStatus.Complete, head.NextUsn, null, records));
+        await using var feed = new VolumeFeed(f.pair.LocalRoot, f.db.Observed, new RepairChecks.Log(_ => { }), journal);
+        await feed.AttachAsync(f.pair, () => new(f.db.Pairs.Find(f.pair.Id)!, DriveType.Fixed), start, () => { }, (cause, _) => throw new InvalidDataException(cause), default);
+        await RunUntil(feed, journal.NextRead.Task, default);
+    }
+
+    private static async Task<SyncedPair> LeftOutFile(string path = "A")
+    {
+        var f = await SyncedPair.Synced();
+        File.WriteAllBytes(f.At(path), [7]);
+        await f.Exclude(path);
+        await f.Observe(f.Seen(path));
+        return f;
+    }
+
+    private static long Number(SyncedPair f, string path) => f.Row(path)!.Local!.FileId;
+
+    // While the item at this name refuses the look, the journal reports one record about the file stored there; the check gets that file's number.
+    private static async Task RefusedLook(SyncedPair f, string path, uint reason, string? newName, Func<long, Task> check, bool unknownParent = false)
+    {
+        var number = Number(f, path); var start = new JournalPosition(7, 128); var head = start with { NextUsn = 256 };
+        var parent = LocalWalk.Expected(f.pair.Roots!).FileId;
+        var rights = AclFixture.Deny(f.At(path), AclFixture.MetadataAccess);
+        try
+        {
+            await ApplyPage(f, start, head, Record(number, unknownParent ? parent ^ 1 : parent, start, reason, newName));
+            await check(number);
+        }
+        finally { AclFixture.Restore(f.At(path), rights); }
+    }
+
+    // The file is renamed and another item stands at its old name, which refuses the look; the journal reports the new name.
+    private static Task RenamedAndReplaced(SyncedPair f, Func<long, Task> check)
+    {
+        File.Move(f.At("A"), f.At("B"));
+        File.WriteAllBytes(f.At("A"), [2]);
+        return RefusedLook(f, "A", 0x2000, "B", check); // USN_REASON_RENAME_NEW_NAME
+    }
+
+    // A left-out file is moved and another item at the old name refuses the look: Windows names the file at its new place, so the old name is an absence and the exclusion follows.
+    private static async Task MovedFromRefusedPlace()
+    {
+        await using var f = await LeftOutFile();
+        await RenamedAndReplaced(f, async number =>
+        {
+            Check.Require(OldNameOfLeftOutCheck.Rules(f) is ["B"], "The exclusion did not follow the moved file: " + string.Join(", ", OldNameOfLeftOutCheck.Rules(f)));
+            Check.Require(f.Row("A")?.Local == null && f.Row("B")?.Local is { Size: >= 0 } moved && moved.FileId == number,
+                $"The refused old name did not become an absence, or the moved row is {f.Row("B")?.Local}");
+            await f.Turns();
+            Check.Require(f.sent.Count == 0 && await f.InDropbox("B") == null, $"The moved left-out file was sent: [{string.Join(", ", f.sent)}]");
+        });
+    }
+
+    // The moved file has a real second link: the second link keeps its row, and the old name is an absence.
+    private static async Task SecondLinkKept()
+    {
+        await using var f = await SyncedPair.Synced();
+        File.WriteAllBytes(f.At("A"), [7]);
+        IdentityPathsChecks.Link(f.At("C"), f.At("A"));
+        await f.Exclude("A");
+        await f.Observe(f.Seen("A"), f.Seen("C"));
+        await RenamedAndReplaced(f, number =>
+        {
+            Check.Require(f.Row("C")?.Local is { Size: >= 0 } link && link.FileId == number, "The second link lost its row: " + f.Row("C")?.Local);
+            Check.Require(f.Row("A")?.Local == null && f.Row("B")?.Local is { Size: >= 0 } moved && moved.FileId == number,
+                $"The old name or the moved name has the wrong row: old {f.Row("A")?.Local}, new {f.Row("B")?.Local}");
+            return Task.CompletedTask;
+        });
+    }
+
+    // The file is moved out of the pair and the old name refuses the look: it stays unread at the old name.
+    private static async Task MovedOutStaysUnread()
+    {
+        await using var f = await LeftOutFile();
+        File.Move(f.At("A"), f.pc.At("outside"));
+        File.WriteAllBytes(f.At("A"), [2]);
+        await RefusedLook(f, "A", 0x80000001, null, number => // USN_REASON_DATA_OVERWRITE | USN_REASON_CLOSE
+        {
+            Check.Require(f.Row("A")?.Local is { Size: < 0, FileId: var kept } && kept == number,
+                "A file moved out of the pair did not stay unread at its old name: " + f.Row("A")?.Local);
+            return Task.CompletedTask;
+        });
+    }
+
+    // The old name cannot be read and Windows cannot name the file by its number: it stays unread.
+    private static async Task FailedLookupStaysUnread()
+    {
+        await using var f = await LeftOutFile();
+        await RefusedLook(f, "A", 0x80000001, null, number => // USN_REASON_DATA_OVERWRITE | USN_REASON_CLOSE
+        {
+            Check.Require(f.Row("A")?.Local is { Size: < 0, FileId: var kept } && kept == number,
+                "A failed lookup did not leave the old name unread: " + f.Row("A")?.Local);
+            return Task.CompletedTask;
+        }, unknownParent: true);
+    }
+
+    // NTFS keeps the two spellings separate. Only the composed name refuses the read; the original still has both links.
+    private static async Task StillLinkedAtOldName()
+    {
+        const string old = "Caf\u00e9", decomposed = "Cafe\u0301";
+        await using var f = await LeftOutFile(old);
+        File.Move(f.At(old), f.At(decomposed));
+        IdentityPathsChecks.Link(f.At("B"), f.At(decomposed));
+        File.WriteAllBytes(f.At(old), [2]);
+        await RefusedLook(f, old, 0x80000001, null, number => // USN_REASON_DATA_OVERWRITE | USN_REASON_CLOSE
+        {
+            Check.Require(f.Row(old)?.Local is { Size: < 0, FileId: var kept } && kept == number,
+                "The refused link did not stay unread with its number: " + f.Row(old)?.Local);
+            Check.Require(OldNameOfLeftOutCheck.Rules(f) is [old], "The exclusion left the original link");
+            return Task.CompletedTask;
+        }, unknownParent: true);
+    }
+
+    // A synced file that is not left out is moved and another item at its old name refuses the look: the old name stays unread with its notice, and Dropbox keeps it.
+    private static async Task SyncedOldNameStaysUnread()
+    {
+        await using var f = await SyncedPair.Synced("A");
+        var original = await f.InDropbox("A");
+        await RenamedAndReplaced(f, async number =>
+        {
+            Check.Require(f.Row("A")?.Local is { Size: < 0, FileId: var kept } && kept == number,
+                "The synced file's refused old name did not stay unread with its number: " + f.Row("A")?.Local);
+            await f.Turns();
+            var moved = f.sent.Where(s => s.StartsWith("DeleteRemote ", StringComparison.Ordinal) || s.StartsWith("MoveRemote ", StringComparison.Ordinal)).ToArray();
+            Check.Require(await f.InDropbox("A") is { } there && there.Id == original!.Id && moved.Length == 0,
+                $"The synced file's old name was deleted or moved in Dropbox: [{string.Join(", ", f.sent)}]");
+            Check.Require(f.Row("A") is { Local: { Size: < 0, FileId: var after }, LastError: not null } && after == number,
+                $"The synced file's refused old name lost its unread row or notice: {f.Row("A")?.Local}, notice {f.Row("A")?.LastError}");
+        });
     }
     private static async Task CheckVolume(CancellationToken ct)
     {

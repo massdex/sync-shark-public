@@ -211,17 +211,6 @@ internal static class ScreensTests
         runner.RunOnMainSync(()=>Check.Require(Visible().OfType<TextView>().Any(v=>v.Id==global::Android.Resource.Id.Message && v.Text==asked),"A3 prompt count"));
     }
 
-    private static void ChooseOpenAction(Instrumentation runner,ClientKey label)
-    {
-        UiWait.Rest(runner);
-        runner.RunOnMainSync(()=>{
-            var text=Visible().OfType<TextView>().Last(v=>v.Text==Notices.T(label));
-            var list=Visible().OfType<ListView>().Last(l=>UiWait.Tree(l).Contains(text));
-            int position=list.GetPositionForView(text);
-            Check.Require(list.PerformItemClick(list.GetChildAt(position-list.FirstVisiblePosition),position,list.GetItemIdAtPosition(position)),label.ToString());
-        });
-    }
-
     private static async Task MuteItem(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
     {
         const string leaf="example.txt", message="Connection lost";
@@ -276,7 +265,7 @@ internal static class ScreensTests
         await UiWait.Rendered(runner,main,()=>Visible().OfType<TextView>().Any(t=>t.Text==Notices.T(ClientKey.NoticeExclude)));
         await host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(id,b,false));
         await UiWait.Rendered(runner,main,()=>Items(sheet).Count==2 && Bulk(sheet).ContentDescription==CountLabel(main,2),"A3 changed menu before tap");
-        ChooseOpenAction(runner,ClientKey.NoticeExclude);
+        ShellNavigationTests.Press(runner,Notices.T(ClientKey.NoticeExclude));
         await UiWait.Rendered(runner,main,()=>!sheet.working && Question() is {} text && text.Contains(host.Definition("pair").Name) && !text.Contains(host.Definition(id).Name),
             "A3 the question covers only the notices the menu was opened for");
         runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button2));
@@ -826,6 +815,40 @@ internal static class ScreensTests
     // Every request of the page goes through this stand-in until the real host is set again.
     internal static void Reach(Main main,ScreenHost host)=>typeof(ScreenActivity).GetProperty(nameof(ScreenActivity.Host),System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(main,host);
 
+    /// <summary>An entry of a menu that is switched off is grey, its words and its sign, beside a usable one with the same sign.
+    /// Would notice an entry that does nothing but looks as if it could, and a sign that stays bright beside grey words.</summary>
+    private static async Task OffEntry(Instrumentation runner,Main main)
+    {
+        const string on="usable",off="switched off";
+        Google.Android.Material.BottomSheet.BottomSheetDialog menu=null!;
+        TextView? Words(string label)=>Visible().OfType<TextView>().LastOrDefault(v=>v.Text==label);
+        ImageView? Sign(string label)=>Words(label)?.Parent?.Parent is ViewGroup entry ? UiWait.Tree(entry).OfType<ImageView>().FirstOrDefault(v=>v.IsShown) : null;
+        global::Android.Graphics.Bitmap Drawn(string label) {
+            var sign=Sign(label)!;
+            var bitmap=global::Android.Graphics.Bitmap.CreateBitmap(sign.Width,sign.Height,global::Android.Graphics.Bitmap.Config.Argb8888!)!;
+            using var canvas=new global::Android.Graphics.Canvas(bitmap);
+            sign.Draw(canvas);
+            return bitmap;
+        }
+        runner.RunOnMainSync(()=>{
+            menu=ChoiceMenu.Sheet(main,nameof(OffEntry));
+            ChoiceMenu.Add(menu,on,GlyphPaths.Copy,()=>{});
+            ChoiceMenu.Add(menu,off,GlyphPaths.Copy,()=>{},enabled:false);
+            menu.Show();
+        });
+        try {
+            await UiWait.Rendered(runner,main,()=>new[]{on,off}.All(label=>Sign(label) is {IsLaidOut:true,Width:>0,Height:>0}),"the menu with an entry that is switched off");
+            runner.RunOnMainSync(()=>{
+                int usable=Words(on)!.CurrentTextColor;
+                Check.Require(usable==Google.Android.Material.Color.MaterialColors.GetColor(main,Resource.Attribute.colorOnSurface,nameof(OffEntry)),"A usable entry has another colour than the text of the app");
+                Check.Require(Words(off)!.CurrentTextColor!=usable,"The words of an entry that is switched off look usable");
+                using var bright=Drawn(on); using var grey=Drawn(off);
+                Check.Require(!grey.SameAs(bright),"The sign of an entry that is switched off looks usable");
+            });
+        } finally { runner.RunOnMainSync(menu.Dismiss); }
+        await UiWait.Rendered(runner,main,()=>main.HasWindowFocus,"the menu closes");
+    }
+
     /// <summary>The end that a pause choice names is the end that is sent, although the clock has moved on since the question opened.</summary>
     private static async Task PauseEnds(Instrumentation runner,Main main)
     {
@@ -905,8 +928,7 @@ internal static class ScreensTests
             Check.Require(Chosen(ClientKey.ActivityShow)==Notices.T(ClientKey.IgnoredRows),nameof(ClientKey.IgnoredRows)); Click(main.GetString(Resource.String.apply_filters));
         });
         await UiWait.Rendered(runner,main,()=>notices.RowsReady && notices.hidden && Visible().OfType<TextView>().Any(v=>v.Text==leaf));
-        runner.RunOnMainSync(()=>notices.overlay.FindViewById<ListView>(Resource.Id.notice_items)!.GetChildAt(0)!.FindViewById(Resource.Id.activity_menu)!.PerformClick());
-        ChooseOpenAction(runner,ClientKey.NoticeUnhide);
+        ShellNavigationTests.Pick(runner,()=>Items(notices).GetChildAt(0)!.FindViewById(Resource.Id.activity_menu),Notices.T(ClientKey.NoticeUnhide));
         await UiWait.Rendered(runner,main,()=>notices.RowsReady && notices.overlay.FindViewById<ListView>(Resource.Id.notice_items)!.Count==0);
         var restored=ScreenHost.Value<Page<ItemInfo>>(await StageLimit.Run("the notices of the pair",token=>main.Host.Call(ScreenHost.Method(nameof(ItemList)),new NoticeFilter().Page("pair",false,null,null)).WaitAsync(token)));
         Check.Require(restored.Items.Single().Path==leaf,nameof(RestoreIgnored));
@@ -1011,6 +1033,29 @@ internal static class ScreensTests
         Check.Require(one==string.Join(", ","Use This Phone's Version","Use Dropbox's Version",Notices.T(ClientKey.NoticeIgnore),Notices.T(ClientKey.NoticeMuteFile)) && set==NoticeOffer.Ignore,"Offered for two versions: "+one+"; for the set: "+set);
         var refused=new NoticeRows.Target(pair,new("a.txt",nameof(TextKey.RecycleUnavailable),Actions:[NoticeOffer.Retry,NoticeOffer.DeleteRefusedVersion],Version:"version"));
         Check.Require(actions.Refused(refused) && actions.Label(NoticeAction.Retry,refused)==Notices.T(ClientKey.TryBinAgain),"A version the bin refused is not sent to the bin again by name");
+    }
+
+    /// <summary>A pair with folders deeper than its card is wide still names the last folder of each side, and a short account, also at text size 1.5.
+    /// Would notice a line that is wider than its place, so that its end is cut off, one that is shortened at its end, and a Dropbox line that keeps only the account.</summary>
+    private static void DeepPairFolders(Main main)
+    {
+        const string last="Last",account="Me";
+        string deep="/"+string.Join('/',Enumerable.Range(1,20).Select(i=>"Folder "+i))+"/"+last;
+        var pair=main.Pairs[0]; var rows=new PairRows(main);
+        foreach(float scale in new[]{1f,1.5f}) {
+            var config=new global::Android.Content.Res.Configuration(main.Resources!.Configuration){FontScale=scale};
+            using var context=new global::Android.Views.ContextThemeWrapper(main.CreateConfigurationContext(config),Resource.Style.ShellTheme);
+            rows.Update([pair with {Definition=pair.Definition with {LocalRoot=deep,RemoteRoot=deep}}],new Dictionary<string,string>{[pair.Definition.ConnectionId]=account});
+            var row=rows.GetView(0,LayoutInflater.From(context)!.Inflate(Resource.Layout.pair_row,null),null);
+            int width=(int)(360*context.Resources!.DisplayMetrics!.Density);
+            row.Measure(View.MeasureSpec.MakeMeasureSpec(width,MeasureSpecMode.Exactly),View.MeasureSpec.MakeMeasureSpec(0,MeasureSpecMode.Unspecified));
+            row.Layout(0,0,width,row.MeasuredHeight);
+            foreach(var (id,end) in new[]{(Resource.Id.pair_local_root,last),(Resource.Id.pair_remote_root,last+main.GetString(Resource.String.row_separator)+account)}) {
+                var line=row.FindViewById<TextView>(id)!; var shown=line.Text!;
+                Check.Require(shown.EndsWith(end,StringComparison.Ordinal) && line.Paint!.MeasureText(shown)<=line.Width-line.CompoundPaddingLeft-line.CompoundPaddingRight,
+                    "The end of the folder is not in view at text size "+scale+": "+shown);
+            }
+        }
     }
 
     private static void LargeHomeSummary(Main main)
@@ -1239,11 +1284,13 @@ internal static class ScreensTests
                 (nameof(Peers), () => Step(() => Peers(main))),
                 (nameof(LiveNotices), () => LiveNotices(runner, main, fixture)),
                 (nameof(PauseEnds), () => PauseEnds(runner, main)),
+                (nameof(OffEntry), () => OffEntry(runner, main)),
                 (nameof(Notices), async () => {
                     notices = new Notices(main);
                     await OnScreen(runner, notices.Show, "notice overlay loaded");
                     runner.RunOnMainSync(() => Check.Require(notices.overlay.IsShowing && notices.filter.Reasons.Single().Count == 1, nameof(Notices)));
                 }),
+                (nameof(DeepPairFolders), () => Step(() => DeepPairFolders(main))),
                 (nameof(LargeHomeSummary), () => Step(() => LargeHomeSummary(main))),
                 (nameof(SummaryCases), () => Step(() => SummaryCases(main))),
                 (nameof(RestoreIgnored), async () => {

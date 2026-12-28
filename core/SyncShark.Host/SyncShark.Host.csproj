@@ -30,7 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../SyncShark.Cli/Shared/**/*.cs" LinkBase="Shared" />
-    <Compile Remove="../SyncShark.Cli/Shared/HostLaunch.cs" />
+    <Compile Remove="../SyncShark.Cli/Shared/HostLaunch.cs;../SyncShark.Cli/Shared/WindowsStartup.cs" />
     <Compile Remove="../SyncShark.Cli/Shared/Update/**/*.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">

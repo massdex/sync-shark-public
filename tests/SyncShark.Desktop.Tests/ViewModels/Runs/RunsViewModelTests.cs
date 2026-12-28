@@ -1,4 +1,6 @@
 using SyncShark.Cli.Shared;
+using System.Text.Json;
+using TextKey = SyncShark.Core.Contracts.TextKey;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Runs;
 
@@ -511,5 +513,464 @@ public sealed class RunsViewModelTests
         Assert.Equal(ActivityRead.Retry, proxy.ActivityCalls.Last().Action);
         Assert.Null(vm.ReadError);
         Assert.Equal(newest, vm.Runs.Select(r => r.Line));
+    }
+
+    private static async Task<RunsViewModel> OpenLaptop(DeviceHost host, bool answered = true, IUiDispatcher? dispatcher = null)
+    {
+        var vm = new RunsViewModel(dispatcher ?? new SynchronousDispatcher(), host, new RecordingExternalActions()) { Account = () => DeviceHost.Account };
+        await vm.ApplyPairsAsync(host.Pairs, true);
+        vm.Devices.IsOpen = true;
+        int local = host.LocalCalls;
+        vm.Devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
+        if (answered) await host.Arrive(DeviceHost.Laptop);
+        Assert.Equal(local, host.LocalCalls);
+        return vm;
+    }
+    private static string[] Titles(RunsViewModel vm) => vm.Runs.Select(r => r.Title).ToArray();
+
+    /// <summary>A device with something unsent: what it sent before shows at once, then the rest, then each change as it arrives; it is asked once.</summary>
+    [Fact]
+    public async Task Another_device_shows_what_it_sent_then_the_rest_and_then_each_change()
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host, answered: false);
+        Assert.Equal(["Report.txt"], Titles(vm));
+        Assert.Equal(ClientText.Get(ClientKey.ActivityReading), vm.ReadError);
+        foreach (var name in new[] { "Budget.xlsx", "Photo.jpg" }) {
+            host.Append(name);
+            await host.Arrive(DeviceHost.Laptop);
+            Assert.Equal(name, Titles(vm)[0]);
+            Assert.Null(vm.ReadError);
+        }
+        Assert.Equal(3, vm.Runs.Count);
+        var follow = Assert.Single(host.Follows);
+        Assert.Equal((DeviceHost.Account, DeviceHost.LaptopId, DateTime.Today, true, false), (follow.Account, follow.Device, follow.Since, follow.Ask, follow.Once));
+        Assert.All(host.Reads, q => Assert.Equal(DeviceHost.LaptopId, q.Device));
+    }
+
+    /// <summary>A device that has nothing new, sleeps, is off, is offline or waits for Wi-Fi: its history and the time of its newest line.</summary>
+    [Fact]
+    public async Task A_silent_device_shows_its_history_and_the_time_of_its_newest_line()
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        try {
+            System.Globalization.CultureInfo.CurrentCulture = new("en-GB", false);
+            var host = new DeviceHost();
+            using var vm = await OpenLaptop(host, answered: false);
+            await host.Arrive(DeviceHost.Laptop, new DateTimeOffset(new DateTime(2026, 12, 22, 14, 32, 5)));
+            Assert.Equal(["Report.txt"], Titles(vm));
+            Assert.Equal(["Laptop", "Latest downloaded activity: 22 December, 14:32", "Folder in Dropbox: " + DeviceHost.LaptopId],
+                vm.Devices.Subtitle!.Split(Environment.NewLine));
+            Assert.Null(vm.ReadError);
+        } finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
+    }
+
+    /// <summary>Checks this case: a run that a pause ended on another device shows as paused.</summary>
+    [Fact]
+    public async Task A_run_that_a_pause_ended_on_another_device_shows_as_paused()
+    {
+        var host = new DeviceHost(RunHistory.Paused);
+        using var vm = await OpenLaptop(host);
+        vm.Show = "Runs";
+        Assert.StartsWith(ClientText.Get(ClientKey.RunOutcomeStoppedByPause), Assert.Single(vm.Runs).Subtitle);
+    }
+
+    private static async Task<RunsViewModel> OpenRunOverMidnight(DeviceHost host, bool whole, string period = ActivityFilter.DefaultPeriod, int items = 2)
+    {
+        host.OverMidnight(whole, items);
+        var vm = await OpenLaptop(host);
+        vm.Period = period;
+        vm.Show = "Runs";
+        await vm.Runs.Single(r => r.Run!.Kind == RunHistory.Repair).ShowEvents!.ExecuteAsync();
+        await host.Arrive(DeviceHost.Laptop); // Everything of the period is here.
+        return vm;
+    }
+    private static readonly string HistoryMissing = global::SyncShark.Core.Contracts.Text.Get(TextKey.DeviceHistoryIncomplete);
+
+    /// <summary>Checks this case: a run of another device that began before the period shows its events of the period and says that history is missing, with no Retry, as nothing failed.</summary>
+    [Fact]
+    public async Task A_run_of_another_device_from_before_the_period_says_that_history_is_missing()
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenRunOverMidnight(host, whole: false);
+        Assert.Equal(["after midnight 1", "after midnight 0"], Titles(vm));
+        Assert.Equal(HistoryMissing, vm.HeaderStatus);
+        Assert.False(vm.Retry.CanExecute(null));
+        Assert.Equal([DateTime.Today], host.Follows.Select(f => f.Since));
+        vm.Show = "Runs"; // The period itself is whole.
+        Assert.Null(vm.ReadError);
+    }
+
+    /// <summary>Checks this case: a run of another device whose log cannot be read offers Retry beside what is missing, until the log was read again.</summary>
+    [Fact]
+    public async Task An_unreadable_log_of_a_run_of_another_device_offers_Retry()
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenRunOverMidnight(host, whole: false);
+        host.CutLogRefusal = "Unavailable";
+        vm.Search = "any other search reads the page again";
+        Assert.Empty(vm.Runs);
+        Assert.True(vm.Retry.CanExecute(null));
+        host.CutLogRefusal = null;
+        await vm.Retry.ExecuteAsync();
+        Assert.Equal(["after midnight 1", "after midnight 0"], Titles(vm));
+        Assert.Equal(HistoryMissing, vm.ReadError);
+        Assert.False(vm.Retry.CanExecute(null));
+    }
+
+    /// <summary>Checks this case: a run of another device whose events are all missing shows an empty list and says that history is missing, not that nothing matches.</summary>
+    [Fact]
+    public async Task A_run_of_another_device_without_any_event_here_says_that_history_is_missing()
+    {
+        using var vm = await OpenRunOverMidnight(new DeviceHost(), whole: false, items: 0);
+        Assert.Empty(vm.Runs);
+        Assert.Equal(HistoryMissing, vm.HeaderStatus);
+        Assert.Equal(string.Empty, vm.RunsEmptyState);
+    }
+
+    /// <summary>Checks this case: with the longer period chosen the same run is whole and nothing is said to be missing.</summary>
+    [Fact]
+    public async Task A_run_of_another_device_within_the_longer_period_is_whole_and_says_nothing()
+    {
+        using var vm = await OpenRunOverMidnight(new DeviceHost(), whole: true, ActivityFilter.ThirtyDays);
+        Assert.Equal(["after midnight 1", "after midnight 0", "before midnight"], Titles(vm));
+        Assert.Null(vm.ReadError);
+    }
+
+    /// <summary>Checks this case: earlier pieces that arrive while the run is open take nothing away from what is shown, which stays marked as not whole, and no Retry asks for the old log.</summary>
+    [Fact]
+    public async Task Earlier_pieces_of_an_open_run_of_another_device_keep_its_shown_events()
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenRunOverMidnight(host, whole: false);
+        int reads = host.Reads.Count;
+        host.OverMidnight(whole: true, 2);
+        await host.Arrive(DeviceHost.Laptop);
+        Assert.Equal(["after midnight 1", "after midnight 0"], Titles(vm));
+        Assert.Equal(reads, host.Reads.Count);
+        Assert.Equal(HistoryMissing, vm.HeaderStatus);
+        Assert.False(vm.Retry.CanExecute(null));
+    }
+
+    /// <summary>A recovered read follows new rows without another filter change.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Retry_returns_to_the_live_edge(bool scrolling)
+    {
+        var host = new DeviceHost();
+        if (scrolling) for (int i = 0; i < TestHost.PageSize; i++) host.Append($"item-{i}.txt");
+        using var vm = await OpenLaptop(host);
+        int local = host.LocalCalls;
+        if (scrolling) Assert.True(await vm.Scroll(ActivityRead.Older, 1));
+        host.ReadFailure = new(ApiResult.Unavailable);
+        if (scrolling) Assert.False(await vm.Scroll(ActivityRead.Newer, 1));
+        else vm.Search = ".txt";
+        Assert.NotNull(vm.ReadError);
+        host.ReadFailure = null;
+        await vm.Retry.ExecuteAsync();
+        Assert.Null(vm.ReadError);
+        Assert.NotEmpty(vm.Runs);
+        host.Append("after.txt");
+        await host.Arrive(DeviceHost.Laptop);
+        Assert.Equal("after.txt", Titles(vm)[0]);
+        Assert.Equal(local, host.LocalCalls);
+    }
+
+    /// <summary>A late reply belongs only to the selection that launched it.</summary>
+    [Fact]
+    public async Task Leaving_this_device_hides_its_pending_repair_and_discards_superseded_output()
+    {
+        var repair = new TaskCompletionSource<ApiResult>();
+        var host = new DeviceHost { Repair = repair.Task };
+        using var vm = new RunsViewModel(new SynchronousDispatcher(), host, new RecordingExternalActions()) { Account = () => DeviceHost.Account };
+        await vm.ApplyPairsAsync(host.Pairs, true, requestedPair: TestHost.DesignPairId);
+        var action = vm.SyncNowCommand.ExecuteAsync();
+        Assert.False(action.IsCompleted);
+        vm.Devices.IsOpen = true;
+        vm.Devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
+        var stale = host.Output!;
+        await vm.Devices.Refresh.ExecuteAsync();
+        await host.Arrive(DeviceHost.Laptop);
+        await stale(JsonSerializer.SerializeToElement(new DeviceActivity(DeviceHost.Newer), ApiWire.Json));
+        repair.SetResult(new(ApiResult.Unavailable));
+        await action;
+        Assert.Null(vm.ActionMessage);
+        Assert.Null(vm.ReadError);
+        Assert.Equal(["Report.txt"], Titles(vm));
+    }
+
+    /// <summary>A new name alone reaches the open page, its picker and its pairs.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task A_renamed_device_shows_its_new_name_on_the_open_page(bool lateList)
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host);
+        var list = new TaskCompletionSource<ApiResult>();
+        host.PendingList = list.Task;
+        var listing = vm.Devices.ListAgain.ExecuteAsync();
+        Assert.True(vm.Devices.Listing);
+        var reply = new ApiResult(ApiResult.Ok, host.Devices.ToArray());
+        if (!lateList) { list.SetResult(reply); await listing; }
+        await host.Arrive(DeviceHost.Laptop with { Name = "Travel laptop", Pairs = new Dictionary<string, string> { [DeviceHost.PairId] = "Renamed pair" } });
+        if (lateList) { list.SetResult(reply); await listing; }
+        Assert.False(vm.Devices.Listing);
+        await vm.ApplyPairsAsync(host.Pairs, true);
+        Assert.StartsWith("Travel laptop" + Environment.NewLine, vm.Devices.Subtitle);
+        Assert.Contains(vm.Devices.Options, o => o.Value == "Travel laptop");
+        Assert.Contains(vm.PairOptions, p => p.Name == "Renamed pair");
+        Assert.Equal("Renamed pair", vm.Runs.Single().PairName);
+        var options = vm.Devices.Options;
+        var pairs = vm.PairOptions;
+        var names = new List<string?>();
+        vm.Devices.PropertyChanged += (_, e) => names.Add(e.PropertyName);
+        await host.Arrive(vm.Devices.Chosen!, DateTimeOffset.Now);
+        Assert.Equal(nameof(vm.Devices.Subtitle), Assert.Single(names));
+        Assert.Same(options, vm.Devices.Options);
+        Assert.Same(pairs, vm.PairOptions);
+    }
+
+    /// <summary>A reinstalled phone is a new device beside its old entry; a device that sent nothing is not in the list.</summary>
+    [Fact]
+    public async Task Devices_of_one_name_show_the_start_of_their_ID_and_only_devices_that_sent_something_are_listed()
+    {
+        var host = new DeviceHost();
+        host.Devices.AddRange([new(DeviceHost.Account, "00000000000000000000000000000000", "Phone", new Dictionary<string, string>()),
+            new(DeviceHost.Account, "f00d0000000000000000000000000003", "Phone", new Dictionary<string, string>())]);
+        using var vm = await OpenLaptop(host);
+        Assert.Equal(["This PC", "Laptop", "Phone (00000000)", "Phone (f00d0000)"], vm.Devices.Options.Select(o => o.Value));
+    }
+
+    /// <summary>A newer format shows the name and what to do; a missing piece keeps the rows. Neither claims that nothing matches.</summary>
+    [Theory]
+    [InlineData(TextKey.DeviceFormatNewer, "Update Sync Shark on this device to see it.")]
+    [InlineData(TextKey.DeviceHistoryIncomplete, "Part of this device's history is missing or could not be read.")]
+    public async Task A_device_whose_history_cannot_be_shown_whole_says_why_and_never_no_match(TextKey problem, string words)
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host, answered: false);
+        vm.Search = "nothing has this name";
+        Assert.Empty(vm.Runs);
+        Assert.Equal(string.Empty, vm.EmptyText); // Still loading.
+        vm.Search = string.Empty;
+        await host.Arrive(DeviceHost.Laptop, DateTimeOffset.Now);
+        Assert.Equal(["Report.txt"], Titles(vm));
+        await host.Arrive(problem == TextKey.DeviceFormatNewer ? DeviceHost.Newer : DeviceHost.Laptop with { Problem = problem });
+        if (problem == TextKey.DeviceFormatNewer) {
+            Assert.Empty(vm.Runs);
+            Assert.Equal("Laptop", vm.Devices.Subtitle);
+            Assert.Empty(vm.PairOptions);
+        } else Assert.Equal(["Report.txt"], Titles(vm));
+        vm.Search = "nothing has this name";
+        Assert.StartsWith("Laptop", vm.Devices.Subtitle);
+        Assert.Equal(words, vm.ReadError);
+        Assert.Equal(string.Empty, vm.EmptyText);
+        Assert.Equal(problem == TextKey.DeviceFormatNewer ? null : string.Empty, vm.RunsEmptyState);
+        await vm.Retry.ExecuteAsync();
+        Assert.Equal([true, false], host.Follows.Select(f => f.Ask));
+        await host.Arrive(DeviceHost.Laptop);
+        Assert.Null(vm.ReadError);
+        Assert.Equal("No match in downloaded activity", vm.EmptyText);
+    }
+
+    /// <summary>Without internet the known devices and rows stay, both say why and offer Retry, and a question that never left is repeated.</summary>
+    [Fact]
+    public async Task Offline_keeps_the_downloaded_devices_and_rows_and_offers_Retry()
+    {
+        var offline = new ApiResult(ApiResult.Unavailable, Refusal: TextKey.DeviceHistoryOffline);
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host, answered: false);
+        host.End(offline);
+        Assert.Equal("This history is not available offline.", vm.ReadError);
+        Assert.Equal(["Report.txt"], Titles(vm));
+        vm.Search = "Report"; // A filter starts no new attempt.
+        Assert.Single(host.Follows);
+        await vm.Retry.ExecuteAsync();
+        Assert.Equal([true, true], host.Follows.Select(f => f.Ask));
+        await host.Arrive(DeviceHost.Laptop with { Problem = TextKey.RequestFailed });
+        Assert.Equal("Refresh: Sync Shark could not do that. Check whether it took effect before trying again.", vm.ReadError);
+        await vm.Retry.ExecuteAsync();
+        Assert.Equal([true, true, true], host.Follows.Select(f => f.Ask));
+        await host.Arrive(DeviceHost.Laptop);
+        Assert.Null(vm.ReadError);
+        host.ListReply = offline;
+        vm.Devices.IsOpen = false;
+        vm.Devices.IsOpen = true;
+        Assert.Equal("This history is not available offline.", vm.Devices.ListStatus);
+        Assert.Contains(vm.Devices.Options, o => o.Value == "Laptop");
+        host.ListReply = null;
+        await FailureLog.Presses(() => vm.Devices.ListAgain.ExecuteAsync(), nameof(ClientKey.Retry));
+        Assert.Null(vm.Devices.ListStatus);
+    }
+
+    /// <summary>Another device's page acts on nothing: no Repair, no open; copying a path stays, in that device's own words.</summary>
+    [Fact]
+    public async Task Another_devices_page_is_read_only_and_uses_its_own_words()
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host);
+        int local = host.LocalCalls;
+        vm.OpenPair = _ => Task.CompletedTask;
+        vm.SelectPair(DeviceHost.PairId);
+        await host.Arrive(DeviceHost.Laptop);
+        Assert.Null(vm.RepairTarget);
+        Assert.False(vm.SyncNowCommand.CanExecute(null));
+        var row = Assert.Single(vm.Runs);
+        Assert.Null(row.OpenPairCommand);
+        Assert.Null(row.OpenPathCommand);
+        Assert.NotNull(row.CopyPathCommand);
+        Assert.Equal("Downloaded to notebook", row.Subtitle);
+        Assert.Equal("Laptop pair", row.PairName);
+        Assert.Contains(vm.Choices.Operations, choice => choice.Label == "Keep on This notebook");
+        vm.Choices.Operations.Single(choice => choice.Label == "Download").Selected = true;
+        Assert.Equal(local, host.LocalCalls); // Neither progress nor a wait on a log of this device.
+        vm.Devices.Selected = (string.Empty, string.Empty);
+        Assert.Null(vm.Devices.Subtitle);
+        Assert.Contains(vm.Choices.Operations, choice => choice.Label == "Keep on This PC");
+        Assert.True(vm.Choices.Operations.Single(choice => choice.Label == "Download").Selected);
+        Assert.Equal(host.Pairs.Select(p => p.Definition.Name).Prepend(PairOption.All.Name), vm.PairOptions.Select(p => p.Name));
+        Assert.True(host.Following.IsCancellationRequested);
+    }
+
+    /// <summary>The page follows only on screen and with a usable host. Coming back or a longer period asks the device nothing; Refresh does.</summary>
+    [Fact]
+    public async Task Following_stops_off_screen_and_only_Refresh_asks_again()
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host);
+        foreach (var (stop, start) in new (Action, Action)[] {
+            (() => vm.SetVisible(false), () => vm.SetVisible(true)),
+            (() => vm.Devices.SetScreen(false), () => vm.Devices.SetScreen(true)),
+            (() => _ = vm.ApplyPairsAsync([], false), () => _ = vm.ApplyPairsAsync(host.Pairs, true)) }) {
+            var count = host.Follows.Count;
+            stop();
+            Assert.True(host.Following.IsCancellationRequested);
+            Assert.Equal(count, host.Follows.Count);
+            start();
+            Assert.Equal(count + 1, host.Follows.Count);
+            Assert.False(host.Follows[^1].Ask);
+        }
+        vm.Period = "SevenDays";
+        Assert.Equal((DateTime.Today.AddDays(-6), false), (host.Follows[^1].Since, host.Follows[^1].Ask));
+        var last = host.Follows.Count;
+        vm.Period = "Today"; // Already covered.
+        Assert.Equal(last, host.Follows.Count);
+        await vm.Devices.Refresh.ExecuteAsync();
+        Assert.True(host.Follows[^1].Ask);
+    }
+
+    private sealed class ReplyDispatcher : IUiDispatcher
+    {
+        internal TaskCompletionSource<Action>? HoldNext;
+        public void Invoke(Action action)
+        {
+            if (Interlocked.Exchange(ref HoldNext, null) is { } hold) hold.SetResult(action);
+            else action();
+        }
+    }
+
+    /// <summary>A download supersedes the last upward read even before its reply reaches the page.</summary>
+    [Fact]
+    public async Task An_arrival_while_returning_to_the_newest_rows_is_shown()
+    {
+        var host = new DeviceHost();
+        for (int i = 0; i < TestHost.PageSize; i++) host.Append($"item-{i}.txt");
+        var dispatcher = new ReplyDispatcher();
+        using var vm = await OpenLaptop(host, dispatcher: dispatcher);
+        int local = host.LocalCalls;
+        Assert.True(await vm.Scroll(ActivityRead.Older, 1));
+        var held = dispatcher.HoldNext = new TaskCompletionSource<Action>();
+        var returning = vm.Scroll(ActivityRead.Newer, 1);
+        Assert.False(returning.IsCompleted);
+        var reply = await held.Task;
+        host.Append("arrived.txt");
+        await host.Arrive(DeviceHost.Laptop);
+        reply();
+        await returning;
+        Assert.Equal("arrived.txt", Titles(vm)[0]);
+        Assert.Equal(local, host.LocalCalls);
+    }
+
+    /// <summary>What arrives while older rows are shown leaves them alone and shows on the way back up.</summary>
+    [Fact]
+    public async Task An_arrival_does_not_move_a_reader_of_older_rows()
+    {
+        var host = new DeviceHost();
+        for (int i = 0; i < TestHost.PageSize + 5; i++) host.Append($"file-{i}.txt");
+        using var vm = await OpenLaptop(host);
+        int local = host.LocalCalls;
+        Assert.True(await vm.Scroll(ActivityRead.Older, 3));
+        var older = Titles(vm);
+        host.AnotherLog("arrived.txt");
+        await host.Arrive(DeviceHost.Laptop);
+        Assert.Equal(older, Titles(vm));
+        Assert.True(await vm.Scroll(ActivityRead.Newer, 1));
+        Assert.Equal(local, host.LocalCalls);
+        Assert.True(await vm.Scroll(ActivityRead.Newer, 2));
+        Assert.Equal("arrived.txt", Titles(vm)[0]);
+        Assert.Equal(local, host.LocalCalls);
+    }
+
+    /// <summary>Files starts here; choosing a peer afterwards keeps the name and includes failed downloads.</summary>
+    [Fact]
+    public async Task Activity_by_name_returns_here_then_finds_a_failure_on_the_laptop()
+    {
+        var host = new DeviceHost();
+        using var shell = new ShellViewModel(TestHost.CreateHost(), new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host);
+        await shell.LoadAsync();
+        var runs = shell.Runs;
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == runs);
+        shell.WindowShown(true);
+        runs.Devices.IsOpen = true;
+        runs.Devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
+        Assert.True(runs.Devices.Away);
+        var entry = shell.Navigation.Single(n => n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel);
+        shell.SelectedNavigation = entry;
+        var files = (Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel)entry.ViewModel;
+        files.Selection([new(new("Report.txt", false), "")]);
+        await files.RowActions.Single(a => a.Label == "Search Activity by Name").Command.ExecuteAsync();
+        Assert.False(runs.Devices.Away);
+        Assert.Equal(DeviceHost.Account, shell.SelectedAccountId);
+        runs.Devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
+        var request = host.Reads[^1];
+        Assert.Equal(DeviceHost.LaptopId, request.Device);
+        Assert.Equal("Report.txt", request.Query.Search);
+        var state = new FakeHostState();
+        var laptop = new ReleasedCommandHost(runs.Devices.Pairs, state);
+        var log = new FakeRunState("remote", DeviceHost.PairId, RunHistory.AutoSync, "trigger", DateTimeOffset.Now);
+        log.Append(new(RunEventKind.Effect, "Download", "Folder/Report.txt", "denied", "Failed"));
+        log.Append(new(RunEventKind.Effect, "Download", "Other.txt", "denied", "Failed"));
+        state.Runs.Add(log.RunId, log);
+        host.ReadFailure = await laptop.Call(global::Massdex.SyncShark.Desktop.Host.HostMethods.For<ActivityRequest>(), request);
+        await host.Arrive(DeviceHost.Laptop);
+        var row = Assert.Single(runs.Runs);
+        Assert.Equal(("Folder/Report.txt", "Could not sync"), (row.Line.Event.Path, row.Subtitle));
+        Assert.Null(row.OpenPairCommand);
+    }
+
+    /// <summary>Among all accounts an entry names its account and picking it chooses that account; another account or a pair asked for by Home returns to this device.</summary>
+    [Fact]
+    public async Task Picking_among_all_accounts_chooses_the_account_and_leaving_it_returns_to_this_device()
+    {
+        var host = new DeviceHost();
+        using var shell = new ShellViewModel(TestHost.CreateHost(), new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host);
+        await shell.LoadAsync();
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
+        shell.WindowShown(true);
+        var devices = shell.Runs.Devices;
+        devices.IsOpen = true;
+        var label = AccountName.Label(shell.Accounts.Names, DeviceHost.Account);
+        Assert.Equal($"Laptop ({label})", devices.Options.Single(o => o.Key.Id == DeviceHost.LaptopId).Value);
+        devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
+        Assert.Equal(DeviceHost.Account, shell.SelectedAccountId);
+        Assert.StartsWith("Laptop" + Environment.NewLine, devices.Subtitle);
+        Assert.Single(host.Follows);
+        Assert.Equal(["Report.txt"], Titles(shell.Runs));
+        shell.SelectedAccountId = string.Empty;
+        Assert.False(devices.Away);
+        Assert.True(host.Following.IsCancellationRequested);
+        devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
+        Assert.True(devices.Away);
+        await shell.ShowItemHistory(TestHost.DesignPairId, "Notes.txt", false);
+        Assert.False(devices.Away);
+        Assert.Equal(TestHost.DesignPairId, shell.Runs.SelectedPair!.PairId);
     }
 }

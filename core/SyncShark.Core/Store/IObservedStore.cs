@@ -34,7 +34,7 @@ public interface IObservedStore
         return await SubtreeAsync(pairId, key, ct).FirstOrDefaultAsync(ct) is { } row && row.Key == key ? row.Local : null;
     }
     Task<long?> NextDueAsync(string pairId, CancellationToken ct);
-    /// <summary>The keys at or below which something synced is now at another PC place where it was never synced, so its move or its upload still has to run, or at one that cannot be read.</summary>
+    /// <summary>The keys at or below which something synced is now at another PC place where it was never synced, so its move or its upload still has to run, or at one that cannot be read; and the keys whose own item the PC has again, in the kind that Dropbox has.</summary>
     Task<IReadOnlySet<string>> MovedOutAsync(string pairId, IReadOnlyList<string> keys, CancellationToken ct);
     /// <summary>The items at or below key that Dropbox now has under a name where they were never synced, so their move still has to run or this
     /// device cannot use the name, each with its next try.</summary>

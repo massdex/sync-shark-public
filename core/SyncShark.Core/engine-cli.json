@@ -22,6 +22,8 @@
     {"key":"FolderChildren","method":"folder.children","kind":"read","cli":[]},
     {"key":"RunList","method":"run.list","kind":"read","cli":[]},
     {"key":"ActivityRequest","method":"activity.page","kind":"read","cli":["Activity"]},
+    {"key":"DeviceList","method":"device.list","kind":"read","cli":["DevicesList"]},
+    {"key":"DeviceFollow","method":"device.follow","kind":"read","cli":[]},
     {"key":"RunLines","method":"run.lines","kind":"read","cli":[]},
     {"key":"AccountList","method":"account.list","kind":"read","cli":[]},
     {"key": "AccountConnect", "method": "account.connect", "kind": "act", "cli": ["AccountsConnect"]},
@@ -48,7 +50,7 @@
     {"key": "ItemChooseDropbox", "method": "item.chooseDropbox", "kind": "act", "cli": ["ChooseDropbox"]},
     {"key": "ItemUseThisVersion", "method": "item.useThisVersion", "kind": "act", "cli": ["UseThisVersion"]},
     {"key": "ItemRename", "method": "item.rename", "kind": "act", "cli": ["NoticesRename", "NoticesRenameAll"]},
-    {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": ["SettingsFixNames", "SettingsTheme", "SettingsStatusIcons", "SettingsBinDays"]},
+    {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": ["SettingsFixNames", "SettingsTheme", "SettingsStatusIcons", "SettingsBinDays", "SettingsDeviceName"]},
     {"key": "BackupSave", "method": "settings.save", "kind": "act", "cli": ["SettingsSave"]},
     {"key": "BackupRestore", "method": "settings.restore", "kind": "act", "cli": ["SettingsRestore"]}
   ],
@@ -165,6 +167,14 @@
       "key": "SettingsBinDays",
       "options": ["Days"]
     },
+    {
+      "command": "settings device-name",
+      "usage": "settings device-name --name <name>",
+      "effect": "Set the name your other devices show for this one.",
+      "key": "SettingsDeviceName",
+      "options": ["Name"]
+    },
+    {"command":"settings start-with-windows","usage":"settings start-with-windows [--sync on|off] [--tray on|off]","key":"SettingsStartWithWindows","effect":"Set whether sync and the tray icon start after you sign in to Windows, without contacting the host. Give at least one of --sync and --tray.","options":["Sync","Tray"]},
     {
       "command": "make online-only",
       "usage": "make online-only --pair <id> --rel <path>",
@@ -426,10 +436,17 @@
     },
     {
       "command": "activity",
-      "usage": "activity [--account <id>] [--pair <id>] [--search <text>]",
-      "effect": "Read today's file changes as a JSON page. To read older changes, pipe its next object into activity without filters.",
+      "usage": "activity [--account <id> [--device <id>]] [--pair <id>] [--search <text>]",
+      "effect": "Read today's file changes as a JSON page. With --device, read what another device has sent and ask it to send the rest; run it again to see the answer. To read older changes, pipe its next object into activity without filters.",
       "key": "Activity",
-      "options": ["Account", "Pair", "Search"]
+      "options": ["Account", "Device", "Pair", "Search"]
+    },
+    {
+      "command": "devices list",
+      "usage": "devices list [--account <id>]",
+      "effect": "List the other devices whose activity can be read, with their pairs, as JSON.",
+      "key": "DevicesList",
+      "options": ["Account"]
     },
     {
       "command": "logs",
@@ -559,6 +576,8 @@
     {"key":"Out","flag":"--out","takesValue":true,"values":[]},
     {"key":"Letter","flag":"--letter","takesValue":true,"values":[]},
     {"key":"Title","flag":"--title","takesValue":true,"values":[]},
+    {"key":"Sync","flag":"--sync","takesValue":true,"values":["on","off"]},
+    {"key":"Tray","flag":"--tray","takesValue":true,"values":["on","off"]},
     {"key":"ItemId","flag":"--id","takesValue":true,"values":[]},
     {"key":"ParentId","flag":"--parent-id","takesValue":true,"values":[]},
     {"key":"ParentPath","flag":"--parent","takesValue":true,"values":[]},
@@ -575,6 +594,7 @@
       "takesValue": true,
       "values": []
     },
+    { "key": "Device", "flag": "--device", "takesValue": true, "values": [] },
     { "key": "Days", "flag": "--days", "takesValue": true, "values": [] },
     {
       "key": "FirstSync",

@@ -10,9 +10,10 @@ public sealed class FolderListings
     private readonly Dictionary<string,Task<FolderChild[]>> pending=new(PathNames.Comparer);
     private readonly Dictionary<string,Dictionary<string,bool>> names=new(PathNames.Comparer); // Each listed name, and whether it is a folder.
     private static string Key(string side,string address)=>side+":"+address;
-    /// <summary>Whether both definitions hold the same loaded rules and removals, so a listing made under one still fits the other.</summary>
-    public static bool SameRules(PairDef? listed, PairDef? current) => current != null && ReferenceEquals(listed?.Rules.Exclusions, current.Rules.Exclusions) &&
-        ReferenceEquals(listed?.Rules.Removals, current.Rules.Removals);
+    /// <summary>Whether both definitions hold the same loaded rules and removals by value and order, so a listing made under one still fits the other.</summary>
+    public static bool SameRules(PairDef? listed, PairDef? current) => current != null && listed != null &&
+        (ReferenceEquals(listed.Rules.Exclusions, current.Rules.Exclusions) || listed.Rules.Exclusions.SequenceEqual(current.Rules.Exclusions)) &&
+        (ReferenceEquals(listed.Rules.Removals, current.Rules.Removals) || listed.Rules.Removals.SequenceEqual(current.Rules.Removals));
     /// <summary>One folder's listing, fetched once for all callers of this snapshot; a failed fetch is forgotten, so the next caller tries again.</summary>
     public async Task<FolderChild[]> Get(string side,string address,Func<Task<FolderChild[]>> fetch) {
         string key=Key(side,address);
@@ -21,7 +22,12 @@ public sealed class FolderListings
             if(!pending.TryGetValue(key,out var found)) pending.Add(key,read=fetch());
             else read=found;
         }
-        try { var rows=await read; lock(pending) if(names.TryAdd(key,new(PathNames.Comparer))) foreach(var row in rows) names[key][row.Name]=row.IsFolder || names[key].GetValueOrDefault(row.Name); return rows; }
+        try {
+            var rows=await read;
+            lock(pending) if(names.TryAdd(key,new(PathNames.Comparer))) foreach(var row in rows)
+                names[key][row.Name]=row.IsFolder || names[key].GetValueOrDefault(row.Name);
+            return rows;
+        }
         catch { lock(pending) if(pending.GetValueOrDefault(key)==read) pending.Remove(key); throw; }
     }
     /// <summary>The names on either side of each folder above a synced row, for the folders this snapshot has listed on both sides; null when it has none.</summary>

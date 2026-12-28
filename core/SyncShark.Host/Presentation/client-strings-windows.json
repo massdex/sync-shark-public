@@ -11,8 +11,9 @@
   "OpenLocalFolder": "Open in Explorer",
   "FailedMarkAgreedRoot": "Could not update the pair's sync status in Explorer",
   "StartWithWindows": "Start with Windows",
-  "StartWithWindowsHint": "Start Sync Shark in the tray after you sign in.",
-  "StartupEntryInUse": "Another command uses this Windows startup entry. It was not changed.",
+  "StartWithWindowsHint": "Choose what starts after you sign in. Sync also runs without the tray icon.",
+  "SyncAtSignIn": "Sync",
+  "TrayAtSignIn": "Tray icon",
   "SyncSharkTrayFormat": "Sync Shark - {0}",
   "CloseWindow": "Close to tray",
   "BinLocation": "Removed and replaced files are kept for {0} days. Copy files out of %LOCALAPPDATA%\\Massdex\\SyncShark\\Recovery or the SyncShark-Recovery folder on the original drive.",
@@ -24,5 +25,11 @@
   "OnlineOnlyDownloadAfter": "Downloaded files stay on this PC and are no longer online-only.",
   "OnlineOnlyDownloadTitle": "Download Online-Only Files?",
   "OnlineOnlyDownloadOne": "{0}: 1 file, {1}",
-  "OnlineOnlyDownloadMany": "{0}: {1:N0} files, {2}"
+  "OnlineOnlyDownloadMany": "{0}: {1:N0} files, {2}",
+  "DeviceChoice": "Device",
+  "DeviceNameHint": "Your other devices show this name in Activity.",
+  "DeviceDetail": "{0} ({1})",
+  "DeviceLatest": "Latest downloaded activity: {0}, {1}",
+  "DeviceNoMatch": "No match in downloaded activity",
+  "DeviceFolder": "Folder in Dropbox: {0}"
 }

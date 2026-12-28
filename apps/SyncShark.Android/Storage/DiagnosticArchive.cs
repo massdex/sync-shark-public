@@ -6,17 +6,20 @@ using SyncShark.Core.Store;
 
 namespace SyncShark.Android.Storage;
 
-/// <summary>Builds an archive from explicit engine paths, never from the account store or the data root.</summary>
+/// <summary>Owns the diagnostics archives. Each is built from explicit engine paths, never from the account store or the data root.</summary>
 internal static class DiagnosticArchive
 {
     internal const string VersionEntry = "version.txt", HealthEntry = "health-check.txt";
 
+    internal static void Delete(string archive) => File.Delete(archive);
+
+    /// <summary>Builds an archive. Each holds a full copy of the database, so a finished one replaces the earlier ones.</summary>
     internal static async Task<string> Build(string root, string cache, string exportDirectory, string version, string report, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var output = Directory.CreateDirectory(exportDirectory);
+        var earlier = Directory.CreateDirectory(exportDirectory).GetFiles();
         var name = ResourceNames.NewId();
-        var zip = Path.Combine(output.FullName, name + ".zip");
+        var zip = Path.Combine(exportDirectory, name + ".zip");
         var backup = Path.Combine(cache, name + ".db");
         try
         {
@@ -39,7 +42,6 @@ internal static class DiagnosticArchive
                 await Copy(input, ResourceNames.EngineFolder + "/" + ResourceNames.DatabaseFile);
             }
             token.ThrowIfCancellationRequested();
-            return zip;
 
             async Task Copy(Stream input, string entryName)
             {
@@ -49,5 +51,7 @@ internal static class DiagnosticArchive
         }
         catch { File.Delete(zip); throw; }
         finally { File.Delete(backup); }
+        foreach (var file in earlier) file.Delete();
+        return zip;
     }
 }

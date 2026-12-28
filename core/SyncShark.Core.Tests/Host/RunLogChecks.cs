@@ -20,7 +20,7 @@ internal static class RunLogChecks
         new(nameof(Boundaries), () => InFolder(Boundaries)),
         new(nameof(CancelledRepair), () => InFolder(CancelledRepair)));
 
-    private static async Task InFolder(Func<string, Task> check)
+    internal static async Task InFolder(Func<string, Task> check)
     {
         var directory = Directory.CreateTempSubdirectory();
         try { await check(directory.FullName); } finally { directory.Delete(true); }

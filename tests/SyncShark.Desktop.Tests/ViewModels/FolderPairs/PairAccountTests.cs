@@ -89,6 +89,7 @@ public sealed class PairAccountTests
     {
         var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService());
         var pending = host.Pairs.First().Definition; page.SelectPair(pending.Id); Assert.Equal("/", Assert.Single(page.Folders.RemoteTree).Name);
+        await page.LoadExclusions(); // Without a window thread, the pair's rules arrive on another thread and would change the ticks while Refresh reads them.
         var other = page.Accounts.Ids.First(id => id != pending.ConnectionId);
         await host.Call("pair.acceptRoots", new AcceptRoots(pending.Id, "first-sync", Account: other, Remote: "/Elsewhere")); page.Refresh(); // e.g. the CLI
         Assert.Equal("/Elsewhere", page.Editing!.RemoteRoot); Assert.Equal(other, page.Account);
@@ -104,6 +105,7 @@ public sealed class PairAccountTests
         var host = new ReleasedCommandHost([done, TestHost.Pair("other","Other",@"C:\other","/other","second")]);
         var sent = new RecordingHost(host); var page = Page(sent,new RecordingDialogService());
         page.SelectPair("done"); Assert.True(page.AccountEditable);
+        await page.LoadExclusions(); // The waiting removal counts as a rule, which arrives on another thread here too.
         page.Account = "second";
         await page.Folders.RemoteTree.Single().Toggle.ExecuteAsync();
         await page.Save.ExecuteAsync();

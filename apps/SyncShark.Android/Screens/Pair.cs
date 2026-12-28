@@ -189,10 +189,11 @@ internal sealed partial class Pair(ScreenActivity ui)
         // The flag stops taps, not the keyboard on screen: text typed while a Save runs would be in neither what is sent nor what is stored.
         var typed = new[]{nameField,ignoreField}.OfType<EditText>().Where(f => f.Enabled).ToArray();
         foreach (var field in typed) field.Enabled = false;
-        // Nor does the flag stop a hardware keyboard or a switch device: until the end nothing on the page takes the focus or is offered to them, also what is drawn meanwhile.
-        var page = ui.FindViewById<FrameLayout>(Resource.Id.peer_frame)!;
+        // Nor does the flag stop a hardware keyboard or a switch device: until the end the whole screen takes no focus, and all its parts but the message line are hidden from TalkBack and switches, also what is drawn meanwhile, so a message shown meanwhile is still read out.
+        var page = ui.FindViewById<LinearLayout>(Resource.Id.screen_shell)!;
         page.DescendantFocusability = global::Android.Views.DescendantFocusability.BlockDescendants;
-        page.ImportantForAccessibility = global::Android.Views.ImportantForAccessibility.NoHideDescendants;
+        var parts = Enumerable.Range(0, page.ChildCount).Select(i => page.GetChildAt(i)!).Where(v => v.Id != Resource.Id.screen_message).ToArray();
+        foreach (var part in parts) part.ImportantForAccessibility = global::Android.Views.ImportantForAccessibility.NoHideDescendants;
         page.ClearFocus();
         ui.Run(async () => {
             try { await action(); }
@@ -206,7 +207,7 @@ internal sealed partial class Pair(ScreenActivity ui)
                 if (Alive) {
                     window.ClearFlags(global::Android.Views.WindowManagerFlags.NotTouchable); foreach (var field in typed) field.Enabled = true;
                     page.DescendantFocusability = global::Android.Views.DescendantFocusability.BeforeDescendants;
-                    page.ImportantForAccessibility = global::Android.Views.ImportantForAccessibility.Auto;
+                    foreach (var part in parts) part.ImportantForAccessibility = global::Android.Views.ImportantForAccessibility.Auto;
                     // A refused field shows its reason only with the focus, which it could not take before.
                     new[]{nameField,ignoreField}.FirstOrDefault(f => f?.Error != null)?.RequestFocus();
                     if (Editing) Bar();

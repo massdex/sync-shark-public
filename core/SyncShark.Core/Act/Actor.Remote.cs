@@ -84,6 +84,7 @@ public sealed partial class Actor
                         using var fetching=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,path,path));
                         r=r with {Local=await Fetched(path,r.Local,null,ct)};
                     }
+                    if(op==Op.DeleteRemote && ownedRoot) FillLeftOut(r,ct);
 #endif
                     PrepareRemote(s,r,op,admitted,results,sent,working,uploads,paths,moves,deletes,nameof(steps));
                 }
@@ -126,7 +127,7 @@ public sealed partial class Actor
                     results.Add(Status(s,RecordKind.Refused));
                     return;
                 }
-                deletes.Add(new(path,r.Remote.Rev));
+                deletes.Add(new(path,r.Remote.Rev,Confirm:ConfirmDelete));
                 break;
             case Op.CreateRemoteFolder:
                 paths.Add(path);

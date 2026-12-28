@@ -28,6 +28,7 @@ internal static class BackupChecks
         await PairsAndDrivesFailAlone();
         await FailedSettingsStop();
         await PhoneChoicesComeBack();
+        await DeviceNameComesBack();
         await LostDatabase();
         await OneAtATime();
         await AppliesTheConfirmedList();
@@ -441,6 +442,25 @@ internal static class BackupChecks
                 && save.Message.Contains("save refused") && recovery.Message == Text.Get(TextKey.SettingsSaveMismatch, (TextArg.Path, Live(fresh)))
                 && RunLogChecks.ProcessLines(fresh.Folder.FullName).Any(line => line.Contains("save refused")),
                 "Failed settings recovery lost the original save error or the recovery failure");
+        }
+    }
+
+    // The question before a restore names the device's saved name and the restore brings it back; a copy without one leaves the name that is here.
+    private static async Task DeviceNameComesBack()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        await using var old = await App(cloud);
+        await old.Call(0, "settings", "theme", "--choice", "dark");
+        var unnamed = await Save(old, "Unnamed");
+        await old.Call(0, "settings", "device-name", "--name", "Desk");
+        var named = await Save(old);
+        await using var fresh = await App(cloud);
+        await fresh.Call(0, "settings", "device-name", "--name", "Mine");
+        foreach (var (path, lines, expected) in new[] { (unnamed, Array.Empty<string>(), "Mine"), (named, new[] { "Device name: Desk" }, "Desk") })
+        {
+            var listed = (await List(fresh, path)).Items.Select(row => row.Text).ToArray();
+            Check.Require(listed.Where(line => line.StartsWith("Device name", StringComparison.Ordinal)).SequenceEqual(lines), "The question before a restore misnamed the device: " + string.Join('|', listed));
+            Check.Require((await Restore(fresh, path)).IsOk() && fresh.Host.AppSettings!.DeviceName == expected, $"The restore left the device name {fresh.Host.AppSettings!.DeviceName}, not {expected}");
         }
     }
 

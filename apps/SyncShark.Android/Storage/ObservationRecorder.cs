@@ -265,7 +265,7 @@ internal sealed class ObservationRecorder(IObservedStore store, int batchRows, P
     // item. Such a file waits for the last write, such a folder is stored whole. One that cannot be listed is unread in its listing, which then ends nothing.
     private async Task List(LocalSeen folder, bool all, bool stored = false)
     {
-        var listing = all ? listings[Key(folder)] = await store.OpenRepairAsync(pair.Id, false, Key(folder), ct).ConfigureAwait(false) : null;
+        var listing = all ? listings[Key(folder)] = await store.OpenRepairAsync(pair.Id, false, PathNames.Key(RelativePaths.StoredPath(folder.Path)), ct).ConfigureAwait(false) : null;
         if (listing != null) await listing.AddLocalAsync([folder], ct).ConfigureAwait(false);
         var apart = listing == null ? whole : [];
         async Task<LocalFacts?> Other(LocalSeen row) => stored && await Known(row).ConfigureAwait(false) is { } known && (known.Size < 0 || known.FileId != row.Facts!.FileId) ? known : null;

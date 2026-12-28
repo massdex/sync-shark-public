@@ -65,7 +65,7 @@ internal sealed partial class Pair
         var within=FolderSelection.Relative(side,Endpoint(draft,side),path);
         // The folder that no pair syncs: inside the saved pair it opens and says why, but its tick cannot change. A backslash can be part of a name here, so the name is asked as it is stored.
         var inside=SavedPath(side,path); bool reserved=child.IsFolder && inside is {Length:>0} && IgnoreRule.IsIgnored(RelativePaths.StoredPath(PathNames.Name(inside)),true,[IgnoreRule.Reserved]);
-        string? Ruled(string? own)=>!projectUnchanged && own is {Length:>0} ? own : null; var rel=Ruled(inside);
+        var rel=!projectUnchanged && inside is {Length:>0} ? inside : null;
         var tick=rel!=null?folders.Tick(rel,side,child.Appeared):selection.Tick(side,path);
         var opposite=Endpoint(draft,other);
         var state=rel!=null?folders.Displayed(rel,child.Appeared,saved,listings):selection.Outcome(within,draft,listings);
@@ -78,17 +78,25 @@ internal sealed partial class Pair
         var listed=listedPair;
         // The unsaved ticks in the pair's own folder are in the selection that a tap on it changes, so they do not lock it as other edits do.
         bool Movable(string? own)=>child.IsFolder && PairDraft.AccountEditable(saved,own!=null ? Edits(0) : Edited);
-        return new(detail,tick,broken,!reserved && (rel!=null || Movable(inside)) ? Toggle : null);
+        return new(detail,tick,broken,!reserved && (inside is {Length:>0} || Movable(inside)) ? Toggle : null);
         // The row can be older than the draft: what the tap changes is asked at the tap, its direction is the tick the user saw.
         void Toggle() {
-            var current=SavedPath(side,path); var now=Ruled(current); bool locked=now==null && !Movable(current);
-            if(now!=null) {
-                UseCurrentRules();
-                bool observed=child.Appeared && FolderListings.SameRules(listed,saved);
-                folders.Toggle(side,now,observed,tick); ShowStates();
-            } else if(!locked) {folders.Clear(); selection.SetFolder(side,path,tick!=true); DeriveRoots();}
+            var current=SavedPath(side,path);
+            if(current is {Length:>0} item) {
+                // Ticks that are not states yet become states first, which can need a list. When that fails they stay, and the row shows the tick of before again.
+                if(projectUnchanged) Start(async()=>{ try { UseCurrentRules(); await StageTicks(); if(Alive) Stage(item); } finally { if(Alive) refresh(); } });
+                else { UseCurrentRules(); Stage(item); refresh(); }
+                return;
+            }
+            bool locked=!Movable(current);
+            if(!locked) {folders.Clear(); selection.SetFolder(side,path,tick!=true); DeriveRoots();}
             refresh();
             if(locked) ui.Message(PairDraft.AccountTip(saved,false)); // After the refresh, which clears the message line.
+        }
+        void Stage(string item) {
+            // A row drawn from ticks that were not states yet did not show a copy that appeared.
+            bool observed=rel!=null && child.Appeared && FolderListings.SameRules(listed,saved);
+            folders.Toggle(side,item,observed,tick); ShowStates();
         }
     }
 }
