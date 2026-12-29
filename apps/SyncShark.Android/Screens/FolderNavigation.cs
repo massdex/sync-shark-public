@@ -48,25 +48,29 @@ internal static class FolderNavigation
         var parts=relative.Split('/',StringSplitOptions.RemoveEmptyEntries);var target=home;
         if(above!=null) {
             var all=ClientText.Get(ClientKey.AllAccounts);
-            var top=new MaterialButton(ui){Icon=ActivityIcon.Dropbox(),IconPadding=0,ContentDescription=all,TooltipText=all};
+            var top=new MaterialButton(ui,null,Resource.Attribute.shellPathPart){Icon=ActivityIcon.Dropbox(),IconPadding=0,ContentDescription=all,TooltipText=all};
             top.IconTint=top.TextColors; Place(top,above);
         }
         for(int i=0;i<(here?parts.Length+1:parts.Length);i++) {
             if(i>0)target=child(target,parts[i-1]);
-            Add(i==0?label:parts[i-1],target,i==parts.Length); if(!here)Arrow();
+            Add(i==0?label:parts[i-1],target,i==parts.Length);
         }
+        if(!here && bar.ChildCount!=0) Arrow(); // It leads to the first row.
         frame.Visibility=bar.ChildCount==0?ViewStates.Invisible:ViewStates.Visible; // Without a path it still holds the signs at the end of the row.
         // The last part is where the user is; it is brought into view once the path has its width.
         OneShotPreDrawListener.Add(bar,new Java.Lang.Runnable(()=>frame.ScrollTo(bar.LayoutDirection==LayoutDirection.Rtl ? 0 : bar.Width,0)));
-        void Add(string text,string address,bool current)=>Place(new MaterialButton(ui){Text=text,Enabled=!current},()=>go(address));
+        void Add(string text,string address,bool current) {
+            if(bar.ChildCount!=0) Arrow();
+            var part=new MaterialButton(ui,null,Resource.Attribute.shellPathPart){Text=text,Enabled=!current};
+            if(current) part.SetTypeface(part.Typeface,global::Android.Graphics.TypefaceStyle.Bold);
+            Place(part,()=>go(address));
+        }
         void Arrow() {
             var sign=ActivityIcon.Sign(ui,GlyphPaths.Next,Resource.Dimension.crumb_arrow); sign.AutoMirrored=true;
-            var arrow=new ImageView(ui){ImportantForAccessibility=ImportantForAccessibility.No}; arrow.SetImageDrawable(sign);
-            int gap=bar.Resources!.GetDimensionPixelSize(Resource.Dimension.crumb_gap);
-            bar.AddView(arrow,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent,ViewGroup.LayoutParams.WrapContent){MarginStart=gap,MarginEnd=gap,Gravity=GravityFlags.CenterVertical});
+            var arrow=new ImageView(ui){ImportantForAccessibility=ImportantForAccessibility.No}; arrow.SetImageDrawable(sign); bar.AddView(arrow);
         }
         void Place(MaterialButton button,Action tap){
-            button.SetMinWidth(0); button.SetMinimumWidth(0);button.Click+=(_,_)=>tap();bar.AddView(button);
+            button.Click+=(_,_)=>tap();bar.AddView(button);
         }
     }
     internal static EditText Search(View root,string? query,Action changed)

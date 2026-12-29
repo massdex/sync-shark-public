@@ -1,6 +1,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
-  <HorizontalScrollView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:scrollbars="none">
-    <LinearLayout android:id="@+id/folder_crumbs" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
+  <!-- A name that goes on past the frame fades out; the padding of 0 stands for the one the background would give. -->
+  <HorizontalScrollView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:background="@drawable/crumb_bar" android:paddingHorizontal="@dimen/crumb_inset" android:paddingVertical="0dp" android:requiresFadingEdge="horizontal" android:fadingEdgeLength="@dimen/shell_gutter" android:scrollbars="none">
+    <LinearLayout android:id="@+id/folder_crumbs" android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal"/>
   </HorizontalScrollView>
   <ImageButton android:id="@+id/folder_refresh" style="@style/ShellIconAction" android:visibility="gone"/>
   <ImageButton android:id="@+id/folder_search" style="@style/ShellIconAction" android:contentDescription="@string/picker_search" android:tooltipText="@string/picker_search"/>

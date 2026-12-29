@@ -20,6 +20,21 @@
     <item name="android:textColor">?attr/colorError</item>
     <item name="iconTint">?attr/colorError</item>
   </style>
+  <!-- One part of a path: words in the frame of the whole path. -->
+  <style name="ShellPathPart" parent="Widget.Material3.Button.TextButton">
+    <item name="android:textColor">@color/crumb_text</item>
+    <item name="android:textSize">15sp</item>
+    <item name="android:textFontWeight">400</item>
+    <item name="android:maxLines">1</item>
+    <item name="android:ellipsize">end</item>
+    <item name="android:minWidth">0dp</item>
+    <item name="android:minHeight">@dimen/touch_target</item>
+    <item name="android:insetTop">@dimen/crumb_inset</item>
+    <item name="android:insetBottom">@dimen/crumb_inset</item>
+    <item name="android:paddingLeft">@dimen/shell_gap</item>
+    <item name="android:paddingRight">@dimen/shell_gap</item>
+    <item name="cornerRadius">@dimen/shell_gap</item>
+  </style>
   <!-- A 40dp circle; the insets of the parent keep the touch area at 48dp. -->
   <style name="ShellRoundAction" parent="Widget.Material3.Button.IconButton.Filled.Tonal">
     <item name="android:layout_width">@dimen/touch_target</item>

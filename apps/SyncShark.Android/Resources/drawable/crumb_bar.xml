@@ -1,0 +1,7 @@
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:insetTop="@dimen/crumb_inset" android:insetBottom="@dimen/crumb_inset">
+  <shape android:shape="rectangle">
+    <solid android:color="?attr/colorSurfaceContainerHigh" />
+    <stroke android:width="@dimen/shell_outline_width" android:color="?attr/colorOutlineVariant" />
+    <corners android:radius="@dimen/shell_gap" />
+  </shape>
+</inset>

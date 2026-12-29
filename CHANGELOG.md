@@ -12,6 +12,25 @@ numbers do not always descend: a few versions were tagged after later numbers
 had already shipped, and their position here follows when their code actually
 landed.
 
+## Android 0.1.12
+
+- Action menus in the lists of pairs, notices, Activity entries and accounts open from the bottom, and long labels wrap.
+- Large text has more room in screen titles and the Health Check card.
+- The folder picker scrolls its path and hint with the list and starts each new folder at the top.
+- You can change a single file's tick while only some folders are ticked, without moving the pair.
+- If Sync Shark could not read a folder, Retry can pick up files moved there without uploading a second copy.
+- Names ending in .syncshark-case that you chose yourself are kept.
+- Activity keeps updating after you open folder history from the pair editor.
+- Pages no longer have a subtitle. When Activity filters are on, press and hold the filter button to see the pair, period and kind of activity.
+- On Home, the pair button shows a dot when you choose one of several pairs.
+- In Files and on the folder pages, the path is one thin bar.
+- Every entry in Home's pair picker has the pair sign.
+- An older day chosen in Activity counts as a filter: the filter button has its dot, and press and hold shows the day.
+- On Home, the exclamation mark button on the Sync Status card is grey while its notice count is unknown.
+- When you delete many files in Dropbox at once, the phone should now remove them on the first try.
+- The shared sync changes of 0.4.115 and 0.4.116.
+- Already in 0.1.10, but not told then: when a file comes back in Dropbox, Sync Shark checks the copy in its bin before using it, and downloads the file if that copy cannot be used.
+
 ## 0.4.116
 
 ### Other devices
@@ -100,19 +119,6 @@ landed.
 
 - Error messages no longer show internal words or database text. The log keeps the exact error.
 - The command line now refuses five more Dropbox batch commands that are over Dropbox's limits, before sending the batch.
-
-## Android, next version
-
-- Action menus open from the bottom and long actions wrap instead of being cut off.
-- Large text has more room in screen titles and the Health Check card.
-- The folder picker scrolls its path and hint with the list and starts each new folder at the top.
-- You can change a single file's tick while only some folders are ticked, without moving the pair.
-- If a folder's watch was refused, Retry can pick up files moved there without uploading a second copy.
-- Names ending in .syncshark-case that you chose yourself are kept.
-- Activity keeps updating after you open folder history from the pair editor.
-- TalkBack can still read the pair editor's message while it is busy.
-- No page has a second line under its title any more; the chosen filter is named by the filter button.
-- On Home the pairs are chosen with a sign like the other buttons, with a dot when a choice is made.
 
 ## Android 0.1.11
 

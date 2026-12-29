@@ -8,5 +8,6 @@
   <dimen name="folder_row_height">60dp</dimen>
   <dimen name="folder_indent">20dp</dimen>
   <dimen name="crumb_arrow">16dp</dimen>
-  <dimen name="crumb_gap">6dp</dimen>
+  <!-- The path looks 40dp high inside the 48dp that a finger needs. -->
+  <dimen name="crumb_inset">4dp</dimen>
 </resources>

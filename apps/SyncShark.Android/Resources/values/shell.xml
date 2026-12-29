@@ -2,6 +2,7 @@
   <!-- A button made in code takes its look from the theme. -->
   <attr name="shellMainAction" format="reference"/>
   <attr name="shellDangerAction" format="reference"/>
+  <attr name="shellPathPart" format="reference"/>
   <style name="ShellTheme" parent="Theme.Material3.DayNight.NoActionBar">
     <item name="bottomSheetDialogTheme">@style/ThemeOverlay.SyncShark.Sheet</item>
     <item name="android:popupMenuStyle">@style/ShellPopupMenu</item>
@@ -11,6 +12,7 @@
     <item name="snackbarTextViewStyle">@style/ShellMessageText</item>
     <item name="snackbarButtonStyle">@style/ShellMessageAction</item>
     <item name="shellDangerAction">@style/ShellDangerAction</item>
+    <item name="shellPathPart">@style/ShellPathPart</item>
     <item name="android:windowBackground">@color/shell_canvas</item>
     <item name="android:colorAccent">@color/shell_accent</item>
     <item name="colorPrimary">@color/shell_accent</item>

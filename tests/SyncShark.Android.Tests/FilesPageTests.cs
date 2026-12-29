@@ -48,7 +48,7 @@ internal static class FilesPageTests
                     await Turn(FilesActionsTests.Turned);
                 }),
                 (Name(nameof(FilesActionsTests.TurnedWhilePicking)),()=>Turn(FilesActionsTests.TurnedWhilePicking)),
-                ..new Func<Screen,Task>[]{AllAccounts,LatePairs,Nameless,LateAccounts,Pages,Order,OrderWhileReading,Search,Partial,Refused,NewFolder,Disconnected,Follows,Late,Links,Browser,Restored,Places,Pictures,Layout,Sizes,Route}.Concat(FilesActionsTests.Cases).Concat(FilePreviewTests.Cases).Concat(FilesThumbnailsTests.Cases)
+                ..new Func<Screen,Task>[]{AllAccounts,LatePairs,Nameless,LateAccounts,Pages,Order,OrderWhileReading,Search,Partial,Refused,NewFolder,Disconnected,Follows,Late,Links,Browser,Restored,Places,Pictures,Layout,PathBar,Sizes,Route}.Concat(FilesActionsTests.Cases).Concat(FilePreviewTests.Cases).Concat(FilesThumbnailsTests.Cases)
                     .Select<Func<Screen,Task>,(string,Func<Task>)>(check=>(Name(check.Method.Name),()=>new Screen(runner,main).Case(check)))]);
         } finally { runner.RunOnMainSync(()=>{ Runtime.SyncService.Status.Refresh(); Screen.Asked.Clear(); main?.Finish(); }); } // A visit that failed can have left the status stopped.
     }
@@ -126,7 +126,10 @@ internal static class FilesPageTests
         internal int Connected => Enumerable.Range(0,Table.Count).Count(i=>Table[i].Item.Deleted!=true);
         internal string Line => Find<TextView>(Resource.Id.folder_message).Text!;
         internal string Action => Find<Button>(Resource.Id.files_action) is { Visibility:ViewStates.Visible } button ? button.Text! : "";
-        internal string Crumbs => string.Join("|",Enumerable.Range(0,Path.ChildCount).Select(i=>Path.GetChildAt(i)!).Select(v=>((Button)v).Text is {Length:>0} text ? text : v.ContentDescription));
+        internal string Crumbs => string.Join("|",Parts.Select(Said));
+        /// <summary>The parts of the path without the arrows between them.</summary>
+        internal Button[] Parts => [..UiWait.Tree(Path).OfType<Button>()];
+        internal static string? Said(Button part) => part.Text is {Length:>0} text ? text : part.ContentDescription;
         internal LinearLayout Path => Find<LinearLayout>(Resource.Id.folder_crumbs);
         internal bool Reading => Find<View>(Resource.Id.folder_progress).Visibility==ViewStates.Visible;
         internal Task Shows(string names,string line) => Until(()=>!Reading && Names==names && Line==line && !List.IsLayoutRequested && (Table.Count==0 || List.ChildCount!=0),names+" / "+line);
@@ -389,7 +392,7 @@ internal static class FilesPageTests
         // Clear also empties a text that was never sent, and reads nothing for it.
         s.Do(()=>{ Check.Require(s.Results=="","The page still names a search"); s.Find<EditText>(Resource.Id.folder_query).Text="draft"; }); await s.Choose(ClientKey.Clear);
         s.Do(()=>Check.Require(s.Find<EditText>(Resource.Id.folder_query).Text=="" && s.Sent.Count==reads+2,"Clear left the text, or read the folder"));
-        s.Do(()=>{ s.Find<EditText>(Resource.Id.folder_query).Text="draft"; Check.Require(s.Path.GetChildAt(1)!.PerformClick(),"account in the path"); });
+        s.Do(()=>{ s.Find<EditText>(Resource.Id.folder_query).Text="draft"; Check.Require(s.Parts[1].PerformClick(),"account in the path"); });
         await s.Shows("In",""); s.Do(()=>Check.Require(s.Sent.Count==reads+3 && s.Find<EditText>(Resource.Id.folder_query).Text=="","Leaving a search read more than once"));
         s.Tap("In"); await s.Shows("own.txt",""); s.Submit(text); await s.Shows("a.txt|a.txt","");
         // Back: out of the search, then through the places visited, the folder that was open before the path was used included, to all accounts, out of the page.
@@ -644,19 +647,19 @@ internal static class FilesPageTests
         async Task Last() { var ahead=ClientText.Format(ClientKey.FilesForwardTo,""); Check.Require(!(await Offered(s)).Any(entry=>entry.StartsWith(ahead)),"A way forward is offered without a place ahead"); }
         await s.Open(Label); Said(nameof(ClientKey.Account)); await s.Shows("A",""); s.Tap("A"); Said("FilesRow"); await s.Shows("B",""); s.Tap("B"); Said("FilesRow"); await s.Shows("",empty); await Last();
         // By the path to the top folder: a new place. Two searches there are none.
-        s.Do(()=>Check.Require(s.Path.GetChildAt(1)!.PerformClick(),"account in the path")); Said("Go"); await s.Shows("A","");
+        s.Do(()=>Check.Require(s.Parts[1].PerformClick(),"account in the path")); Said("Go"); await s.Shows("A","");
         s.Submit("x"); await s.Shows("hit",""); s.Submit("y"); await s.Until(()=>!s.Reading && s.Results==ClientText.Format(ClientKey.FilesResults,"y"),"second search");
         s.Back(true); await s.Shows("A",""); await Back(""); s.Do(()=>Check.Require(s.Crumbs.EndsWith(Label+"|A|B"),"Back did not lead to the place before: "+s.Crumbs));
         await Forward(Label,"A"); await Last(); await Back(""); await Back("B");
         using var state=new global::Android.OS.Bundle(); s.Do(()=>{ s.Page.Stop(); state.PutAll(s.Page.Store()); s.Page=new(s.Main,state,s.Request); s.Page.Open(); }); await s.Shows("B","");
         await Forward("B",""); await Back("B"); await Back("A"); await Back(all); await Forward(Label,"A"); await Back(all);
         s.Tap("Second account"); Said(nameof(ClientKey.Account)); await s.Shows("A",""); await Last();
-        s.Do(()=>Check.Require(s.Path.GetChildAt(0)!.PerformClick(),"all accounts in the path")); Said(nameof(ClientKey.Account)); await s.Shows(all,""); await Back("A"); await Back(all); s.Back(false);
+        s.Do(()=>Check.Require(s.Parts[0].PerformClick(),"all accounts in the path")); Said(nameof(ClientKey.Account)); await s.Shows(all,""); await Back("A"); await Back(all); s.Back(false);
         Check.Require(logged().SequenceEqual(pressed),"The log has "+string.Join(", ",logged())+", not "+string.Join(", ",pressed));
         // The places are not in what Android keeps. A page that starts anew has none; the state of an ended process still brings back the folder, and Back leads out of it.
         s.Do(()=>{ s.Page.Stop(); s.Page=new(s.Main,null,s.Request); }); await s.Open(Label); await s.Shows("A",""); s.Tap("A"); await s.Shows("B","");
         using var few=new global::Android.OS.Bundle(); s.Do(()=>few.PutAll(s.Page.Store()));
-        for(int i=0;i<3;i++) { s.Do(()=>Check.Require(s.Path.GetChildAt(1)!.PerformClick(),"account in the path")); await s.Shows("A",""); s.Tap("A"); await s.Shows("B",""); }
+        for(int i=0;i<3;i++) { s.Do(()=>Check.Require(s.Parts[1].PerformClick(),"account in the path")); await s.Shows("A",""); s.Tap("A"); await s.Shows("B",""); }
         using var kept=new global::Android.OS.Bundle(); s.Do(()=>{ s.Page.Stop(); kept.PutAll(s.Page.Store()); s.Page=new(s.Main,null,s.Request); s.Page.Open(); }); await s.Shows(all,""); s.Back(false);
         Check.Require(kept.KeySet()!.All(key=>kept.GetStringArray(key)==null),"The places are in the state that Android keeps: "+string.Join(", ",kept.KeySet()!));
         static int Size(global::Android.OS.Bundle state) { var parcel=global::Android.OS.Parcel.Obtain()!; try { parcel.WriteBundle(state); return parcel.DataSize(); } finally { parcel.Recycle(); } }
@@ -695,7 +698,7 @@ internal static class FilesPageTests
         s.Answer=async(input,page)=>{ if(input is FolderChildren) await page([new("A folder with a rather long name",true)]); return Screen.Reply(input); };
         await s.Open(Label);
         for(int depth=0;depth<4;depth++) { await s.Shows("A folder with a rather long name",""); s.Tap("A folder with a rather long name"); }
-        await s.Until(()=>s.Path.ChildCount==6 && !s.Path.IsLayoutRequested && s.Path.Parent is HorizontalScrollView { ScrollX:>0 } bar && s.Path.Width-bar.ScrollX<=bar.Width,"end of the path in view");
+        await s.Until(()=>s.Parts.Length==6 && !s.Path.IsLayoutRequested && s.Path.Parent is HorizontalScrollView { ScrollX:>0 } bar && s.Path.Width-bar.ScrollX<=bar.Width,"end of the path in view");
         ImageButton Pin()=>s.Find<ImageButton>(Resource.Id.files_pin); var wrong=new List<string>(); bool before=false;
         await s.Until(()=>Pin().Enabled,"the saved choice of the pin"); s.Do(()=>before=Pin().Activated);
         // The second press brings the saved choice back.
@@ -821,6 +824,40 @@ internal static class FilesPageTests
         } finally {
             s.Do(()=>{ if(editor is { IsFinishing:false,IsDestroyed:false }) editor.Finish(); main.files=original; });
         }
+    }
+
+    /// <summary>The path is one framed bar, 36 to 40 dp high to the eye, that ends before the signs, left to right and right to left, also with a long name and text at twice its size. Its parts have no outline, are as high as a finger needs, stand on one line with an arrow between them, say their name and lead to their place; the last one in Files is where the user is.
+    /// Would notice a part that looks like a button of its own, a frame that is missing or too high, a name cut off without fading, and a step up that is gone.</summary>
+    private static Task PathBar(Screen s)
+    {
+        s.Do(()=>{
+            foreach(var rtl in new[]{false,true}) foreach(var (scale,here) in new[]{(1f,true),(1f,false),(2f,true),(2f,false)}) {
+                const string name="A folder with a rather long name"; string at=$"text at {scale}, ends here {here}, right to left {rtl}";
+                var config=new global::Android.Content.Res.Configuration(s.Main.Resources!.Configuration){FontScale=scale};
+                using var context=new ContextThemeWrapper(s.Main.CreateConfigurationContext(config),Resource.Style.ShellTheme);
+                var root=LayoutInflater.From(context)!.Inflate(Resource.Layout.folder_task,null)!; float unit=context.Resources!.DisplayMetrics!.Density; var went=new List<string>();
+                root.LayoutDirection=rtl ? LayoutDirection.Rtl : LayoutDirection.Ltr;
+                FolderNavigation.Crumbs(root,Label,"",name+"/In",PathNames.Child,went.Add,()=>went.Add("above"),here);
+                int width=(int)(360*unit),height=(int)(640*unit); // An upright phone.
+                root.Measure(View.MeasureSpec.MakeMeasureSpec(width,MeasureSpecMode.Exactly),View.MeasureSpec.MakeMeasureSpec(height,MeasureSpecMode.Exactly)); root.Layout(0,0,width,height);
+                var bar=root.FindViewById<LinearLayout>(Resource.Id.folder_crumbs)!; var frame=(HorizontalScrollView)bar.Parent!; var parts=UiWait.Tree(bar).OfType<Google.Android.Material.Button.MaterialButton>().ToArray();
+                Check.Require(frame.Background!=null && parts.All(part=>part.StrokeWidth==0),"The path is not one frame around plain words, "+at);
+                using var drawn=global::Android.Graphics.Bitmap.CreateBitmap(frame.Width,frame.Height,global::Android.Graphics.Bitmap.Config.Argb8888!)!; using var canvas=new global::Android.Graphics.Canvas(drawn);
+                frame.Background!.SetBounds(0,0,frame.Width,frame.Height); frame.Background.Draw(canvas);
+                float looks=Enumerable.Range(0,frame.Height).Count(y=>global::Android.Graphics.Color.GetAlphaComponent(drawn.GetPixel(frame.Width/2,y))!=0)/unit;
+                Check.Require(looks>=36 && (scale>1 || looks<=41),$"The bar looks {looks} dp high, {at}"); // One dp for rounding to whole pixels.
+                int finger=context.Resources.GetDimensionPixelSize(Resource.Dimension.touch_target);
+                Check.Require(parts.All(part=>part.Height>=finger && part.Height<=frame.Height && part.LineCount<=1 && (part.Layout?.Height ?? 0)<=part.Height),"A part is too low for a finger or cut off, "+at);
+                var search=root.FindViewById(Resource.Id.folder_search)!;
+                Check.Require(frame.CanScrollHorizontally(rtl ? -1 : 1) && frame.HorizontalFadingEdgeEnabled && (rtl ? search.Right<=frame.Left : frame.Right<=search.Left),"The long path does not scroll and fade inside its frame, "+at);
+                string[] names=[ClientText.Get(ClientKey.AllAccounts),Label,name,..(here ? new[]{"In"} : [])];
+                Check.Require(parts.Select(Screen.Said).SequenceEqual(names) && bar.ChildCount==2*parts.Length-(here ? 1 : 0) && Enumerable.Range(0,bar.ChildCount).All(i=>(bar.GetChildAt(i) is ImageView)==(i%2==1)),"Wrong names or arrows, "+at);
+                Check.Require(parts.Select(part=>part.Enabled).SequenceEqual(names.Select(part=>part!="In")) && (!here || parts[^1].Typeface!.IsBold && parts[^1].CurrentTextColor!=parts[1].CurrentTextColor),"The place where the user is does not stand out, "+at);
+                foreach(var part in parts.Where(part=>part.Enabled)) Check.Require(part.PerformClick(),"A step up cannot be pressed, "+at);
+                Check.Require(went.SequenceEqual(["above","",name]),"The steps led to "+string.Join("|",went)+", "+at);
+            }
+        });
+        return Task.CompletedTask;
     }
 
     /// <summary>A folder page has the search and the message above one list; the list starts with the path beside its signs and the hint, and its last lines are what is said about the rows and the phone's own picker.

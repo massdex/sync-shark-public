@@ -1,0 +1,5 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The part that cannot be pressed is where the user is. -->
+  <item android:state_enabled="false" android:color="?attr/colorOnSurface" />
+  <item android:color="?attr/colorOnSurfaceVariant" />
+</selector>
