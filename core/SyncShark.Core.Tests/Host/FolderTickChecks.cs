@@ -39,7 +39,7 @@ internal static class FolderTickChecks
         var rows = draft.InOrder.Select(row => FolderStatePlan.Parse(new(row.Key, row.Value), SettingsParser.Load())).ToArray();
         var proven = caughtUp ? rows.Select(row => PathNames.Key(row.Path)).ToHashSet() : [];
         try { return pair with { Rules = new FolderStatePlan(pair, _ => null, Now).Apply(rows, new(proven, proven, Children)).Rules }; }
-        catch (ArgumentException) when (rows.Any(row => row.Target is Kept.Local && draft.CurrentState(row.Path) == FolderStateChange.DropboxOnly || row.Target is Kept.Remote && draft.CurrentState(row.Path) == FolderStateChange.PcOnly)) { return null; }
+        catch (ArgumentException e) when (e.Message != nameof(FolderStatePlan.Row.Synced) && rows.Any(row => row.Target is Kept.Local && draft.CurrentState(row.Path) == FolderStateChange.DropboxOnly || row.Target is Kept.Remote && draft.CurrentState(row.Path) == FolderStateChange.PcOnly)) { return null; }
     }
     private static FolderDraft Clicked(PairDef pair, string clicks)
     {

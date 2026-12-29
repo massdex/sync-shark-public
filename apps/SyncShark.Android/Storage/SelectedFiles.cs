@@ -69,6 +69,8 @@ internal static class SelectedFiles
                 // A file that its app only imitates (StorageManager.openProxyFileDescriptor) has no time of change, and a new number at each opening.
                 if (version.Changed != 0)
                 {
+                    UploadSource.ReadOneByte(file.SafeFileHandle);
+                    version = StatxMetadata.Stamp(file.SafeFileHandle, name);
                     if (size is >= 0 && size != version.Size) throw new IOException();
                     return (new LocalFacts(false, version.Inode, version.Size, LocalInventory.MtimeTicks(version.Modified, version.ModifiedNs)), new LocalReadStream(() =>
                     {

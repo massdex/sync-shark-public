@@ -34,10 +34,11 @@ public sealed class PageHeaderTests(WpfTestApp wpf)
                     picker.SetCurrentValue(ComboBox.SelectedValueProperty,string.Empty); main.UpdateLayout();
                     Assert.Equal(shell.Accounts.Rows.Select(r => r.Id), buttons.Select(b => b.CommandParameter));
                 }
+                var account = (ComboBox)header.FindName("Account");
+                var device = Assert.Single(FindVisualChildren<ComboBox>(main), c => c.IsVisible && System.Windows.Automation.AutomationProperties.GetName(c) == ClientText.Get(ClientKey.DeviceChoice));
+                Assert.True(device.TranslatePoint(new Point(device.ActualWidth,0),header).X <= account.TranslatePoint(new Point(),header).X);
                 if (page.ViewModel != shell.Runs) continue;
-                var device = Assert.IsType<ComboBox>(header.AfterFilter);
                 Assert.Null(header.AfterAccount);
-                Assert.True(device.TranslatePoint(new Point(device.ActualWidth,0),header).X <= ((ComboBox)header.FindName("Account")).TranslatePoint(new Point(),header).X);
                 var list = FindVisualChildren<ListBox>(main).Single(b => b.Name == "HistoryList");
                 var row = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
                 var time = FindVisualChildren<TextBlock>(row).Single(b => b.Name == "Time");
@@ -48,6 +49,8 @@ public sealed class PageHeaderTests(WpfTestApp wpf)
                 Assert.Equal(activity.At.Value.LocalDateTime.ToString("G"),time.ToolTip); Assert.True(time.IsVisible);
             }
             XamlSmokeTests.Layout((FrameworkElement)tray.Content); var trayHeader=CheckHeader((FrameworkElement)tray.Content);
+            trayHeader.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent)); // The flyout is laid out here, not opened.
+            Assert.Equal(Visibility.Collapsed,((FrameworkElement)trayHeader.FindName("Devices")).Visibility);
             Assert.IsType<System.Windows.Controls.Image>(trayHeader.Icon); Assert.Equal(shell.Tray.HeaderStatus,trayHeader.StatusText); Assert.NotNull(trayHeader.SearchLabel);
             Assert.Same(trayHeader.FindResource("ActivityFilter"),trayHeader.FilterTemplate);
             // Notices apply only the pair and the search, so the flyout offers only those for them.

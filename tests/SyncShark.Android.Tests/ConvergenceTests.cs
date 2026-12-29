@@ -139,6 +139,7 @@ public sealed class ConvergenceTests : Instrumentation
         await Run(nameof(TestStorage.CheckLocalReads), () => TestStorage.CheckLocalReads(TargetContext!));
         foreach (var scenario in new[] { "place recycle log", "occupied target", "failed bin copy", "full bin", "changed upload", "replaced stage", "component bytes", "stage custody", "cut-off capitals rename", "long capitals rename", "bin makes room", "download larger than the bin", "failed keep leaves no entry", "restore makes no room from itself", "loss ends the walk", "range spelling", "range with a refused name", "unreadable range item", "unreadable range parent", "link for a file", "refused version" })
             await Run(scenario, async () => { using var disk = new TestStorage(TargetContext!); await LocalSafetyTests.Run(disk, TargetContext!, scenario); });
+        await Run(nameof(PrivateBinTests.TouchedBelow), () => PrivateBinTests.TouchedBelow(this, costs.Add));
         foreach (var scenario in SelectedFilesTests.Scenarios)
             await Run(scenario, async () => { using var disk = new TestStorage(TargetContext!); await StageLimit.Run(scenario, ct => SelectedFilesTests.Run(disk, scenario, ct)); });
     }
@@ -253,6 +254,7 @@ public sealed class ConvergenceTests : Instrumentation
     private async Task AppCases()
     {
         await Run(nameof(ScreensTests.Backend), () => ScreensTests.Backend(TargetContext!));
+        await Run(nameof(OtherDevicesTests), () => { OtherDevicesTests.Run(); return Task.CompletedTask; });
         foreach (var outage in Enum.GetValues<HistoryFeedTests.Outage>())
             await Run("history follow: " + outage, () => HistoryFeedTests.Run(outage));
         await Run(nameof(ScanEndCases), async () => { await using var world = new TestHost(TargetContext!); await world.Open(); await ScanEndCases.Run(world.Store, world.Parent); });

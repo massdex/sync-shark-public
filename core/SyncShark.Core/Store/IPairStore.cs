@@ -32,8 +32,8 @@ public interface IPairStore
     Task MarkScannedAsync(string pairId, FirstSyncRange range, CancellationToken ct);
     /// <summary>Counts a skipped scan on the row of a range's unread folder, unless a later Save replaced the range.</summary>
     Task MarkSkippedAsync(string pairId, FirstSyncRange range, CancellationToken ct);
-    /// <summary>Plan and write rules atomically, reading any requested notice roots inside that write.</summary>
-    Task<T> SaveRulesAsync<T>(string pairId, IEnumerable<string>? noticeKeys, Func<PairDef, Func<string, ItemRow?>, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect> Effects, T Result)> plan, CancellationToken ct);
+    /// <summary>Plan and write rules atomically, reading any requested notice roots inside that write. Publish gets the result, unless it is null, after the commit and before the next write or the next read that takes the store's gate, as that of a turn's batch does; Find and StillToSync do not take it.</summary>
+    Task<T> SaveRulesAsync<T>(string pairId, IEnumerable<string>? noticeKeys, Func<PairDef, Func<string, ItemRow?>, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect> Effects, T Result)> plan, CancellationToken ct, Action<T>? publish = null);
     (long Files, long Bytes) Counts(string pairId, string key, Side side);
     /// <summary>The changes at or under each key that still wait to sync, to the PC and to Dropbox; one indexed range aggregate for each key.</summary>
     IReadOnlyList<(long ToPc, long ToDropbox)> Waits(PairDef pair, IEnumerable<string> keys);

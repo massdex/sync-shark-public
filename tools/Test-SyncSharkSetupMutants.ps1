@@ -23,7 +23,12 @@ $mutants = @(
     @('held-directory-conversion', 'SetupFileSystem.cs', 'public void Verify() { Information(handle, Path, isDirectory); }', 'public void Verify() { }', 'Held empty directory conversion was not refused.'),
     @('no-follow', 'SetupFileSystem.cs', '(result.Attributes & ReparsePointAttribute) != 0 ||', '', 'Payload inventory followed a junction.'),
     @('hardlink', 'SetupFileSystem.cs', '(!isDirectory && result.Links != 1) ||', '', 'A hardlinked setup claim was accepted.'),
-    @('exclusive-claim', 'SetupFileSystem.cs', 'claim ? FileShare.None', 'claim ? (FileShare)7', 'Concurrent setup claim was accepted.')
+    @('exclusive-claim', 'SetupFileSystem.cs', 'claim ? FileShare.None', 'claim ? (FileShare)7', 'Concurrent setup claim was accepted.'),
+    @('desktop-window', 'setup.ps1', 'Start-Process (Join-Path $folder ''@DESKTOP@'') -WorkingDirectory $folder', 'Start-Process (Join-Path $folder ''@DESKTOP@'') -WorkingDirectory $folder -ArgumentList ''--tray''', "Desktop case window: expected '<>' to run, found '<--tray>'."),
+    @('desktop-first', 'setup.ps1', 'if ($existed) { try {', 'if ($true) { try {', "Desktop case first: expected '' to run, found '<>'."),
+    @('desktop-nothing', 'setup.ps1', '$existed = [SetupFileSystem]::Exists($folder)', '$existed = @(Get-CimInstance Win32_Process -Filter "Name=''@DESKTOP@''" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0', "Desktop case nothing: expected '<>' to run, found ''."),
+    @('desktop-failed', 'setup.ps1', '            Invoke-SetupInstall $Archive $root $script:RegisterProgram', '            trap { try { Start-Process (Join-Path $folder ''@DESKTOP@'') -WorkingDirectory $folder } catch {}; break }; Invoke-SetupInstall $Archive $root $script:RegisterProgram', "Desktop case failed: expected '' to run, found '<>'."),
+    @('desktop-unstartable', 'setup.ps1', 'try { Start-Process (Join-Path $folder ''@DESKTOP@'') -WorkingDirectory $folder } catch { Write-Warning $_.Exception.Message }', 'Start-Process (Join-Path $folder ''@DESKTOP@'') -WorkingDirectory $folder', 'Desktop case unstartable: setup ended with 1.')
 )
 $failures = [Collections.Generic.List[string]]::new()
 foreach ($mutant in $mutants) {
@@ -42,6 +47,7 @@ foreach ($mutant in $mutants) {
     Copy-Item (Join-Path $PSScriptRoot 'Test-SyncSharkSetupUpgrade.ps1') $tools
     Copy-Item (Join-Path $PSScriptRoot 'Test-SyncSharkSetupClaim.ps1') $tools
     Copy-Item (Join-Path $PSScriptRoot 'Import-SyncSharkSetupFixture.ps1') $tools
+    Copy-Item (Join-Path $PSScriptRoot 'SyncShark.Uninstall.ps1') $tools
     $contracts = [IO.Directory]::CreateDirectory((Join-Path $case 'core/SyncShark.Core/Contracts'))
     Copy-Item (Join-Path $repository 'core/SyncShark.Core/Contracts/ResourceNames.cs') $contracts.FullName
     $shared = [IO.Directory]::CreateDirectory((Join-Path $case 'core/SyncShark.Cli/Shared'))

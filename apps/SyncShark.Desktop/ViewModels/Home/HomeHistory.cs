@@ -7,7 +7,7 @@ using SyncShark.Cli.Shared;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Home;
 
-/// <summary>Home's period: reads the displayed pairs' logs once, counts their changes, keeps the newest rows and follows the current logs.</summary>
+/// <summary>Home's period, of this device or of the one picked in its place: reads the displayed pairs' logs once, counts their changes, keeps the newest rows and follows the current logs.</summary>
 internal sealed class HomeHistory : ObservableObject
 {
     private readonly IStructuredHost host;
@@ -16,6 +16,7 @@ internal sealed class HomeHistory : ObservableObject
     private readonly Func<HomeScope> scope;
     private readonly Func<PairInfo,Action<RunLineRowViewModel>> complete;
     private readonly Action<string?> fail;
+    private readonly DeviceChoice? devices;
     private CancellationTokenSource? sampling;
     private HistoryRow[] display=[];
     private bool moreWork, samplingFailed, hasCounts;
@@ -29,15 +30,18 @@ internal sealed class HomeHistory : ObservableObject
 
     /// <summary><paramref name="complete"/> gives a pair's kept rows their actions; <paramref name="fail"/> takes a read failure to show, or null once the history is readable again.</summary>
     internal HomeHistory(IStructuredHost host,IHostClient? reader,IUiDispatcher dispatcher,Func<HomeScope> scope,
-        Func<PairInfo,Action<RunLineRowViewModel>> complete,Action<string?> fail)
+        Func<PairInfo,Action<RunLineRowViewModel>> complete,Action<string?> fail,DeviceChoice? devices=null)
     {
-        this.host=host; this.reader=reader; gate=new(dispatcher); this.scope=scope; this.complete=complete; this.fail=fail;
+        this.host=host; this.reader=reader; gate=new(dispatcher); this.scope=scope; this.complete=complete; this.fail=fail; this.devices=devices;
     }
 
     /// <summary>The app's one watch, which then also follows Home's logs; without it Home follows them itself.</summary>
     internal LogWatch? Logs { private get; set; }
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
     private DateTime Today => Clock.GetLocalNow().Date;
+    internal DateTime Since => DateTime.SpecifyKind(ActivityFilter.Bounds(Today,ActivityFilter.Days(scope().Period)).Since,DateTimeKind.Local);
+    /// <summary>The running or last read.</summary>
+    internal Task Load { get; private set; } = Task.CompletedTask;
     /// <summary>The newest rows that fit, working files first.</summary>
     internal IReadOnlyList<object> Recent { get; private set; } = [];
     /// <summary>The period's completed changes by category, in category order.</summary>
@@ -92,8 +96,12 @@ internal sealed class HomeHistory : ObservableObject
         SetProperty(ref streamCounts,!hasCounts,nameof(RefreshingCounts)); ReadState=HomeReadState.Reading;
         samplingFailed=false;
         FollowFiles();
-        if (reader != null && now.Pairs.Count!=0) _=Read(reader,now,gate.Generation);
-        else ReadState=HomeReadState.Settled;
+        Load=Task.CompletedTask;
+        if (reader != null && now.Pairs.Count!=0) Load=Read(reader,now,gate.Generation);
+        else {
+            if (devices is { Away:true, LastReport:null }) ShowCounts(null,none:null); // Not reported is not zero.
+            ReadState=HomeReadState.Settled;
+        }
     }
 
     // The snapshot and its resumed tail share one projection, generation and cursor per log so a resumed page cannot double-count rows.
@@ -106,11 +114,13 @@ internal sealed class HomeHistory : ObservableObject
         bool streamRows=recorded is [];
         int gaps=0;
         List<LogReader> logs=[];
+        var other=devices?.Chosen; // Its keys, taken once, go with every request of this read.
         foreach(var pair in now.Pairs) {
             if(!gate.IsCurrent(generation)) return;
             var option=new PairOption(pair.Definition.Id,pair.Definition.Name); var finish=complete(pair);
-            Func<RunLine,RunHistory?,RunLineRowViewModel> create=(line,run)=>new(line,option,run);
-            Func<RunLineRowViewModel,bool> ready=row=>{finish(row);return true;};
+            Func<RunLine,RunHistory?,RunLineRowViewModel> create=(line,run)=>new(line,option,run,other);
+            // Another device's run without its end can still be going, so it is left out, as on Activity.
+            Func<RunLineRowViewModel,bool> ready=row=>{if(other!=null && row.Run?.Outcome==RunHistory.Unexpected)return false;finish(row);return true;};
             void Accept(IReadOnlyList<RunLine> page,ActivityHistory<RunLineRowViewModel> projection) {
                 foreach(var line in page) {
                     counts.Add(line);
@@ -118,9 +128,9 @@ internal sealed class HomeHistory : ObservableObject
                 }
             }
             try {
-                var stopped=await LogReader.ReadLogs(source,pair.Definition.Id,since,log=>{
+                var stopped=await LogReader.ReadLogs(source,new(pair.Definition.Id,Since:since.ToUniversalTime(),Account:other?.Account,Device:other?.Id),log=>{
                     var projection=new ActivityHistory<RunLineRowViewModel>(log.Current);
-                    return LogReader.ReadHistory(source,ActivityFilter.PeriodRead(pair.Definition.Id,log.Log,now.Show,since,until),apply=>gate.FinishReadAsync(generation,apply),(result,page)=> {
+                    return LogReader.ReadHistory(source,ActivityFilter.PeriodRead(pair.Definition.Id,log.Log,now.Show,since,until) with { Account=other?.Account,Device=other?.Id },apply=>gate.FinishReadAsync(generation,apply),(result,page)=> {
                         partial |= !result.IsOk(); unread |= !result.IsOk() && !result.LogDamaged(); answered |= result.IsOk() || page.Count!=0;
                         if(page.Count!=0) { Accept(page,projection); Publish(false,streamRows,counts,rows); }
                     }, ct, atEnd: log.Log==pair.CurrentLog ? (position,ordinal)=> {
@@ -136,10 +146,10 @@ internal sealed class HomeHistory : ObservableObject
                     } : null);
                 }, ct);
                 if(!gate.IsCurrent(generation)) return;
-                if(stopped!=null) partial=unread=true;
+                if(stopped!=null) { partial=true; unread|=stopped.Status!=ApiResult.Faults.Partial; }
             } catch(Exception ex) { if(!gate.IsCurrent(generation)) return; partial=unread=true; fail(global::SyncShark.Cli.Shared.LogFiles.Report(nameof(HomeHistory),ex)); }
         }
-        await gate.FinishReadAsync(generation,()=>Finish(partial,unread,answered,streamRows,counts,rows,()=>{ generation=gate.Generation; Follow(source,logs); }));
+        await gate.FinishReadAsync(generation,()=>Finish(partial,unread,answered,streamRows,counts,rows,other!=null,()=>{ generation=gate.Generation; Follow(source,logs); }));
     }
     private void Follow(IHostClient source,List<LogReader> logs) {
         if(scope().Peer is not {} peer || !peer.Methods.Contains(HostMethods.HostWatch)) return;
@@ -156,11 +166,11 @@ internal sealed class HomeHistory : ObservableObject
         while(rows.Count>PreviewCapacity) rows.RemoveAt(rows.Count-1);
         if(complete || streamRows) ShowRows(rows);
     }
-    private void Finish(bool partial,bool unread,bool answered,bool streamRows,HomeChanges counts,List<RunLineRowViewModel> rows,Action follow) {
+    private void Finish(bool partial,bool unread,bool answered,bool streamRows,HomeChanges counts,List<RunLineRowViewModel> rows,bool away,Action follow) {
         if(partial && !answered && !hasCounts) ShowCounts(null,none:null); // Nothing was read and nothing is shown: the numbers are not known.
         else Publish(!unread,streamRows,counts,rows);
         ReadState=partial ? HomeReadState.Partial : HomeReadState.Settled;
-        if(!partial) resume=follow; // The status listener reads a partial catch-up again; a whole one is only resumed.
+        if(!partial || away && !unread) resume=follow; // The status listener reads a partial catch-up again; a whole one is only resumed. What another device lacks here comes with its next arrival.
         // The tail adds its lines to what is shown, so an unread catch-up keeps following without showing a lower prefix.
         if(unread) {
             rows.Clear();
@@ -177,6 +187,7 @@ internal sealed class HomeHistory : ObservableObject
         ShowRows(rows);
     }
     internal void FollowFiles() {
+        if(devices?.Away==true) return; // Another device's files in progress are not known.
         var now=scope(); var (since,until)=ActivityFilter.Bounds(Today,ActivityFilter.Days(now.Period));
         var selection=new ActivityRequest(ActivityRead.Open,new(since,until,now.Show,"",[],[]),now.Account is {Length:>0} account?account:null,now.Selected is {Length:>0} pair?pair:null);
         _=ActivityProgress.FollowProgress(ref sampling,gate.Token,()=> { var current=scope(); return (current.Usable?selection:null,current.Pairs,PreviewCapacity,0,PreviewCapacity,display,null,moreWork); },

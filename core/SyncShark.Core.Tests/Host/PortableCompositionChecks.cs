@@ -21,6 +21,10 @@ internal static class PortableCompositionChecks
         new(nameof(ConnectRequests), ConnectRequests),
         new(nameof(RetainedAccountOnUiThread), RetainedAccountOnUiThread),
         new(nameof(RetainedAccountBrowseReturnsAtOnce), RetainedAccountBrowseReturnsAtOnce),
+        new(nameof(ColdStartAsksOnce), ColdStartAsksOnce),
+        new(nameof(ColdStartTokenAge), ColdStartTokenAge),
+        new(nameof(ColdStartRefusals), ColdStartRefusals),
+        new(nameof(OpenedDuringSignOut), OpenedDuringSignOut),
         new("folder changes: longpoll reset", () => FolderChangesResetIsStale(longpoll: true)),
         new("folder changes: continue reset", () => FolderChangesResetIsStale(longpoll: false)));
 
@@ -63,7 +67,7 @@ internal static class PortableCompositionChecks
         : JsonSerializer.Serialize(new { account_id = "fixture-account", name = new { display_name = "Pair A account" }, root_info = new { root_namespace_id = "root", home_namespace_id = "home" } }));
 
     // A folder and commands without an account; Dropbox answers as given.
-    private static async Task WithCommands(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply, Func<string, Commands, CredentialStore, Task> check)
+    private static async Task WithCommands(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply, Func<string, Commands, CredentialStore, Task> check, TimeProvider? clock = null)
     {
         var temp = Directory.CreateTempSubdirectory();
         try
@@ -71,19 +75,19 @@ internal static class PortableCompositionChecks
             var credentials = new CredentialStoreChecks.Vault().Store();
             using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => reply(request)));
             var root = temp.FullName;
-            await check(root, new(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, new NoSignIn()), credentials);
+            await check(root, new(root, DropboxProviderChecks.BoundApi(http, clock ?? TimeProvider.System), credentials, new NoSignIn()), credentials);
         }
         finally { temp.Delete(true); }
     }
 
     // One connected account that an app has not used since its restart.
-    private static Task WithRetainedAccount(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply, Func<string, Commands, string, Task> check) =>
+    private static Task WithRetainedAccount(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply, Func<string, Commands, string, Task> check, TimeProvider? clock = null) =>
         WithCommands(reply, (root, commands, credentials) =>
         {
             var id = Connections.CreateConnectionId("fixture-account");
             commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
             return check(root, commands, id);
-        });
+        }, clock);
 
     private static Task Compose() => WithCommands(_ => throw new InvalidOperationException("Building a provider must not call Dropbox"), async (root, commands, credentials) =>
     {
@@ -287,6 +291,140 @@ internal static class PortableCompositionChecks
         var built = OnBlockedThread(() => commands.ProviderFor(id, default).GetAwaiter().GetResult().Reader);
         Check.Require(await HostWaits.Comes("a retained account was verified without the caller's context", built) is DropboxProvider, "A retained account did not get a Dropbox provider");
     });
+
+    // Dropbox for one retained account: it numbers its tokens and keeps the token of each folder read.
+    private sealed class CountedAccount
+    {
+        internal readonly SignInChecks.SetClock Clock = new();
+        internal readonly List<string?> Reads = [];
+        internal int Tokens, Accounts;
+        internal TimeSpan AccountRead;
+        internal string Root = "root";
+        internal bool Refuse;
+
+        internal Task<HttpResponseMessage> Reply(HttpRequestMessage request)
+        {
+            if (request.RequestUri == Routes.Endpoint("oauth2/token"))
+                return DropboxProviderChecks.Json(JsonSerializer.Serialize(new { access_token = "token-" + ++Tokens,
+                    expires_in = (int)TimeSpan.FromMinutes(50 + SettingsParser.Load().TokenRefreshMarginMinutes).TotalSeconds }));
+            if (Routes.NameOf(request.RequestUri) == DropboxProtocol.GetCurrentAccount)
+            {
+                Accounts++;
+                Clock.Now += AccountRead;
+                return DropboxProviderChecks.Json(JsonSerializer.Serialize(new { account_id = "fixture-account", name = new { display_name = "Pair A account" }, root_info = new { root_namespace_id = Root, home_namespace_id = "home" } }));
+            }
+            Reads.Add(request.Headers.Authorization?.Parameter);
+            return Refuse ? Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized)) : DropboxProviderChecks.Json(DropboxProviderChecks.FolderReply);
+        }
+    }
+
+    // The first use after a restart asks for one token and one account read, also for two callers, and saves the account's name.
+    private static Task ColdStartAsksOnce()
+    {
+        var dropbox = new CountedAccount();
+        return WithRetainedAccount(dropbox.Reply, async (root, commands, id) =>
+        {
+            var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException()) { PublishTopology = _ => { } };
+            var callers = await Task.WhenAll(host.Providers.ProviderAsync(id, default), host.Providers.ProviderAsync(id, default));
+            Check.Require(ReferenceEquals(callers[0].Reader, callers[1].Reader), "Two callers at once got two providers");
+            Check.Require(commands.Connections.ReadAccounts(root)[id] == "Pair A account", "The first use did not save the account's name");
+            foreach (var caller in callers) await caller.Reader.ReadOneAsync("/File", default);
+            Check.Require((dropbox.Tokens, dropbox.Accounts) == (1, 1) && dropbox.Reads.SequenceEqual(["token-1", "token-1"]),
+                $"The first use took {dropbox.Tokens} tokens and {dropbox.Accounts} account reads; the reads carried {string.Join(", ", dropbox.Reads)}");
+        }, dropbox.Clock);
+    }
+
+    // The first token's life runs from its receipt: the account read that follows uses some of it.
+    private static Task ColdStartTokenAge()
+    {
+        var dropbox = new CountedAccount { AccountRead = TimeSpan.FromMinutes(20) };
+        return WithRetainedAccount(dropbox.Reply, async (_, commands, id) =>
+        {
+            var received = dropbox.Clock.Now;
+            var reader = (await commands.ProviderFor(id, default)).Reader;
+            foreach (var (minutes, tokens) in new[] { (49, 1), (50, 2) })
+            {
+                dropbox.Clock.Now = received + TimeSpan.FromMinutes(minutes);
+                await reader.ReadOneAsync("/File", default);
+                Check.Require(dropbox.Tokens == tokens, $"{dropbox.Tokens} tokens at minute {minutes}, not {tokens}");
+            }
+        }, dropbox.Clock);
+    }
+
+    // A token that Dropbox refuses is not used again, and the next one must open the same root as the first.
+    private static Task ColdStartRefusals()
+    {
+        var dropbox = new CountedAccount();
+        return WithRetainedAccount(dropbox.Reply, async (_, commands, id) =>
+        {
+            var reader = (await commands.ProviderFor(id, default)).Reader;
+            async Task Refused()
+            {
+                dropbox.Refuse = true;
+                try { await reader.ReadOneAsync("/File", default); throw new InvalidDataException("A refused token read a folder"); }
+                catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.Unauthorized) { dropbox.Refuse = false; }
+            }
+            await Refused();
+            await reader.ReadOneAsync("/File", default);
+            Check.Require(dropbox.Reads.Count == 2 && dropbox.Reads[0] != dropbox.Reads[1], "A refused token was used again");
+            await Refused();
+            dropbox.Root = "other";
+            try { await reader.ReadOneAsync("/File", default); throw new InvalidDataException("Another root was accepted"); }
+            catch (RemoteReadStoppedException e) when (e.Message == Text.Get(TextKey.AccountMoved)) { }
+            Check.Require(dropbox.Reads.Count == 3, "A token of another root was used");
+        }, dropbox.Clock);
+    }
+
+    // An account first opened while it is being signed out, after its pairs ended and before it is removed, keeps no provider.
+    private static async Task OpenedDuringSignOut()
+    {
+        var dropbox = new CountedAccount();
+        var verifying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await WithRetainedAccount(async request =>
+            {
+                if (Routes.NameOf(request.RequestUri) == DropboxProtocol.GetCurrentAccount) { verifying.TrySetResult(); await release.Task; }
+                return await dropbox.Reply(request);
+            }, async (root, retained, id) =>
+            {
+                // The sign-out first reads the credential between the end of the account's pairs and its removal.
+                Action? atCredential = null;
+                var saved = new Dictionary<string, (string Value, long Stamp)> { [CredentialStore.AccountTarget(id)] = ("fixture-refresh", 1) };
+                var credentials = new CredentialStore(key => { Interlocked.Exchange(ref atCredential, null)?.Invoke(); return saved.TryGetValue(key, out var entry) ? entry : null; },
+                    (_, _) => throw new NotSupportedException(), key => saved.Remove(key));
+                var commands = new Commands(root, retained.Api, credentials, new NoSignIn());
+                var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException()) { PublishTopology = _ => { }, EligibleRoot = (_, _) => false };
+                await using var store = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
+                var pair = new PairDef(ResourceNames.NewId(), "Pair A", Directory.CreateDirectory(Path.Combine(root, "local")).FullName, "/", DropboxProtocol.ProviderId, id, new([], [], Paused: true), null, null);
+                await store.Pairs.AddAsync(pair, default);
+                host.Attach(store, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => { });
+                await host.StartAsync(default);
+                async Task<TextKey?> Use()
+                {
+                    try { await (await host.RootReader(pair, default)).ReadOneAsync("/File", default); return null; }
+                    catch (Exception e) when (e is KeyNotFoundException or RemoteReadStoppedException) { return HostDispatch.Failed(e).Refusal; }
+                }
+                Task<TextKey?>? opening = null;
+                atCredential = () =>
+                {
+                    opening = Use();
+                    HostWaits.Comes("the account's first open passed its membership check", verifying.Task, opening).GetAwaiter().GetResult();
+                };
+                Check.Require((await commands.Disconnect(host, new(id), default)).IsOk() && commands.Connections.Read(root).Count == 0 && opening is { IsCompleted: false },
+                    "The account was not signed out while its first open was held");
+                release.SetResult();
+                var opened = await HostWaits.Comes("the held open ended", opening!);
+                dropbox.Reads.Clear();
+                var later = await Use();
+                Check.Require((opened, later) == (TextKey.AccountMissing, TextKey.AccountMissing) && (dropbox.Tokens, dropbox.Accounts, dropbox.Reads.Count) == (1, 1, 0),
+                    $"After the sign-out the held open gave {opened?.ToString() ?? "a provider"} and a later use {later?.ToString() ?? "a provider"}, which sent {string.Join(", ", dropbox.Reads)}");
+                await HostWaits.Comes("the host stopped", host.StopAsync(default));
+            }, dropbox.Clock);
+        }
+        finally { release.TrySetResult(); }
+    }
 
     // After a restart an app's first browse must hand its UI thread a task while the retained account is still being verified.
     private static async Task RetainedAccountBrowseReturnsAtOnce()

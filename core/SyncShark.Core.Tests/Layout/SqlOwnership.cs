@@ -8,16 +8,15 @@ namespace SyncShark.Core.Tests.Layout;
 /// <summary>Which store class may write which columns of the item table.</summary>
 internal static class SqlOwnership
 {
-    internal static IEnumerable<string> Faults(IEnumerable<SyntaxTree> trees, CSharpCompilation compilation)
+    internal static IEnumerable<string> Faults(IEnumerable<SyntaxTree> trees, CSharpCompilation compilation, bool requireSqlKey)
     {
-        foreach (var tree in trees)
-        {
-            var owner = Path.GetFileNameWithoutExtension(tree.FilePath);
-            var model = compilation.GetSemanticModel(tree);
-            foreach (var name in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>())
-                if (model.GetSymbolInfo(name).Symbol is IFieldSymbol { ContainingType.Name: nameof(SqlKey) } field && Enum.TryParse<SqlKey>(field.Name, out var key))
-                    if (!SqlOwner(owner, Sql.Get(key))) yield return $"{owner}: forbidden write in {key}";
-        }
+        foreach (var fault in trees.SelectMany(tree => Writes(tree, compilation))) yield return fault;
+        // A type nested in a store class, in a file of its own, writes as that class.
+        var nested = CSharpSyntaxTree.ParseText($"class ObservedStore {{ class Session {{ object Key => SyncShark.Core.Store.SqlKey.{nameof(SqlKey.Ignore)}; }} }}",
+            LiteralsChecks.WindowsSource, path: "ObservedStore.Session.cs");
+        var resolved = compilation.Assembly.GetTypeByMetadataName("SyncShark.Core.Store.SqlKey") != null;
+        if (requireSqlKey && !resolved) yield return "SQL nested type probe";
+        else if (resolved && !Writes(nested, compilation.AddSyntaxTrees(nested)).Any()) yield return "SQL nested type probe";
         if (!(SqlOwner("ObservedStore", "UPDATE item SET dirty=1 WHERE base_size IS NULL") &&
             SqlOwner("ObservedStore", "UPDATE item SET last_error=@error") &&
             !SqlOwner("ObservedStore", "UPDATE item SET dirty=1, base_size=local_size") &&
@@ -28,6 +27,17 @@ internal static class SqlOwnership
             !SqlOwner("ObservedStore", "INSERT INTO item(key) VALUES(@k) ON CONFLICT DO UPDATE SET value=@v") &&
             !SqlOwner("ObservedStore", "INSERT INTO cursor(pair_id) VALUES(@p) ON CONFLICT DO UPDATE SET base_size=0") &&
             !SqlOwner("ObservedStore", "DELETE FROM item WHERE key=@key") && SqlOwner("PairStore", "DELETE FROM item WHERE pair_id=@pair"))) yield return "SQL column ownership probe";
+    }
+
+    private static IEnumerable<string> Writes(SyntaxTree tree, CSharpCompilation compilation)
+    {
+        var model = compilation.GetSemanticModel(tree);
+        foreach (var name in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>())
+            if (model.GetSymbolInfo(name).Symbol is IFieldSymbol { ContainingType.Name: nameof(SqlKey) } field && Enum.TryParse<SqlKey>(field.Name, out var key))
+            {
+                var owner = name.Ancestors().OfType<BaseTypeDeclarationSyntax>().LastOrDefault()?.Identifier.ValueText ?? string.Empty;
+                if (!SqlOwner(owner, Sql.Get(key))) yield return $"{owner}: forbidden write in {key}";
+            }
     }
 
     // Only assignment targets and INSERT columns count; names in WHERE, expressions and strings are reads.

@@ -57,14 +57,48 @@ internal sealed class DeviceHistory
     /// <summary>Reads one Activity window over what was downloaded of a device; an empty one while nothing is here. It is never whole while something of its period is not here.</summary>
     internal async Task<ApiResult> Read(ActivityRequest request, CancellationToken ct)
     {
-        if (Dropbox.Connections.IsGoogle(request.Account)) return new(ApiResult.Absent, Refusal: TextKey.AccountMissing);
         // Another device's files in progress are not known.
-        if (request.Action == ActivityRead.Progress) return ActivityReader.ReadProgress(request, [], host.Settings.StoragePageSize, string.Empty, string.Empty, ct);
-        if (string.IsNullOrEmpty(request.Account)) return new(ApiResult.Invalid, Refusal: TextKey.DeviceAccountRequired);
-        if (!ResourceNames.IsId(request.Device!)) return new(ApiResult.Invalid);
-        var device = devices.GetValueOrDefault((request.Account, request.Device!)) ?? new(request.Account, request.Device!);
-        return await WhileConnected(device, stop => device.Alone(() => PageAsync(request, device, stop), stop), ct);
+        if (request.Action == ActivityRead.Progress && !Dropbox.Connections.IsGoogle(request.Account))
+            return ActivityReader.ReadProgress(request, [], host.Settings.StoragePageSize, string.Empty, string.Empty, ct);
+        return await HeldAsync(request.Account, request.Device, (device, stop) => PageAsync(request, device, stop), ct);
     }
+
+    /// <summary>Lists the downloaded logs of one pair that have a line since the time asked, the one with the newest line first. It is never whole while something of that pair and time is not here.</summary>
+    internal Task<ApiResult> Runs(RunList request, CancellationToken ct) => HeldAsync(request.Account, request.Device, async (device, stop) =>
+    {
+        var logs = device.LogsOf(request.Pair);
+        await LatestAsync(device, logs, stop); // Every log has its time then.
+        var rows = logs.Where(log => log.Held.Count != 0 && !(log.Latest < request.Since))
+            .Select(log => (Key: RunReader.NewestFirst(log.Latest?.UtcDateTime ?? default, log.Shown), Row: new RunInfo(log.Shown, default, false)))
+            .Where(row => string.CompareOrdinal(row.Key, request.After) > 0).OrderBy(row => row.Key, StringComparer.Ordinal);
+        return Whole(await ReplyPage.Fill(rows.ToAsyncEnumerable(), stop), device, request.Since?.ToUnixTimeSeconds() ?? long.MinValue, logs);
+    }, ct);
+
+    /// <summary>Reads the lines of one downloaded log. An ID from before its lines moved finds none; what of the log is not here, the list of logs tells.</summary>
+    internal Task<ApiResult> Lines(RunLines request, CancellationToken ct) => HeldAsync(request.Account, request.Device, (device, stop) =>
+        device.Find(request.Pair, request.Log) is { } held
+            ? ReaderOf(device).Lines(request with { Log = held.Run }, stop) : Task.FromResult(new ApiResult(ApiResult.Missing)), ct);
+
+    // Every read of what was downloaded: it has the device alone, and its answer ends with the account's connection.
+    private async Task<ApiResult> HeldAsync(string? account, string? id, Func<DeviceDownloads, CancellationToken, Task<ApiResult>> read, CancellationToken ct)
+    {
+        if (Dropbox.Connections.IsGoogle(account)) return new(ApiResult.Absent, Refusal: TextKey.AccountMissing);
+        if (string.IsNullOrEmpty(account)) return new(ApiResult.Invalid, Refusal: TextKey.DeviceAccountRequired);
+        if (id == null || !ResourceNames.IsId(id)) return new(ApiResult.Invalid);
+        var device = devices.GetValueOrDefault((account, id)) ?? new(account, id);
+        return await WhileConnected(device, stop => device.Alone(async () =>
+        {
+            if (device.Described is { Record.IsNewer: true }) return new(ApiResult.Refused, Refusal: TextKey.DeviceFormatNewer);
+            var result = await read(device, stop);
+            stop.ThrowIfCancellationRequested();
+            return result;
+        }, stop), ct);
+    }
+
+    private static ApiResult Whole(ApiResult result, DeviceDownloads device, long since, IEnumerable<DeviceDownloads.Log> logs) =>
+        result.Status is ApiResult.Ok or ApiResult.Partial && device.Problem(since, logs) is { } problem ? result with { Status = ApiResult.Partial, Refusal = problem } : result;
+
+    private RunReader ReaderOf(DeviceDownloads device) => new(host, files, store.Folder(device.Account, device.Id));
 
     /// <summary>Drops everything of an account, and ends the calls that still bring or read it.</summary>
     internal async Task ForgetAsync(string account)
@@ -136,11 +170,11 @@ internal sealed class DeviceHistory
 
     private async Task<bool> RecordAsync(ActivityFolder folder, DeviceDownloads device, RemoteFacts listed, CancellationToken ct)
     {
-        if (listed.Rev == device.Described?.Rev) return false;
+        if (listed.Rev == device.Described?.Listed.Rev) return false;
         await using var content = store.Stage();
         await folder.DownloadAsync(DevicePaths.Record(device.Id), listed, content, ct);
         var record = await DeviceRecord.ReadAsync(content, ct);
-        await device.Alone(() => Task.FromResult(device.Described = new(listed.Rev!, record)), ct);
+        await device.Alone(() => Task.FromResult(device.Described = new(listed, record)), ct);
         return true;
     }
 
@@ -150,50 +184,54 @@ internal sealed class DeviceHistory
         var since = Seconds(request.Since);
         var folder = default(ActivityFolder);
         var place = default(string);
-        var asked = Task.FromResult<ApiResult?>(null);
-        try
+        // What was sent before does not wait for it, and a caller that leaves does not end it.
+        var asked = request.Ask ? AskAsync(device) : Task.FromResult<ApiResult?>(null);
+        Task Tell(DeviceActivity news) => progress(Fitting(news));
+        while (true)
         {
-            while (true)
+            bool heard = true, arrived = false;
+            try
             {
-                bool heard = true, arrived = false;
-                try
-                {
-                    if (folder == null)
-                    {
-                        folder = await OpenAsync(request.Account, ct);
-                        if (request.Ask) asked = AskAsync(folder, device, ct); // What was sent before does not wait for it.
-                    }
-                    (place, heard, arrived) = await BringAsync(folder, device, place, since, ct);
-                    if (!heard) continue;
-                }
-                catch (RefusedReadException e) when (place != null && e.Reply.Wait is { } wait && wait > TimeSpan.Zero)
-                { await ClockWait.WaitAsync(wait, host.Settings.Clock, ct); continue; }
-                catch (Exception e) when (e is not (OutOfMemoryException or KeyNotFoundException) && !ct.IsCancellationRequested)
-                {
-                    place = null;
-                    var problem = Problem(e);
-                    await device.Alone(() => Task.FromResult(device.Unlisted = problem), ct);
-                }
-                var (now, empty) = await device.Alone(async () => (new DeviceActivity(device.Info(device.Problem(since)), await LatestAsync(device, ct)), device.Empty), ct);
-                // Also when nothing is new or here yet: the page waits for the first report. A list that failed with nothing here is told by the end of the call.
-                // A cached report consumes the page's request unless it tells the page that the request failed.
-                if (place == null && !empty && !request.Once && now.Device.Problem != TextKey.DeviceFormatNewer &&
-                    (folder == null && request.Ask || await asked != null))
-                    await progress(now with { Device = now.Device with { Problem = TextKey.RequestFailed } });
-                else if (!(place == null && empty)) await progress(now);
-                if (place == null || now.Device.Problem == TextKey.DeviceFormatNewer)
-                    return new(empty ? ApiResult.Failed : ApiResult.Partial, Refusal: now.Device.Problem);
-                var failure = await asked;
-                if (request.Once) return failure ?? new(now.Device.Problem == null ? ApiResult.Ok : empty ? ApiResult.Failed : ApiResult.Partial, Refusal: now.Device.Problem);
-                if (failure == null && arrived) failure = await AskAsync(folder!, device, ct);
-                if (failure != null)
-                {
-                    await progress(now with { Device = now.Device with { Problem = failure.Refusal } });
-                    asked = Task.FromResult<ApiResult?>(null);
-                }
+                folder ??= await OpenAsync(request.Account, ct);
+                (place, heard, arrived) = await BringAsync(folder, device, place, since, ct);
+                if (!heard) continue;
+            }
+            catch (RefusedReadException e) when (place != null && e.Reply.Wait is { } wait && wait > TimeSpan.Zero)
+            { await ClockWait.WaitAsync(wait, host.Settings.Clock, ct); continue; }
+            catch (Exception e) when (e is not (OutOfMemoryException or KeyNotFoundException) && !ct.IsCancellationRequested)
+            {
+                place = null;
+                var problem = Problem(e);
+                await device.Alone(() => Task.FromResult(device.Unlisted = problem), ct);
+            }
+            var (now, empty) = await device.Alone(async () => {
+                await LatestAsync(device, device.Logs, ct);
+                return (new DeviceActivity(device.Info(device.Problem(since, device.Logs)), device.Logs.Max(log => log.Latest), device.Described?.Record.Report, device.Described?.Reported), device.Empty); }, ct);
+            // Also when nothing is new or here yet: the page waits for the first report. A list that failed with nothing here is told by the end of the call.
+            // A failed request that is known by now is told with what is here. Only a list that failed waits for it, because that end tells only why the list failed.
+            var failure = now.Device.Problem != TextKey.DeviceFormatNewer && (asked.IsCompleted || place == null && !empty) ? await asked.WaitAsync(ct) : null;
+            var told = failure == null ? now : now with { Device = now.Device with { Problem = failure.Refusal } };
+            if (!(place == null && empty)) await Tell(told);
+            if (place == null || now.Device.Problem == TextKey.DeviceFormatNewer)
+                return new(empty ? ApiResult.Failed : ApiResult.Partial, Refusal: now.Device.Problem);
+            failure ??= await asked.WaitAsync(ct);
+            if (request.Once) return failure ?? new(now.Device.Problem == null ? ApiResult.Ok : empty ? ApiResult.Failed : ApiResult.Partial, Refusal: now.Device.Problem);
+            if (failure == null && arrived) failure = await AskAsync(device).WaitAsync(ct);
+            if (failure != null)
+            {
+                if (told == now) await Tell(now with { Device = now.Device with { Problem = failure.Refusal } });
+                asked = Task.FromResult<ApiResult?>(null);
             }
         }
-        finally { await asked; }
+    }
+
+    // One message holds it whole: notices go from the end until it does, and without room for the pairs themselves the report goes. The totals stay.
+    private static DeviceActivity Fitting(DeviceActivity news)
+    {
+        if (news.Report is not { } report) return news;
+        var over = ApiWire.Frame(PipeFrame.Output, news).Length - sizeof(byte) - PipeFrame.MaximumPayload;
+        if (over <= 0) return news;
+        return DeviceRecord.Trimmed(report, over, ApiWire.Json) is { } trimmed ? news with { Report = trimmed } : news with { Report = null, ChangedAt = null };
     }
 
     // One group: without a place everything in the folder, else what changed since then. Gives the place to go on from, or none when the folder went away.
@@ -283,9 +321,9 @@ internal sealed class DeviceHistory
     private string PathOf(DeviceDownloads device, DeviceDownloads.Log log) => files.Resolve(store.Folder(device.Account, device.Id), log.Pair, log.Run)!;
 
     // The caller has the device alone.
-    private async Task<DateTimeOffset?> LatestAsync(DeviceDownloads device, CancellationToken ct)
+    private async Task LatestAsync(DeviceDownloads device, IEnumerable<DeviceDownloads.Log> logs, CancellationToken ct)
     {
-        foreach (var log in device.Logs.Where(log => log.Held.Count != 0 && log.Latest == null))
+        foreach (var log in logs.Where(log => log.Held.Count != 0 && log.Latest == null))
         {
             var path = PathOf(device, log);
             await foreach (var line in files.Backward(path, files.Length(path), host.Settings.LogReadBufferBytes, ct))
@@ -295,16 +333,24 @@ internal sealed class DeviceHistory
                 break;
             }
         }
-        return device.Logs.Max(log => log.Latest);
     }
 
-    // Tells the device that somebody looks: a new version of the one request file that this device writes to it.
-    private async Task<ApiResult?> AskAsync(ActivityFolder folder, DeviceDownloads device, CancellationToken ct)
+    // Whoever asks while a request to the device is under way gets the end of that one.
+    private Task<ApiResult?> AskAsync(DeviceDownloads device)
     {
+        lock (device)
+            return device.Asking is { IsCompleted: false } asking ? asking : device.Asking = RequestAsync(device);
+    }
+
+    // Tells the device that somebody looks: a new version of the one request file that this device writes to it. Once begun, only the end of the account's connection ends it.
+    private async Task<ApiResult?> RequestAsync(DeviceDownloads device)
+    {
+        var ct = device.Dropped;
         var path = DevicePaths.Request(device.Id, store.DeviceId());
-        Task<WriteResult> Write() => folder.WriteAsync(path, Encoding.UTF8.GetBytes(ResourceNames.NewId()), host.Settings.Clock.GetUtcNow(), device.Request, ct);
         try
         {
+            var folder = await OpenAsync(device.Account, ct);
+            Task<WriteResult> Write() => folder.WriteAsync(path, Encoding.UTF8.GetBytes(ResourceNames.NewId()), host.Settings.Clock.GetUtcNow(), device.Request, ct);
             var result = await Write();
             if (result.Outcome == Outcome.Changed)
             {
@@ -328,26 +374,21 @@ internal sealed class DeviceHistory
     private async Task<ApiResult> PageAsync(ActivityRequest request, DeviceDownloads device, CancellationToken ct)
     {
         var record = device.Described?.Record;
-        if (record is { IsNewer: true }) return new(ApiResult.Refused, Refusal: TextKey.DeviceFormatNewer);
-        var reader = new RunReader(host, files, store.Folder(device.Account, device.Id));
+        var reader = ReaderOf(device);
         var names = device.Names();
         var marks = request.Positions?.OfType<HistoryPosition>().Select(mark => (mark.Pair, mark.Log)).ToHashSet();
-        var shown = device.Logs.Where(log => log.Held.Count != 0)
-            .ToDictionary(log => (log.Pair, log.Shown));
-        var byPair = shown.Values.Where(log => marks?.Contains((log.Pair, log.Shown)) != false).ToLookup(log => log.Pair);
         if (device.Empty && request.Pair is { } asked) names.TryAdd(asked, asked); // Its pairs are not known yet.
         var pairs = names.Select(pair => new PairDef(pair.Key, pair.Value, string.Empty, string.Empty, string.Empty, device.Account, new([], []), null, null))
             .Where(pair => ActivityReader.Selected(request, pair)).Select(pair => new PairInfo(pair, false, null, null, null)).ToArray();
         // A bookmark names a log by its shown ID, so one from before its lines moved finds no log, and the client opens the selection again.
         // A log that came since joins then too: added to a bookmark it would count as one that this device still writes.
         var result = await ActivityReader.ReadPage(request, pairs,
-            (list, _) => byPair[list.Pair].Select(log => (log.Shown, new RunInfo(log.Shown, default, false))).ToAsyncEnumerable(),
-            (lines, token, previous) => shown.TryGetValue((lines.Pair, lines.Log), out var log)
+            (list, _) => device.LogsOf(list.Pair).Where(log => log.Held.Count != 0 && marks?.Contains((log.Pair, log.Shown)) != false)
+                .Select(log => (log.Shown, new RunInfo(log.Shown, default, false))).ToAsyncEnumerable(),
+            (lines, token, previous) => device.Find(lines.Pair, lines.Log) is { } log
                 ? reader.Lines(lines with { Log = log.Run }, token, previous) : Task.FromResult(new ApiResult(ApiResult.Missing)),
             host.Settings.StoragePageSize, record?.Device ?? string.Empty, record?.Bin ?? string.Empty, _ => Task.CompletedTask, ct);
-        ct.ThrowIfCancellationRequested();
-        return result.Status is ApiResult.Ok or ApiResult.Partial && device.Problem(Seconds(request.Query.Span?.Start.UtcDateTime ?? request.Query.Since)) is { } problem
-            ? result with { Status = ApiResult.Partial, Refusal = problem } : result;
+        return Whole(result, device, Seconds(request.Query.Span?.Start.UtcDateTime ?? request.Query.Since), device.Logs);
     }
 
     // Dropbox keeps the time of a piece in whole seconds.

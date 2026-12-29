@@ -42,6 +42,7 @@ internal static class LocalSafetyTests
         if (scenario == "changed upload")
         {
             foreach (var written in new[] { false, true }) await CheckOpenings(files, pair, name, old, arrival, written);
+            foreach (var begun in new[] { false, true }) await CheckEditWhileOpen(files, pair, name, old, arrival, begun);
             File.WriteAllBytes(target, old);
             expected = files.Read(pair, name)!;
             using var source = files.Source(pair, name, expected);
@@ -134,20 +135,43 @@ internal static class LocalSafetyTests
         using var source = new LocalReadStream(() => files.Source(pair, name, expected), expected.Size);
         Check.Require(source.ReadByte() == old[0], "The first opening did not read the file");
         source.Release();
-        var first = StatxMetadata.Stamp(path);
-        // The clock of the file system moves in steps; the write must fall into a later one than the file itself.
-        if (written) await StageLimit.Run("a later step of the file system's clock", token => Task.Run(() => {
-            do
-            {
-                token.ThrowIfCancellationRequested();
-                File.WriteAllBytes(path, arrival);
-                File.SetLastWriteTimeUtc(path, new DateTime(expected.MtimeTicks, DateTimeKind.Utc));
-            } while (StatxMetadata.Stamp(path) is var now && (now.Changed, now.ChangedNs) == (first.Changed, first.ChangedNs));
-        }, token));
+        if (written) await EditUnseen(path, arrival);
         else Check.Require(File.ReadAllBytes(path).SequenceEqual(old), "The file was not free to be read");
         Check.Require(files.Read(pair, name) == expected, "The change shows in the facts, so this proves nothing");
         try { Check.Require(source.ReadByte() == old[1] && !written, "Two versions were read as one file"); }
         catch (IOException) when (written && source.Failure is ChangedUnderneathException) { }
+    }
+
+    // The edit falls between the opening and the first byte, or after that byte. Only the time at which the file system noted it tells.
+    private static async Task CheckEditWhileOpen(LocalWrites files, PairDef pair, string name, byte[] old, byte[] arrival, bool begun)
+    {
+        var path = Path.Combine(pair.LocalRoot, name);
+        File.WriteAllBytes(path, old);
+        File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch); // A time that can be set back exactly.
+        var expected = files.Read(pair, name)!;
+        using var source = files.Source(pair, name, expected);
+        if (begun) Check.Require(source.ReadByte() == old[0], "The opening moved the position");
+        await EditUnseen(path, arrival);
+        Check.Require(files.Read(pair, name) == expected, "The edit shows in the facts, so this proves nothing");
+        try { source.CopyTo(Stream.Null); throw new InvalidDataException($"Accepted an edit of the open file: begun={begun}"); }
+        catch (IOException) when (source.Failure is ChangedUnderneathException) { }
+    }
+
+    /// <summary>Another app writes as many bytes into the same file, which may be open, and sets the old time back.</summary>
+    internal static Task EditUnseen(string path, byte[] bytes)
+    {
+        var (time, first) = (File.GetLastWriteTimeUtc(path), StatxMetadata.Stamp(path));
+        // The clock of the file system moves in steps; the write must fall into a later one than the file itself.
+        return StageLimit.Run("a later step of the file system's clock", token => Task.Run(() => {
+            do
+            {
+                token.ThrowIfCancellationRequested();
+                using var other = new Java.IO.RandomAccessFile(path, "rw"); // Takes no lock, as another app would not.
+                other.Write(bytes);
+                other.Close();
+                File.SetLastWriteTimeUtc(path, time);
+            } while (StatxMetadata.Stamp(path) is var now && (now.Changed, now.ChangedNs) == (first.Changed, first.ChangedNs));
+        }, token));
     }
 
     // A link that leads to the expected file is not that file, and an open file stays the one that was opened when its name goes to another.

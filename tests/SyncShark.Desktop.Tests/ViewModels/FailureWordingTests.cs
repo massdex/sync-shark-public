@@ -124,7 +124,7 @@ public sealed class FailureWordingTests
         var external = new RecordingExternalActions();
         var files = new FilesViewModel(host, new ConnectionsViewModel(host, external), external, () => { }, () => { }, new RecordingDialogService());
         files.Scope("account");
-        files.Selection([new(new("A", false, Id: "id:A"), "")]);
+        files.Selection([new(new("A", false, Id: "id:A", Rev: "1"), "")]);
         return files;
     }
 

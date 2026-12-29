@@ -5,6 +5,7 @@ using SyncShark.Core.Tests.Host;
 using SyncShark.Core.Tests.LocalFeed;
 using SyncShark.Host;
 using static SyncShark.Core.Tests.Loop.ExclusionLoopChecks;
+using Told = SyncShark.Core.Tests.Loop.BusyPairEndCheck.Told;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -14,7 +15,7 @@ internal static class UntickSyncsFirstChecks
 {
     private static readonly byte[] Newer = [4, 5, 6, 7];
 
-    public static Task Run() => Check.All([.. new Func<Task>[] { InSync, EditOnEitherSide, EditDuringTheCheck, OpenFile, OpenSharedFile, NewOpenFile, OpenInDeletedFolder, NewInDeletedFolder,
+    public static Task Run() => Check.All([.. new Func<Task>[] { InSync, EditOnEitherSide, EditDuringTheCheck, OpenFile, OpenSharedFile, NewOpenFile, OpenInDeletedFolder, NewInDeletedFolder, ClosedBeforeItIsRead,
         FileThatCannotSync, AfterRestart, NewPair, AnotherFolder, Above, OtherCopyAbsent, MissingOnEmptiedSide, FolderAboveDeleted, OnlineOnly }.Select(check => new Check(check.Method.Name, check))]);
 
     // In sync: the rule and the removal are there with the Save. One check at Dropbox, one removal.
@@ -136,6 +137,9 @@ internal static class UntickSyncsFirstChecks
     {
         if (!c.PcEmptied) return;
         await c.Start("F/open.txt", "F/same.txt");
+        var bin = Convergence.PcUser.Bin;
+        int InBin() => new Convergence.RecycleBinReader().RecoveredVersions(bin).Count(v => v == SyncShark.Cases.Tests.Convergence.VersionLedger.Id(Newer));
+        var inBinBefore = InBin();
         using (var held = new FileStream(c.OnPc(file), FileMode.OpenOrCreate, FileAccess.ReadWrite, Shared))
         {
             held.Write(Newer); held.Flush(true);
@@ -145,11 +149,67 @@ internal static class UntickSyncsFirstChecks
             Check.Require(File.Exists(c.OnPc(file)) && new FileInfo(c.OnPc(file)).Length == Newer.Length, "The open file went with its folder");
             Check.Require(!await InDropbox(c.F, $"/{UntickChecks.Case.Name}/{file}"), "The file was uploaded before it was closed");
         }
-        await Until(async () => await InDropbox(c.F, $"/{UntickChecks.Case.Name}/{file}") && Idle(c.F, c.Id), "the closed file is in Dropbox");
-        await c.Require(file, 4, 4); await c.Require("F/same.txt", null, null);
-        using var there = c.F.Cloud.OpenRevision(c.KeptCopy(file)); using var bytes = new MemoryStream(); await there.CopyToAsync(bytes);
-        Check.Require(File.ReadAllBytes(c.OnPc(file)).SequenceEqual(Newer) && bytes.ToArray().SequenceEqual(Newer), "The PC or Dropbox has other content than the closed file");
+        // Both ends are right: the closed file goes to Dropbox, or the folder went as a whole to the recovery bin with its newest bytes before the close was read.
+        await Until(async () => (await InDropbox(c.F, $"/{UntickChecks.Case.Name}/{file}") || !File.Exists(c.OnPc(file)) && InBin() > inBinBefore) && Idle(c.F, c.Id), "the closed file is in Dropbox or its folder went whole to the recovery bin");
+        await c.Require("F/same.txt", null, null);
+        if (File.Exists(c.OnPc(file)))
+        {
+            await c.Require(file, 4, 4);
+            using var there = c.F.Cloud.OpenRevision(c.KeptCopy(file)); using var bytes = new MemoryStream(); await there.CopyToAsync(bytes);
+            Check.Require(File.ReadAllBytes(c.OnPc(file)).SequenceEqual(Newer) && bytes.ToArray().SequenceEqual(Newer), "The PC or Dropbox has other content than the closed file");
+        }
+        else
+        {
+            await c.Require(file, null, null);
+            Check.Require(!Directory.Exists(c.OnPc("F")) && InBin() > inBinBefore,
+                "The file is neither uploaded with its folder on the PC nor in the recovery bin with its newest bytes");
+        }
     });
+
+    // The deleted folder is due again when its file is closed already and the reader has not come up to the close: the folder waits for the reader, and the file goes to Dropbox.
+    private static async Task ClosedBeforeItIsRead()
+    {
+        foreach (var file in new[] { "F/open.txt", "F/new.txt" })
+        {
+            TaskCompletionSource? hold = null; JournalPosition? end = null; VolumeFeed? volume = null; var waits = 0; var asked = false;
+            using ManualResetEventSlim turn = new(true), arrived = new(); // While turn is closed, the pair's next turn stands before it uses an end of the journal: a new one, or the one from before its wait.
+            await using var f = new HostContractChecks.Fixture(observe: (root, store) =>
+            {
+                volume = HostContractChecks.Fixture.Observe(root, Told.Of<IObservedStore>(store, (name, args, real) => name == nameof(IObservedStore.PathsByLocalIdAsync) && Volatile.Read(ref hold) is { } page
+                    ? Told.After<ILookup<long, string>>(page.Task, real, (CancellationToken)args[2]!) : real()));
+                return Told.Of<ILocalObserver>(volume, (name, _, real) =>
+                {
+                    if (name == nameof(ILocalObserver.ReachedAsync)) Interlocked.Increment(ref waits);
+                    // A turn that waits for its own end and looks again goes on; it began before.
+                    if ((name == nameof(ILocalObserver.Head) || name == nameof(ILocalObserver.CaughtUp) && !asked) && !turn.IsSet) { arrived.Set(); turn.Wait(Check.HangLimit); }
+                    asked = name is nameof(ILocalObserver.Head) or nameof(ILocalObserver.ReachedAsync) || name != nameof(ILocalObserver.CaughtUp) && asked;
+                    var answer = real();
+                    if (name == nameof(ILocalObserver.Head)) Volatile.Write(ref end, (JournalPosition)answer!);
+                    return answer;
+                });
+            });
+            await f.Start();
+            var (pair, pc) = await Synced(f, "Unread", "F/open.txt", "F/same.txt"); var path = Path.Combine(pc, file);
+            await HostWaits.Idle(f.Host, pair.Id);
+            using (var held = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, Shared))
+            {
+                held.Write(Newer); held.Flush(true);
+                f.Cloud.User.Delete("/Unread/F");
+                await Until(() => !File.Exists(Path.Combine(pc, "F/same.txt")), "the other files of the deleted folder go");
+                await Until(() => Idle(f, pair.Id) && volume!.CaughtUp(pair.Id, Volatile.Read(ref end)!), "the pair waits for the next try of the folder");
+                // The file is closed between two tries, so the next one begins after it.
+                turn.Reset(); await Until(() => arrived.IsSet, "the pair comes to its next turn");
+                Volatile.Write(ref hold, new(TaskCreationOptions.RunContinuationsAsynchronously)); Volatile.Write(ref waits, 0);
+            }
+            turn.Set();
+            await Until(() => !File.Exists(path) || Volatile.Read(ref waits) != 0, "the folder is tried again");
+            var stayed = File.Exists(path);
+            var read = hold!; Volatile.Write(ref hold, null); read.SetResult();
+            Check.Require(stayed, file + " went with its folder before its close was read");
+            await Until(async () => await InDropbox(f, "/Unread/" + file) && Idle(f, pair.Id), file + " is in Dropbox");
+            Check.Require(File.ReadAllBytes(path).SequenceEqual(Newer), file + " has other content than when it was closed");
+        }
+    }
 
     // A name Windows cannot use is never tried again, so the folder does not wait for it. The file stays in Dropbox, the rest goes.
     private static Task FileThatCannotSync() => UntickChecks.BothWays(async c =>
@@ -185,26 +245,93 @@ internal static class UntickSyncsFirstChecks
         foreach (var oneSide in new[] { FolderStateChange.Keep, FolderStateChange.Match })
         {
             if (c.Id != "") { await c.F.Host.Remove(c.Id, null, default); Directory.Delete(c.OnPc(""), true); c.F.Cloud.User.Delete("/" + UntickChecks.Case.Name); }
-            var match = oneSide == FolderStateChange.Match;
-            await c.New(oneSide, c.PcEmptied ? OptionKeys.PcValue : OptionKeys.DropboxValue, ["F/both.txt", "F/emptied.txt", "both.txt"], ["F/both.txt", "F/kept.txt", "both.txt", "loser.txt"]);
+            var match = oneSide == FolderStateChange.Match; var own = OwnContents();
+            await c.New(oneSide, c.PcEmptied ? OptionKeys.PcValue : OptionKeys.DropboxValue, ["F/both.txt", "F/emptied.txt", "both.txt"], ["F/both.txt", "F/kept.txt", "both.txt", "loser.txt"], own);
+            // The Dropbox revisions the first sync replaces, or the removal takes out of Dropbox.
+            (string Path, byte[] Bytes)[] changed = c.PcEmptied
+                ? [("F/both.txt", own(false, "F/both.txt")), ("both.txt", own(false, "both.txt"))]
+                : [("F/both.txt", own(true, "F/both.txt")), ("F/emptied.txt", own(true, "F/emptied.txt"))];
+            var revisions = changed.Select(item => (item.Path, item.Bytes, Revision: RecordedRevision(c, item.Path, item.Bytes))).ToArray();
             await Until(() => Pair(c.F, c.Id).FirstSyncDone, c.State + ": the first sync");
             await c.LeftOut("F");
-            await c.Require("F/both.txt", null, 3); await c.Require("F/emptied.txt", null, 3); await c.Require("F/kept.txt", null, 3); await c.Require("both.txt", 3, 3);
-            await c.Require("loser.txt", match ? null : 3, match ? null : 3);
+            await c.Require("F/both.txt", null, 16); await c.Require("F/emptied.txt", null, 16); await c.Require("F/kept.txt", null, 16); await c.Require("both.txt", 16, 16);
+            await c.Require("loser.txt", match ? null : 16, match ? null : 16);
+            foreach (var path in new[] { "F/both.txt", "F/emptied.txt", "both.txt" }) await c.Holds(path, own(true, path));
+            await c.Holds("F/kept.txt", own(false, "F/kept.txt")); if (!match) await c.Holds("loser.txt", own(false, "loser.txt"));
+            // The PC's copies of F, or, where F stays on the PC, the PC's versions that lost.
+            await RecoverableAndGone(c, c.PcEmptied ? [("F/both.txt", own(true, "F/both.txt")), ("F/emptied.txt", own(true, "F/emptied.txt")), ("F/kept.txt", own(false, "F/kept.txt"))]
+                : [("F/both.txt", own(false, "F/both.txt")), ("both.txt", own(false, "both.txt")), .. match ? new[] { ("loser.txt", own(false, "loser.txt")) } : []], revisions);
         }
     });
 
     private static Task AnotherFolder() => UntickChecks.BothWays(async c =>
     {
         await c.Start("F/dropbox.txt", "F/both.txt");
-        var before = c.OnPc("F/both.txt"); var other = c.F.Folder.CreateSubdirectory("Other").FullName;
-        Directory.CreateDirectory(Path.Combine(other, "F")); foreach (var name in new[] { "both.txt", "pc.txt" }) File.WriteAllBytes(Path.Combine(other, "F", name), Bytes);
+        var own = OwnContents();
+        var before = c.OnPc("F/both.txt");
+        var other = c.F.Folder.CreateSubdirectory("Other").FullName;
+        var replaced = c.F.Cloud.Snapshot($"/{UntickChecks.Case.Name}/F").Entries.Single(e => PathNames.Same(e.Path, $"/{UntickChecks.Case.Name}/F/both.txt")).Facts!.Rev!;
+        var edited = c.F.Cloud.User.Edit($"/{UntickChecks.Case.Name}/F/dropbox.txt", own(true, "dropbox.txt"));
+        Directory.CreateDirectory(Path.Combine(other, "F")); foreach (var name in new[] { "both.txt", "pc.txt" }) File.WriteAllBytes(Path.Combine(other, "F", name), own(true, name));
         await c.Move(other);
         await Until(() => Pair(c.F, c.Id).FirstSyncDone, c.State + ": the first sync");
+        // What the removal takes out of Dropbox, by the revision recorded before it goes, and what the first sync replaced.
+        (string Path, byte[] Bytes, string Revision)[] recovered = c.PcEmptied
+            ? [("F/both.txt", Bytes, replaced)]
+            : [
+                ("F/dropbox.txt", own(true, "dropbox.txt"), edited.Rev!),
+                ("F/both.txt", own(true, "both.txt"), RecordedRevision(c, "F/both.txt", own(true, "both.txt"))),
+                ("F/pc.txt", own(true, "pc.txt"), RecordedRevision(c, "F/pc.txt", own(true, "pc.txt"))),
+                ("F/both.txt", Bytes, replaced),
+            ];
         await c.LeftOut("F");
-        foreach (var name in new[] { "dropbox.txt", "both.txt", "pc.txt" }) await c.Require("F/" + name, null, 3);
+        foreach (var (name, size) in new[] { ("dropbox.txt", 16), ("both.txt", 16), ("pc.txt", 16) }) await c.Require("F/" + name, null, size);
         Check.Require(File.Exists(before), c.State + ": the folder the pair left was changed");
+        foreach (var name in new[] { "both.txt", "pc.txt", "dropbox.txt" }) await c.Holds("F/" + name, own(true, name));
+        await RecoverableAndGone(c, c.PcEmptied ? [("F/both.txt", own(true, "both.txt")), ("F/pc.txt", own(true, "pc.txt")), ("F/dropbox.txt", own(true, "dropbox.txt"))] : [], recovered);
     });
+
+    // A content for each file and each side, all of one size.
+    private static Func<bool, string, byte[]> OwnContents()
+    {
+        var contents = new Dictionary<(bool, string), byte[]>();
+        return (emptied, path) =>
+        {
+            if (!contents.TryGetValue((emptied, path), out var bytes)) contents.Add((emptied, path), bytes = Guid.NewGuid().ToByteArray());
+            return bytes;
+        };
+    }
+
+    // The Dropbox revision recorded before an effect still reads back its old bytes afterwards.
+    private static string RecordedRevision(UntickChecks.Case c, string path, byte[] bytes)
+    {
+        foreach (var facts in c.F.Cloud.History)
+        {
+            using var stream = c.F.Cloud.OpenRevision(facts.Rev!);
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            if (copy.ToArray().SequenceEqual(bytes)) return facts.Rev!;
+        }
+        throw new InvalidDataException($"{c.State}: the Dropbox revision of {path} before its change is not retained");
+    }
+
+    // What went from the PC is in the recovery bin; the account of these checks deletes as Dropbox does, with its history. What the kept side gets in the folder later does not come.
+    private static async Task RecoverableAndGone(UntickChecks.Case c, (string Path, byte[] Bytes)[] gone, (string Path, byte[] Bytes, string Revision)[] recovered)
+    {
+        var bin = new Convergence.RecycleBinReader().RecoveredVersions(Convergence.PcUser.Bin).ToLookup(id => id);
+        foreach (var (path, bytes) in gone) Check.Require(bin[SyncShark.Cases.Tests.Convergence.VersionLedger.Id(bytes)].Count() == 1, $"{c.State}: {path} is in the recovery bin {bin[SyncShark.Cases.Tests.Convergence.VersionLedger.Id(bytes)].Count()} times, not once");
+        foreach (var (path, bytes, revision) in recovered)
+        {
+            using var stream = c.F.Cloud.OpenRevision(revision);
+            using var copy = new MemoryStream();
+            await stream.CopyToAsync(copy);
+            Check.Require(copy.ToArray().SequenceEqual(bytes), $"{c.State}: the old Dropbox revision of {path} was lost");
+        }
+        c.Change(false, "F/later.txt", Newer); c.Change(false, "later.txt", Newer);
+        await c.Seen(true, "later.txt", 4);
+        await Until(() => Idle(c.F, c.Id), c.State + ": the later files are synced");
+        await c.Require("later.txt", 4, 4); await c.Require("F/later.txt", null, 4);
+    }
 
     // A folder above is stopped: the question names the untick below it, and that is gone.
     private static Task Above() => UntickChecks.BothWays(async c =>

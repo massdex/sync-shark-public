@@ -14,6 +14,7 @@ public sealed partial class Actor
 
         async Task<Recorded?> TryCopies()
         {
+            if (Excluded(s)) return Status(s, RecordKind.Refused); // Left out while it waited.
             while (!spaceExhausted.IsCancellationRequested)
             {
                 using var restoring = Show(new(PairActivityKind.Move, WriteSide:Side.Local, WritePath:path, FileSize:remote.Size));

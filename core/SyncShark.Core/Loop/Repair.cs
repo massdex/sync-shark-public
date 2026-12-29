@@ -37,6 +37,9 @@ public sealed class Repair
             await Task.WhenAll(localScan, remoteScan);
             local = await localScan;
             remote = await remoteScan;
+            // A range can span several listings. Its saved position covers even the first direct read.
+            if (remote && reader.ValidateListing is { } validate)
+                await validate(range.Length == 0 ? scan.cursor : await store.RemoteCursorAsync(pair.Id, ct), ct);
             var bound = !local && range.Length == 0 || stillLinked?.Invoke() != false;
             var unread = !local && bound && range.Length != 0 && scan.start != null;
             if (unread) await scan.StoreUnread(pair, session.Scope, volume, store, range, owned, ct);

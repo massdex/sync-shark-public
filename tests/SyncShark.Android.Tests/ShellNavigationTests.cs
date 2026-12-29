@@ -58,6 +58,7 @@ internal static class ShellNavigationTests
         await ZeroNotices(runner,main);
         await DirtyEditor(runner,main);
         await RunBack(runner,main);
+        await OlderDay(runner,main);
         await BinSize(runner,main);
         await PauseAll(runner,main);
         await Theme(runner,main);
@@ -161,10 +162,10 @@ internal static class ShellNavigationTests
     private static void PageFrame(Main main)
     {
         int taps=0; var bar=main.FindViewById(Resource.Id.page_actions)!;
-        main.Subtitle=nameof(PageFrame); main.Actions((ClientText.Get(ClientKey.Cancel),()=>taps++,false,true),(ClientText.Get(ClientKey.Save),()=>taps++,true,false));
+        main.Actions((ClientText.Get(ClientKey.Cancel),()=>taps++,false,true),(ClientText.Get(ClientKey.Save),()=>taps++,true,false));
         var buttons=UiWait.Tree(bar).OfType<Button>().ToArray();
         Check.Require(bar.Visibility==ViewStates.Visible && buttons.Length==2 && !buttons[1].Enabled && buttons[0].PerformClick() && taps==1,nameof(main.Actions));
-        main.Actions(); main.Subtitle=null;
+        main.Actions();
         Check.Require(bar.Visibility==ViewStates.Gone && !UiWait.Tree(bar).OfType<Button>().Any(),"An empty bar stays");
     }
     private static void ManyChoices(Main main)
@@ -186,13 +187,14 @@ internal static class ShellNavigationTests
         Check.Require(sheet.FindViewById<ImageView>(Resource.Id.sheet_sign)!.ImageTintList?.DefaultColor==action.CurrentTextColor,"The title of such a question has the red bin");
         sheet.Dispose();
     }
+    // The page of this screen: a second one would share its history and cancel the read that it waits for.
+    private static HistoryPage History(Main main)=>(HistoryPage)typeof(Main).GetField("history",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(main)!;
     private static async Task TargetedFilters(Instrumentation runner,Main main)
     {
         await StartAt(runner,main,Resource.Id.tab_activity);
         // All in one step: the next status of the host takes this pair back, because the host does not have it.
         runner.RunOnMainSync(()=>{
-            // The page of this screen: a second one would share its history and cancel the read that it waits for.
-            var history=(HistoryPage)typeof(Main).GetField("history",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(main)!;
+            var history=History(main);
             history.Target(nameof(TargetedFilters),nameof(SeedRun),true); history.Filters();
             Choose(ClientKey.ActivityPeriod,ClientText.Get(ClientKey.Today));
             var fields=FilterViews().ToArray();
@@ -217,11 +219,31 @@ internal static class ShellNavigationTests
                 Check.Require(menu.GetChildAt(entry) is {Enabled:true} row && row.PerformClick(),label);
                 return;
             }
-            var list=WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<ListView>().Last(v=>v.IsShown);
+            var list=Choices()!;
             int position=Enumerable.Range(0,list.Count).Single(i=>list.GetItemAtPosition(i)?.ToString()==label);
             Check.Require(list.PerformItemClick(list.GetChildAt(position-list.FirstVisiblePosition),position,list.GetItemIdAtPosition(position)),label);
         });
         UiWait.Rest(runner);
+    }
+    // The list of the menu that is open at its trigger; null while none is shown. For use on the main thread.
+    private static ListView? Choices()=>WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<ListView>().LastOrDefault(v=>v.IsShown);
+    // Opens a choice trigger with exactly these choices, looks at the link and the mark of each, and selects the current one again.
+    internal static async Task Entries(Instrumentation runner,Main main,Func<View?> trigger,bool linked,string current,params string[] others)
+    {
+        runner.RunOnMainSync(()=>Check.Require(trigger()!.PerformClick(),current));
+        await UiWait.Rendered(runner,main,()=>Choices() is {IsLayoutRequested:false} shown && shown.ChildCount==others.Length+1,"all choices beside "+current);
+        runner.RunOnMainSync(()=>{
+            using var link=ActivityIcon.Sign(main,GlyphPaths.Link);
+            var list=Choices()!;
+            var labels=Enumerable.Range(0,list.Count).Select(i=>list.GetItemAtPosition(i)!.ToString()).ToArray();
+            Check.Require(labels.Order().SequenceEqual(others.Append(current).Order()),"the choices are "+string.Join(", ",labels));
+            foreach(var (i,label) in labels.Index()) {
+                var parts=UiWait.Tree(list.GetChildAt(i)!).Where(v=>v.IsShown).ToArray();
+                Check.Require(parts.OfType<ImageView>().Any(v=>v.Drawable is global::Android.Graphics.Drawables.BitmapDrawable sign && link.Bitmap!.SameAs(sign.Bitmap))==linked,"the link at the entry "+label);
+                Check.Require(parts.OfType<CompoundButton>().Any(b=>b.Checked)==(label==current),"the mark at the entry "+label);
+            }
+        });
+        Press(runner,current);
     }
     private static void LeavingActivityReleasesSearch(Instrumentation runner,Main main)
     {
@@ -252,7 +274,7 @@ internal static class ShellNavigationTests
         runner.RunOnMainSync(()=>{
             main.Message(nameof(EnteringPairsClearsMessage));
             var strip=main.FindViewById<TextView>(Resource.Id.screen_message)!;
-            Check.Require(strip.Visibility==ViewStates.Visible,nameof(Resource.Id.screen_message));
+            Check.Require(strip.Visibility==ViewStates.Visible && strip.PaddingStart==main.Resources!.GetDimensionPixelSize(Resource.Dimension.shell_gutter),nameof(Resource.Id.screen_message));
             main.Navigation.SelectedItemId=Resource.Id.tab_pairs;
             Check.Require(strip.Visibility==ViewStates.Gone && string.IsNullOrEmpty(strip.Text),nameof(EnteringPairsClearsMessage));
         });
@@ -292,10 +314,11 @@ internal static class ShellNavigationTests
         await StartAt(runner,main,Resource.Id.tab_home);
         await UiWait.Rendered(runner,main,()=>main.Pairs.Count>0 && main.Page.FindViewById(Resource.Id.home_pair_picker)!=null);
         var pair=main.Pairs[0].Definition;
-        Pick(runner,()=>main.Page.FindViewById(Resource.Id.home_pair_picker),pair.Name);
+        await Entries(runner,main,()=>main.Page.FindViewById(Resource.Id.home_pair_picker),true,pair.Name);
         Pick(runner,()=>main.Page.FindViewById(Resource.Id.home_period_picker),ClientText.Get(ClientKey.ActivityWeek));
+        await Entries(runner,main,()=>main.Page.FindViewById(Resource.Id.home_period_picker),false,ClientText.Get(ClientKey.ActivityWeek),ClientText.Get(ClientKey.Today),ClientText.Get(ClientKey.ActivityMonth));
         runner.RunOnMainSync(()=>{
-            Check.Require(main.Page.FindViewById(Resource.Id.home_pair_picker)!.TooltipText==pair.Name &&
+            Check.Require(main.Page.FindViewById(Resource.Id.home_pair_picker) is {} picker && picker.TooltipText==pair.Name && picker.Activated==main.Pairs.Count>1 &&
                 main.Page.FindViewById(Resource.Id.home_period_picker)!.TooltipText==ClientText.Get(ClientKey.ActivityWeek) &&
                 main.Page.FindViewById(Resource.Id.home_period_picker)!.ContentDescription==string.Format(main.GetString(Resource.String.pair_action),ClientText.Get(ClientKey.ActivityPeriod),ClientText.Get(ClientKey.ActivityWeek)),"selected Home filters");
             main.Page.FindViewById(Resource.Id.home_open_recent)!.PerformClick();
@@ -349,24 +372,28 @@ internal static class ShellNavigationTests
     {
         Take(main,pairs); main.PairsChanged();
     }
-    /// <summary>Home says that the number of notices is not known and offers nothing for it; a known number brings the action back, and none hides it. Red when an unknown number looks like no notices.</summary>
+    /// <summary>Home keeps the sign of the notices, grey and without an action, while their number is not known, and its name says so; a known number brings the action back, and none hides it. Red when an unknown number looks like no notices, stands as a word among the signs or keeps the red sign.</summary>
     private static async Task UnknownNotices(Instrumentation runner,Main main)
     {
         await StartAt(runner,main,Resource.Id.tab_home);
         await UiWait.Rendered(runner,main,()=>main.Pairs.Count>0 && main.Page.FindViewById(Resource.Id.home_notices)!=null,"Home with its pair");
         runner.RunOnMainSync(()=>{
             PairInfo[] before=[..main.Pairs];
-            void Home(long? count,ViewStates seen,bool offered,string? words,string? name) {
+            void Home(long? count,ViewStates seen,bool offered,string? name) {
                 Serve(main,before[0] with {Notices=count});
                 var button=main.Page.FindViewById<Google.Android.Material.Button.MaterialButton>(Resource.Id.home_notices)!;
-                Check.Require(button.Visibility==seen && (seen==ViewStates.Gone || button.Enabled==offered && (button.Icon!=null)==offered && (button.Text ?? "")==words && button.ContentDescription==name),
-                    $"Home with {count?.ToString() ?? "unknown"} notices: {button.Visibility}, {button.Enabled}, {button.Text}, {button.ContentDescription}");
+                // The red of an error, or the grey that Material gives the button beside it when that is switched off: a translucent colour.
+                int Ink(ColorStateList? tint)=>tint!.GetColorForState(button.GetDrawableState(),global::Android.Graphics.Color.Transparent);
+                int ink=Ink(button.IconTint), wanted=offered ? Google.Android.Material.Color.MaterialColors.GetColor(main,Resource.Attribute.colorError,nameof(UnknownNotices))
+                    : Ink(main.Page.FindViewById<Google.Android.Material.Button.MaterialButton>(Resource.Id.home_pause)!.IconTint);
+                Check.Require(button.Visibility==seen && (seen==ViewStates.Gone || button.Enabled==offered && button.Icon!=null && string.IsNullOrEmpty(button.Text) && ink==wanted && (global::Android.Graphics.Color.GetAlphaComponent(ink)==byte.MaxValue)==offered && button.ContentDescription==name),
+                    $"Home with {count?.ToString() ?? "unknown"} notices: {button.Visibility}, {button.Enabled}, {button.Text}, {ink:X8}, {button.ContentDescription}");
             }
             var unknown=ClientText.Get(ClientKey.UnknownCount);
             try {
-                Home(null,ViewStates.Visible,false,unknown,string.Format(main.GetString(Resource.String.pair_action),ClientText.Get(ClientKey.Notices),unknown));
-                Home(2,ViewStates.Visible,true,"",ClientText.OpenNotices(2));
-                Home(0,ViewStates.Gone,false,null,null);
+                Home(null,ViewStates.Visible,false,string.Format(main.GetString(Resource.String.pair_action),ClientText.Get(ClientKey.Notices),unknown));
+                Home(2,ViewStates.Visible,true,ClientText.OpenNotices(2));
+                Home(0,ViewStates.Gone,false,null);
             } finally { Serve(main,before); }
         });
     }
@@ -679,9 +706,31 @@ internal static class ShellNavigationTests
         UiWait.Rest(runner);
         runner.RunOnMainSync(()=>Check.Require(WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<Button>()
             .Single(b=>b.IsShown && b.Text==ClientText.Get(ClientKey.RunEvents)).PerformClick(),nameof(ClientKey.RunEvents)));
-        await UiWait.Rendered(runner,main,()=>Row(UiWait.Tree(main.Page),EventFile)!=null && main.FindViewById(Resource.Id.activity_filter)==null,"selected run events");
+        await UiWait.Rendered(runner,main,()=>Row(UiWait.Tree(main.Page),EventFile)!=null && main.FindViewById(Resource.Id.activity_filter)==null && string.IsNullOrEmpty(main.SupportActionBar!.Subtitle),"selected run events without a line below the title");
         runner.RunOnMainSync(main.OnBackPressedDispatcher.OnBackPressed);
-        await UiWait.Rendered(runner,main,()=>Repair()!=null && main.Navigation.SelectedItemId==Resource.Id.tab_activity && main.FindViewById(Resource.Id.activity_filter)?.ContentDescription==main.GetString(Resource.String.filters_active),"Runs list after Back");
+        var filter=string.Join(main.GetString(Resource.String.row_separator),new[]{main.GetString(Resource.String.filters_active),ClientText.Get(ClientKey.AllPairs),ClientText.Get(ClientKey.Today),ClientText.Get(ClientKey.ActivityRuns)});
+        await UiWait.Rendered(runner,main,()=>Repair()!=null && main.Navigation.SelectedItemId==Resource.Id.tab_activity && string.IsNullOrEmpty(main.SupportActionBar!.Subtitle) &&
+            main.FindViewById(Resource.Id.activity_filter) is {} button && button.ContentDescription==filter && button.TooltipText==filter,"Runs list after Back, and its filter in the name of the button");
+    }
+    /// <summary>An older day counts as a filter: the button names it and has the dot, no line stands below the title, and Latest takes both back. Red when the name or the sign of the button is that of the newest day.</summary>
+    private static async Task OlderDay(Instrumentation runner,Main main)
+    {
+        await StartAt(runner,main,Resource.Id.tab_activity);
+        // A day of another year: its name has one form, also when the year ends while this runs.
+        var day=DateTime.Today.AddYears(-1);
+        var name=string.Join(main.GetString(Resource.String.row_separator),new[]{main.GetString(Resource.String.filters_active),ClientText.Get(ClientKey.AllPairs),ActivityRows.DayText(day),ClientText.Get(ClientKey.ActivityFileChanges)});
+        bool Dotted(global::Android.Graphics.Drawables.Drawable sign) {
+            using var image=global::Android.Graphics.Bitmap.CreateBitmap(sign.Bounds.Width(),sign.Bounds.Height(),global::Android.Graphics.Bitmap.Config.Argb8888!)!;
+            using var canvas=new global::Android.Graphics.Canvas(image); sign.Draw(canvas);
+            return global::Android.Graphics.Color.GetAlphaComponent(image.GetPixel(20*image.Width/24,16*image.Height/24))!=0; // The middle of chosen_dot.
+        }
+        bool Shows(string text,bool dot)=>main.FindViewById<TextView>(Resource.Id.activity_filter) is {} button && button.ContentDescription==text &&
+            button.GetCompoundDrawables()[0] is {} sign && Dotted(sign)==dot && string.IsNullOrEmpty(main.SupportActionBar!.Subtitle);
+        await UiWait.Rendered(runner,main,()=>Shows(ClientText.Get(ClientKey.ActivityFilters),false),"no dot before");
+        runner.RunOnMainSync(()=>{ var history=History(main); history.LastDay=day; history.Changed(); });
+        await UiWait.Rendered(runner,main,()=>Shows(name,true),"the filter button names an older day and has the dot");
+        runner.RunOnMainSync(()=>Check.Require(UiWait.Tree(main.Page).OfType<Button>().Single(b=>b.IsShown && b.Text==ClientText.Get(ClientKey.ActivityLatest)).PerformClick(),nameof(ClientKey.ActivityLatest)));
+        await UiWait.Rendered(runner,main,()=>Shows(ClientText.Get(ClientKey.ActivityFilters),false),"no filter on the newest day");
     }
     // The choice leaves exactly this text on the clipboard.
     private static async Task Copied(Instrumentation runner,Main main,Action choose,string text)
@@ -1004,7 +1053,7 @@ internal static class ShellNavigationTests
             });
             UiWait.Rest(runner);
             runner.RunOnMainSync(()=>{
-                var list=WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<ListView>().Last(v=>v.IsShown);
+                var list=Choices()!;
                 int pos=Array.IndexOf(Appearance.Themes,after);
                 Check.Require(list.PerformItemClick(list.GetChildAt(pos-list.FirstVisiblePosition),pos,list.GetItemIdAtPosition(pos)),nameof(Appearance.Theme));
             });

@@ -53,7 +53,7 @@ public abstract class ScreenActivity : AppCompatActivity
         SetContentView(Resource.Layout.screen_shell);
         FindViewById(Resource.Id.screen_shell)!.SetOnApplyWindowInsetsListener(new ShellInsets());
         var bar = FindViewById<MaterialToolbar>(Resource.Id.screen_bar)!;
-        // The bar makes its title and the line below it when they first have words, for one line each. Here each takes a second line for long words, and no more, so that the page keeps its room.
+        // The bar makes its title when it first has words, for one line. Here it takes a second line for long words, and no more, so that the page keeps its room.
         bar.ChildViewAdded += (_, e) => { if (e.Child is TextView words) { words.SetSingleLine(false); words.SetMaxLines(2); } };
         SetSupportActionBar(bar);
         SupportActionBar!.SetDisplayHomeAsUpEnabled(this is not Main);
@@ -137,14 +137,11 @@ public abstract class ScreenActivity : AppCompatActivity
 
     internal void UseBody(FrameLayout destination)
     {
-        ClearFrame();
+        Actions();
         body = destination;
         var content = body.GetChildAt(Index.Start.Value);
         Page = ((content is ScrollView scroll ? scroll.GetChildAt(Index.Start.Value) : content) as LinearLayout)!; // A frame without a page yet gets one from StartPage.
     }
-
-    /// <summary>The line below the title; null hides it. A page that comes to the front starts without one.</summary>
-    internal string? Subtitle { get => SupportActionBar!.Subtitle; set => SupportActionBar!.Subtitle = value; }
 
     /// <summary>The bar above the bottom buttons; without buttons it goes. An entry without an action is a text beside them. A page that comes to the front starts without the bar.</summary>
     internal void Actions(params (string Label, Action? Act, bool Main, bool Enabled)[] buttons)
@@ -163,11 +160,6 @@ public abstract class ScreenActivity : AppCompatActivity
             DetailSheet.Beside(row, part);
         }
     }
-    private void ClearFrame()
-    {
-        Subtitle = null;
-        Actions();
-    }
 
     /// <summary>A message with one action, such as Undo, that goes by itself. <paramref name="over"/> is a view of the sheet it belongs to; without it the message stands above the bottom buttons.</summary>
     internal void Say(string text, string action, Action act, View? over = null)
@@ -180,7 +172,7 @@ public abstract class ScreenActivity : AppCompatActivity
     internal void StartPage(string title, bool scrollable = true)
     {
         Title = title;
-        ClearFrame();
+        Actions();
         Message(null);
         body.RemoveAllViews();
         Page = new LinearLayout(this) { Orientation = Orientation.Vertical };

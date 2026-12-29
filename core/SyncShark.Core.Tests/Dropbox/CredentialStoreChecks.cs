@@ -79,7 +79,7 @@ internal static class CredentialStoreChecks
         string account)
     {
         string? presented = null;
-        await SignIn.VerifyAccountAsync(async (request, ct) =>
+        await SignIn.OpenAccessTokenSourceAsync(SignInChecks.Wired(async (request, ct) =>
         {
             if (request.RequestUri != Routes.Endpoint("oauth2/token"))
                 return await DropboxProviderChecks.Json(JsonSerializer.Serialize(new
@@ -90,7 +90,7 @@ internal static class CredentialStoreChecks
             presented = SignInChecks.Fields(await request.Content!.ReadAsStringAsync(ct))[
                 "refresh_token"];
             return await DropboxProviderChecks.Json("""{"access_token":"fixture"}""");
-        }, store, connection, default);
+        }), store, connection, _ => { }, default);
         return presented;
     }
 

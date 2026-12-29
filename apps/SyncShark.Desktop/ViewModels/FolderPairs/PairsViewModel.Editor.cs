@@ -29,19 +29,19 @@ public sealed partial class PairsViewModel
     } }
     // Accepts a pair's roots, kept or started afresh; with <paramref name="to"/>, a saved pair also moves to the account and Dropbox folder chosen in the editor.
     // A fresh first sync of the open pair uses the editor's choices, which only an accepted request uses up.
-    private async Task<bool> AcceptRoots(PairInfo p,string choice,PairDef? to=null) {
+    private async Task<bool> AcceptRoots(PairInfo p,string choice,IStructuredHost bound,PairDef? to=null) {
         var d=to ?? p.Definition;
         if(to!=null && PairDraft.MissingFolder(to,ClientText.Get(ClientKey.PairThisComputer)) is {} missing) { ErrorMessage=missing; return false; }
         var choices=choice==OptionKeys.KeepValue ? null : d.Id==Selected?.Definition.Id ? restartChoices : new SyncChoices();
         // Built for each send: the choices can change while the box is open.
-        Task<ApiResult> Send(bool download,FolderStateChange[]? rows=null,bool preview=false) => host.Call(HostMethods.PairAcceptRoots,
+        Task<ApiResult> Send(bool download,FolderStateChange[]? rows=null,bool preview=false) => bound.Call(HostMethods.PairAcceptRoots,
             new AcceptRoots(d.Id,choice,choices?.DiffersValue,choices?.OneSide.Value,to?.ConnectionId,to?.RemoteRoot,to?.LocalRoot,rows,preview,p.Definition.Roots,download));
         var reply=to!=null ? await SaveScope(d,ConfirmRequest.Roots(d,choices),(rows,preview)=>ConfirmRequest.SendOrAskDownload(dialogs.Confirm,download=>Send(download,rows,preview)))
-            : await ConfirmRequest.AskRoots(dialogs,host,d,choices,download=>Send(download));
+            : await ConfirmRequest.AskRoots(dialogs,bound,d,choices,download=>Send(download));
         if(reply is null or { Status: ApiResult.Cancelled }) return false;
         ErrorMessage=HostOutcomeText.Failure(d.Name,reply);
         if ((to == null || Selected?.Definition.Id == p.Definition.Id && moving == to) && HostOutcomeText.TryAgain(reply, dialogs))
-            return await AcceptRoots(p,choice,to);
+            return await AcceptRoots(p,choice,bound,to);
         if(!reply.IsOk()) return false;
         if(ReferenceEquals(choices,restartChoices)) { restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); }
         if(to==null) return true;
@@ -146,7 +146,7 @@ public sealed partial class PairsViewModel
         var sending=SelectedRow?.NameSend;
         return await PairDraft.Save(PairDraft.IsUnsaved(p.Definition),moving!=null,
             () => Create(p),
-            () => AcceptRoots(p,OptionKeys.FirstSyncValue,moving),
+            () => AcceptRoots(p,OptionKeys.FirstSyncValue,host.BindCommand(),moving),
             () => SaveFolders(p),
             async () => (sending != null ? await sending : SelectedRow is not {PendingName: not null} row || await renames.Commit(row)) && Selected?.Definition.Id == p.Definition.Id,
             () => SaveIgnores(p));

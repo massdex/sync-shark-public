@@ -37,6 +37,8 @@ internal static class ChoiceMenu
         icon.Visibility=sign==null ? ViewStates.Invisible : ViewStates.Visible;
         if(sign!=null) icon.SetImageDrawable(ActivityIcon.Sign(menu.Context,sign));
         icon.ImageTintList=colours;
+        // The tint of the layout lies over the ink of the sign, so the ink shows through a translucent grey; here the colour takes its place.
+        icon.ImageTintMode=global::Android.Graphics.PorterDuff.Mode.SrcIn;
         row.Enabled=words.Enabled=icon.Enabled=enabled;
     }
 
@@ -61,10 +63,13 @@ internal static class ChoiceMenu
         }
     }
 
-    internal static void Show<T>(View anchor,(T Value,string Label)[] options,T current,Action<T> choose)
+    /// <summary>The choices of a fixed set at their trigger, with a mark at the current one. A <paramref name="sign"/> stands before every entry.</summary>
+    internal static void Show<T>(View anchor,(T Value,string Label)[] options,T current,Action<T> choose,string? sign=null)
     {
         var menu=Popup(anchor);var entries=menu.Menu!;
-        for(int i=0;i<options.Length;i++)entries.Add(0,i,i,options[i].Label);
+        var icon=sign==null ? null : ActivityIcon.Sign(anchor.Context!,sign).GetConstantState();
+        for(int i=0;i<options.Length;i++)entries.Add(0,i,i,options[i].Label)!.SetIcon(icon?.NewDrawable(anchor.Resources));
+        menu.SetForceShowIcon(sign!=null);
         entries.SetGroupCheckable(0,true,true);
         int index=Array.FindIndex(options,o=>Equals(o.Value,current));if(index>=0)entries.GetItem(index)!.SetChecked(true);
         menu.MenuItemClick+=(_,e)=>{e.Handled=true;choose(options[e.Item!.ItemId].Value);};menu.Show();

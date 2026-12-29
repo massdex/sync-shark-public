@@ -33,7 +33,13 @@ internal static class FolderAgainstFileCheck
         new(nameof(SubfolderWaitsForWhatIsBelow), SubfolderWaitsForWhatIsBelow), new(nameof(DropboxFolderTriesTheNextFile), DropboxFolderTriesTheNextFile),
         .. from folder in new[] { "z", "m/z" } from again in new[] { false, true } from beside in new[] { false, true }
            select new Check($"{nameof(ChoiceSavedBetweenTwoItems)}, {folder}, stopped and synced again: {again}, a left-out item beside: {beside}", () => ChoiceSavedBetweenTwoItems(folder, again, beside)),
-        new(nameof(EachFolderAboveWaitsForWhatIsBelow), EachFolderAboveWaitsForWhatIsBelow), new(nameof(WaitingKeepsALaterTry), WaitingKeepsALaterTry)]);
+        new(nameof(EachFolderAboveWaitsForWhatIsBelow), EachFolderAboveWaitsForWhatIsBelow), new(nameof(WaitingKeepsALaterTry), WaitingKeepsALaterTry),
+        new(nameof(DropboxFolderGoesOnceTheRefusedFileDoes), DropboxFolderGoesOnceTheRefusedFileDoes),
+        .. from deeper in new[] { false, true } select new Check($"{nameof(LeftOutBelowKeepsThePcsFile)}, two folders down: {deeper}", () => LeftOutBelowKeepsThePcsFile(deeper)),
+        .. from deeper in new[] { false, true } from beside in new[] { false, true }
+           select new Check($"{nameof(UnreadableBelowKeepsThePcsFile)}, two folders down: {deeper}, a left-out item in another folder: {beside}", () => UnreadableBelowKeepsThePcsFile(deeper, beside)),
+        new(nameof(NewInDropboxBelowComesAfterTheRename), NewInDropboxBelowComesAfterTheRename),
+        new(nameof(NewFileInWaitingFolderAsksNothing), NewFileInWaitingFolderAsksNothing)]);
 
     // What was synced under the name before a rule ignored it: a folder with a synced file, with one that only Dropbox has, or empty; or a file.
     private enum Hidden { Folder, FolderWithDropboxFile, EmptyFolder, ReservedFolder, File }
@@ -266,7 +272,10 @@ internal static class FolderAgainstFileCheck
         await f.Exclude(leftOut);
         var looks = new LooksAt(PcUser.Device(f.pc.OwnBin), deep, () => { }, () => f.db.NowMs); f.Files = looks;
         f.cloud.User.Delete("/Parent/" + Item); f.cloud.User.Create("/Parent/" + Item, [3]); await f.ObserveDropbox(); await f.Turns();
-        while (f.Row(deep)!.Tries < 4) await NextTry(f); // By then its wait is longer than the short pause of a folder.
+        await Check.Within("the inner folder is tried four times", async ct =>
+        {
+            while (f.Row(deep)!.Tries < 4) await NextTry(f, ct);
+        });
         return looks;
     }
 
@@ -277,18 +286,28 @@ internal static class FolderAgainstFileCheck
         const string sub = Item + "/sub", deep = sub + "/deep", leftOut = deep + "/out";
         await using var f = await SyncedPair.Synced(Free, deep + "/b", leftOut);
         var looks = await HeldBelow(f, deep, leftOut);
-        while (f.Row(deep)!.Tries < 8) await UntilNextTry();
+        await Check.Within("the inner folder waits for its own try", async ct =>
+        {
+            while (f.Row(deep)!.Tries < 8) await UntilNextTry(ct);
+        });
         File.Delete(f.At(leftOut)); await f.Observe(f.Seen(leftOut)); await f.Turns();
         Check.Require(Directory.Exists(f.At(deep)), "The change of the left-out item alone made its folder go");
-        while (!await UntilNextTry()) { }
+        await Check.Within("the subfolder waits for the inner folder", async ct =>
+        {
+            while (!await UntilNextTry(ct)) { }
+        });
         Check.Require(!Directory.Exists(f.At(sub)), "The subfolders did not go when the inner one was due: " + string.Join(", ", f.sent));
-        while (f.Row(Item)!.Base is not { IsFolder: false }) await NextTry(f);
+        await Check.Within("the subfolder goes when the inner one is due", async ct =>
+        {
+            while (f.Row(Item)!.Base is not { IsFolder: false }) await NextTry(f, ct);
+        });
         Check.Require(File.ReadAllBytes(f.At(Item)) is [3], "Dropbox's file did not come: " + string.Join(", ", f.sent));
 
         // Whether the inner folder was due.
-        async Task<bool> UntilNextTry()
+        async Task<bool> UntilNextTry(CancellationToken ct)
         {
-            var looked = looks.Count; var (due, moved) = await NextTry(f);
+            var looked = looks.Count;
+            var (due, moved) = await NextTry(f, ct);
             var inner = PathNames.Key(deep);
             Check.Require(DueLook(looks, looked, moved, deep) && (due.Contains(inner) || !due.Contains(PathNames.Key(sub))),
                 $"After {f.Row(deep)?.Tries} tries [{string.Join(", ", due)}] came due before the inner folder, which was looked at {looks.Count - looked} times at [{string.Join(", ", looks.LookTimes.Skip(looked))}] while its stored time was {moved[inner]}");
@@ -303,15 +322,19 @@ internal static class FolderAgainstFileCheck
         const string sub = Item + "/sub", middle = sub + "/middle", deep = middle + "/deep", leftOut = deep + "/out";
         await using var f = await SyncedPair.Synced(Free, deep + "/b", leftOut);
         var looks = await HeldBelow(f, deep, leftOut);
-        while (f.Row(deep)!.Tries < 8)
+        await Check.Within("the folders above wait for the inner folder", async ct =>
         {
-            var looked = looks.Count; var (due, moved) = await NextTry(f);
-            Check.Require(DueLook(looks, looked, moved, deep),
-                $"After {f.Row(deep)!.Tries} tries the inner folder was looked at {looks.Count - looked} times at [{string.Join(", ", looks.LookTimes.Skip(looked))}] before it was due at {moved[PathNames.Key(deep)]}, for [{string.Join(", ", due)}]");
-            var times = await Times(f);
-            Check.Require(times[PathNames.Key(middle)] == times[PathNames.Key(deep)] && times[PathNames.Key(sub)] == times[PathNames.Key(deep)],
-                $"The folders wait until [{string.Join(", ", times.Select(t => t.Key + " " + t.Value))}], not until the inner one is due");
-        }
+            while (f.Row(deep)!.Tries < 8)
+            {
+                var looked = looks.Count;
+                var (due, moved) = await NextTry(f, ct);
+                Check.Require(DueLook(looks, looked, moved, deep),
+                    $"After {f.Row(deep)!.Tries} tries the inner folder was looked at {looks.Count - looked} times at [{string.Join(", ", looks.LookTimes.Skip(looked))}] before it was due at {moved[PathNames.Key(deep)]}, for [{string.Join(", ", due)}]");
+                var times = await Times(f);
+                Check.Require(times[PathNames.Key(middle)] == times[PathNames.Key(deep)] && times[PathNames.Key(sub)] == times[PathNames.Key(deep)],
+                    $"The folders wait until [{string.Join(", ", times.Select(t => t.Key + " " + t.Value))}], not until the inner one is due");
+            }
+        });
     }
 
     // A look at the inner folder is its due try only at or after the time stored for it once NextTry moved the times.
@@ -351,20 +374,175 @@ internal static class FolderAgainstFileCheck
             item.RemotePath == "/Parent/" + refused ? new(Outcome.Permanent, null, nameof(TextKey.FailRemoteUnreadable), null)
                 : free ? (await f.cloud.DeleteAsync([item], default)).Single() : new(Outcome.Transient, null, null, null) };
         await f.Observe(f.Seen(Item)); await f.ObserveDropbox(); await f.Turns();
-        while (f.Row(refused)!.Tries < 6) await NextTry(f);
+        await Check.Within("the refused file is tried again", async ct =>
+        {
+            while (f.Row(refused)!.Tries < 6) await NextTry(f, ct);
+        });
         free = true;
-        string[] due;
-        do { (due, _) = await NextTry(f); Check.Require(!due.Contains(PathNames.Key(refused)), "The folder waited as long as the refused file"); } while (!due.Contains(PathNames.Key(Item)));
+        string[] due = [];
+        await Check.Within("the folder tries the other file", async ct =>
+        {
+            do
+            {
+                (due, _) = await NextTry(f, ct);
+                Check.Require(!due.Contains(PathNames.Key(refused)), "The folder waited as long as the refused file");
+            }
+            while (!due.Contains(PathNames.Key(Item)));
+        });
         Check.Require(await f.InDropbox(busy) == null && await f.InDropbox(refused) != null, "At the folder's next try the other file did not go: " + string.Join(", ", f.sent));
     }
 
-    // The time until the next try passes for every item alike, and what is due then has its turn. Gives the keys that came due and the stored times after the move.
-    private static async Task<(string[] Due, Dictionary<string, long> Moved)> NextTry(SyncedPair f)
+    // A synced folder deleted on the PC goes from Dropbox item by item, and Dropbox refuses one file of it. That file keeps its notice at every try. Once
+    // Dropbox takes the file, all of the folder goes.
+    private static async Task DropboxFolderGoesOnceTheRefusedFileDoes()
     {
+        const string refused = Item + "/refused";
+        await using var f = await SyncedPair.Synced(Free, refused);
+        var free = false;
+        f.Writer = new Act.ActorChecks.Provider { Delete = async item =>
+            free || item.RemotePath == "/Parent/" + Free ? (await f.cloud.DeleteAsync([item], default)).Single()
+                : new(Outcome.Permanent, null, item.RemotePath == "/Parent/" + refused ? nameof(TextKey.FailRemoteUnreadable) : nameof(TextKey.FailDropboxTooManyFiles), null) };
+        Directory.Delete(f.At(Item), true);
+        await f.Observe(f.Seen(Free), f.Seen(refused), f.Seen(Item)); await f.Turns();
+        Check.Require(await f.InDropbox(Free) == null, "The folder did not go item by item: " + string.Join(", ", f.sent));
+        await Check.Within("the refused file keeps its notice", async ct =>
+        {
+            while (f.Row(refused)!.Tries < 8)
+            {
+                await NextTry(f, ct);
+                Check.Require(f.Row(refused) is { LastError: nameof(TextKey.FailRemoteUnreadable) }, $"After {f.Row(refused)!.Tries} tries the refused file lost its notice");
+            }
+        });
+        free = true;
+        await Check.Within("Dropbox takes the folder once the file goes", async ct =>
+        {
+            while (await f.InDropbox(Item) != null) await NextTry(f, ct);
+        });
+    }
+
+    // The user puts a file in the place of a synced folder, and Dropbox keeps a left-out item in an inner folder of it. That folder is tried on its own while the
+    // item is there, and after it the file is decided: nobody changed anything in Dropbox, so the file stays and waits. Once the item is gone, the file goes up.
+    private static Task LeftOutBelowKeepsThePcsFile(bool deeper)
+    {
+        var inner = Inner(deeper);
+        return BelowKeepsThePcsFile(inner, inner + "/out", [inner + "/out"], _ => Task.CompletedTask);
+    }
+
+    // The same with an online document in the inner folder: Dropbox lists it, but it cannot be read here. Nothing in the inner folder is left out; another folder can have a left-out item.
+    private static Task UnreadableBelowKeepsThePcsFile(bool deeper, bool beside)
+    {
+        var inner = Inner(deeper);
+        var document = inner + "/document";
+        return BelowKeepsThePcsFile(inner, document, beside ? [Item + "/other/out"] : [], async f =>
+        {
+            var id = f.cloud.User.Create("/Parent/" + document, [5]).Id;
+            f.Listed = facts => facts.Id == id ? new(false, id, null, null, RemoteFacts.NonDownloadable, 0) : facts;
+            await f.ObserveDropbox();
+            await f.Turns();
+            Check.Require(f.Row(document) is { Local: null, Base: null, Remote.Size: RemoteFacts.NonDownloadable }, $"The document is not stored as one that cannot be read: {f.Row(document)}");
+        });
+    }
+
+    private static string Inner(bool deeper) => Item + (deeper ? "/sub/deep" : "/sub");
+
+    // Dropbox keeps the inner folder for the held item. The left-out items are synced before their rule is saved.
+    private static async Task BelowKeepsThePcsFile(string inner, string held, string[] leftOut, Func<SyncedPair, Task> prepare)
+    {
+        var synced = inner + "/b";
+        await using var f = await SyncedPair.Synced(Named, [Free, synced, .. leftOut]);
+        f.Files = PcUser.Device(f.pc.OwnBin);
+        await f.Exclude(leftOut);
+        await prepare(f);
+        await Replaced(f, Item, true); await f.Turns();
+        bool Stays() => File.Exists(f.At(Item)) && File.ReadAllBytes(f.At(Item)) is [7, 7];
+        var tries = f.Row(inner)!.Tries;
+        await Alone(f, inner);
+        Check.Require(await f.InDropbox(held) != null && await f.InDropbox(synced) == null && f.Row(inner) is { Remote: not null } tried && (tried.Base == null || tried.Tries > tries),
+            $"The inner folder was not tried by itself: {f.Row(inner)}; {string.Join(", ", f.sent)}");
+        tries = f.Row(Item)!.Tries;
+        for (var again = 0; again < 2; again++) await Alone(f, Item); // A lost record shows at the first try, and takes the file at the second.
+        Check.Require(Stays(), "The PC's file went, and nothing had changed in Dropbox: " + string.Join(", ", f.sent));
+        Check.Require(f.Row(Item) is { Base: not null, LastError: nameof(TextKey.FailKindDiffers) } decided && decided.Tries > tries && f.Row(inner)!.Base != null, $"The file or the inner folder lost its record: {f.Row(Item)}, {f.Row(inner)}");
+        await RequireOneNotice(f);
+        await Alone(f, Free);
+        await f.RequireSent([nameof(Op.DeleteRemote) + " " + Free, nameof(Op.DeleteRemote) + " " + synced], [held, .. leftOut]);
+        foreach (var kept in leftOut.Append(held).Distinct()) f.cloud.User.Delete("/Parent/" + kept);
+        await f.ObserveDropbox();
+        await Check.Within("the file goes up once the name is free", async ct =>
+        {
+            while (f.Row(Item) is not { Base.IsFolder: false }) await NextTry(f, ct);
+        });
+        Check.Require(Stays() && await f.InDropbox(Item) is { IsFolder: false, Size: 2 } && !new RecycleBinReader().RecoveredVersions(f.pc.OwnBin).Any(), "The file did not go up, or something went to the bin: " + string.Join(", ", f.sent));
+        Check.Require(f.db.Pairs.Find(f.pair.Id)!.Rules.Exclusions.Select(e => e.Path).SequenceEqual(leftOut), "The rule did not stay");
+    }
+
+    // During a first sync that this PC wins and that deletes nothing for being on one side only, a file replaces a folder here and something new comes into a subfolder of it
+    // in Dropbox. The new item stays there while the two meet. Once the user renames the file, the new item comes down.
+    private static async Task NewInDropboxBelowComesAfterTheRename()
+    {
+        const string inner = Item + "/sub", synced = inner + "/b", added = inner + "/new", renamed = "renamed";
+        await using var f = await SyncedPair.Synced(Named, [Free, synced]);
+        f.Files = PcUser.Device(f.pc.OwnBin);
+        await f.Range(FirstRunPolicy.LocalWins, OneSidePolicy.KeepEverything);
+        f.cloud.User.Create("/Parent/" + added, Named(added));
+        await f.ObserveDropbox();
+        await Replaced(f, Item, true);
+        await f.Turns();
+        await Alone(f, inner);
+        for (var again = 0; again < 2; again++) await Alone(f, Item);
+        Check.Require(File.Exists(f.At(Item)) && File.ReadAllBytes(f.At(Item)) is [7, 7] && await f.InDropbox(added) != null, "The PC's file or Dropbox's new one went: " + string.Join(", ", f.sent));
+        File.Move(f.At(Item), f.At(renamed));
+        await f.Observe(f.Seen(renamed), f.Seen(Item));
+        await f.Turns();
+        await Check.Within("the new item comes down after the rename", async ct =>
+        {
+            while (f.Row(added) is not { Base: not null }) await NextTry(f, ct);
+        });
+        Check.Require(File.ReadAllBytes(f.At(added)).SequenceEqual(Named(added)) && await f.InDropbox(added) != null, "The new item is not on both sides: " + string.Join(", ", f.sent));
+        Check.Require(File.ReadAllBytes(f.At(renamed)) is [7, 7] && await f.InDropbox(renamed) is { IsFolder: false, Size: 2 }, "The renamed file is not on both sides: " + string.Join(", ", f.sent));
+        Check.Require(!new RecycleBinReader().RecoveredVersions(f.pc.OwnBin).Any(), "Something went to the bin: " + string.Join(", ", f.sent));
+    }
+
+    // Only this item is due, and has its turns; the others keep their times.
+    private static async Task Alone(SyncedPair f, string path)
+    {
+        var hour = (long)TimeSpan.FromHours(1).TotalMilliseconds; var others = $"WHERE dirty=1 AND key<>'{PathNames.Key(path)}' AND next_try<{long.MaxValue}";
+        Store.SettingsFileChecks.Raw(f.db, $"UPDATE item SET next_try=next_try+{hour} {others}; UPDATE item SET next_try=0 WHERE dirty=1 AND key='{PathNames.Key(path)}'");
+        await f.Turns();
+        Store.SettingsFileChecks.Raw(f.db, $"UPDATE item SET next_try=next_try-{hour} {others} AND next_try>={hour}");
+    }
+
+    // Dropbox's file and the folder with a left-out item wait. A new file in the folder waits with it, and Dropbox is not asked at each try to make a folder where
+    // it is known to have the file. Once that name is free the new file goes up.
+    private static async Task NewFileInWaitingFolderAsksNothing()
+    {
+        const string added = Item + "/new", leftOut = Item + "/out";
+        await using var f = await SyncedPair.Synced(Free, leftOut);
+        f.Files = PcUser.Device(f.pc.OwnBin);
+        await f.Exclude(leftOut);
+        f.cloud.User.Delete("/Parent/" + Item); f.cloud.User.Create("/Parent/" + Item, [3]); await f.ObserveDropbox(); await f.Turns();
+        var requests = OuterMoveFirstCheck.Count(f);
+        File.WriteAllBytes(f.At(added), [5]); await f.Observe(f.Seen(added)); await f.Turns();
+        for (var again = 0; again < 3; again++) await Alone(f, added);
+        Check.Require(requests.Count == 0, $"Dropbox was asked for [{string.Join(", ", requests)}]");
+        Check.Require(File.Exists(f.At(added)) && f.Row(added) is { Base: null, LastError: null }, $"The new file does not wait: {f.Row(added)}");
+        await RequireOneNotice(f);
+        f.cloud.User.Move("/Parent/" + Item, "/Parent/moved"); await f.ObserveDropbox();
+        await Check.Within("the new file goes up once the name is free", async ct =>
+        {
+            while (await f.InDropbox(added) == null) await NextTry(f, ct);
+        });
+    }
+
+    // The time until the next try passes for every item alike, and what is due then has its turn. Gives the keys that came due and the stored times after the move.
+    private static async Task<(string[] Due, Dictionary<string, long> Moved)> NextTry(SyncedPair f, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         var waiting = await f.db.Observed.DirtyKeysAsync(f.pair.Id, default).Where(d => d.NextTryMs < long.MaxValue).ToArrayAsync();
         var next = waiting.Min(d => d.NextTryMs); var shift = Math.Max(0, next - f.db.NowMs); var moved = waiting.ToDictionary(d => d.Key, d => d.NextTryMs - shift);
         Store.SettingsFileChecks.Raw(f.db, $"UPDATE item SET next_try=next_try-{shift} WHERE dirty=1 AND next_try<{long.MaxValue}");
         await f.Turns();
+        ct.ThrowIfCancellationRequested();
         return ([.. waiting.Where(d => d.NextTryMs == next).Select(d => d.Key)], moved);
     }
 

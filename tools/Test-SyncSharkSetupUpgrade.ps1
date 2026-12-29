@@ -3,6 +3,7 @@ param([Parameter(Mandatory)][string]$Root)
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path $PSScriptRoot
 [void][IO.Directory]::CreateDirectory($Root)
+if (-not [IO.Path]::IsPathRooted($Root)) { $Root = (Resolve-Path $Root).Path }
 . (Join-Path $PSScriptRoot 'Import-SyncSharkSetupFixture.ps1')
 $script:SetupHost='Sync Shark.exe'
 $script:SetupCli='syncshark.exe'
@@ -14,6 +15,28 @@ function Refuses([scriptblock]$Action, [string]$Message, [string]$Expected) {
     try { & $Action } catch { if ($Expected -and $_.Exception.Message -cne $Expected) { throw }; return }
     throw $Message
 }
+# A stand-in for the desktop program: a small window outside the screen, or with an argument none. It says
+# when it is up and runs until it is ended. Setup looks for it by name, so every run of this test has its own.
+$script:DesktopName = "Fixture Desktop $PID.exe"
+$desktopImage = Join-Path $Root $script:DesktopName
+[IO.File]::WriteAllText((Join-Path $Root 'desktop.cs'), @'
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+class Desktop : Form {
+    protected override bool ShowWithoutActivation { get { return true; } }
+    static void Main(string[] args) {
+        EventHandler up = null;
+        up = delegate { Application.Idle -= up; Console.WriteLine("up"); };
+        Application.Idle += up;
+        if (args.Length != 0) { Application.Run(); return; }
+        Application.Run(new Desktop { Text = "Setup fixture", FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) });
+    }
+}
+'@)
+& $compiler /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$desktopImage" (Join-Path $Root 'desktop.cs')
+if ($LASTEXITCODE) { throw 'Synthetic desktop compilation failed.' }
+$uninstaller = [IO.File]::ReadAllText((Join-Path $repository 'tools/SyncShark.Uninstall.ps1'))
 function Make-Payload([string]$Version) {
     $folder = Join-Path $Root ('payload-' + $Version)
     [IO.Directory]::CreateDirectory($folder) | Out-Null
@@ -40,11 +63,12 @@ class Program {
     if ($LASTEXITCODE) { throw 'Synthetic payload compilation failed.' }
     Copy-Item -LiteralPath (Join-Path $folder 'Sync Shark.exe') -Destination (Join-Path $folder 'syncshark.exe')
     [IO.File]::WriteAllText((Join-Path $folder 'content.txt'), $Version)
+    Copy-Item -LiteralPath $desktopImage -Destination $folder
     # The built uninstaller is the predecessor's record of the members it owns.
-    $members = @(foreach ($name in 'Sync Shark.exe','syncshark.exe','content.txt') { [ordered]@{Path=$name;Hash=(Get-FileHash -LiteralPath (Join-Path $folder $name) -Algorithm SHA256).Hash} })
+    $members = @(foreach ($name in 'Sync Shark.exe','syncshark.exe','content.txt',$script:DesktopName) { [ordered]@{Path=$name;Hash=(Get-FileHash -LiteralPath (Join-Path $folder $name) -Algorithm SHA256).Hash} })
     $record = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $members -Compress)))
     [void][IO.Directory]::CreateDirectory((Join-Path $folder 'tools'))
-    [IO.File]::WriteAllText((Join-Path $folder $script:SetupUninstall), "`$script:PackageMembers = '$record'")
+    [IO.File]::WriteAllText((Join-Path $folder $script:SetupUninstall), $uninstaller.Replace('@PUBLISHED_MEMBERS@',$record).Replace('@PUBLISHED_VERSION@',$Version).Replace('@HOSTSTOP@','host stop').Replace('@HOST@',$script:SetupHost).Replace('@CLI@',$script:SetupCli).Replace('@DESKTOP@',$script:DesktopName).Replace('@UNINSTALL@',$script:SetupUninstall).Replace('@PROGRAM@',$script:SetupProgramFolder).Replace('@SETUPLOCK@',$script:SetupLockFile))
     $archive = Join-Path $Root ($Version + '.zip')
     Compress-Archive -Path (Join-Path $folder '*') -DestinationPath $archive
     return $archive
@@ -198,6 +222,56 @@ Assert (-not [IO.Directory]::Exists($later) -and [IO.Directory]::GetDirectories(
 $copy = @(Get-ChildItem (Join-Path $probe 'backups') -Directory | Where-Object { [IO.File]::Exists((Join-Path $_.FullName 'core-v1.db')) })
 Assert ($copy.Count -eq 1) 'Expected one cold backup.'
 foreach ($suffix in '', '-wal','-shm','-journal') { Assert ([IO.File]::ReadAllText((Join-Path $copy[0].FullName ('core-v1.db'+$suffix))) -ceq ('fixture'+$suffix)) 'Backup companion changed.' }
+
+# After an update the desktop program opens its window, whether it ran before or not. The whole setup runs in a process of its
+# own; its folder, its registration and its host pipe are the fixture's.
+$program = $script.Replace("[Environment]::GetFolderPath('LocalApplicationData')", '$Install')
+Assert ($program.Contains("Join-Path (`$Install) '@PRODUCT@'") -and -not $program.Contains('LocalApplicationData')) 'Desktop fixture did not bind.'
+foreach ($token in @{ PRODUCT = 'product'; DESKTOP = $script:DesktopName; HOST = $script:SetupHost; CLI = $script:SetupCli; UNINSTALL = $script:SetupUninstall
+    STATUS = $script:SetupStatus; HOSTSTART = $script:SetupHostStart; HOSTABSENT = $script:SetupHostAbsent; ENGINE = $script:SetupEngine; SETUPLOCK = $script:SetupLockFile
+    PROGRAM = $script:SetupProgramFolder; STAGING = $script:SetupStagingFolder; RESTART = $script:SetupRestartFile }.GetEnumerator()) { $program = $program.Replace("@$($token.Key)@", $token.Value) }
+$desktopAction = @'
+function Open-SetupHostReservation { [HostPipeAdmission]::Listen(('SetupFixture.' + [guid]::NewGuid()),$true) }
+$script:ReadExplorerPackage = {}
+$script:RegisterProgram = { REGISTER }
+exit (Invoke-SetupProgram $Archive)
+'@
+function Get-FixtureDesktop([string]$Folder) {
+    return @(Get-CimInstance Win32_Process -Filter "Name='$script:DesktopName'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Folder, [StringComparison]::OrdinalIgnoreCase) })
+}
+$incomplete = Join-Path $Root 'without-desktop.zip'; Copy-Item -LiteralPath $new -Destination $incomplete
+$zip = [IO.Compression.ZipFile]::Open($incomplete, 'Update'); try { $zip.GetEntry($script:DesktopName).Delete() } finally { $zip.Dispose() }
+$desktopFaults = [Collections.Generic.List[string]]::new()
+try {
+    foreach ($run in @(
+        @{ Name = 'first' }, @{ Name = 'window'; Before = ''; After = '' }, @{ Name = 'tray'; Before = '--tray'; After = '' },
+        @{ Name = 'nothing'; After = '' }, @{ Name = 'failed'; Before = ''; Register = "throw 'registration'"; Exit = 1 },
+        @{ Name = 'unstartable'; Before = ''; Archive = $incomplete })) {
+        $case = Join-Path $Root ('desktop-' + $run.Name); $target = Join-Path $case 'product'; $folder = Join-Path $target 'app'
+        if ($run.Name -ne 'first') {
+            Invoke-SetupInstall $old $target
+            [IO.File]::WriteAllText($fixtureState, '1.2.3')
+        }
+        if ($run.ContainsKey('Before')) {
+            $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $folder $script:DesktopName), $run.Before)
+            $start.UseShellExecute = $false; $start.RedirectStandardOutput = $true
+            $before = [Diagnostics.Process]::Start($start)
+            try { Assert ($before.StandardOutput.ReadLine() -ceq 'up' -and ($before.MainWindowHandle -ne [IntPtr]::Zero) -eq (-not $run.Before)) 'The desktop fixture has the wrong window.' } finally { $before.Dispose() }
+        }
+        $archive = if ($run.Archive) { $run.Archive } else { $new }
+        $exit = Invoke-SetupVariant $program $case $archive $case -Action $desktopAction.Replace('REGISTER', [string]$run.Register)
+        $output = [IO.File]::ReadAllText((Join-Path $case 'stdout.log')) + [IO.File]::ReadAllText((Join-Path $case 'stderr.log'))
+        if ($exit -ne [int]$run.Exit) { $desktopFaults.Add("Desktop case $($run.Name): setup ended with $exit. $output") }
+        if ($output.Contains('WARNING:') -ne ($run.Name -eq 'unstartable')) { $desktopFaults.Add("Desktop case $($run.Name): wrong warnings. $output") }
+        if ((Active-Version $target) -cne '1.2.4') { $desktopFaults.Add("Desktop case $($run.Name): the new program is missing.") }
+        # Every program that was running before is gone; what runs now was started by setup, with these arguments.
+        $after = (@(Get-FixtureDesktop $folder | ForEach-Object { '<' + $_.CommandLine.Substring($_.CommandLine.LastIndexOf('"') + 1).Trim() + '>' }) -join '')
+        $expected = if ($run.ContainsKey('After')) { "<$($run.After)>" } else { '' }
+        if ($after -cne $expected) { $desktopFaults.Add("Desktop case $($run.Name): expected '$expected' to run, found '$after'.") }
+    }
+} finally { foreach ($row in Get-FixtureDesktop $Root) { Stop-Process -Id $row.ProcessId -Force -ErrorAction SilentlyContinue } }
+Assert (-not $desktopFaults.Count) ($desktopFaults -join "`n")
+Write-Host 'PASS the desktop program opens its window after an update, and only then.'
 
 if ($Mutant) { return }
 # Interrupt each remaining install stage after a verified copy, using only synthetic predecessors.

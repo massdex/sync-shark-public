@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
+using SyncShark.Core.Loop;
+using SyncShark.Core.Store;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Host;
@@ -20,6 +22,13 @@ internal sealed class ActivitySender(Host host, DeviceStore store, Func<IReadOnl
         // A line that only records a wait goes with the next change: a slow-down that sending causes must not cause more sending.
         if (line.Kind != RunEventKind.Wait && ActivityMatch.Shown(ActivityFilter.AllActivity, line.Kind, RunHistory.Read(line) != null, statusFailure: false)) sending.Changed = true;
         sending.Wake();
+    }
+
+    /// <summary>The state of this device's pairs can have changed: compares the record of each account that is being sent to, or of the one named, with what it holds.</summary>
+    internal void Compare(string? account)
+    {
+        foreach (var (id, sending) in accounts)
+            if (account == null || id == account) sending.Compare();
     }
 
     /// <summary>Sends for each account that is connected now, whose record can have changed; while <paramref name="held"/>, for none. What was tried stays known until the account is disconnected.</summary>
@@ -76,10 +85,15 @@ internal sealed class ActivitySender(Host host, DeviceStore store, Func<IReadOnl
         private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal void Wake() => Interlocked.Exchange(ref wake, Signal()).TrySetResult();
 
-        internal void Start()
+        internal void Compare()
         {
             redefined = true;
             Wake();
+        }
+
+        internal void Start()
+        {
+            Compare();
             if (stop != null) return;
             stop = new();
             var ct = stop.Token;
@@ -204,10 +218,20 @@ internal sealed class ActivitySender(Host host, DeviceStore store, Func<IReadOnl
                 kept.Add(pair);
                 if (!logs.TryGetValue((pair, run), out var sent) || sent.Length != length) changes.Add((pair, run, file.FullName, length));
             }
-            var syncing = (await host.List(ct)).Where(pair => pair.ConnectionId == id).ToDictionary(pair => pair.Id, pair => pair.Name);
-            var made = DeviceRecord.Of(store.DeviceId(), host.DeviceName(host.AppSettings)!, syncing, kept, record.Sent);
-            var bytes = made.Write();
-            return record.Facts is { } listed && await folder!.HoldsAsync(listed, bytes, ct) ? null : (made, bytes);
+            var pairs = host.Store?.Notices.Report(id, host.Settings.StoragePageSize, ct) ?? [];
+            List<DevicePair> report = [];
+            foreach (var (pair, total, first) in pairs) report.Add(await ReportedAsync(pair, total, first, ct));
+            var made = DeviceRecord.Of(store.DeviceId(), host.DeviceName(host.AppSettings)!, pairs.ToDictionary(row => row.Pair.Id, row => row.Pair.Name), kept, record.Sent).Reporting(report);
+            return record.Facts is { } listed && await folder!.HoldsAsync(listed, made.Bytes, ct) ? null : made;
+        }
+
+        // Names of folders and reasons only: no full path, no detail of an error and no time, so the same facts give the same bytes.
+        private async Task<DevicePair> ReportedAsync(PairDef pair, long total, IReadOnlyList<Notice> first, CancellationToken ct)
+        {
+            var full = (await new PairReads(host).Info(pair, definitionOnly: true, ct)).Phase == nameof(PairPhase.DiskFull);
+            return new(pair.Id, Path.GetFileName(Path.TrimEndingDirectorySeparator(pair.LocalRoot)) is { Length: > 0 } local ? local : pair.LocalRoot,
+                PathNames.Name(pair.RemoteRoot) is { Length: > 0 } remote ? remote : FolderPicker.Location,
+                pair.Rules.Paused, full || total != 0, total, [.. first.Select(notice => new DeviceNotice(notice.Path, notice.Error))]);
         }
 
         private async Task SendLogAsync(string pair, string run, string path, long length, CancellationToken ct)

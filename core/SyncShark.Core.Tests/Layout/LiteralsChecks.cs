@@ -18,21 +18,23 @@ public static class LiteralsChecks
             .Split(new[] { ' ', '[', ']', '|' }, StringSplitOptions.RemoveEmptyEntries)).ToHashSet(StringComparer.Ordinal);
         var trees = Files(Path.Combine(root, "core")).Select(file => CSharpSyntaxTree.ParseText(File.ReadAllText(file), WindowsSource, path: file)).ToArray();
         var compilation = CSharpCompilation.Create("Literals", trees.Append(ImplicitUsings), CoreLayoutChecks.References());
-        var faults = Faults(root, compilation, trees).ToList();
-        faults.AddRange(AndroidSource.Faults(nameof(LiteralsChecks), root, AndroidSource.Given, Faults));
+        var faults = Faults(root, compilation, trees, true).ToList();
+        faults.AddRange(AndroidSource.Faults(nameof(LiteralsChecks), root, AndroidSource.Given, AndroidFaults));
         Probe(faults, compilation, words);
-        LayoutProbes.Android(Faults, "Probe.cs", "class Probe { void M() => System.Console.WriteLine(\"Please retry now\"); }", "class Owner { }", faults);
+        LayoutProbes.Android(AndroidFaults, "Probe.cs", "class Probe { void M() => System.Console.WriteLine(\"Please retry now\"); }", "class Owner { }", faults);
         Check.Require(faults.Count == 0, string.Join(Environment.NewLine, faults));
         return Task.CompletedTask;
 
-        IEnumerable<string> Faults(string from, CSharpCompilation compiled, SyntaxTree[] read)
+        IEnumerable<string> AndroidFaults(string from, CSharpCompilation compiled, SyntaxTree[] read) => Faults(from, compiled, read, false);
+
+        IEnumerable<string> Faults(string from, CSharpCompilation compiled, SyntaxTree[] read, bool requireSqlKey)
         {
             foreach (var tree in read)
             {
                 var path = Path.GetRelativePath(from, tree.FilePath).Replace(Path.DirectorySeparatorChar, '/');
                 if (Offends(tree.GetText().ToString(), path, words, compiled, tree)) yield return path;
             }
-            foreach (var fault in SqlOwnership.Faults(read, compiled)) yield return fault;
+            foreach (var fault in SqlOwnership.Faults(read, compiled, requireSqlKey)) yield return fault;
         }
     }
 

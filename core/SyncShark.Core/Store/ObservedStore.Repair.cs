@@ -23,12 +23,13 @@ internal sealed partial class ObservedStore
 
     internal IRepairSession OpenRepair(StoreConnection c, string pairId, bool firstSync, string? rangeKey)
     {
-        var scope = Scope(c, pairId);
+        var pair = PairStore.One(c, pairId);
+        var scope = Scope(c, pair);
         c.Exec(SqlKey.CreateTemp);
-        return new RepairSession(this, db, c, scope, pairId, firstSync, rangeKey ?? string.Empty);
+        return new RepairSession(this, db, c, scope, pairId, firstSync, rangeKey ?? string.Empty, rangeKey is { Length: > 0 } && pair.Provider == PairDef.GoogleDrive);
     }
 
-    private sealed class RepairSession(ObservedStore store, Db db, StoreConnection c, PathScope scope, string p, bool first, string range) : IRepairSession
+    private sealed class RepairSession(ObservedStore store, Db db, StoreConnection c, PathScope scope, string p, bool first, string range, bool drive) : IRepairSession
     {
         PathScope IRepairSession.Scope => scope;
         private readonly SemaphoreSlim gate = new(1);
@@ -111,15 +112,22 @@ internal sealed partial class ObservedStore
             var local = side == Side.Local;
             var before = Scope(x, p);
             var carry = store.ObserveRenames(x, p, before, side);
-            using var merge = x.Cmd(local ? SqlKey.MergeLocal : SqlKey.MergeRemote, ("k", range), ("use", InUse), ("amb", Ambiguous));
+            // A folder of Google Drive cannot tell where an item is that is held in it, so nothing takes its place there; only the whole listing can tell.
+            using var merge = x.Cmd(local ? SqlKey.MergeLocal : SqlKey.MergeRemote, ("k", range), ("use", InUse), ("amb", Ambiguous), ("drive", drive));
             if (local) StoreConnection.Bind(merge,"complete",remoteComplete);
             BindUnreadKeys(merge, side);
-            var n = merge.ExecuteNonQuery();
+            int Merge(string key)
+            {
+                PairStore.EndIgnore(x, p, key, local, drive: drive);
+                merge.Parameters["$k"].Value = key;
+                return merge.ExecuteNonQuery();
+            }
+            var n = Merge(range);
             // Only what the listing looked at can be missing: seen by the rules it was opened with, and by those saved now.
             x.Connection.CreateFunction<long, string, bool, bool>("observed", (_, path, folder) =>
                 !scope.Hides(local ? path : null, local ? null : path, folder) && !before.Hides(local ? path : null, local ? null : path, folder), isDeterministic: true);
             var missing = 0;
-            using (var gone = x.Cmd(local ? SqlKey.MissingLocal : SqlKey.MissingRemote, ("p", p), ("k", range)))
+            using (var gone = x.Cmd(local ? SqlKey.MissingLocal : SqlKey.MissingRemote, ("p", p), ("k", range), ("drive", drive)))
             {
                 BindUnreadKeys(gone, side, gone: true);
                 missing = gone.ExecuteNonQuery();
@@ -137,10 +145,7 @@ internal sealed partial class ObservedStore
                 // What has the old name of a left-out item now is not left out any more: it is merged again, with its reason.
                 var now = Scope(x, p);
                 foreach (var key in before.Exclusions.Select(e => PathNames.Key(e.Path)).Where(k => !now.IsRuleRoot(k)))
-                {
-                    merge.Parameters["$k"].Value = key;
-                    n += merge.ExecuteNonQuery();
-                }
+                    n += Merge(key);
             }
             if (!local || missing != 0) RefusedNameGone(x, p);
             return n;

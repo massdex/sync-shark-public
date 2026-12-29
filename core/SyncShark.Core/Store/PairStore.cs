@@ -7,7 +7,7 @@ internal sealed class PairStore(Db db) : IPairStore
 {
     private const int FilesColumn = 0, BytesColumn = 1, ToPcColumn = 0, ToDropboxColumn = 1;
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static List<PairDef> Pairs(StoreConnection c, SqlKey key, params (string, object?)[] args) => [.. c.Rows(key, r => PairSettings.Read(c.Settings, r), args).OfType<PairDef>()];
+    internal static List<PairDef> Pairs(StoreConnection c, SqlKey key, params (string, object?)[] args) => [.. c.Rows(key, r => PairSettings.Read(c.Settings, r), args).OfType<PairDef>()];
     /// <summary>The pair as this connection sees it; throws when there is none.</summary>
     internal static PairDef One(StoreConnection c, string p) => Find(c, p) ?? throw new KeyNotFoundException(Text.Get(TextKey.PairUnknown, (TextArg.Pair, p)));
     internal static PairDef? Find(StoreConnection c, string p) => Pairs(c, SqlKey.OnePair, ("p", p)).SingleOrDefault();
@@ -233,7 +233,7 @@ internal sealed class PairStore(Db db) : IPairStore
         return true;
     }, ct);
     /// <summary>One Save: plan reads the pair and rows in the transaction and returns the new rules and the range effects; all are written together.</summary>
-    public Task<T> SaveRulesAsync<T>(string pairId, IEnumerable<string>? noticeKeys, Func<PairDef, Func<string, ItemRow?>, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect> Effects, T Result)> plan, CancellationToken ct) => db.Write(c =>
+    public Task<T> SaveRulesAsync<T>(string pairId, IEnumerable<string>? noticeKeys, Func<PairDef, Func<string, ItemRow?>, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect> Effects, T Result)> plan, CancellationToken ct, Action<T>? publish = null) => db.Write(c =>
     {
         var pair = One(c, pairId);
         var (find, visible, load) = c.Lookup(pairId);
@@ -257,7 +257,7 @@ internal sealed class PairStore(Db db) : IPairStore
             if (effect.MarkDue) c.Exec(SqlKey.MarkDue, ("p", pairId), ("k", effect.Key));
         }
         return result;
-    }, ct);
+    }, ct, publish);
     /// <summary>Files and bytes Sync Shark recorded on one side: the file at key, or else those under key, from one indexed range aggregate.</summary>
     public (long Files, long Bytes) Counts(string pairId, string key, Side side)
     {
@@ -315,6 +315,10 @@ internal sealed class PairStore(Db db) : IPairStore
         return c.Exec(SqlKey.Ignore, ("p", pairId), ("k", PathNames.Key(path)), ("hidden", hidden), ("notice", notice),
             ("wasIgnored", !hidden), ("listedNote", note), ("listedPath", listed?.Path)) > 0;
     }
+    /// <summary>Ends Ignore where the observation about to be stored, in the same write and scope, gives another reason; the same one in other capitals is
+    /// none. Without a reason: for all that a scan staged in the range at key. While the PC item cannot be read, Dropbox does not replace its reason.</summary>
+    internal static void EndIgnore(StoreConnection c, string pairId, string key, bool local, string? unread = null, bool drive = false) =>
+        c.Exec(unread != null ? SqlKey.EndIgnore : local ? SqlKey.EndLocalIgnores : SqlKey.EndRemoteIgnores, ("p", pairId), ("k", key), ("local", local), ("unread", unread), ("drive", drive));
     /// <summary>Commits one notice page together and reports which rows still match their selection.</summary>
     public Task<(bool Found, ItemRow? Unread)[]> ApplyNoticesAsync(string pairId, IReadOnlyList<Notice> rows, bool? ignored, bool byCharacter, CancellationToken ct) => db.Write(c =>
     {

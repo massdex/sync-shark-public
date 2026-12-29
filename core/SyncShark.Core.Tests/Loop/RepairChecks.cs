@@ -1,4 +1,8 @@
 using SyncShark.Core.Act;
+using SyncShark.Google;
+using Drive = SyncShark.Core.Tests.Dropbox.DriveProviderChecks;
+using static SyncShark.Core.Tests.Dropbox.DriveInventoryChecks;
+using static SyncShark.Core.Tests.Dropbox.DropboxProviderChecks;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
 
@@ -129,6 +133,7 @@ internal static class RepairChecks
             requests.Clear();
             var result = await Repair.RunAsync(pair, volume, db.Observed, reader, false, range, log, default);
             Check.Require(result.LocalComplete && result.RemoteComplete && requests.SequenceEqual(expected) &&
+                reader.Calls[nameof(reader.ContinueAsync)] == 0 &&
                 (range.Length == 0 ? result.RemoteStart == cloud.Snapshot(pair.RemoteRoot).Cursor : result.RemoteStart.Length == 0),
                 $"Wrong listing or cursor for {range}: {string.Join(", ", requests)}");
         }
@@ -282,9 +287,81 @@ internal static class RepairChecks
             "The feed missed a move out of the selected child or a deletion before fallback");
     });
 
+    private static async Task DriveScan(string change)
+    {
+        using var pc = new Convergence.PcUser();
+        var (local, _) = await Bound(pc);
+        var scoped = change is "direct" or "rejoin" or "no position" or "one file" or "file gone";
+        var pair = Drive.Pair() with { LocalRoot = local.LocalRoot,
+            Roots = local.Roots! with { RemoteRootId = "parent", RemoteNamespaceId = Drive.Account },
+            Rules = new([new(scoped ? "Top/left" : "A/K")], []) };
+        await using var db = await Stored(pc, pair);
+        var log = new Log();
+        await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log);
+        Directory.CreateDirectory(pc.At("pair/Top/device"));
+        var path = change switch { "seen then gone" => "B/x", "left out" => "A/K", "rejoin" => "Top/Keep/x",
+            "one file" or "file gone" => "Top", "save" => "A/old", _ => scoped ? "Top/x" : "A/x" };
+        var old = new RemoteFacts(change == "left out", Drive.Account + ":x", "old", null, 0, 0);
+        var saved = change == "no position" ? null : "saved";
+        await db.Observed.ApplyRemoteAsync(pair.Id, [new(path, old)], saved, default);
+        var folders = new List<string>();
+        var checks = new List<string>();
+        var quiet = change == "save";
+        using var http = new HttpClient(new ReplyWire(Reply));
+        async Task<HttpResponseMessage> Reply(HttpRequestMessage request, CancellationToken ct)
+        {
+            var uri = request.RequestUri!;
+            switch (uri.Segments.Last())
+            {
+                case "root": return await Json(Dropbox.DriveApiChecks.Root);
+                case "startPageToken": return await Json("""{"startPageToken":"walk"}""");
+                case "changes":
+                    checks.Add(Dropbox.SignInChecks.Query(uri)["pageToken"]);
+                    if (change == "seen then gone") return await Json("""{"changes":[{"fileId":"x","removed":true}],"newStartPageToken":"end"}""");
+                    return await Json(quiet ? Drive.Quiet : """{"changes":[{"fileId":"x"}],"newStartPageToken":"end"}""");
+            }
+            var parent = Dropbox.SignInChecks.Query(uri)["q"].Split('\'')[1];
+            folders.Add(parent);
+            if (change == "save" && parent == "A") await db.Pairs.SetRulesAsync(pair.Id, r => r with { Exclusions = [new("A")] }, ct);
+            return await Json(Page(parent switch {
+                "parent" when change == "one file" => [Item("x", "Top")],
+                "parent" when change == "file gone" => [],
+                "parent" when scoped => [Item("Top", "Top", Folder)],
+                "parent" => [Item("A", "A", Folder), Item("B", "B", Folder)],
+                "Top" when change == "rejoin" => [Item("Keep", "Keep", Folder, "Top")],
+                "B" when change == "seen then gone" && !quiet => [Item("x", "x", parent: "B")],
+                "B" when change == "moved" && quiet => [Item("x", "x", parent: "B")], _ => [] }));
+        }
+        var reader = new DriveApi(http).Bind(Drive.Account, Drive.Access, Drive.Settings, Drive.Pending, Drive.Empty)(pair).Reader;
+        Task<RepairResult> Scan() => Repair.RunAsync(pair, volume, db.Observed, reader, false, scoped ? "Top" : null, log, default);
+        ItemRow? Find(string name) => db.Pairs.Find(pair.Id, PathNames.Key(name));
+        if (quiet)
+        {
+            var result = await Scan();
+            Check.Require(result.RemoteComplete && result.RemoteStart == "walk" && Find(path)?.Remote == old && checks.SequenceEqual(["walk"]) &&
+                db.Pairs.Find(pair.Id)!.Rules.Exclusions.Single().Path == "A", "Save during listing was lost or counted as a Drive change");
+            return;
+        }
+        try { await Scan(); throw new InvalidOperationException("Merged an unproved listing"); }
+        catch (InventoryIncompleteException e) when (e.Message == (saved == null ? Text.Get(TextKey.FolderListIncomplete) : Drive.Changed)) { }
+        Check.Require(checks.SequenceEqual(saved == null ? [] : new[] { scoped ? saved : "walk" }) &&
+            Find(path)?.Remote == old && Find("Top/device") == null && Find("B") == null &&
+            await db.Observed.RemoteCursorAsync(pair.Id, default) == saved && db.Pairs.Find(pair.Id)!.Rules.Exclusions.SequenceEqual(pair.Rules.Exclusions),
+            "The discarded scan changed a side, rule or cursor");
+        Check.Require(change switch { "rejoin" => folders.Contains("Top") && folders.Last() == "Keep",
+            "one file" or "file gone" => folders.SequenceEqual(["parent"]), _ => scoped ? folders.Last() == "Top" : folders.SequenceEqual(["parent", "B", "A"]) }, "Wrong scan route");
+        if (change != "moved") return;
+        quiet = true;
+        var fresh = await Scan();
+        Check.Require(fresh.RemoteComplete && fresh.RemoteStart == "walk" && Find("B/x")?.Remote?.Id == old.Id && Find(path)?.Remote == null &&
+            checks.SequenceEqual(["walk", "walk"]), "A fresh walk did not find the moved file or returned the end position");
+    }
+
     public static async Task Run()
     {
-        await Check.All([new(nameof(TickedFolderListing), TickedFolderListing), new(nameof(RangeHistoryListing), RangeHistoryListing),
+        await Check.All([new(nameof(TickedFolderListing), TickedFolderListing),
+            ..from change in new[] { "seen then gone", "moved", "left out", "direct", "rejoin", "one file", "file gone", "no position", "save" }
+              select new Check("Drive: " + change, () => DriveScan(change)), new(nameof(RangeHistoryListing), RangeHistoryListing),
             new("Move between listings", () => ChangeBetweenListings(false)), new("Delete before fallback", () => ChangeBetweenListings(true)),
             new("Respelled folder", () => UnaddressableFolderListing(RelativePaths.StoredPath(@"bad\name"), false)),
             new("Stage folder", () => UnaddressableFolderListing(Path.GetFileName(StageNames.ForExport("folder")), false)),
@@ -356,6 +433,8 @@ internal static class RepairChecks
                 Check.Require(LocalStat.Read(deniedFolder.FullName) is { IsFolder:true, Size:0 },"Fixture must allow metadata-only opens");
                 Check.Require(volume.ReadRangeRoot(pair,deniedFolder.Name,false,scope,null)?.Facts is { IsFolder:true, Size:<0 },
                     "Range observation cannot certify a directory the listed-child open refuses");
+                Check.Require(volume.ReadRangeRoot(pair,deniedFolder.Name,false,scope,null)!.Facts!.FileId == LocalStat.Read(deniedFolder.FullName)!.FileId,
+                    "The refused top of a scanned range lost its file number");
             }
             finally { TestDoubles.AclFixture.Restore(deniedFolder.FullName,originalAcl); }
             await LostBinding();

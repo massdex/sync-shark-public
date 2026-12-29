@@ -54,6 +54,14 @@ internal sealed class StoreConnection : IDisposable
     internal List<T> Rows<T>(SqlKey key, Func<SqliteDataReader, T> map, params (string, object? )[] args)
     {
         using var cmd = Cmd(key, args);
+        return Rows(cmd, map);
+    }
+
+    // A command that is asked again with other values keeps its prepared statement; preparing it takes far longer than running it for one row.
+    internal List<T> Rows<T>(SqliteCommand cmd, Func<SqliteDataReader, T> map, params (string, object? )[] args)
+    {
+        foreach (var (name, value) in args)
+            cmd.Parameters["$" + name].Value = value ?? DBNull.Value;
         using var r = cmd.ExecuteReader();
         var rows = new List<T>();
         while (r.Read())

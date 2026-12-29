@@ -83,7 +83,7 @@ internal static class FolderStatePlanChecks
     }
     /// <summary>Whatever new states a folder and its items get in one Save, and whichever row comes first, each row shows the state from before the Save, with
     /// counts as old as that state. The host uses the first-sync choices of a row exactly when what the row starts from says so. It refuses a Save only
-    /// for a folder or item that would go straight to the other side, and answers every other one in full.</summary>
+    /// for a folder or item that would go straight to the other side, or for an item that is to sync in a folder that is not, and answers every other one in full.</summary>
     private static void ShownUntilTheSave()
     {
         string[] states = [FolderStateChange.Synced, FolderStateChange.NotSynced, FolderStateChange.PcOnly, FolderStateChange.DropboxOnly];
@@ -94,14 +94,19 @@ internal static class FolderStatePlanChecks
                     foreach (var parentFirst in new[] { true, false })
                     {
                         var before = FolderStateChange.Word(kept); var what = $"{before}, folder to {folder}, item to {item}, {(parentFirst ? "folder" : "item")} first";
-                        FolderStateChange[] rows = [new("A", folder), new("A/X", item), new("A/Y", before), new("A/X/Deep")];
+                        FolderStateChange[] rows = [new("A", folder), new("A/X", item), new("A/Y", before == FolderStateChange.Synced && folder != before ? null : before), new("A/X/Deep")];
                         ItemRow[] roots = [Root("A", kept != Kept.Remote, kept != Kept.Local), .. rows.Skip(1).Select(row => Root(row.Path, true, true))];
                         // Never straight to the other side. An item that syncs again before its folder has ended the folder's rule already.
                         bool across = parentFirst ? Across(before, folder) || Across(folder, item) : Across(before, item) || item != FolderStateChange.Synced && Across(before, folder);
+                        bool against = item == FolderStateChange.Synced && folder != FolderStateChange.Synced;
+                        IReadOnlyList<FolderStateOutcome> Planned(params string[] listed) =>
+                            FolderStatePlan.Evaluate(parentFirst ? rows : [.. Enumerable.Reverse(rows)], SettingsParser.Load(), kept is { } rule ? Pair(new Exclusion("A", rule)) : Pair(), roots, Now, true, _ => listed).Rows;
+                        // The host lists what is in a folder only for some rows; a Save that contradicts itself is refused without that, too.
+                        Check.Require(!against || Invalid(() => Planned()), what + ": without the folder's listing it is not refused");
                         IReadOnlyList<FolderStateOutcome> planned;
-                        try { planned = FolderStatePlan.Evaluate(parentFirst ? rows : [.. Enumerable.Reverse(rows)], SettingsParser.Load(), kept is { } rule ? Pair(new Exclusion("A", rule)) : Pair(), roots, Now, true, _ => ["X", "Y"]).Rows; }
-                        catch (ArgumentException) when (across) { continue; }
-                        Check.Require(!across && planned.Count == rows.Length, $"{what}: {planned.Count} answers");
+                        try { planned = Planned("X", "Y"); }
+                        catch (ArgumentException) when (across || against) { continue; }
+                        Check.Require(!across && !against && planned.Count == rows.Length, $"{what}: {planned.Count} answers");
                         foreach (var row in planned)
                         {
                             Check.Require(row.Displayed == before && row.Counts == (kept == null ? FolderStateOutcome.Current : FolderStateOutcome.LastKnown), $"{what}: until the Save it is not {row}");

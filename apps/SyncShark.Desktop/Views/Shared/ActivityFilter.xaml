@@ -52,7 +52,7 @@
       <StackPanel Margin="{StaticResource FilterFieldMargin}"><Label Content="{t:Text Key=Pair}" Target="{Binding ElementName=NoticePair}"/>
         <ComboBox IsSynchronizedWithCurrentItem="True" x:Name="NoticePair" Style="{StaticResource PairChoice}" SelectedValuePath="PairId" SelectedValue="{Binding SelectedPairId,Mode=TwoWay}"/>
       </StackPanel>
-      <StackPanel Margin="{StaticResource FilterFieldMargin}"><Label Content="{t:Text Key=ActivityShow}" Target="{Binding ElementName=NoticeShow}"/>
+      <StackPanel Margin="{StaticResource FilterFieldMargin}" Visibility="{Binding HasIgnored,Converter={StaticResource BooleanToVisibilityConverter}}"><Label Content="{t:Text Key=ActivityShow}" Target="{Binding ElementName=NoticeShow}"/>
         <ComboBox x:Name="NoticeShow" SelectedValuePath="Tag" SelectedValue="{Binding Ignored}" AutomationProperties.Name="{t:Text Key=ActivityShow}">
           <ComboBoxItem Content="{t:Text Key=NoticeShowCurrent}"><ComboBoxItem.Tag><s:Boolean>False</s:Boolean></ComboBoxItem.Tag></ComboBoxItem>
           <ComboBoxItem Content="{t:Text Key=IgnoredRows}"><ComboBoxItem.Tag><s:Boolean>True</s:Boolean></ComboBoxItem.Tag></ComboBoxItem>

@@ -19,13 +19,6 @@ internal sealed partial class HomePage
         button.Id=id;actions.AddView(button);
         return button;
     }
-    private TextView Picker(LinearLayout actions,int id,string sign)
-    {
-        var picker=(TextView)ui.LayoutInflater.Inflate(Resource.Layout.home_picker,actions,false)!;
-        picker.Id=id;actions.AddView(picker);
-        picker.SetCompoundDrawablesRelativeWithIntrinsicBounds(ActivityIcon.Sign(ui,sign),null,ActivityIcon.Sign(ui,GlyphPaths.Down),null);
-        return picker;
-    }
     private LinearLayout Column(ViewGroup parent){var column=new LinearLayout(ui){Orientation=Orientation.Vertical};parent.AddView(column);return column;}
     private static void Show(View view,bool shown)=>view.Visibility=shown?ViewStates.Visible:ViewStates.Gone;
     private static void Name(View action,string? name){action.TooltipText=name;action.ContentDescription=name;}
@@ -43,7 +36,9 @@ internal sealed partial class HomePage
     private void BuildChanges()
     {
         var card=SettingsCard.Card(ui,null);changesTitle=card.FindViewById<TextView>(Resource.Id.card_title)!;
-        periodPicker=Picker(card.FindViewById<LinearLayout>(Resource.Id.card_actions)!,Resource.Id.home_period_picker,GlyphPaths.Clock);
+        ui.LayoutInflater.Inflate(Resource.Layout.home_picker,card.FindViewById<LinearLayout>(Resource.Id.card_actions),true);
+        periodPicker=card.FindViewById<TextView>(Resource.Id.home_period_picker)!;
+        periodPicker.SetCompoundDrawablesRelativeWithIntrinsicBounds(ActivityIcon.Sign(ui,GlyphPaths.Clock),null,ActivityIcon.Sign(ui,GlyphPaths.Down),null);
         periodPicker.Click+=(_,_)=>ChoiceMenu.Show(periodPicker,Periods.Select(p=>(p.Value,T(p.Label))).ToArray(),period,SelectPeriod);
         var column=card.FindViewById<LinearLayout>(Resource.Id.card_body)!;
         totals=new(column,x=>x.Key,x=>{

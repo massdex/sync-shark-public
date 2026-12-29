@@ -14,6 +14,12 @@ public sealed partial class PairsViewModel : ViewModelBase
 {
     /// <summary>The account directory shared by the pair cards and the add-pair dialog.</summary>
     public Connections.ConnectionsViewModel Accounts { get; }
+    /// <summary>The window's choice of device; the pairs of another one are only looked at.</summary>
+    internal Runs.DeviceChoice? Devices { get; init; }
+    /// <summary>Whether the pairs are another device's.</summary>
+    public bool Away => Devices?.Away==true;
+    /// <summary>What the page says without a pair.</summary>
+    public string EmptyText => Devices?.EmptyText(ClientKey.EmptyPairs) ?? ClientText.Get(ClientKey.EmptyPairs);
     /// <summary>The open pair's folder trees.</summary>
     public PairFolders Folders { get; }
     private readonly PairRename renames;
@@ -39,12 +45,12 @@ public sealed partial class PairsViewModel : ViewModelBase
         Rename = Command(async () => { if (renames.Row is {} row) await renames.Commit(row); });
         Add = Bind(AddPairAsync, source => source is null or PairDef);
         ConnectAccount = Restarting(() => Accounts.ConnectAccount(reply => ErrorMessage = reply.IsOk() ? Accounts.ReadFailure : HostOutcomeText.Display(reply)));
-        Remove = Bind(RemovePairAsync, _=>true);
+        Remove = Bind(target => RemovePairAsync(target,host.BindCommand()), _=>true);
         PickFile = Command(() => PickItem(dialogs.PickFile));
         BrowseLocal = Command(() => PickItem(path => dialogs.PickFolder(path), browse:true));
         PickFolder = Command(() => PickItem(path => dialogs.PickFolder(path)));
         KeepOnPc = Command(() => PinItem(true),HasItem); FreeSpace = Command(() => PinItem(false),HasItem);
-        KeepRoots = Bind(async target=>{ if((target as PairInfo??Selected) is {} p) await AcceptRoots(p,OptionKeys.KeepValue); },_=>true); ResetRoots=Bind(async target=>{ if((target as PairInfo??Selected) is {} p) await AcceptRoots(p,OptionKeys.FirstSyncValue); },_=>true);
+        KeepRoots = Bind(async target=>{ if((target as PairInfo??Selected) is {} p) await AcceptRoots(p,OptionKeys.KeepValue,host.BindCommand()); },_=>true); ResetRoots=Bind(async target=>{ if((target as PairInfo??Selected) is {} p) await AcceptRoots(p,OptionKeys.FirstSyncValue,host.BindCommand()); },_=>true);
         AddPreset = Command<string>(preset => {
             Draft = PairDraft.IgnoreText(PairDraft.Ignores(Draft, preset));
             ClearError();
@@ -70,17 +76,17 @@ public sealed partial class PairsViewModel : ViewModelBase
         await SelectAsync(PairDraft.New(source as PairDef,Accounts.Names,configured().Select(p=>p.Definition.Name)));
     }
     // Removes the target (or selected) pair after confirmation; a host that offers to keep or drop its cloud copies asks once more.
-    private async Task RemovePairAsync(object? target) {
+    private async Task RemovePairAsync(object? target,IStructuredHost bound) {
         if ((target as PairInfo ?? Selected) is not {} p || !await ResolveDraft() || !dialogs.Confirm(ConfirmRequest.ForPair(p.Definition,ClientKey.RemoveConfig,ClientKey.RemoveConfigTitle))) return;
-        var result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id));
+        var result=await bound.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id));
         if(result.Status==ApiResult.Choice && ApiExchange.Optional<Removal>(result) is {Choices:{} choices}) {
             if (!choices.Contains(OptionKeys.DownloadValue) || !choices.Contains(OptionKeys.NowValue)) { ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,result); return; }
             var answer=dialogs.Choose(new(ClientText.Get(ClientKey.Remove),p.Definition.Name+Environment.NewLine+ClientText.Get(ClientKey.RemoveCloudCopies),ClientText.Get(ClientKey.RemoveDownload),ClientText.Get(ClientKey.Cancel),false,ClientText.Get(ClientKey.RemoveNow), IsAlternateDestructive: true));
             if(answer==null) return;
-            result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id,answer.Value?OptionKeys.DownloadValue:OptionKeys.NowValue));
+            result=await bound.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id,answer.Value?OptionKeys.DownloadValue:OptionKeys.NowValue));
         }
-        if (HostOutcomeText.TryAgain(result,dialogs) && host.Pairs.FirstOrDefault(row => row.Definition.Id == p.Definition.Id) is {} current) {
-            await RemovePairAsync(current); return;
+        if (HostOutcomeText.TryAgain(result,dialogs) && bound.Pairs.FirstOrDefault(row => row.Definition.Id == p.Definition.Id) is {} current) {
+            await RemovePairAsync(current,bound); return;
         }
         if(result.IsOk() && Selected?.Definition.Id==p.Definition.Id) await SelectAsync(null);
         if(result.IsOk()) Refresh(false); ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,result);
@@ -93,17 +99,20 @@ public sealed partial class PairsViewModel : ViewModelBase
     }
     private async Task Filter(string value) {
         var next=host.Pairs.FirstOrDefault(p=>Matches(p,value));
-        if (selected==null || !Matches(selected,value)) {
+        if (!Away && (selected==null || !Matches(selected,value))) {
             if(!await SelectAsync(next)) { OnPropertyChanged(nameof(Search)); return; }
         }
         if(SetProperty(ref search,value,nameof(Search))) { OnPropertyChanged(nameof(FilterActive)); Refresh(); }
     }
     internal async Task<bool> SelectAsync(PairInfo? next) {
         if(next?.Definition.Id==selected?.Definition.Id) return true;
-        if(!await ResolveDraft()) { OnPropertyChanged(nameof(SelectedRow)); OnPropertyChanged(nameof(Selected)); return false; }
+        if(Away || !await ResolveDraft()) { OnPropertyChanged(nameof(SelectedRow)); OnPropertyChanged(nameof(Selected)); return false; }
         Open(next==null ? null : host.Pairs.FirstOrDefault(p=>p.Definition.Id==next.Definition.Id) ?? (PairDraft.IsUnsaved(next.Definition) ? next : null));
         return next?.Definition.Id==selected?.Definition.Id;
     }
+    /// <summary>Empties the page for another device's pairs, which can have the same IDs.</summary>
+    // Only leaving this device clears its error; one that comes while others are shown is told after the return.
+    internal void Clear(bool leaves) { if(leaves) ClearError(); cards.Clear(); Pairs.Clear(); OnPropertyChanged(nameof(Away)); Open(null); }
     private void Open(PairInfo? next) {
         ClearFolderDraft(); moving=null; RuleInput=""; PathText="";
         selected=next;
@@ -249,7 +258,7 @@ public sealed partial class PairsViewModel : ViewModelBase
             if(at<0) Pairs.Insert(i,row); else if(at!=i) Pairs.Move(at,i);
         }
         while(Pairs.Count>visible.Length) Pairs.RemoveAt(Pairs.Count-1);
-        renames.CloseUnlisted();
+        renames.CloseUnlisted(); OnPropertyChanged(nameof(EmptyText));
         if (changed) NotifySelection();
         Sync.RaiseCanExecuteChanged();
     }

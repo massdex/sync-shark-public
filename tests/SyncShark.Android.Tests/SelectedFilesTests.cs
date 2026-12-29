@@ -10,7 +10,8 @@ internal static class SelectedFilesTests
     internal static readonly string[] Scenarios = ["numbered download", "stage changed before the first name", "stage changed between two names",
         "reserved download name", "download folder gone", "failed download leaves nothing", "note of a download", "folder upload",
         "address of a file on disk", "address of a changed file", "address of a file that is not on disk", "address of a hanging file",
-        "address of an app that does not answer", "address of a file cut short", "names of addresses", "address of a file its app imitates"];
+        "address of an app that does not answer", "address of a file cut short", "names of addresses", "address of a file its app imitates",
+        "address of an imitated file that hangs", "address that turns into an imitated file that hangs"];
 
     private const string Report = "Report.txt", Second = "Report (2).txt", Third = "Report (3).txt";
     private static readonly byte[] Old = [3, 1], Fresh = [2, 7, 5], Foreign = [4, 9, 6, 8];
@@ -34,6 +35,8 @@ internal static class SelectedFilesTests
         "address of a file cut short" => AddressCutShort(disk, ct),
         "names of addresses" => AddressNames(disk, ct),
         "address of a file its app imitates" => CrashProbe.Imitate(global::Android.App.Application.Context, Foreign, open => AddressNotOnDisk(disk, open, default)),
+        "address of an imitated file that hangs" => Unanswered(open => CancelledWhileItHangs(disk, open, _ => File.Exists(SelectedDocuments.ReadBegun), default)),
+        "address that turns into an imitated file that hangs" => Unanswered(open => ExchangedForAHangingFile(disk, open, default)),
         _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, null)
     };
 
@@ -359,28 +362,60 @@ internal static class SelectedFilesTests
         }
     }
 
-    // Notices a cancel that waits for an app that gives nothing more, and one that leaves the copy.
     private static async Task AddressOfHangingFile(TestStorage disk, CancellationToken ct)
     {
-        var copies = Copies();
         var end = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try { await CancelledWhileItHangs(disk, () => SelectedDocuments.Pipe(Fresh, end: end.Task), made => made.Any(copy => new FileInfo(copy).Length == Fresh.Length), ct); }
+        finally { end.SetResult(); }
+    }
+
+    // The mark of an earlier run would pass for a read of this one.
+    private static async Task Unanswered(Func<Func<ParcelFileDescriptor>, Task> use)
+    {
+        File.Delete(SelectedDocuments.ReadBegun);
+        try { await CrashProbe.Imitate(global::Android.App.Application.Context, SelectedDocuments.Unanswered, use); }
+        finally { File.Delete(SelectedDocuments.ReadBegun); }
+    }
+
+    // Notices a file that is read before it is refused: its app gave a file on disk when it was picked and never answers a read of this one.
+    private static async Task ExchangedForAHangingFile(TestStorage disk, Func<ParcelFileDescriptor> open, CancellationToken ct)
+    {
+        var path = Path.Combine(disk.Root, Report);
+        File.WriteAllBytes(path, SelectedDocuments.Unanswered);
+        var picked = false;
+        var (_, body) = await Picked(disk, SelectedDocuments.Serve(new(Report, null, null, () =>
+        {
+            if (picked) return open();
+            picked = true;
+            return SelectedDocuments.OnDisk(path);
+        })), ct);
+        using var opened = body;
         try
         {
-            var address = SelectedDocuments.Serve(new(Report, null, null, () => SelectedDocuments.Pipe(Fresh, end: end.Task)));
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var cloud = new FakeDropbox(TimeProvider.System);
-            var sending = Send(disk, cloud, address, "/" + Report, stop.Token);
-            while (Copies().Except(copies).All(copy => new FileInfo(copy).Length != Fresh.Length))
-            {
-                ct.ThrowIfCancellationRequested();
-                Check.Require(!sending.IsCompleted, "The upload ended before its file did");
-                await Task.Yield();
-            }
-            stop.Cancel();
-            await RequireCancelled(sending, ct);
-            Check.Require(Copies().SequenceEqual(copies) && cloud.History.Count == 0, "The cancelled upload left its copy or reached Dropbox");
+            await body.ReadExactlyAsync(new byte[1], ct);
+            throw new InvalidDataException("Another file was read on");
         }
-        finally { end.SetResult(); }
+        catch (IOException) { }
+        Check.Require(body.Failure is ChangedUnderneathException { Path: Report } && !File.Exists(SelectedDocuments.ReadBegun), "The other file was read, or the reason is " + body.Failure);
+    }
+
+    // Notices a cancel that waits for an app that gives nothing more, and one that leaves the copy. The cancel comes once the new copies, or a mark, show that the app was read.
+    private static async Task CancelledWhileItHangs(TestStorage disk, Func<ParcelFileDescriptor> open, Func<IEnumerable<string>, bool> hangs, CancellationToken ct)
+    {
+        var copies = Copies();
+        var address = SelectedDocuments.Serve(new(Report, null, null, open));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var cloud = new FakeDropbox(TimeProvider.System);
+        var sending = Task.Run(() => Send(disk, cloud, address, "/" + Report, stop.Token), ct);
+        while (!hangs(Copies().Except(copies)))
+        {
+            ct.ThrowIfCancellationRequested();
+            Check.Require(!sending.IsCompleted, "The upload ended before its file did");
+            await Task.Yield();
+        }
+        stop.Cancel();
+        await RequireCancelled(sending, ct);
+        Check.Require(Copies().SequenceEqual(copies) && cloud.History.Count == 0, "The cancelled upload left its copy or reached Dropbox");
     }
 
     // Notices a cancel that does not reach an app which is asked about its file and has not answered, and one that passes for a file that failed.

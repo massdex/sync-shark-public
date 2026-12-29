@@ -29,19 +29,20 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
         rows=new(Row);
         settings??=SettingsParser.Load();
         RetentionDays=settings.LogRetentionDays;
-        pages=new(dispatcher,commands,this,settings.StoragePageSize);
         Devices=new(dispatcher,commands) {Account=()=>Account(),AccountNames=()=>AccountNames(),Usable=()=>CanAct,
-            Picked=()=>ApplyPairsAsync(own,CanAct),Arrived=()=>ApplyPairsAsync(own,CanAct,refresh:pages.AtNewest)};
+            Picked=()=>ApplyPairsAsync(own,CanAct),Arrived=()=>ApplyPairsAsync(own,CanAct,refresh:pages!.AtNewest)};
+        Host=new(commands,()=>Account(),Devices);
+        pages=new(dispatcher,Host,this,settings.StoragePageSize);
         shownDevice=Devices.Selected;
         Devices.PropertyChanged+=(_,e)=>{
             if (e.PropertyName==nameof(Devices.Loading)) OnPropertyChanged(nameof(RowsExpected));
-            if (e.PropertyName==nameof(Devices.Subtitle)) { OnPropertyChanged(nameof(FollowText)); if (ReadError==null) OnPropertyChanged(nameof(HeaderStatus)); }
+            if (e.PropertyName==nameof(Devices.Tip)) { OnPropertyChanged(nameof(FollowText)); if (ReadError==null) OnPropertyChanged(nameof(HeaderStatus)); }
             if (e.PropertyName!=nameof(Devices.Message)) return;
             foreach(var name in new[]{nameof(ReadError),nameof(HeaderStatus),nameof(RunsEmptyState),nameof(EmptyText)}) OnPropertyChanged(name);
             Retry?.RaiseCanExecuteChanged();
         };
         External=external;
-        SyncNowCommand=PairActions.PairAction(commands,target=>target as PairInfo ?? RepairTarget,text=>{if(Devices.Away)return; ActionMessage=text; OnPropertyChanged(nameof(ActionMessage));},
+        SyncNowCommand=PairActions.PairAction(Host,target=>target as PairInfo ?? RepairTarget,text=>{if(Devices.Away)return; ActionMessage=text; OnPropertyChanged(nameof(ActionMessage));},
             available:()=>CanAct && !Devices.Away,canStart:()=>!SyncNowCommand!.IsExecuting);
         SyncNowCommand.CanExecuteChanged+=(_,_)=>OnPropertyChanged(nameof(RepairTarget));
         Choices = new(Changed);
@@ -61,7 +62,9 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     internal int RetentionDays { get; init; }
     public string RetentionText => ClientText.Format(ClientKey.DayCount,RetentionDays);
 
-    /// <summary>The devices whose activity this page can show.</summary>
+    /// <summary>What the pages of the chosen account and device read and act on.</summary>
+    internal AccountHost Host { get; }
+    /// <summary>The window's choice of device.</summary>
     public DeviceChoice Devices { get; }
 
     /// <summary>The shown pair's live Repair action; the aggregate and another device's pairs have none.</summary>
@@ -108,7 +111,7 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     public string? ReadError => Devices.Message ?? ErrorMessage ?? UnreadableText;
     public string HeaderStatus => ReadError ?? FollowText;
     public bool Snapshot => !pages.FollowedPairs.Any();
-    public string FollowText => Devices.Subtitle ?? (Snapshot ? ClientText.Get(ClientKey.ActivitySnapshot)
+    public string FollowText => Devices.Tip ?? (Snapshot ? ClientText.Get(ClientKey.ActivitySnapshot)
         : ClientText.Format(ClientKey.ActivityFollowing,string.Join(", ",PairOptions.IntersectBy(pages.FollowedPairs,p => p.PairId).Select(p => p.Name))));
     private DateTime Today => Clock.GetLocalNow().Date;
     internal string HistoryPeriod => RetentionDays==ActivityFilter.Days(ActivityFilter.ThirtyDays)?ActivityFilter.ThirtyDays:ActivityFilter.Retention;
@@ -118,7 +121,6 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     internal void SetVisible(bool value)
     {
         pages.SetVisible(value);
-        Devices.SetVisible(value);
         if (value && CanAct && pages.Opened == null) _ = Load();
     }
     internal Task<bool> Scroll(ActivityRead direction, int demand) => pages.Scroll(direction, demand);
@@ -155,7 +157,6 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     {
         if (!usable) OperationCategory=null;
         own=pairs;
-        if (requestedPair!=null && Devices.Away) Devices.Leave(); // Home, the tray and Explorer ask for a pair of this device.
         if (Devices.Away) pairs=Devices.Pairs;
         bool wordsChanged = Choices.UseDevice(Devices.Chosen?.Word);
         bool switched=shownDevice!=Devices.Selected;

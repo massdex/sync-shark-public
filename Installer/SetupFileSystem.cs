@@ -29,6 +29,8 @@ public sealed class SetupFileSystem : IDisposable
     private const uint ReparsePointAttribute = 0x400;
     private const uint OfflineAttribute = 0x1000;
     private const int NativeProcessName = 1; // PROCESS_NAME_NATIVE, winbase.h
+    /// <summary>ERROR_ACCESS_DENIED, winerror.h: Rename refused a folder, usually because something below it is open.</summary>
+    public const int AccessDenied = 5;
     /// <summary>ERROR_SHARING_VIOLATION, winerror.h: another program has the object open.</summary>
     public const int SharingViolation = 32;
     /// <summary>ERROR_DIR_NOT_EMPTY, winerror.h: Delete refused a folder that still has content.</summary>

@@ -85,7 +85,8 @@ public sealed partial class FilesViewModel
     {
         Preview = Command(LoadPreview, () => Live && Selected.Count == 1 && Selected[0].Item.Preview);
         RenameFile = Command(Rename, () => Bound && Selected.Count == 1);
-        DeleteFiles = Command(() => RunAction(new ItemDelete(Current.Account, Operands()), ClientKey.FilesDelete), () => Bound);
+        DeleteFiles = Command(() => RunAction(new ItemDelete(Current.Account, Operands()), ClientKey.FilesDelete),
+            () => Bound && Selected.All(r => r.Item.IsFolder || !string.IsNullOrEmpty(r.Item.Rev))); // A file is deleted only in the version that was shown.
         UploadPicker = Command(() => UploadPaths(dialogs?.PickFiles() ?? [], Current), () => CanCreate);
         UploadFolder = Command(() => UploadPaths(dialogs?.PickFolder(null) is { } path ? [path] : [], Current, ClientKey.FilesUploadFolder), () => CanCreate);
         CancelPending = Command(() =>

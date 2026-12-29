@@ -13,7 +13,7 @@ internal sealed class RunReader(Host host, LogFiles files, string? downloaded = 
     internal void Evict(string id) => lastRepairs.TryRemove(id, out _);
     internal async Task<(SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string id,CancellationToken ct) {
         if (!lastRepairs.TryGetValue(id,out var prior)) {
-            prior = await files.History(host.Logs,id,host.Settings.LogReadBufferBytes,ct);
+            prior = await files.History(host.Logs,id,host.Settings.StreamCopyBufferBytes,ct);
             if (prior.Complete) lastRepairs.TryAdd(id,prior);
         }
         var live = host.CurrentLog(id)?.Snapshot.Last;
@@ -41,10 +41,11 @@ internal sealed class RunReader(Host host, LogFiles files, string? downloaded = 
             if(previous!=null)yield return previous;
         }
         foreach(var row in Window().OrderByDescending(r=>r.CreationUtc).ThenBy(r=>r.Log,StringComparer.Ordinal)) {
-            var key=(DateTime.MaxValue.Ticks-row.CreationUtc.Ticks).ToString("D19",System.Globalization.CultureInfo.InvariantCulture)+":"+row.Log;
+            var key=NewestFirst(row.CreationUtc,row.Log);
             if(string.CompareOrdinal(key,input.After)>0) yield return (key,row);
         }
     }
+    internal static string NewestFirst(DateTime at,string log) => (DateTime.MaxValue.Ticks-at.Ticks).ToString("D19",System.Globalization.CultureInfo.InvariantCulture)+":"+log;
     internal static int Size(LogLineInfo row) => JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length + 1;
     internal static int Envelope(bool since,bool older) => ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Unrepresentable,
         new LinePage([],long.MaxValue,long.MaxValue,since ? DateTimeOffset.MaxValue : null,long.MaxValue,older ? new(long.MaxValue) : null))).Length;
@@ -60,7 +61,8 @@ internal sealed class RunReader(Host host, LogFiles files, string? downloaded = 
         var path = files.Resolve(Logs,input.Pair,input.Log);
         if (path == null) return new(ApiResult.Invalid);
         try {
-            var log = host.CurrentLog(input.Pair);
+            // No log of another device is written here, also when a pair has the same ID on both.
+            var log = downloaded == null ? host.CurrentLog(input.Pair) : null;
             var snapshot = (log?.Id == input.Log ? log : null)?.Snapshot;
             if (snapshot is { Available:false }) return new(ApiResult.Unreadable);
             long end = snapshot?.Position ?? new FileInfo(path).Length;

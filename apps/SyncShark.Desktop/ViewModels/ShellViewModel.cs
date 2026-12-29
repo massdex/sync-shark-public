@@ -12,9 +12,10 @@ namespace Massdex.SyncShark.Desktop.ViewModels;
 
 /// <summary>
 /// The window shell: the workspace pages, the shared connection state, the startup banner and the
-/// host-change refresh loop. It owns no product state; everything shown comes from one status read.
+/// host-change refresh loop. It owns no product state; the pairs' status comes from one status read
+/// or, for another device, from its reports; the accounts and Activity are read on their own.
 /// </summary>
-// One type: the pages, the tray, the connection panel and the navigation all follow the one status read; a split would need new notifications between its parts.
+// One type: the pages, the tray, the connection panel and the navigation all follow that status read and those reports; a split would need new notifications between its parts.
 public sealed partial class ShellViewModel : ViewModelBase, IDisposable
 {
     private StatusRead lastStatus = new(new(ApiResult.Unavailable), null, []);
@@ -28,6 +29,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         var page=shown && !_disposed ? CurrentViewModel : null;
         homePage.ShowActivity(page==homePage);
         Runs.SetVisible(page==Runs);
+        Runs.Devices.SetVisible(page!=null && (page==homePage || page==PairsPage || page==noticesPage || page==Runs));
         filesPage.SetVisible(page==filesPage && filesItem.IsEnabled);
     }
     private readonly Notices.NoticesViewModel noticesPage;
@@ -63,16 +65,21 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         settings ??= SettingsParser.Load();
         _statusFreshness = new FreshnessGate(dispatcher);
         Runs = new RunsViewModel(dispatcher, released,external,settings) { Account = () => SelectedAccountId, AccountNames = () => Accounts?.Names };
-        Runs.Devices.ChooseAccount = id => ChangeAccount(id);
+        Runs.Devices.ResolveDraft = () => PairsPage!.ResolveDraft();
+        Runs.Devices.Switched = SwitchDevice;
+        Runs.Devices.ReportArrived = () => { ShowPages(home: false); return homePage!.ShowArrived(); };
+        Runs.Devices.HomeSince = () => CurrentViewModel == homePage ? homePage!.Since : null;
+        Runs.Devices.AccountMissing = account => Accounts!.LoadAccounts(account);
         Runs.SetVisible(false);
+        Runs.Devices.SetVisible(false);
         var runsItem = new NavigationItem(ClientText.Get(ClientKey.ActivityTab), "activity", Runs);
-        var scoped = new AccountHost(released, () => SelectedAccountId);
+        var scoped = Runs.Host;
         var connections = Accounts = new Connections.ConnectionsViewModel(released, external, () => SelectedAccountId, dialogs);
-        var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external, accounts: connections, settings: settings) { IsShown = () => _hostUsable && CurrentViewModel == noticesPage && releaseHost.UnavailableReason == null };
+        var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external, accounts: connections, settings: settings) { Devices = Runs.Devices, IsShown = () => _hostUsable && CurrentViewModel == noticesPage && releaseHost.UnavailableReason == null };
         filesPage=new(released,Accounts,external,()=>SelectView(connections),()=>SelectedAccountId=string.Empty,dialogs);
         filesItem=new(ClientText.Get(ClientKey.FilesTab),"folder",filesPage);
         Accounts.PropertyChanged += AccountsChanged;
-        var pairs = new PairsViewModel(scoped, dialogs, external, connections, () => released.Pairs);
+        var pairs = new PairsViewModel(scoped, dialogs, external, connections, () => released.Pairs) { Devices = Runs.Devices };
         PairsPage = pairs;
         Tray = new TrayViewModel(host, dispatcher, released, () => ShowWindowRequested?.Invoke(), OpenPairFromTray,
             () => QuitRequested?.Invoke(), dialogs, external, PairsPage.ResolveDraft, settings) {Account=() => SelectedAccountId.Length == 0 ? null : AccountName.Label(Accounts.Names, SelectedAccountId)};
@@ -115,7 +122,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
     {
         // One read: navigating to the page refreshes it; when it is already shown, refresh it here.
         void OpenNotices(string? id) {
-            notices.ShowVisible(released.Pairs.FirstOrDefault(p => p.Definition.Id == id));
+            notices.ShowVisible(scoped.Pairs.FirstOrDefault(p => p.Definition.Id == id));
             if (_hostUsable && CurrentViewModel == notices) notices.Refresh();
             else SelectView(notices);
         }
@@ -124,7 +131,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         }, OpenNotices, dialogs, _dispatcher, external, (id, show, period, kind) => {
             Runs.SetHomeFilters(show, period, kind);
             SelectView(Runs, id ?? PairOption.All.PairId);
-        }, reader: host, settings: settings) {Account=()=>SelectedAccountId, Logs=(released as LiveHost)?.Logs};
+        }, reader: host, settings: settings, devices: Runs.Devices) {Account=()=>SelectedAccountId, Logs=(released as LiveHost)?.Logs};
     }
 
     private void AccountsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -133,7 +140,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         if (e.PropertyName != nameof(Accounts.Names)) return;
         if (SelectedAccountId.Length != 0 && !Accounts.Names.ContainsKey(SelectedAccountId)) _ = ChangeAccount(string.Empty, chosen: false);
         OnPropertyChanged(nameof(AccountOptions));
-        Runs.Devices.KeepIn(SelectedAccountId);
+        if (Runs.Devices.KeepIn(SelectedAccountId)) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting);
         OnPropertyChanged(nameof(SelectedAccountId));
     }
 
@@ -185,12 +192,33 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         Accounts.Leave(); Accounts.ScopeChanged();
         filesPage.Scope(value);
         ApplyTrayStatus(lastStatus with { Pairs = StatusPairs }, _hostUsable);
-        if (CurrentViewModel == homePage) homePage.Refresh();
+        Runs.OperationCategory = null;
+        if (!Runs.Devices.KeepIn(value)) ShowPages(); // A return to this device has shown them.
+        if (readActivity) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
+    }
+    private void ShowPages(bool home = true)
+    {
+        if (home && CurrentViewModel == homePage) homePage.Refresh();
         if (_hostUsable && CurrentViewModel == noticesPage) noticesPage.Refresh();
         PairsPage.Refresh(false);
-        Runs.OperationCategory = null;
-        Runs.Devices.KeepIn(value);
-        if (readActivity) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
+    }
+    // One change of the source: what the pages held of the device before goes, then they read the new one. A device brings its account.
+    private bool SwitchDevice(bool leaves)
+    {
+        homePage.Clear(leaves); noticesPage.Clear(leaves); PairsPage.Clear(leaves);
+        var account = Runs.Devices.Chosen?.Account ?? SelectedAccountId;
+        bool moves = account != SelectedAccountId;
+        if (moves) ApplyAccount(account, readActivity: true); else ShowPages();
+        WindowShown(windowShown);
+        return moves;
+    }
+    // The tray and Explorer ask for a pair of this device.
+    private void ReturnHere()
+    {
+        ShowWindowRequested?.Invoke();
+        if (!Runs.Devices.Away) return;
+        Runs.Devices.Leave();
+        _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting);
     }
     // The tray shows the chosen account's pairs.
     private void ApplyTrayStatus(StatusRead status, bool hostUsable) => Tray.ApplyStatus(status, IsStarting, hostUsable, ScopedPairs);
@@ -497,7 +525,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
 
     private Task OpenPairFromTray(string pairId)
     {
-        ShowWindowRequested?.Invoke();
+        ReturnHere();
         return OpenPair(pairId);
     }
 
@@ -548,7 +576,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
 
     public async Task ShowItemHistory(string pairId,string relativePath,bool isFolder)
     {
-        ShowWindowRequested?.Invoke();
+        ReturnHere();
         await OpenPair(pairId,relativePath.Length==0?null:(relativePath,isFolder));
     }
 

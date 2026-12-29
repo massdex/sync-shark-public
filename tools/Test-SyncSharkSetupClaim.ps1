@@ -23,6 +23,32 @@ try {
 } finally { $holder.Dispose() }
 'PASS Cancel preserves the sharing violation; Retry attempts the claim again.'
 
+# Windows refuses to rename a folder while a file below it is open.
+$from = [IO.Directory]::CreateDirectory((Join-Path $Root ([guid]::NewGuid().ToString('N')))).FullName
+$to = $from + '.moved'
+[IO.File]::WriteAllText((Join-Path $from 'content.txt'), 'held')
+$holder = [IO.File]::OpenRead((Join-Path $from 'content.txt'))
+try {
+    $script:choices = 0
+    function Confirm-SetupClaimRetry { $script:choices++; return $false }
+    $refusal = $null
+    try { Move-SetupFolder $from $to } catch { $refusal = $_.Exception.GetBaseException().NativeErrorCode }
+    if ($script:choices -ne 1) { throw "Setup asked $script:choices times about a refused move that was cancelled; Windows error $refusal." }
+    if ($refusal -ne [SetupFileSystem]::AccessDenied) { throw "Cancel lost the refusal of Windows: $refusal" }
+    if ([SetupFileSystem]::Exists($to) -or -not [IO.File]::Exists((Join-Path $from 'content.txt'))) { throw 'Cancel did not leave the folder in its place.' }
+
+    $script:choices = 0
+    function Confirm-SetupClaimRetry {
+        $script:choices++
+        if ($script:choices -eq 2) { $holder.Dispose() }
+        return $true
+    }
+    Move-SetupFolder $from $to
+    if ($script:choices -ne 2) { throw "Setup asked $script:choices times about a move that was refused twice." }
+    if ([SetupFileSystem]::Exists($from) -or [IO.File]::ReadAllText((Join-Path $to 'content.txt')) -cne 'held') { throw 'Retry did not move the folder.' }
+} finally { $holder.Dispose() }
+'PASS Cancel leaves a refused folder in its place; Retry moves it.'
+
 # An interactive user reads the error, or the warnings of a finished installation, in a dialog; a clean run shows none.
 $script:shown = [Collections.Generic.List[string]]::new()
 function Test-SetupInteractive { return $script:interactive }

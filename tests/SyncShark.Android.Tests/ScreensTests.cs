@@ -189,7 +189,8 @@ internal static class ScreensTests
         await StageLimit.Run("the store takes the ignored notice", token => host.Store.Pairs.IgnoreAsync("pair","blocked",token));
         await RefreshPairs(runner,main);
         runner.RunOnMainSync(()=>Check.Require(sheet.live==null && ReferenceEquals(before,sheet.filter.Reasons) &&
-            sheet.overlay.FindViewById<TextView>(Resource.Id.notice_scope)!.Text!.EndsWith(id,StringComparison.Ordinal),"A2 out of scope and name-only change"));
+            sheet.overlay.FindViewById(Resource.Id.notice_filter) is {} funnel && funnel.TooltipText==funnel.ContentDescription &&
+            funnel.ContentDescription==string.Join(main.GetString(Resource.String.row_separator),new[]{main.GetString(Resource.String.filters_active),id,Notices.T(ClientKey.NoticeShowCurrent)}),"A2 out of scope and name-only change"));
         await StageLimit.Run("the store takes the ignored notice", token => host.Store.Pairs.IgnoreAsync(id,leaf,token));
         await RefreshPairs(runner,main);
         await UiWait.Rendered(runner,main,()=>list.Count==0 && !Bulk(sheet).IsShown && sheet.filter.Scope is [{Count:0}] &&
@@ -844,6 +845,11 @@ internal static class ScreensTests
                 Check.Require(Words(off)!.CurrentTextColor!=usable,"The words of an entry that is switched off look usable");
                 using var bright=Drawn(on); using var grey=Drawn(off);
                 Check.Require(!grey.SameAs(bright),"The sign of an entry that is switched off looks usable");
+                using var expected=global::Android.Graphics.Bitmap.CreateBitmap(grey.Width,grey.Height,global::Android.Graphics.Bitmap.Config.Argb8888!)!;
+                using var canvas=new global::Android.Graphics.Canvas(expected);
+                var sign=ActivityIcon.Sign(main,GlyphPaths.Copy); sign.SetBounds(0,0,grey.Width,grey.Height);
+                sign.SetTintList(global::Android.Content.Res.ColorStateList.ValueOf(new global::Android.Graphics.Color(Words(off)!.CurrentTextColor))); sign.Draw(canvas);
+                Check.Require(grey.SameAs(expected),"The sign of an entry that is switched off has another colour than its words");
             });
         } finally { runner.RunOnMainSync(menu.Dismiss); }
         await UiWait.Rendered(runner,main,()=>main.HasWindowFocus,"the menu closes");
@@ -1108,7 +1114,7 @@ internal static class ScreensTests
             var buttons=UiWait.Tree(card).OfType<Google.Android.Material.Button.MaterialButton>().Where(b=>b.IsShown).ToArray();
             var notice=buttons.Single(b=>b.ContentDescription==label);
             var red=Google.Android.Material.Color.MaterialColors.GetColor(main,Resource.Attribute.colorError,label);
-            Check.Require(buttons.Length==(id==null?1:2) && notice.TooltipText==label && notice.IconTint!.DefaultColor==red &&
+            Check.Require(buttons.Length==(id==null?2:3) && notice.TooltipText==label && notice.IconTint!.DefaultColor==red &&
                 notice.Width>=main.Resources!.GetDimensionPixelSize(Resource.Dimension.touch_target) && notice.PerformClick(),label);
         });
         await UiWait.Rendered(runner,main,()=>main.CurrentNotices is {RowsReady:true} sheet && sheet.overlay.IsShowing &&
@@ -1153,6 +1159,7 @@ internal static class ScreensTests
             ShellNavigationTests.Pick(runner,()=>main.Page.FindViewById(Resource.Id.home_pair_picker),original);
             await CardNotices(runner,main,"pair",1);
             await Expect("1",original);
+            await ShellNavigationTests.Entries(runner,main,()=>main.Page.FindViewById(Resource.Id.home_pair_picker),true,original,ClientText.Get(ClientKey.AllPairs),other);
             ShellNavigationTests.Pick(runner,()=>main.Page.FindViewById(Resource.Id.home_pair_picker),ClientText.Get(ClientKey.AllPairs));
             await StageLimit.Run("the store takes the name", token => fixture.Store.Pairs.SetNameAsync(other, renamed, token));
             await RefreshPairs(runner, main);
@@ -1166,8 +1173,8 @@ internal static class ScreensTests
         }
         await Expect("1", original);
         runner.RunOnMainSync(() => Check.Require(main.Page.FindViewById(Resource.Id.home_pair_picker) is { IsShown: true } picker && picker.TooltipText ==
-            original && !main.Page.FindViewById(Resource.Id.home_pair_name)!.IsShown,
-            "Removing the selected pair shows the only one left, a paused one without its own line"));
+            original && !picker.Activated && main.Page.FindViewById<TextView>(Resource.Id.home_pair_name) is { IsShown: true } name && name.Text == original,
+            "Removing the selected pair shows the only one left with its name, and without the dot"));
     }
     private static async Task AllPairsActivity(Instrumentation runner,Main main,TestHost fixture)
     {

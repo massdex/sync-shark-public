@@ -12,7 +12,7 @@ public sealed class HomePickerTests(WpfTestApp wpf)
     [Fact]
     public void Home_selector_and_folder_cards_show_the_account_label() => wpf.Run(_ => WithHomeWindow((host,shell,main) =>
     {
-        var accounts = Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell && box.SelectedValuePath == "Key");
+        var accounts = Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell && box.ItemsSource is IEnumerable<KeyValuePair<string,string>>);
         Assert.Equal("Value", TextSearch.GetTextPath(accounts));
         Assert.Equal(string.Empty, accounts.SelectedValue);
         Assert.Contains(shell.AccountOptions, option => option.Key == TestHost.WorkAccountId && option.Value == "Work account");
@@ -84,6 +84,7 @@ public sealed class HomePickerTests(WpfTestApp wpf)
             WithHomeWindow((host,shell,main) =>
             {
                 var picker=FindVisualChildren<ComboBox>(main).Single(c=>c.SelectedItem is PairOption);
+                Assert.Equal("link",picker.Tag); // The sign that Pairs has in the navigation.
                 picker.IsDropDownOpen=true; main.UpdateLayout();
                 var popup=(Popup)picker.Template.FindName("PART_Popup",picker);
                 popup.Child.UpdateLayout(); FolderChangesRenderTests.PictureFile((FrameworkElement)popup.Child,"Home-pair-picker",theme);

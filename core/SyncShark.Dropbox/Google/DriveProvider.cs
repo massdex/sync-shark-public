@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 
 namespace SyncShark.Google;
@@ -14,14 +15,43 @@ internal sealed class DriveProvider(DriveApi api, PairDef pair, Func<Cancellatio
     public Task<DeletionRecord?> LastDeletionAsync(string remotePath, CancellationToken ct) => Task.FromResult<DeletionRecord?>(null);
     public int UploadBatchMaximum => batch;
 
-    public async Task<(string FolderId, string NamespaceId)> RootIdAsync(string remoteRoot, CancellationToken ct) =>
-        (await api.ResolveAsync(await open(ct), pair.RemoteRootId!, ct), pair.ConnectionId);
+    public async Task<(string FolderId, string NamespaceId)> RootIdAsync(string remoteRoot, CancellationToken ct)
+    {
+        var cause = TextKey.GoogleReconnect; // Until the folder is asked for, only the sign-in can be at fault.
+        try
+        {
+            var access = await open(ct);
+            cause = TextKey.FolderUnavailable;
+            return (await api.ResolveAsync(access, pair.RemoteRootId!, ct), pair.ConnectionId);
+        }
+        catch (InvalidDataException) { throw new RemoteReadStoppedException(cause, Text.Get(cause)); }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            throw new RemoteReadStoppedException(TextKey.GoogleReconnect, Text.Get(TextKey.GoogleReconnect));
+        }
+    }
 
     public Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct) => new TaskCompletionSource<bool>().Task.WaitAsync(ct);
 
-    // Never report a caught-up cursor when no change feed has attested it.
-    public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) =>
-        throw new RemoteReadStoppedException(TextKey.FolderListIncomplete, Text.Get(TextKey.FolderListIncomplete));
+    public async Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true)
+    {
+        // A quiet Drive is not proof for a one-shot removal or Save.
+        if (!retry) throw new RemoteReadStoppedException(TextKey.FolderListIncomplete, Text.Get(TextKey.FolderListIncomplete));
+        var position = await QuietPosition(cursor, ct) ?? throw new ListingCursorResetException(null, Text.Get(TextKey.GoogleDriveChanged));
+        return new([], position, false);
+    }
+
+    public Func<string?, CancellationToken, Task> ValidateListing => async (cursor, ct) =>
+    {
+        if (await QuietPosition(cursor, ct) == null) throw new InventoryIncompleteException(Text.Get(TextKey.GoogleDriveChanged), null);
+    };
+
+    private async Task<string?> QuietPosition(string? cursor, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(cursor)) throw DriveApi.Incomplete();
+        await RootIdAsync(pair.RemoteRoot, ct);
+        return await changes.QuietPosition(cursor, ct);
+    }
 
     private Task<IReadOnlyList<WriteResult>> Refuse(int count) => Task.FromResult<IReadOnlyList<WriteResult>>(
         Enumerable.Repeat(new WriteResult(Outcome.Permanent, null, pending.ToString(), null), count).ToArray());

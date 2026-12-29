@@ -25,30 +25,25 @@ internal static class OneTurnEndCheck
         var reader = DispatchProxy.Create<IRemoteReader, MorePages>(); var account = (MorePages)(object)reader; account.Cloud = f.cloud;
         await using var volume = new VolumeFeed(Path.GetPathRoot(f.pair.LocalRoot)!, f.db.Observed, new RepairChecks.Log(), journal);
         var observer = DispatchProxy.Create<ILocalObserver, WaitedFor>(); var waited = (WaitedFor)(object)observer; waited.Volume = volume;
-        using var ended = new CancellationTokenSource(); var pump = volume.RunAsync(ended.Token);
-        try
+        await Reading(volume, () => Running(f, observer, start, reader, f.cloud, async (loop, sent, until) =>
         {
-            await Running(f, observer, start, reader, f.cloud, async (loop, sent, until) =>
-            {
-                await until("the pair is idle", () => loop.Status.Phase == PairPhase.Idle);
-                account.MoreFollows = true;
-                f.cloud.User.CreateFolder("/Parent/Q"); f.cloud.User.Create("/Parent/Q/there", [4]);
-                await until("the first page is stored", () => account.Asked.Task.IsCompleted);
-                File.WriteAllBytes(f.At("two"), [3]); File.Delete(f.At("gone")); Directory.Move(f.At("P"), f.At("Q")); var page = journal.Now;
-                File.Move(f.At("Q/f"), f.At("R/f")); var last = journal.Now;
-                journal.Tell(last, page);
-                await until("the rename is stored", () => volume.CaughtUp(f.pair.Id, page));
-                account.Release.SetResult();
-                await until("the turn behind them is over", () => f.Row("two")?.Base != null && (loop.Status.Phase == PairPhase.Idle || waited.End == last));
-                Check.Require(f.cloud.Snapshot(f.pair.RemoteRoot).Entries.Any(e => e.Facts?.Id == pulled), "A file that was moved on the PC was deleted in Dropbox: " + string.Join(", ", sent));
-                journal.Tell(last, last);
-                await until("all is synced", () => volume.CaughtUp(f.pair.Id, last) && RepairChecks.Quiet(loop, f.db, f.pair, default));
-                Check.Require((await f.InDropbox("R/f"))?.Id == pulled && (await f.InDropbox("Q/g"))?.Id == stayed && await f.InDropbox("P") == null, "The moved items lost their history in Dropbox: " + string.Join(", ", sent));
-                Check.Require(File.Exists(f.At("Q/there")), "The file of the folder in Dropbox did not come: " + string.Join(", ", sent));
-                Check.Require(await f.InDropbox("gone") == null, "The deleted file stayed in Dropbox: " + string.Join(", ", sent));
-            });
-        }
-        finally { await RepairChecks.Stopped(pump, ended); }
+            await until("the pair is idle", () => loop.Status.Phase == PairPhase.Idle);
+            account.MoreFollows = true;
+            f.cloud.User.CreateFolder("/Parent/Q"); f.cloud.User.Create("/Parent/Q/there", [4]);
+            await until("the first page is stored", () => account.Asked.Task.IsCompleted);
+            File.WriteAllBytes(f.At("two"), [3]); File.Delete(f.At("gone")); Directory.Move(f.At("P"), f.At("Q")); var page = journal.Now;
+            File.Move(f.At("Q/f"), f.At("R/f")); var last = journal.Now;
+            journal.Tell(last, page);
+            await until("the rename is stored", () => volume.CaughtUp(f.pair.Id, page));
+            account.Release.SetResult();
+            await until("the turn behind them is over", () => f.Row("two")?.Base != null && (loop.Status.Phase == PairPhase.Idle || waited.End == last));
+            Check.Require(f.cloud.Snapshot(f.pair.RemoteRoot).Entries.Any(e => e.Facts?.Id == pulled), "A file that was moved on the PC was deleted in Dropbox: " + string.Join(", ", sent));
+            journal.Tell(last, last);
+            await until("all is synced", () => volume.CaughtUp(f.pair.Id, last) && RepairChecks.Quiet(loop, f.db, f.pair, default));
+            Check.Require((await f.InDropbox("R/f"))?.Id == pulled && (await f.InDropbox("Q/g"))?.Id == stayed && await f.InDropbox("P") == null, "The moved items lost their history in Dropbox: " + string.Join(", ", sent));
+            Check.Require(File.Exists(f.At("Q/there")), "The file of the folder in Dropbox did not come: " + string.Join(", ", sent));
+            Check.Require(await f.InDropbox("gone") == null, "The deleted file stayed in Dropbox: " + string.Join(", ", sent));
+        }));
     }
 
     // An item is gone on the PC, or a first sync that matches the PC exactly found it in Dropbox only. Its deletion is planned behind an upload, and the item comes back under its name before that ends.
@@ -137,7 +132,7 @@ internal static class OneTurnEndCheck
     // The pair's first turn uploads a new file, and its deletions come after that. The upload ends once this has happened meanwhile.
     private static async Task DuringUpload(SyncedPair f, Func<Task> meanwhile, Func<IEnumerable<string>, Task> check)
     {
-        var writer = DispatchProxy.Create<IRemoteWriter, FirstUpload>(); var upload = (FirstUpload)(object)writer; upload.Cloud = f.cloud;
+        var writer = FirstUpload.Of(f.cloud, out var upload);
         File.WriteAllBytes(f.At("one"), [2]); await f.Observe(f.Seen("one"));
         await using var volume = new VolumeFeed(Path.GetPathRoot(f.pair.LocalRoot)!, f.db.Observed, new RepairChecks.Log());
         await Running(f, ReadToTheEnd.Of(volume), ReadToTheEnd.Start, f.cloud, writer, async (loop, sent, until) =>
@@ -152,12 +147,12 @@ internal static class OneTurnEndCheck
 
     // The pair's own loop, from this position of the PC and from what Dropbox holds now.
     internal static async Task Running(SyncedPair f, ILocalObserver observer, JournalPosition start, IRemoteReader reader, IRemoteWriter writer,
-        Func<PairLoop, IEnumerable<string>, Func<string, Func<bool>, Task>, Task> check)
+        Func<PairLoop, IEnumerable<string>, Func<string, Func<bool>, Task>, Task> check, Action<string>? told = null)
     {
         await f.db.Observed.ApplyLocalAsync(f.pair.Id, [], start, default);
         await f.db.Observed.ApplyRemoteAsync(f.pair.Id, [], f.cloud.Snapshot(f.pair.RemoteRoot).Cursor, default);
         var sent = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        var log = new RepairChecks.Log(line => { if (line.Split(LogLine.FieldSeparator) is ["Effect", var op, var path, ..]) sent.Enqueue(op + " " + path); });
+        var log = new RepairChecks.Log(line => { told?.Invoke(line); if (line.Split(LogLine.FieldSeparator) is ["Effect", var op, var path, ..]) sent.Enqueue(op + " " + path); });
         var loop = new PairLoop(f.db.Pairs.Find(f.pair.Id)!, f.db, observer, f.Files, _ => new((reader, writer)), SettingsParser.Load(), log, TimeProvider.System);
         using var stop = new CancellationTokenSource(); var running = loop.RunAsync(stop.Token);
         try
@@ -170,19 +165,28 @@ internal static class OneTurnEndCheck
         finally { await RepairChecks.Stopped(running, stop); }
     }
 
-    /// <summary>The real change journal of the drive; the check says where it ends and how far its pages can be read.</summary>
-    private sealed class PagedJournal(string drive) : IVolumeJournal
+    // The reader of the PC's change journal runs meanwhile.
+    internal static async Task Reading(VolumeFeed volume, Func<Task> check)
+    {
+        using var ended = new CancellationTokenSource(); var pump = volume.RunAsync(ended.Token);
+        try { await check(); }
+        finally { await RepairChecks.Stopped(pump, ended); }
+    }
+
+    /// <summary>The real change journal of the drive; the check says where it ends, or leaves that to the drive, and how far its pages can be read.</summary>
+    internal sealed class PagedJournal(string drive) : IVolumeJournal
     {
         private readonly UsnJournal real = new();
         private readonly Lock told = new();
-        private JournalPosition end = null!, readable = null!;
+        private JournalPosition? end;
+        private JournalPosition readable = null!;
         private TaskCompletionSource more = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal JournalPosition Now => real.Retained(drive).Tail;
-        internal void Tell(JournalPosition last, JournalPosition page)
+        internal void Tell(JournalPosition? last, JournalPosition page)
         {
             lock (told) { (end, readable) = (last, page); more.TrySetResult(); more = new(TaskCreationOptions.RunContinuationsAsynchronously); }
         }
-        public (ulong First, JournalPosition Tail) Retained(string root) { lock (told) return (real.Retained(root).First, end); }
+        public (ulong First, JournalPosition Tail) Retained(string root) { lock (told) { var (first, tail) = real.Retained(root); return (first, end ?? tail); } }
         public async Task<NtfsUsnPage> ReadAsync(string root, JournalPosition from, JournalPosition? to, int bytes, CancellationToken ct)
         {
             while (true)
@@ -212,6 +216,11 @@ internal static class OneTurnEndCheck
     {
         internal SyncShark.Cases.Tests.Fakes.FakeDropbox Cloud = null!;
         internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously), Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal static IRemoteWriter Of(SyncShark.Cases.Tests.Fakes.FakeDropbox cloud, out FirstUpload upload)
+        {
+            var writer = Create<IRemoteWriter, FirstUpload>(); upload = (FirstUpload)(object)writer; upload.Cloud = cloud;
+            return writer;
+        }
         protected override object? Invoke(MethodInfo? method, object?[]? args) =>
             method!.Name == nameof(IRemoteWriter.UploadAsync) ? Upload((IReadOnlyList<UploadItem>)args![0]!, (CancellationToken)args[1]!) : method.Invoke(Cloud, BindingFlags.DoNotWrapExceptions, null, args, null);
         private async Task<IReadOnlyList<WriteResult>> Upload(IReadOnlyList<UploadItem> items, CancellationToken ct)

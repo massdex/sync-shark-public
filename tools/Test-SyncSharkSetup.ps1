@@ -23,8 +23,9 @@ function Invoke-SetupVariant([string]$Source, [string]$Case, [string]$Archive, [
     [IO.File]::WriteAllText((Join-Path $Case 'setup.ps1'), $Source)
     $child = Join-Path $Case 'child.ps1'
     [IO.File]::WriteAllText($child, "param(`$Archive,`$Install)`r`ntry { . (Join-Path `$PSScriptRoot 'setup.ps1') -FunctionsOnly; $Action } catch { [Console]::Error.WriteLine(`$_.Exception.Message); exit 1 }")
-    $process = Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', ('"' + $child + '"'), ('"' + $Archive + '"'), ('"' + $Install + '"')) -PassThru -Wait -RedirectStandardOutput (Join-Path $Case 'stdout.log') -RedirectStandardError (Join-Path $Case 'stderr.log')
-    try { return $process.ExitCode } finally { $process.Dispose() }
+    $process = Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', ('"' + $child + '"'), ('"' + $Archive + '"'), ('"' + $Install + '"')) -PassThru -RedirectStandardOutput (Join-Path $Case 'stdout.log') -RedirectStandardError (Join-Path $Case 'stderr.log')
+    # Not Start-Process -Wait, which also waits for a program that setup started. The handle keeps the exit code readable.
+    try { $null = $process.Handle; $process.WaitForExit(); return $process.ExitCode } finally { $process.Dispose() }
 }
 if (-not $Mutant) {
     foreach ($owner in @('Shell','Stage')) { & (Join-Path $PSScriptRoot 'Test-SyncSharkSetupCleanupLaunch.ps1') -OwnershipCheck $owner }

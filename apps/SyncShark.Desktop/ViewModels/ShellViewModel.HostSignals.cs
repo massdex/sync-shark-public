@@ -18,8 +18,8 @@ public sealed partial class ShellViewModel
         if(error!=null) return;
         var repairChanged=lastStatus.Pairs.Zip(rows).Any(x=>(x.First.Activity?.RepairFolder==null)!=(x.Second.Activity?.RepairFolder==null));
         lastStatus=lastStatus with { Pairs=rows };
-        if(repairChanged && CurrentViewModel==PairsPage) PairsPage.Refresh();
-        if(CurrentViewModel==homePage) homePage.RefreshActivity();
+        if(repairChanged && !Runs.Devices.Away && CurrentViewModel==PairsPage) PairsPage.Refresh();
+        if(!Runs.Devices.Away && CurrentViewModel==homePage) homePage.RefreshActivity();
         _=Runs.ApplyPairsAsync(ScopedPairs,!IsStarting);
         Tray.RefreshActivity(lastStatus,IsStarting,ScopedPairs);
     });

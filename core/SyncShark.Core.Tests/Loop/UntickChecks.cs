@@ -59,22 +59,30 @@ internal static class UntickChecks
         internal void Release() { var hold = writer.Hold!; writer.Hold = Reader.DownloadHold = null; hold.SetResult(); }
 
         /// <summary>A pair that is created with F unticked on the kept side, on folders that hold these files.</summary>
-        internal async Task New(string oneSide, string differs, string[] emptied, string[] kept)
+        internal async Task New(string oneSide, string differs, string[] emptied, string[] kept, Func<bool, string, byte[]> content)
         {
             pc = f.Folder.CreateSubdirectory(Name).FullName; f.Cloud.User.CreateFolder("/" + Name);
-            foreach (var path in emptied) Change(true, path, Bytes);
-            foreach (var path in kept) Change(false, path, Bytes);
-            var added = await PairEndpoints.Add(f.Host, new(Name, pc, "/" + Name, "account", differs, oneSide, Rows: [new("F", state)]), default);
+            foreach (var path in emptied) Change(true, path, content(true, path));
+            foreach (var path in kept) Change(false, path, content(false, path));
+            // A first sync takes two files of one size and one second for the same file.
+            foreach (var path in Directory.EnumerateFiles(pc, "*", SearchOption.AllDirectories)) File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(-1));
+            var add = new AddPair(Name, pc, "/" + Name, "account", differs, oneSide, Rows: [new("F", state)]);
+            Named((FolderStates)(await PairEndpoints.Add(f.Host, add with { Preview = true }, default)).Value!);
+            var added = await PairEndpoints.Add(f.Host, add, default);
             Check.Require(added.IsOk(), $"{state}: the pair was not created: {added.Status} {added.ShownReason()}");
             Id = ((PairDef)added.Value!).Id;
         }
         /// <summary>The pair gets another PC folder, with F unticked on the kept side.</summary>
         internal async Task Move(string local)
         {
-            var moved = await new HostApi(f.Host, f.Commands).Call("pair.acceptRoots", new AcceptRoots(Id, OptionKeys.FirstSyncValue, OptionKeys.PcValue, FolderStateChange.Keep, Local: local, Rows: [new("F", state)]));
+            var move = new AcceptRoots(Id, OptionKeys.FirstSyncValue, OptionKeys.PcValue, FolderStateChange.Keep, Local: local, Rows: [new("F", state)]); var api = new HostApi(f.Host, f.Commands);
+            Named(ApiExchange.Optional<FolderStates>(await api.Call("pair.acceptRoots", move with { Preview = true }))!);
+            var moved = await api.Call("pair.acceptRoots", move);
             Check.Require(moved.IsOk(), $"{state}: the pair did not get the other folder: {moved.Status} {moved.ShownReason()}");
             pc = local;
         }
+        /// <summary>The preview names F and the side it goes from.</summary>
+        private void Named(FolderStates preview) => Check.Require(preview.Rows.Single() is { Path: "F" } row && row.Outcome == (PcEmptied ? FolderStateOutcome.RemovePc : FolderStateOutcome.RemoveDropbox), $"{state}: the preview says {preview.Rows.Single()}");
         /// <summary>The untick is stored and nothing is taken off yet.</summary>
         internal void Waits(string path) => Check.Require(Pair(f, Id).Rules is { Removals: [{ Started: false } removal] } rules && removal.Path == path && !rules.Exclusions.Any(e => e.Path == path),
             $"{state}: {path} does not wait: {string.Join(", ", Pair(f, Id).Rules.Removals)}");
@@ -134,6 +142,14 @@ internal static class UntickChecks
         {
             var here = Core.LocalFeed.LocalStat.Read(OnPc(path))?.Size; var there = (await f.Cloud.ReadOneAsync($"/{Name}/{path}", default)).Facts?.Size;
             Check.Require((PcEmptied ? (here, there) : (there, here)) == (emptied, kept), $"{state}: {path} has {here?.ToString() ?? "nothing"} on the PC and {there?.ToString() ?? "nothing"} in Dropbox");
+        }
+        /// <summary>The kept side has exactly these bytes, also where the other version had the same size.</summary>
+        internal async Task Holds(string path, byte[] bytes)
+        {
+            byte[] there;
+            if (PcEmptied) { using var copy = new MemoryStream(); await using var stream = f.Cloud.OpenRevision(KeptCopy(path)); await stream.CopyToAsync(copy); there = copy.ToArray(); }
+            else there = await File.ReadAllBytesAsync(OnPc(path));
+            Check.Require(there.SequenceEqual(bytes), $"{state}: {path} is not the version that was chosen");
         }
         /// <summary>Which copy the kept side holds: a file that went and came back is another one.</summary>
         internal string KeptCopy(string path) => PcEmptied ? f.Cloud.Snapshot("/" + Name).Entries.Single(e => PathNames.Same(e.Path, $"/{Name}/{path}")).Facts!.Rev! : Core.LocalFeed.LocalStat.Read(OnPc(path))!.FileId.ToString();

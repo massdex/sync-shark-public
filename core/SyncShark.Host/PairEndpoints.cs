@@ -7,16 +7,16 @@ namespace SyncShark.Host;
 /// <summary>Adds a pair of folders, and accepts or changes the folders of an existing pair.</summary>
 internal static class PairEndpoints
 {
-    // saved holds a restored pair's rules, set before the pair can start.
+    // saved is the pair a restore brings back, maybe into another folder: its rules are set before the new one can start.
     // Its ignore rules are checked but keep their spelling: preparing a saved one again can change what it matches.
-    internal static async Task<ApiResult> Add(Host host,AddPair p,CancellationToken ct,PairRules? saved = null) {
+    internal static async Task<ApiResult> Add(Host host,AddPair p,CancellationToken ct,PairDef? saved = null) {
         if (string.IsNullOrWhiteSpace(p.Name)) return new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired);
         if (!host.LocalFiles.RootExists(p.Local) || !Path.IsPathFullyQualified(p.Local)) throw new InvalidDataException(Text.Get(TextKey.LocalRootMissing,(TextArg.Path,p.Local)));
         if (p.Ignores?.Any(i => i == null || i.Value == null) == true) return new(ApiResult.Invalid,Refusal:TextKey.InvalidIgnoreValue);
         var (policy,oneSide) = FolderStatePlan.Choices(p.FirstSync,p.OneSide,host.Settings);
         if (IgnoreRule.Edit([],null,p.Ignores ?? IgnoreRule.Defaults,out var ignores) is {} error) return new(ApiResult.Refused,Refusal:error);
         var pair = new PairDef(ResourceNames.NewId(),p.Name,PathNames.NormalizeLocalPath(p.Local),DropboxRoot(p.Remote),
-            DropboxProtocol.ProviderId,p.Account,(saved ?? new([],ignores)) with { FirstSyncs = [new("",policy,oneSide)] },null,null);
+            DropboxProtocol.ProviderId,p.Account,(saved?.Rules ?? new([],ignores)) with { FirstSyncs = [new("",policy,oneSide)] },null,null);
         var scope = NewScope(host, pair, p.Rows);
         if (p.Preview) return new(ApiResult.Ok,scope);
         if (host.Paired(pair) is {} paired) return paired; // Before the download below: a pair that is not added changes nothing.
@@ -25,7 +25,7 @@ internal static class PairEndpoints
         pair = pair with { Roots = roots, LocalDriveType = type };
         // What Dropbox's own app ignores stays out of a new pair, unless the user chose a state for that very item.
         var ignored = (await host.LocalFiles.IgnoredByDropboxAsync(pair,ct)).Where(path => p.Rows?.Any(row => PathNames.Same(row.Path,path)) != true &&
-            saved?.Exclusions.Any(rule => PathNames.Same(rule.Path,path)) != true).ToArray();
+            saved?.Rules.Exclusions.Any(rule => PathNames.Same(rule.Path,path)) != true).ToArray();
         if (ignored.Length != 0) scope = NewScope(host, pair, [.. p.Rows ?? [], .. ignored.Select(path => new FolderStateChange(path,FolderStateChange.NotSynced))]);
         pair = pair with { Rules = scope.Rules };
         var interrupted = new ApiResult(ApiResult.Refused,Refusal:TextKey.PairAddInterrupted);
@@ -33,7 +33,7 @@ internal static class PairEndpoints
         if (await host.Download(pair,false,false,p.Download,ct) is {} question) return question;
         var added = await host.Mutate(async () => {
             if (!host.Providers.StillBound(pair,reader)) return interrupted;
-            if (host.Paired(pair) is {} paired) return paired; // Another request can have added it since.
+            if ((host.Paired(pair) ?? (saved == null ? null : host.Paired(saved))) is {} paired) return paired; // Another request can have added it, or the saved pair itself, since.
             await host.Add(pair,ct,p.Download);
             host.Changes.Changed();
             return new(ApiResult.Ok,host.Store!.Pairs.Find(pair.Id)!);

@@ -17,26 +17,28 @@ internal sealed class LogReader
     }
 
     /// <summary>
-    /// Lists a pair's logs that can hold lines from <paramref name="since"/> on and reads each in turn; a log that ended before the period
+    /// Lists a pair's logs that can hold lines from the time asked on and reads each in turn; a log that ended before the period
     /// holds nothing to show. Returns the failed reply when the listing stopped short, including a continuation that does not advance;
-    /// null when it completed or was cancelled.
+    /// the partial reply when it completed but another device's logs are not all here; null when it completed or was cancelled.
     /// </summary>
-    internal static async Task<ApiResult?> ReadLogs(IHostClient host,string pair,DateTime since,Func<RunInfo,Task> read,CancellationToken ct)
+    internal static async Task<ApiResult?> ReadLogs(IHostClient host,RunList request,Func<RunInfo,Task> read,CancellationToken ct)
     {
-        string? after=null;
+        ApiResult? partial=null;
         do {
             if(ct.IsCancellationRequested) return null;
-            var reply=await host.ListLogsAsync(new(pair,after,since.ToUniversalTime()),ct);
+            var reply=await host.ListLogsAsync(request,ct);
             if(ct.IsCancellationRequested) return null;
-            if(!reply.IsOk() || ApiExchange.Optional<Page<RunInfo>>(reply) is not {} page) return reply.IsOk() ? new(ApiResult.Malformed) : reply;
+            if(reply.Status==ApiResult.Faults.Partial) partial=reply;
+            else if(!reply.IsOk()) return reply;
+            if(ApiExchange.Optional<Page<RunInfo>>(reply) is not {} page) return new(ApiResult.Malformed);
             foreach(var log in page.Items) {
                 if(log.PreviousUtc==null) await read(log);
                 if(ct.IsCancellationRequested) return null;
             }
-            if(page.Next!=null && string.CompareOrdinal(page.Next,after)<=0) return new(ApiResult.Malformed);
-            after=page.Next;
-        } while(after!=null);
-        return null;
+            if(page.Next!=null && string.CompareOrdinal(page.Next,request.After)<=0) return new(ApiResult.Malformed);
+            request=request with { After=page.Next };
+        } while(request.After!=null);
+        return partial;
     }
 
     // A damaged log's answer carries the good lines before the damage.

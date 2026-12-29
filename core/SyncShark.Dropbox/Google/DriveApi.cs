@@ -155,6 +155,9 @@ public sealed class DriveApi(HttpClient? http = null)
         parents.ValueKind == JsonValueKind.Array && parents.GetArrayLength() == 1 &&
         parents[0].ValueKind == JsonValueKind.String ? parents[0].GetString() : null;
 
+    private static JsonValueKind CanList(JsonElement item) => item.TryGetProperty("capabilities", out var caps) &&
+        caps.ValueKind == JsonValueKind.Object && caps.TryGetProperty("canListChildren", out var canList) ? canList.ValueKind : default;
+
     internal static string FileUrl(string id) => id is "." or ".." || string.IsNullOrWhiteSpace(id)
         ? throw new ArgumentException(nameof(id)) : $"{Route("files")}/{Uri.EscapeDataString(id)}";
 
@@ -182,8 +185,7 @@ public sealed class DriveApi(HttpClient? http = null)
         var actual = Value(folder, "id");
         if (!Available(folder) || Value(folder, "mimeType") != Route("folderType") ||
             string.IsNullOrWhiteSpace(actual) || actual == "root" || parentId.Length != 0 && actual != parentId ||
-            !folder.TryGetProperty("capabilities", out var caps) || caps.ValueKind != JsonValueKind.Object ||
-            !caps.TryGetProperty("canListChildren", out var canList) || canList.ValueKind != JsonValueKind.True)
+            CanList(folder) != JsonValueKind.True)
             throw new InvalidDataException(Text.Get(TextKey.FolderUnavailable));
         if (checkName && (Value(folder, "name") is not { Length: > 0 } name || IgnoreRule.IsIgnored(name, true, [IgnoreRule.Reserved])))
             throw new InvalidDataException(Text.Get(TextKey.FolderUnavailable));
@@ -210,10 +212,10 @@ public sealed class DriveApi(HttpClient? http = null)
 
     /// <summary>Streams one parent's inventory. Discard removes provisional rows before a rejected continuation restarts.</summary>
     public Task ListParentAsync(string access, string parent,
-        Func<(string Id, string Name, string Type, string? Version, string? Head, string? Size, string? Modified, string? Hash), Task> emit,
+        Func<(string Id, string Name, string Type, string? Version, string? Head, string? Size, string? Modified, string? Hash, bool Closed), Task> emit,
         Action discard, CancellationToken ct) => ListParentAsync(access, parent, false, (id, name, type, child) => emit((
             id, name, type, Value(child, "version"),
-            Value(child, "headRevisionId"), Value(child, "size"), Value(child, "modifiedTime"), Value(child, "sha256Checksum"))), discard, ct);
+            Value(child, "headRevisionId"), Value(child, "size"), Value(child, "modifiedTime"), Value(child, "sha256Checksum"), CanList(child) == JsonValueKind.False)), discard, ct);
 
     // One Drive parent listing owns page tokens, validates each returned child and restarts from the same query on a discarded token, so splitting that session would divide progress and completeness.
     private async Task ListParentAsync(string access, string parent, bool foldersOnly, Func<string, string, string, JsonElement, Task> emit,

@@ -63,7 +63,7 @@ public sealed partial class PairLoop
             Signal();
         });
     }
-    /// <summary>A Save stored new folder states: observe with them at once; range Repairs and removals run as the loop's next work.
+    /// <summary>A Save stored new folder states, and this is its publish callback: observe with them at once; range Repairs and removals run as the loop's next work.
     /// provenRemovals are the removals the Save proved caught up before it hid their folders.</summary>
     public void RulesSaved(PairRules rules, IEnumerable<PendingRemoval>? provenRemovals = null)
     {
@@ -74,11 +74,11 @@ public sealed partial class PairLoop
     }
     /// <summary>One fresh caught-up check shared by every path of a Save: the PC observation has recorded the journal up to its end as it
     /// stood when the check began, and one Dropbox continue call on the saved cursor is the last page. A path is caught up when that page
-    /// has nothing in it or at any ancestor of it; an entry at the pair root or outside it, a page with more, or an unavailable probe
-    /// proves none. Returns the caught-up paths.</summary>
-    public async Task<IReadOnlyList<string>> CaughtUpAsync(IReadOnlyList<string> paths, CancellationToken ct)
+    /// has nothing in it or at any ancestor of it; with an entry at the pair root or outside it, or a page with more, none is. Returns the
+    /// caught-up paths, each looked at only when the caller comes to it, or null when either side could not be asked.</summary>
+    public async Task<IEnumerable<string>?> CaughtUpAsync(IEnumerable<string> paths, CancellationToken ct)
     {
-        if (paths.Count == 0) return [];
+        if (!paths.Any()) return [];
         try
         {
             // A fixed boundary: writes made on the volume after the check began never fail it.
@@ -87,17 +87,17 @@ public sealed partial class PairLoop
             var reached = observer.ReachedAsync(current.Id, start);
             // A failing or stopped observer makes no progress to wait for: no proof now. Read after registering, so a failure
             // that released the waiters before this registration is still seen.
-            if (!reached.IsCompleted && observer.Stalled) return [];
+            if (!reached.IsCompleted && observer.Stalled) return null;
             await reached.WaitAsync(ct);
-            if (!observer.CaughtUp(current.Id, start) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return [];
+            if (!observer.CaughtUp(current.Id, start) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return null;
             var page = await (await provider(ct)).Item1.ContinueAsync(cursor, ct, retry: false);
             var root = PathNames.TrimDropboxRoot(current.RemoteRoot);
-            var changed = page.Entries.Select(e => PathNames.RelativeUnderDropboxRoot(root, e.Path)).ToArray();
-            if (page.HasMore || changed.Any(rel => rel is not { Length: > 0 })) return [];
-            return paths.Where(path => PathNames.Key(path) is var key && !changed.Any(rel =>
-                PathNames.IsSelfOrUnderKey(PathNames.Key(rel!), key) || PathNames.IsUnderKey(key, PathNames.Key(rel!)))).ToArray();
+            var changed = new PrefixSet();
+            foreach (var entry in page.Entries) if (PathNames.RelativeUnderDropboxRoot(root, entry.Path) is { Length: > 0 } rel) changed.Add(PathNames.Key(rel)); else return [];
+            if (page.HasMore) return [];
+            return paths.Where(path => !changed.Overlaps(PathNames.Key(path))); // Overlaps: a changed key is the path's self, above it or below it, by whole path segments.
         }
-        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return []; }
+        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return null; }
     }
     private static Func<bool>? StillLinked(PairDef pair, bool owned) =>
 #if WINDOWS
@@ -241,8 +241,8 @@ public sealed partial class PairLoop
     // Match the store's millisecond clock: Task.Delay truncates a fractional remainder to zero.
     private Task DueAsync(long? due, CancellationToken ct) => due is long ms && ms != long.MaxValue
         ? ClockWait.WaitAsync(TimeSpan.FromMilliseconds(ms - clock.GetUtcNow().ToUnixTimeMilliseconds()), clock, ct) : Task.Delay(Timeout.Infinite, ct);
-    // The between-batch wait: sleeps until the next due item, feed event, request or retry of the head, then reports whether the head must be re-read.
-    private async Task<bool> Idle(long? due,string? file,Task feed,CancellationToken sessionToken,CancellationToken ct)
+    // The between-batch wait: sleeps until the next due item, feed event, request or retry of the head.
+    private async Task Idle(long? due,string? file,Task feed,CancellationToken sessionToken,CancellationToken ct)
     {
         if (unreadHead is { } unread) due = Math.Min(due ?? long.MaxValue, (clock.GetUtcNow() + settings.Backoff.RetryDelay(unread.Count)).ToUnixTimeMilliseconds());
         var retry = due is long msDue && msDue != long.MaxValue ? DateTimeOffset.FromUnixTimeMilliseconds(msDue) : (DateTimeOffset?)null;
@@ -254,29 +254,28 @@ public sealed partial class PairLoop
         var signal = wake.Reader.WaitToReadAsync(idle.Token).AsTask();
         await Task.WhenAny(signal, feed, DueAsync(due, idle.Token));
         idle.Cancel();
-        return wake.Reader.TryRead(out _) || due == null || due == long.MaxValue;
+        wake.Reader.TryRead(out _);
     }
-    // An untick of a folder that was not in sync: once nothing in it waits to sync any more, its rule is written and its removal starts.
-    // The check only decides whether the removal may go in one step. It also brings in the latest PC changes, so the folder is looked at again after it.
-    private async Task<bool> StartRemoval(CancellationToken ct)
+    // An untick of a folder that was not in sync: its rule is written and its removal starts once nothing of the folder is known to be on its way, neither in Dropbox's answer nor in the store, and if the rules this turn was judged by are still in force.
+    // What Dropbox still has for it is stored by the feed, which then wakes the loop. If a side could not be asked, the removal goes item by item.
+    private async Task<bool> StartRemoval(PathScope judged, CancellationToken ct)
     {
         var waiting = current.Rules.Removals.Where(r => !r.Started).ToArray();
         if (waiting.Length == 0) return false;
-        IReadOnlySet<string> Syncing(IEnumerable<PendingRemoval> removals) => db.Pairs.StillToSync(current.Id, [.. removals.Select(r => PathNames.Key(r.Path))]);
-        var syncing = Syncing(waiting);
-        if (waiting.FirstOrDefault(r => !syncing.Contains(PathNames.Key(r.Path))) is not { } next) return false;
-        var caughtUp = (await CaughtUpAsync([next.Path], ct)).Count != 0;
-        if (Syncing([next]).Count != 0) return true;
-        var (rules, started) = await db.Pairs.SaveRulesAsync<(PairRules Rules, PendingRemoval? Started)>(current.Id, null, (pair, find, _) =>
+        var syncing = db.Pairs.StillToSync(current.Id, [.. waiting.Select(r => PathNames.Key(r.Path))]);
+        var ready = waiting.Select(r => r.Path).Where(path => !syncing.Contains(PathNames.Key(path))); // Only as far as the first one that can start.
+        var caughtUp = await CaughtUpAsync(ready, ct);
+        if ((caughtUp ?? ready).FirstOrDefault() is not { } path || waiting.FirstOrDefault(r => r.Path == path) is not { } next) return false;
+        var started = await db.Pairs.SaveRulesAsync<PairRules?>(current.Id, null, (pair, find, _) =>
         {
-            if (!pair.Rules.Removals.Contains(next)) return (pair.Rules, [], (pair.Rules, null)); // Ticked again or replaced meanwhile.
+            if (Volatile.Read(ref scope) != judged || !pair.Rules.Removals.Contains(next)) return (pair.Rules, [], null); // Saved since, whatever it says, or moved by a rename, which is no Save.
+            if (db.Pairs.StillToSync(pair.Id, [PathNames.Key(next.Path)]).Count != 0) return (pair.Rules, [], null); // No change is stored between this look and the start: this write holds the store.
             // Nothing was observed under a rule that this one replaces.
-            caughtUp &= !pair.Rules.Exclusions.Any(e => PathNames.IsUnderKey(PathNames.Key(e.Path), PathNames.Key(next.Path)));
+            if (pair.Rules.Exclusions.Any(e => PathNames.IsUnderKey(PathNames.Key(e.Path), PathNames.Key(next.Path)))) caughtUp = null;
             var (saved, effect) = pair.Rules.KeepOneSide(next.Path, next.Kept, find(PathNames.Key(next.Path)));
-            return (saved, effect == null ? [] : [effect], (saved, saved.Removals.FirstOrDefault(r => r.Path == next.Path)));
-        }, ct);
-        RulesSaved(rules, caughtUp && started != null ? [started] : []);
-        appLog.Result(nameof(StartRemoval), nameof(Outcome.Done), next.Path, current.Id);
+            return (saved, effect == null ? [] : [effect], saved);
+        }, ct, saved => RulesSaved(saved!, saved!.Removals.Where(r => caughtUp != null && r.Path == next.Path)));
+        if (started != null) appLog.Result(nameof(StartRemoval), nameof(Outcome.Done), next.Path, current.Id);
         return true;
     }
     // The next confirmed removal: one step only for a removal this session's Save wrote and a fresh caught-up check passed. The proof covers
@@ -319,9 +318,9 @@ public sealed partial class PairLoop
 #if WINDOWS
         if (owned) ExplorerMarks.MarkAgreedRoot(current,log);
 #endif
-        // The walk proved the local root; only a completed listing also proved the saved Dropbox root.
-        if (result.RemoteComplete && current.LastError == nameof(TextKey.FailRootChanged))
-            await ReplaceRootNotice(nameof(TextKey.FailRootChanged), null, ct);
+        // The walk proved the local root; only a completed listing also proved the saved Dropbox root, or gave a new position for a refused one.
+        if (result.RemoteComplete && current.LastError is nameof(TextKey.FailRootChanged) or nameof(TextKey.FolderListIncomplete))
+            await ReplaceRootNotice(current.LastError, null, ct);
         Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
         return result;
     }

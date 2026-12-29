@@ -63,8 +63,6 @@ internal abstract class ActivityView
 
     protected void ShowStatus(ActivityPage? page,bool unreadable,Action? retry)
     {
-        var showing=history.Showing();
-        if(ui.Subtitle!=showing) ui.Subtitle=showing;
         bool older=history.LastDay!=null && !history.HasDetail;
         latest.Visibility=older ? ViewStates.Visible : ViewStates.Gone;
         ShowDay();
@@ -83,7 +81,7 @@ internal abstract class ActivityView
     private void ShowNothing(ActivityPage? page)
     {
         var earlier=page?.Next.PreviousDay;
-        bool filtered=history.HasDetail || history.Filtered || history.LastDay!=null;
+        bool filtered=history.HasDetail || history.Filtered;
         (string Text,string? Action)? wanted=page==null ? null : filtered
             ? (ClientText.Get(ClientKey.ActivityNoMatch),history.HasDetail ? null : ClientText.Get(ClientKey.ClearFilters))
             : (ClientText.Get(ClientKey.EmptyFileChangesToday),earlier is {} last ? ClientText.Format(ClientKey.GoToDay,ActivityRows.DayText(last)) : null);

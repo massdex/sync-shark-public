@@ -38,7 +38,7 @@ internal sealed class PhoneFolderPicker(ScreenActivity ui, Action<bool> closed,F
     internal void Show(string start,string query="")
     {
         under=ui.Page.Parent is ScrollView scroll ? scroll : ui.Page; title=ui.Title;
-        FolderNavigation.Open(ui,Purpose ?? ClientText.Format(ClientKey.ChooseDeviceFolderTitle,ui.GetString(Resource.String.phone)),ui.GetString(Resource.String.picker_storage),Purpose==null ? Syncs : null,Finish);
+        FolderNavigation.Open(ui,Purpose ?? ClientText.Format(ClientKey.ChooseDeviceFolderTitle,ui.GetString(Resource.String.phone)),Purpose==null ? Syncs : null,Finish);
         page=ui.Page;
         // Over a pair Back goes to the pair page, which knows whether a tap is still being worked out, and that page asks this one.
         back=new TaskBack(Back) { Enabled=ui is not PairActivity }; ui.OnBackPressedDispatcher.AddCallback(ui,back);

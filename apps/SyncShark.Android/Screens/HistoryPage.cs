@@ -98,7 +98,10 @@ internal sealed class HistoryPage
         if(HasDetail && Changed(PairId,screen==null)) memory.ParentReading=default;
         bool same=ActivityReader.SameSelection(memory.Selection??memory.Reading.Page?.Next,request) && !Changed(selected,false);
         bool open=!same || screen==null && Changed(selected,true);
+        // The filter button on screen says the name of the chosen pair, which can arrive or change after the button was made.
+        bool renamed=PairId!=null && screen!=null && !HasDetail && ChosenName(Pairs)!=ChosenName(pairs);
         memory.Pairs=pairs;
+        if(renamed) ui.UpdateNavigation();
         memory.Instance=ui.Snapshot.Instance;
         if(open) {
             bool replace=screen!=null && (memory.Selection!=null || memory.Reading.Page!=null);
@@ -160,24 +163,23 @@ internal sealed class HistoryPage
         LastDay=null; Show = ActivityFilter.DefaultShow; Period = ActivityFilter.DefaultPeriod; PairId = null; scope=null; Search = string.Empty;
         Operations.Clear(); Types.Clear(); Changed();
     }
-    internal bool Filtered => ActivityFilter.IsActive(Show,Period,PairId) || Search.Length != 0 || Operations.Count != 0 || Types.Count != 0;
+    internal bool Filtered => LastDay != null || ActivityFilter.IsActive(Show,Period,PairId) || Search.Length != 0 || Operations.Count != 0 || Types.Count != 0;
     internal void AddFilterItem(IMenu menu)
     {
-        var title = Filtered ? ui.GetString(Resource.String.filters_active) : ClientText.Get(ClientKey.ActivityFilters);
-        var item = menu.Add(0,Resource.Id.activity_filter,0,title)!;
+        var item = menu.Add(0,Resource.Id.activity_filter,0,FilterName())!;
         item.SetIcon(Filtered ? Resource.Drawable.ic_filter_active : Resource.Drawable.ic_filter); item.SetShowAsAction(ShowAsAction.Always);
     }
     internal void Filters() => new HistoryFilters(ui,this).Show();
-    /// <summary>The line below the title: pair, period and kind, or the run whose events are shown.</summary>
-    internal string Showing()
+    /// <summary>The name of the filter button; with a filter on it also says which pair, period and kind are shown.</summary>
+    private string FilterName()
     {
-        string? Name(string? id) => Pairs.FirstOrDefault(p=>p.Definition.Id==id)?.Definition.Name ?? id;
-        string Joined(params string?[] parts) => string.Join(ui.GetString(Resource.String.row_separator),parts);
-        if(Run is {} detail && Opened is {} run) return Joined(Name(detail.GetString(nameof(RunLines.Pair))),
-            ClientText.Get(run.Kind==RunHistory.AutoSync ? ClientKey.RunKindAutoSync : ClientKey.RunKindRepair),RunLineText.LocalTime(run.Start));
-        return Joined([PairId==null ? ClientText.Get(ClientKey.AllPairs) : Name(PairId),
+        if(!Filtered) return ClientText.Get(ClientKey.ActivityFilters);
+        string?[] parts=[ui.GetString(Resource.String.filters_active),
+            PairId==null ? ClientText.Get(ClientKey.AllPairs) : ChosenName(Pairs) ?? PairId,
             LastDay is {} day ? ActivityRows.DayText(day) : HistoryFilters.Periods(ui).First(p=>p.Id==Period).Label,
-            ..(Operations.Count==0 ? HistoryFilters.Shows.Where(s=>s.Id==Show) : HistoryFilters.Kinds.Where(k=>Operations.Contains(k.Id))).Select(k=>k.Label)]);
+            ..(Operations.Count==0 ? HistoryFilters.Shows.Where(s=>s.Id==Show) : HistoryFilters.Kinds.Where(k=>Operations.Contains(k.Id))).Select(k=>k.Label)];
+        return string.Join(ui.GetString(Resource.String.row_separator),parts);
     }
+    private string? ChosenName(IReadOnlyList<PairInfo> pairs) => pairs.FirstOrDefault(p=>p.Definition.Id==PairId)?.Definition.Name;
     private RunHistory? Opened => Run?.GetString(nameof(RunHistory)) is {} text ? System.Text.Json.JsonSerializer.Deserialize<RunHistory>(text) : null;
 }

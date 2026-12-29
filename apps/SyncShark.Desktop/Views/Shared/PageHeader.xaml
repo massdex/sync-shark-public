@@ -7,6 +7,15 @@
    <s:FolderFilter xmlns:s="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" x:Name="Filters" SearchLabel="{Binding SearchLabel,ElementName=Root}" FilterActive="{Binding FilterActive,ElementName=Root}" FilterTemplate="{Binding FilterTemplate,ElementName=Root}" SearchCommand="{Binding SearchCommand,ElementName=Root}"/>
    <ContentPresenter Content="{Binding AfterFilter,ElementName=Root}"/>
    <Border Width="{StaticResource DividerSize}" Height="{StaticResource HeaderDividerHeight}" Background="{DynamicResource Divider}" Margin="{StaticResource HeaderDividerMargin}"/>
+   <StackPanel x:Name="Devices" Orientation="Horizontal" Visibility="Collapsed">
+    <Grid><ComboBox Style="{StaticResource IconPicker}" Tag="computer" ToolTip="{Binding Runs.Devices.Tip,TargetNullValue={t:Text Key=DeviceChoice},FallbackValue={t:Text Key=DeviceChoice}}" AutomationProperties.Name="{t:Text Key=DeviceChoice}" ToolTipService.ShowOnDisabled="True" IsEnabled="{Binding IsInteractionEnabled}" TextSearch.TextPath="Value" SelectedValuePath="Key" ItemsSource="{Binding Runs.Devices.Options}" SelectedValue="{Binding Runs.Devices.Selected}" IsDropDownOpen="{Binding Runs.Devices.IsOpen}">
+     <ComboBox.Resources><DataTemplate x:Key="PickerFooter"><StackPanel>
+      <Control Template="{StaticResource LoadingRows}" Focusable="False" Visibility="{Binding DataContext.Runs.Devices.Listing,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+      <ContentControl Content="{Binding DataContext.Runs.Devices.ListStatus}" Tag="{Binding DataContext.Runs.Devices.ListAgain}" Style="{StaticResource ReadFailureHost}"/></StackPanel></DataTemplate></ComboBox.Resources>
+     <ComboBox.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal"><g:CommandGlyph IconName="computer" Margin="{StaticResource MenuIconMargin}"/><TextBlock Text="{Binding Value}"/></StackPanel></DataTemplate></ComboBox.ItemTemplate>
+    </ComboBox><Ellipse x:Name="DeviceDot" Style="{StaticResource ChoiceDot}" Visibility="{Binding Runs.Devices.Away,Converter={StaticResource BooleanToVisibilityConverter},FallbackValue=Collapsed}"/></Grid>
+    <Button Style="{StaticResource IconButton}" Command="{Binding Runs.Devices.Refresh}" ToolTip="{t:Text Key=Refresh}" AutomationProperties.Name="{t:Text Key=Refresh}" Visibility="{Binding Runs.Devices.Away,Converter={StaticResource BooleanToVisibilityConverter},FallbackValue=Collapsed}"><g:CommandGlyph IconName="sync"/></Button>
+   </StackPanel>
    <ComboBox x:Name="Account" Style="{StaticResource AccountPicker}" ToolTip="{t:Text Key=Account}" AutomationProperties.Name="{t:Text Key=Account}" IsEnabled="{Binding IsInteractionEnabled}" ItemsSource="{Binding AccountOptions}" SelectedValue="{Binding SelectedAccountId}"/>
    <ContentPresenter Content="{Binding AfterAccount,ElementName=Root}"/>
   </StackPanel></ScrollViewer>

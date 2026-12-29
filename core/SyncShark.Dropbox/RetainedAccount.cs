@@ -10,8 +10,7 @@ internal static class RetainedAccount
             string AccessToken, TimeSpan Lifetime, string? DisplayName,
                 string? AccountType)> OpenAsync(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
-            CredentialStore credentials, string connectionId, CancellationToken ct,
-            bool observing = false)
+            CredentialStore credentials, string connectionId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(credentials);
         var refresh = credentials.Read(connectionId, out var fromLegacy);
@@ -28,9 +27,7 @@ internal static class RetainedAccount
             catch (
                 DropboxCredentialUnavailableException) { /* Revoked access also needs sign-in. */ }
         }
-        if (observing)
-            throw new DropboxCredentialUnavailableException(connectionId);
-        throw new InvalidDataException(Text.Get(TextKey.SignInReturnRetry));
+        throw new DropboxCredentialUnavailableException(connectionId);
     }
 
     /// <summary>Exchanges a refresh token and reads the account it opens; a token naming another

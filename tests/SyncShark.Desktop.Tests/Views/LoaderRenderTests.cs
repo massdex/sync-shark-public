@@ -94,6 +94,33 @@ public sealed class LoaderRenderTests(WpfTestApp wpf)
         }
     }
 
+    /// <summary>The pulse of a loading bar runs only while the bar can be seen.</summary>
+    [Fact]
+    public void A_loading_bar_moves_only_while_it_can_be_seen() => wpf.Run(_ =>
+    {
+        var bar = new ProgressBar { Width = 100, Height = 4, IsIndeterminate = true };
+        var parent = new Border { Child = bar };
+        var window = new Window { Content = parent, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            window.Show();
+            int Moving()
+            {
+                XamlSmokeTests.Settle(window);
+                return ((Border)bar.Template.FindName("PART_Indicator", bar)).HasAnimatedProperties ? 1 : 0;
+            }
+            var counts = new List<int> { Moving() };
+            parent.Visibility = Visibility.Collapsed;
+            counts.Add(Moving());
+            parent.Visibility = Visibility.Visible;
+            counts.Add(Moving());
+            bar.IsIndeterminate = false;
+            counts.Add(Moving());
+            Assert.Equal([1, 0, 1, 0], counts);
+        }
+        finally { window.Close(); }
+    });
+
     /// <summary>Checks the visible loading marks while the requests are held.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]
     public void Loader_screens_render_in_both_themes(string theme)

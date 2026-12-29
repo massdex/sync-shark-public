@@ -67,11 +67,12 @@ internal static class ActivityIcon
             Badge(canvas,paint,state,Color.White);
         });
 
-    /// <summary>One sign of <see cref="GlyphPaths"/>; <paramref name="filled"/> is for a shape that is a surface and not a line.</summary>
-    internal static BitmapDrawable Sign(Context ui, string path, int? extent = null, bool filled = false) =>
+    /// <summary>One sign of <see cref="GlyphPaths"/>; <paramref name="filled"/> is for a shape that is a surface and not a line, <paramref name="chosen"/> adds the dot of a choice.</summary>
+    internal static BitmapDrawable Sign(Context ui, string path, int? extent = null, bool filled = false, bool chosen = false) =>
         Painted(ui,extent ?? Resource.Dimension.shell_icon_size,GlyphCanvas,(canvas,paint)=>{
-            if (!filled) { Stroke(canvas,paint,path,Role(ui,Resource.Attribute.colorOnSurface)); return; }
-            paint.Color = Role(ui,Resource.Attribute.colorOnSurface); Shape(canvas,paint,path);
+            paint.Color = Role(ui,Resource.Attribute.colorOnSurface);
+            if (chosen) Shape(canvas,paint,ui.GetString(Resource.String.chosen_dot));
+            if (filled) Shape(canvas,paint,path); else Stroke(canvas,paint,path,paint.Color);
         });
 
     /// <summary>The sign of a recorded item, with a red dot when it failed. It has its own colours, so the row shows it without a tint.</summary>

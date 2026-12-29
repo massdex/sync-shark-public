@@ -41,7 +41,7 @@ public sealed class FilesActionTests
     };
 
     private static FilesRow Row(string name, bool folder = false, string parent = "", bool deleted = false, bool preview = false) =>
-        new(new(name, folder, Id: "id:" + name, Deleted: deleted ? true : null, Preview: preview), parent);
+        new(new(name, folder, Id: "id:" + name, Rev: folder ? null : "rev:" + name, Deleted: deleted ? true : null, Preview: preview), parent);
 
     private Task Run(ClientKey label) => files.RowActions.Single(a => a.Label == ClientText.Get(label)).Command.ExecuteAsync();
 
@@ -130,7 +130,7 @@ public sealed class FilesActionTests
         Assert.Equal([Question(3), Question(2), Question(2)], dialogs.Asked);
         Assert.Equal(3, sent.Count);
         if (restore) Assert.Equal([("account", new VersionItem("A")), ("account", new VersionItem("B"))], sent.Skip(1).Cast<ItemRestore>().Select(r => (r.Account, Assert.Single(r.Items))));
-        else Assert.Equal([("account", new LiveItem("A", "id:A")), ("account", new LiveItem("B", "id:B"))], sent.Skip(1).Cast<ItemDelete>().Select(r => (r.Account, Assert.Single(r.Items))));
+        else Assert.Equal([("account", new LiveItem("A", "id:A")), ("account", new LiveItem("B", "id:B", "rev:B"))], sent.Skip(1).Cast<ItemDelete>().Select(r => (r.Account, Assert.Single(r.Items))));
     }
 
     /// <summary>A retried move changes nothing the user did not already choose, so it asks nothing.</summary>
@@ -157,7 +157,7 @@ public sealed class FilesActionTests
         await files.PasteHere.ExecuteAsync();
         var move = Assert.IsType<ItemMove>(Assert.Single(sent));
         Assert.Equal(copy, move.Copy);
-        Assert.Equal(new MoveEntry(new("From/A", "id:A"), new("To", "id:To"), "A"), Assert.Single(move.Moves));
+        Assert.Equal(new MoveEntry(new("From/A", "id:A", "rev:A"), new("To", "id:To"), "A"), Assert.Single(move.Moves));
         Assert.Null(files.PendingCaption);
     }
 
@@ -204,7 +204,7 @@ public sealed class FilesActionTests
         if (typed.Contains('/')) Assert.Equal(ClientText.Get(ClientKey.RenameSlash), files.ErrorMessage);
         if (!sends) { Assert.Empty(sent); return; }
         var entry = Assert.Single(Assert.IsType<ItemMove>(Assert.Single(sent)).Moves);
-        Assert.Equal(new MoveEntry(new("Parent/Old.txt", "id:Old.txt"), new("Parent", "id:Parent"), typed), entry);
+        Assert.Equal(new MoveEntry(new("Parent/Old.txt", "id:Old.txt", "rev:Old.txt"), new("Parent", "id:Parent"), typed), entry);
     }
 
     /// <summary>Picked, picked-folder and dropped uploads go into the folder they were aimed at.</summary>
@@ -280,11 +280,30 @@ public sealed class FilesActionTests
         Assert.Empty(files.Versions.Rows);
     }
 
+    /// <summary>Delete is offered only when each chosen file has the version that was shown; a folder has none.</summary>
+    [Fact]
+    public async Task Delete_is_offered_only_for_files_with_their_version()
+    {
+        var bare = new FilesRow(new("Bare", false, Id: "id:Bare"), "");
+        void Offers(bool delete, params FilesRow[] rows)
+        {
+            files.Selection(rows);
+            Assert.Equal(delete, files.DeleteFiles.CanExecute(null));
+            Assert.Equal(delete, files.RowActions.Any(a => a.Label == ClientText.Get(ClientKey.FilesDelete)));
+            Assert.Contains(files.RowActions, a => a.Label == ClientText.Get(ClientKey.FilesMove));
+        }
+        Offers(true, Row("A"), Row("Folder", folder: true));
+        Offers(false, bare);
+        Offers(false, Row("A"), bare);
+        await files.DeleteFiles.ExecuteAsync();
+        Assert.Empty(sent);
+    }
+
     /// <summary>An action beside an open change feed lists nothing again, so rows, selection and scroll position stay.</summary>
     [Theory, InlineData(ClientKey.FilesLink), InlineData(ClientKey.FilesDelete)]
     public async Task An_action_leaves_the_listing_to_the_open_change_feed(ClientKey action)
     {
-        source.Children = [new("A", false, Id: "id:A"), new("B", false, Id: "id:B")];
+        source.Children = [new("A", false, Id: "id:A", Rev: "1"), new("B", false, Id: "id:B", Rev: "2")];
         files.SetVisible(true);
         var rows = files.Rows;
         files.Selection([rows[0]]);

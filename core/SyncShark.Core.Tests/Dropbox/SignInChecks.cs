@@ -38,7 +38,7 @@ internal static class SignInChecks
         }
     }
 
-    private static DropboxApi Wired(
+    internal static DropboxApi Wired(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> reply) =>
         DropboxProviderChecks.BoundApi(new HttpClient(new DropboxProviderChecks.ReplyWire(reply)),
             TimeProvider.System);
@@ -390,7 +390,7 @@ internal static class SignInChecks
         public void Line(string text) => lines.Add(text);
     }
 
-    private sealed class SetClock : TimeProvider
+    internal sealed class SetClock : TimeProvider
     {
         internal DateTimeOffset Now = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
@@ -837,16 +837,12 @@ internal static class SignInChecks
                             await SignIn.AccessTokenSource(Wired(Refused), store, connectionOther,
                                 accountOther, "root-b", "home-b").GetAccessTokenAsync(default);
                         else
-                            await SignIn.VerifyAccountAsync(Refused, store, connectionOther,
-                                default);
-                    }
-                    catch (InvalidDataException error)
-                    {
-                        classified = error.Message == Text.Get(TextKey.SignInReturnRetry);
+                            await SignIn.OpenAccessTokenSourceAsync(Wired(Refused), store,
+                                connectionOther, _ => { }, default);
                     }
                     catch (DropboxCredentialUnavailableException)
                     {
-                        classified = refresh;
+                        classified = true;
                     }
                     if (!classified || sends != (entry == "missing" ? 0 : 1))
                         failures.Add(entry + (refresh ? " refresh" : " first-bind")
@@ -966,15 +962,12 @@ internal static class SignInChecks
                         await SignIn.AccessTokenSource(Wired(Reply), store, connectionOther, accountOther,
                             "root-b", "home-b").GetAccessTokenAsync(default);
                     else
-                        await SignIn.VerifyAccountAsync(Reply, store, connectionOther, default);
-                }
-                catch (InvalidDataException error)
-                {
-                    classified = error.Message == Text.Get(TextKey.SignInReturnRetry);
+                        await SignIn.OpenAccessTokenSourceAsync(Wired(Reply), store,
+                            connectionOther, _ => { }, default);
                 }
                 catch (DropboxCredentialUnavailableException)
                 {
-                    classified = refresh;
+                    classified = true;
                 }
                 catch (InvalidOperationException) { }
                 Check.Require(classified && calls == 2 && store.ReadLegacy() == "legacy-fixture",

@@ -61,11 +61,11 @@ internal static class DriveApiChecks
     private static async Task Inventory()
     {
         var pages = new Queue<HttpResponseMessage>();
-        var rows = new List<(string, string, string, string?, string?, string?, string?, string?)>();
+        var rows = new List<(string, string, string, string?, string?, string?, string?, string?, bool)>();
         var queries = new List<string?>();
         using var http = new HttpClient(new ReplyWire((request, _) => {
             var q = SignInChecks.Query(request.RequestUri!);
-            Check.Require(q["q"] == "'parent' in parents and trashed = false" && q["fields"].Contains("sha256Checksum,version,headRevisionId"), "Filtered inventory");
+            Check.Require(q["q"] == "'parent' in parents and trashed = false" && q["fields"].Contains("sha256Checksum,version,headRevisionId,capabilities(canListChildren)"), "Filtered inventory");
             queries.Add(q.GetValueOrDefault("pageToken"));
             return Task.FromResult(pages.Dequeue());
         }));
@@ -78,7 +78,7 @@ internal static class DriveApiChecks
         pages.Enqueue(await Json(empty.Replace("\"b\"", "\"a+&\"")));
         pages.Enqueue(await Json("""{"files":[{"id":"file","version":"42","headRevisionId":"head","size":"7","modifiedTime":"time","sha256Checksum":"sum","name":"Item","mimeType":"text/plain","trashed":false,"parents":["parent"]}],"incompleteSearch":false}"""));
         await List();
-        Check.Require(rows.Single() == ("file", "Item", "text/plain", "42", "head", "7", "time", "sum") &&
+        Check.Require(rows.Single() == ("file", "Item", "text/plain", "42", "head", "7", "time", "sum", false) &&
             queries.SequenceEqual([null, "a+&", null, "a+&"]), "Restart mixed two listings or lost inventory facts");
         queries.Clear();
         foreach (var page in new[] { First, empty })

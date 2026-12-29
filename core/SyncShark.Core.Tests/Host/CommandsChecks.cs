@@ -463,7 +463,7 @@ internal static class CommandsChecks
             var adding = api.Call("pair.add", request);
             try {
                 await HostWaits.Comes("the new pair's Dropbox folder was read", root.Entered.Task, adding);
-                if (reason == TextKey.PairAddInterrupted) await f.Host.DetachAccount([], "account");
+                if (reason == TextKey.PairAddInterrupted) f.Host.Providers.Detach("account");
                 else { cloud.User.Delete(request.Remote); cloud.User.CreateFolder(request.Remote); }
             } finally { root.Release.TrySetResult(); }
             var interrupted = await HostWaits.Comes("the interrupted add answered its client", adding);

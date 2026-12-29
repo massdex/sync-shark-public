@@ -78,10 +78,9 @@ internal static class MovedIntoRangeCheck
     {
         foreach (var moved in new[] { false, true })
         {
-            var asked = new List<int>();
             foreach (var files in new[] { 50, 500 })
             {
-                int statements = 0, questions = 0;
+                int statements = 0, questions = 0, turns = 0;
                 await TraceOpened(sql => { Interlocked.Increment(ref statements); if (sql.StartsWith("SELECT k.value FROM json_each", StringComparison.Ordinal)) Interlocked.Increment(ref questions); }, async () =>
                 {
                     await using var f = await SyncedPair.Synced([.. Enumerable.Range(0, files).Select(i => "A/" + i), New + "/x"]);
@@ -89,13 +88,22 @@ internal static class MovedIntoRangeCheck
                     foreach (var i in Enumerable.Range(0, files)) if (moved) System.IO.File.Move(f.At("A/" + i), f.At("N/" + i)); else System.IO.File.Delete(f.At("A/" + i));
                     await f.Observe([.. Enumerable.Range(0, files).SelectMany(i => moved ? new LocalSeen[] { new("A/" + i, null), f.Seen("N/" + i) } : [new("A/" + i, null)])]);
                     Interlocked.Exchange(ref statements, 0); Interlocked.Exchange(ref questions, 0);
+                    f.AfterTurn = () =>
+                    {
+                        turns++;
+                        // What the turn refused has its next try by the real clock: it never comes due here, however slow the PC is. What the turn left stays due.
+                        Store.SettingsFileChecks.Raw(f.db, $"UPDATE item SET next_try={long.MaxValue} WHERE dirty=1 AND tries>0");
+                        return Task.CompletedTask;
+                    };
                     await f.Turns();
-                    Console.WriteLine($"{files} files {(moved ? "moved into a waiting folder" : "deleted")}: {f.sent.Count} sent, {Volatile.Read(ref statements)} statements, {Volatile.Read(ref questions)} of them the question");
-                    asked.Add(questions);
+                    Console.WriteLine($"{files} files {(moved ? "moved into a waiting folder" : "deleted")}: {f.sent.Count} sent, {Volatile.Read(ref statements)} statements, {Volatile.Read(ref questions)} of them the question, {turns} turns");
+                    Check.Require(turns == 1 && Volatile.Read(ref questions) == 1, $"Not one turn with one question: {Volatile.Read(ref questions)} questions in {turns} turns, {files} files");
                     Check.Require(f.sent.Count == (moved ? 0 : files), "Not exactly the deleted files were deleted in Dropbox: " + f.sent.Count);
+                    if (!moved) return;
+                    var tries = await f.db.Observed.SubtreeAsync(f.pair.Id, PathNames.Key(Old), default).Where(r => r.Path != Old).Select(r => r.Tries).ToArrayAsync();
+                    Check.Require(tries.Length == files && tries.All(n => n == 1), $"Not every moved file was refused exactly once: {tries.Count(n => n == 1)} of {files}, with [{string.Join(", ", tries.Distinct())}] tries");
                 });
             }
-            Check.Require(asked is [1, 1], "The question grew with the files: " + string.Join(", ", asked));
         }
     }
 

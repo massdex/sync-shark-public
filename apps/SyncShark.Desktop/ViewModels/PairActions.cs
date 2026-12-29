@@ -35,10 +35,10 @@ public static class PairActions
     /// <summary>Pauses or resumes one pair, or every pair when none is given; a pause carries its chosen duration's resume time.</summary>
     public static async Task<string> Pause(IStructuredHost host,PairInfo? pair,bool paused,Services.IDialogService dialogs,object? duration=null,bool failuresOnly=false)
     {
-        ApiResult reply;
-        do { reply = await host.Call(HostMethods.PairSetPaused,new SetPaused(paused,pair?.Definition.Id,paused ? PauseChoice.ResumeAt(duration) : null)); }
+        ApiResult reply; var target = host.BindCommand();
+        do { reply = await target.Call(HostMethods.PairSetPaused,new SetPaused(paused,pair?.Definition.Id,paused ? PauseChoice.ResumeAt(duration) : null)); }
         while (HostOutcomeText.TryAgain(reply, dialogs) && (pair == null ||
-            host.Pairs.Any(p => p.Definition.Id == pair.Definition.Id && p.Definition.Rules.Paused != paused)));
+            target.Pairs.Any(p => p.Definition.Id == pair.Definition.Id && p.Definition.Rules.Paused != paused)));
         if (failuresOnly && reply.IsOk()) return string.Empty;
         return pair == null ? HostOutcomeText.Display(reply) : HostOutcomeText.ForPair(pair.Definition.Name,reply);
     }

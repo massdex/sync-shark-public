@@ -29,6 +29,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         // A folder move's set-based statements ask the scope which descendants a rule keeps, and compare stored names with the path's leaf.
         c.Connection.CreateFunction<string, bool>("rule_covers", key => scope.CoversKey(Side.Remote, key), isDeterministic: true);
         c.Connection.CreateFunction<string, string>("path_name", PathNames.Name, isDeterministic: true);
+        // A reason that names its item is the same one in any capitals that are one path.
+        c.Connection.CreateFunction<string?, string?, bool>("same_path", PathNames.Same, isDeterministic: true);
         return scope;
     }
 
@@ -94,6 +96,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
             MarkAbsent(c, p, k, side);
 
         BindObservation(c, cmd, p, k, path, leaf, l, r, side, local, stage, needsMark);
+        if (!stage && cmd.Parameters["$unread"].Value is string unread) PairStore.EndIgnore(c, p, k, local, unread);
         return cmd.ExecuteNonQuery();
     }
 
@@ -110,7 +113,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         StoreConnection.Bind(cmd, "amb", Ambiguous);
         StoreConnection.Bind(cmd, "unread", l?.SkipReason is { } why && why != TextKey.SkipUnreadable
             ? SavedNotice.Of(Skipped, Text.Get(why, (TextArg.Path, path)))
-            : l?.Size == -1 ? LocalUnread : r?.Size == -1 ? RemoteUnread : null);
+            : l?.Size == -1 ? LocalUnread
+            : r is { Size: -1 } ? SavedNotice.OfDrive(r, (c, p, k, path), static i => i.c.Find(i.p, i.k)?.Path ?? i.path) ?? RemoteUnread : null);
         if (stage && local)
             StoreConnection.Bind(cmd, "mark", needsMark);
         BindUnreadKeys(cmd, side);
@@ -339,6 +343,17 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         using var rows = await cmd.ExecuteReaderAsync(ct);
         while (await rows.ReadAsync(ct)) yield return new(rows.GetString(0), rows.GetInt64(1), rows.GetBoolean(2));
     }
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<ItemRow>> RemoteRowsAsync(string pairId, string[] ids, string[] keys, CancellationToken ct)
+    {
+        lock (lookupLock)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult<IReadOnlyList<ItemRow>>(Lookup.Rows(SqlKey.RemoteRows, StoreConnection.Row, ("p", pairId),
+                ("ids", System.Text.Json.JsonSerializer.Serialize(ids)), ("keys", System.Text.Json.JsonSerializer.Serialize(keys))));
+        }
+    }
+
     public Task<ILookup<long,string>> PathsByLocalIdAsync(string pairId, long[] fileIds, CancellationToken ct)
     {
         lock (lookupLock)

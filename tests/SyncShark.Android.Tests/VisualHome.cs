@@ -39,16 +39,15 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
             Id(Resource.Id.home_pair_picker)==null && Id(Resource.Id.home_pair_name)==null && Id(Resource.Id.home_health_toggle)!=null);
     }
 
-    // The bar with the title of the folder page and the filter line of Activity: at 1.5 they need two lines each, and all of them stand inside the bar.
+    // The bar with the title of the folder page: at 1.5 it needs two lines, and both stand inside the bar.
     private async Task LongBar()
     {
         var title = ClientText.Get("DropboxFolderBrowserTitle");
-        var filter = string.Join(main.GetString(Resource.String.row_separator), new[] { ClientKey.AllPairs, ClientKey.Today, ClientKey.ActivityFileChanges }.Select(key => ClientText.Get(key)));
         string? before = null;
-        runner.RunOnMainSync(() => { before = main.Title; main.Title = title; main.Subtitle = filter; });
+        runner.RunOnMainSync(() => { before = main.Title; main.Title = title; });
         try {
-            await Ready(() => new[] { title, filter }.All(words => Text(words) is TextView line && Fits(line) && Whole(line)), "the title and the filter line are whole");
-        } finally { runner.RunOnMainSync(() => { main.Title = before; main.Subtitle = null; }); }
+            await Ready(() => Text(title) is TextView line && Fits(line) && Whole(line), "the title is whole");
+        } finally { runner.RunOnMainSync(() => main.Title = before); }
     }
 
     // Every line of the text is there to its end and inside its view.
@@ -185,7 +184,7 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
         // Both views compare their bar with this name, so without it a missing bar would pass.
         Check.Require(!live || summary?.ProgressName!=null,"an operation with a known total has its progress");
         if(single) {
-            Check.Require(Id(Resource.Id.home_line_name)==null && (Id(Resource.Id.home_pair_name) as TextView)?.Text==(paused?null:Folder),"the chosen pair has its own line, a paused one only its name in the picker");
+            Check.Require(Id(Resource.Id.home_line_name)==null && (Id(Resource.Id.home_pair_name) as TextView)?.Text==Folder,"the chosen pair has its own line");
             var side=live?upload?ClientText.Format(ClientKey.HomeNow,phone,ClientText.Get(ClientKey.Dropbox)):ClientText.Get(ClientKey.Dropbox):null;
             var fact=pair.ProblemText ?? (live?string.Join(main.GetString(Resource.String.row_separator),new[]{side,summary!.ProgressText}.Where(part=>part!=null)):null);
             Check.Require((Id(Resource.Id.home_fact) as TextView)?.Text==fact && (Id(Resource.Id.home_fact_opens)!=null)==(pair.ProblemText!=null),"scoped problem, direction and count");
@@ -201,11 +200,15 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
         }
         var buttons=UiWait.Tree(card).OfType<Google.Android.Material.Button.MaterialButton>().Where(b=>b.IsShown).ToArray();
         var action=paused?ClientText.Get(ClientKey.ResumeSync):main.GetString(Resource.String.home_pause);
-        Check.Require(buttons.Select(b=>b.ContentDescription).SequenceEqual(new[]{ClientText.OpenNotices(pair.Notices),single?action:null}.Where(x=>x!=null)),"no Home Repair or Cancel");
+        Check.Require(buttons.Select(b=>b.ContentDescription).SequenceEqual(new[]{ClientText.OpenNotices(pair.Notices),single?action:null,
+            string.Format(main.GetString(Resource.String.pair_action),ClientText.Get(ClientKey.Pair),single?Folder:ClientText.Get(ClientKey.AllPairs))}.Where(x=>x!=null)),"no Home Repair or Cancel, and the pair picker last");
+        var picker=buttons.Last();
+        using var link=ActivityIcon.Sign(main,GlyphPaths.Link,chosen:single);
+        Check.Require(string.IsNullOrEmpty(picker.Text) && picker.Activated==single && picker.Icon is global::Android.Graphics.Drawables.BitmapDrawable sign && link.Bitmap!.SameAs(sign.Bitmap),"the pair picker is a sign, with a dot for a chosen pair");
         if(single && !paused) {
             using var pause=ActivityIcon.Sign(main,GlyphPaths.Pause);
-            Check.Require(buttons.Last().Icon is global::Android.Graphics.Drawables.BitmapDrawable image &&
-                pause.Bitmap!.SameAs(image.Bitmap) && buttons.Last().TooltipText==action,"Pause glyph and long press");
+            Check.Require(buttons[^2].Icon is global::Android.Graphics.Drawables.BitmapDrawable image &&
+                pause.Bitmap!.SameAs(image.Bitmap) && buttons[^2].TooltipText==action,"Pause glyph and long press");
         }
     }
 }

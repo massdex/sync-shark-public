@@ -51,7 +51,7 @@ public class NoticeStateActionTests
         }
     }
 
-    /// <summary>When every chosen notice is gone before the question, the pair's line says that they changed; rows that are refused keep their own reason.</summary>
+    /// <summary>When every chosen notice is gone before the question, the message says that they changed; rows that are refused keep their own reason.</summary>
     [Fact]
     public async Task A_set_whose_notices_are_all_gone_says_that_they_changed()
     {
@@ -59,7 +59,7 @@ public class NoticeStateActionTests
         await Choose(vm,"Invalid name");
         host.Preview = _ => Reply(new Page<FolderStateOutcome>([],null));
         await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices);
-        Assert.Equal("Pair A: Changed since the preview. Nothing was done.",vm.ErrorMessage);
+        Assert.Equal("Changed since the preview. Nothing was done.",vm.ErrorMessage);
         host.Preview = _ => Reply(new Page<FolderStateOutcome>([Outcome("m","onPc")],null));
         await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices);
         Assert.StartsWith("Pair A: 1 items: This item is also on this PC",vm.ErrorMessage);
@@ -157,6 +157,19 @@ public class NoticeStateActionTests
         Assert.Contains("1 items: Changed since the preview",dialogs.Confirmations[0].Message);
         Assert.Equal([("p","a",InUse),("p","a/b",locked),("q","c",InUse),("q","c",InUse)],host.Saves.Where(s => !s.Preview).SelectMany(s => s.Rows.Select(r => (s.Id,r.Path,r.Notice!))));
         Assert.Equal(3,host.Saves.Count(s => !s.Preview)); Assert.Null(vm.ErrorMessage); Assert.StartsWith("Done: 3 items.",vm.ActionText);
+    }
+
+    /// <summary>A pair whose notices are gone before the question gets no line beside a pair that says why; with none left, one sentence says that they changed.</summary>
+    [Theory, InlineData(true, "Pair B: 1 items: This item is also on this PC"), InlineData(false, "Changed since the preview. Nothing was done.")]
+    public async Task A_pair_without_notices_left_gets_no_line(bool left, string shown)
+    {
+        var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\A","/A","account"),TestHost.Pair("q","Pair B",@"C:\B","/B","account")]); var host = new SavingHost(inner);
+        foreach (var id in new[] { "p", "q" }) inner.Items(id).Add((new(id,InUse,"In use.",Actions:["keepDropboxOnly"]),false));
+        host.Preview = input => Reply(new Page<FolderStateOutcome>(left && input.Id == "q" ? [Outcome("q","onPc")] : [],null));
+        var dialogs = new RecordingDialogService(); var vm = new NoticesViewModel(host,dialogs,new RecordingExternalActions()); vm.Refresh(); await vm.Load;
+        await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices);
+        Assert.Equal(["p","q"],host.Saves.Select(s => s.Id)); Assert.Empty(dialogs.Confirmations);
+        Assert.StartsWith(shown,vm.ErrorMessage); Assert.DoesNotContain(Environment.NewLine,vm.ErrorMessage);
     }
 
     /// <summary>The preview and the Save name each pair's two folders as they were at the click, so a pair whose folders changed meanwhile refuses them.</summary>

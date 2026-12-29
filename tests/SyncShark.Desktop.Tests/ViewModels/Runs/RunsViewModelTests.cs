@@ -560,8 +560,13 @@ public sealed class RunsViewModelTests
             await host.Arrive(DeviceHost.Laptop, new DateTimeOffset(new DateTime(2026, 12, 22, 14, 32, 5)));
             Assert.Equal(["Report.txt"], Titles(vm));
             Assert.Equal(["Laptop", "Latest downloaded activity: 22 December, 14:32", "Folder in Dropbox: " + DeviceHost.LaptopId],
-                vm.Devices.Subtitle!.Split(Environment.NewLine));
+                vm.Devices.Tip!.Split(Environment.NewLine));
             Assert.Null(vm.ReadError);
+            host.ReportedAt = new DateTimeOffset(new DateTime(2026, 12, 21, 9, 5, 0));
+            await host.Arrive(DeviceHost.Laptop, null, DeviceHost.Reported());
+            Assert.Equal(["Laptop", "View only · Report changed 21/12/2026 09:05:00", "Folder in Dropbox: " + DeviceHost.LaptopId], vm.Devices.Tip!.Split(Environment.NewLine));
+            await host.Arrive(DeviceHost.Laptop, null, null);
+            Assert.Equal(["Laptop", "Not reported", "Folder in Dropbox: " + DeviceHost.LaptopId], vm.Devices.Tip!.Split(Environment.NewLine));
         } finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
     }
 
@@ -714,7 +719,7 @@ public sealed class RunsViewModelTests
         if (lateList) { list.SetResult(reply); await listing; }
         Assert.False(vm.Devices.Listing);
         await vm.ApplyPairsAsync(host.Pairs, true);
-        Assert.StartsWith("Travel laptop" + Environment.NewLine, vm.Devices.Subtitle);
+        Assert.StartsWith("Travel laptop" + Environment.NewLine, vm.Devices.Tip);
         Assert.Contains(vm.Devices.Options, o => o.Value == "Travel laptop");
         Assert.Contains(vm.PairOptions, p => p.Name == "Renamed pair");
         Assert.Equal("Renamed pair", vm.Runs.Single().PairName);
@@ -723,7 +728,7 @@ public sealed class RunsViewModelTests
         var names = new List<string?>();
         vm.Devices.PropertyChanged += (_, e) => names.Add(e.PropertyName);
         await host.Arrive(vm.Devices.Chosen!, DateTimeOffset.Now);
-        Assert.Equal(nameof(vm.Devices.Subtitle), Assert.Single(names));
+        Assert.Equal(nameof(vm.Devices.Tip), Assert.Single(names));
         Assert.Same(options, vm.Devices.Options);
         Assert.Same(pairs, vm.PairOptions);
     }
@@ -754,13 +759,14 @@ public sealed class RunsViewModelTests
         await host.Arrive(DeviceHost.Laptop, DateTimeOffset.Now);
         Assert.Equal(["Report.txt"], Titles(vm));
         await host.Arrive(problem == TextKey.DeviceFormatNewer ? DeviceHost.Newer : DeviceHost.Laptop with { Problem = problem });
+        host.End(new(ApiResult.Partial, Refusal: problem));
         if (problem == TextKey.DeviceFormatNewer) {
             Assert.Empty(vm.Runs);
-            Assert.Equal("Laptop", vm.Devices.Subtitle);
+            Assert.Equal("Laptop", vm.Devices.Tip);
             Assert.Empty(vm.PairOptions);
         } else Assert.Equal(["Report.txt"], Titles(vm));
         vm.Search = "nothing has this name";
-        Assert.StartsWith("Laptop", vm.Devices.Subtitle);
+        Assert.StartsWith("Laptop", vm.Devices.Tip);
         Assert.Equal(words, vm.ReadError);
         Assert.Equal(string.Empty, vm.EmptyText);
         Assert.Equal(problem == TextKey.DeviceFormatNewer ? null : string.Empty, vm.RunsEmptyState);
@@ -823,7 +829,7 @@ public sealed class RunsViewModelTests
         vm.Choices.Operations.Single(choice => choice.Label == "Download").Selected = true;
         Assert.Equal(local, host.LocalCalls); // Neither progress nor a wait on a log of this device.
         vm.Devices.Selected = (string.Empty, string.Empty);
-        Assert.Null(vm.Devices.Subtitle);
+        Assert.Null(vm.Devices.Tip);
         Assert.Contains(vm.Choices.Operations, choice => choice.Label == "Keep on This PC");
         Assert.True(vm.Choices.Operations.Single(choice => choice.Label == "Download").Selected);
         Assert.Equal(host.Pairs.Select(p => p.Definition.Name).Prepend(PairOption.All.Name), vm.PairOptions.Select(p => p.Name));
@@ -837,7 +843,7 @@ public sealed class RunsViewModelTests
         var host = new DeviceHost();
         using var vm = await OpenLaptop(host);
         foreach (var (stop, start) in new (Action, Action)[] {
-            (() => vm.SetVisible(false), () => vm.SetVisible(true)),
+            (() => vm.Devices.SetVisible(false), () => vm.Devices.SetVisible(true)),
             (() => vm.Devices.SetScreen(false), () => vm.Devices.SetScreen(true)),
             (() => _ = vm.ApplyPairsAsync([], false), () => _ = vm.ApplyPairsAsync(host.Pairs, true)) }) {
             var count = host.Follows.Count;
@@ -855,6 +861,24 @@ public sealed class RunsViewModelTests
         Assert.Equal(last, host.Follows.Count);
         await vm.Devices.Refresh.ExecuteAsync();
         Assert.True(host.Follows[^1].Ask);
+    }
+
+    /// <summary>A request that failed asks again with the next call; one that a later group recovered does not.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Only_a_request_that_still_fails_is_asked_again(bool recovered)
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host);
+        await host.Arrive(DeviceHost.Laptop with { Problem = TextKey.RequestFailed });
+        if (recovered) await host.Arrive(DeviceHost.Laptop);
+        vm.Period = "SevenDays";
+        Assert.Equal((DateTime.Today.AddDays(-6), !recovered), (host.Follows[^1].Since, host.Follows[^1].Ask));
+        await host.Arrive(DeviceHost.Laptop with { Problem = TextKey.RequestFailed });
+        if (recovered) await host.Arrive(DeviceHost.Laptop);
+        var count = host.Follows.Count;
+        vm.Devices.SetScreen(false);
+        vm.Devices.SetScreen(true);
+        Assert.Equal((count + 1, !recovered), (host.Follows.Count, host.Follows[^1].Ask));
     }
 
     private sealed class ReplyDispatcher : IUiDispatcher
@@ -909,9 +933,9 @@ public sealed class RunsViewModelTests
         Assert.Equal(local, host.LocalCalls);
     }
 
-    /// <summary>Files starts here; choosing a peer afterwards keeps the name and includes failed downloads.</summary>
+    /// <summary>The search of Files keeps the device and includes failed downloads.</summary>
     [Fact]
-    public async Task Activity_by_name_returns_here_then_finds_a_failure_on_the_laptop()
+    public async Task Activity_by_name_keeps_the_laptop_and_finds_a_failure_there()
     {
         var host = new DeviceHost();
         using var shell = new ShellViewModel(TestHost.CreateHost(), new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host);
@@ -927,9 +951,8 @@ public sealed class RunsViewModelTests
         var files = (Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel)entry.ViewModel;
         files.Selection([new(new("Report.txt", false), "")]);
         await files.RowActions.Single(a => a.Label == "Search Activity by Name").Command.ExecuteAsync();
-        Assert.False(runs.Devices.Away);
+        Assert.True(runs.Devices.Away);
         Assert.Equal(DeviceHost.Account, shell.SelectedAccountId);
-        runs.Devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
         var request = host.Reads[^1];
         Assert.Equal(DeviceHost.LaptopId, request.Device);
         Assert.Equal("Report.txt", request.Query.Search);
@@ -946,7 +969,7 @@ public sealed class RunsViewModelTests
         Assert.Null(row.OpenPairCommand);
     }
 
-    /// <summary>Among all accounts an entry names its account and picking it chooses that account; another account or a pair asked for by Home returns to this device.</summary>
+    /// <summary>Among all accounts an entry names its account and picking it chooses that account; another account or a pair asked for by Explorer returns to this device.</summary>
     [Fact]
     public async Task Picking_among_all_accounts_chooses_the_account_and_leaving_it_returns_to_this_device()
     {
@@ -961,7 +984,7 @@ public sealed class RunsViewModelTests
         Assert.Equal($"Laptop ({label})", devices.Options.Single(o => o.Key.Id == DeviceHost.LaptopId).Value);
         devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
         Assert.Equal(DeviceHost.Account, shell.SelectedAccountId);
-        Assert.StartsWith("Laptop" + Environment.NewLine, devices.Subtitle);
+        Assert.StartsWith("Laptop" + Environment.NewLine, devices.Tip);
         Assert.Single(host.Follows);
         Assert.Equal(["Report.txt"], Titles(shell.Runs));
         shell.SelectedAccountId = string.Empty;

@@ -67,6 +67,37 @@ public sealed class SettingsBackupTests(WpfTestApp wpf)
         check(new SettingsViewModel(themes, new RecordingExternalActions(), host, dialogs: dialogs), host, dialogs);
     }));
 
+    /// <summary>While another device is picked, a restore on Settings asks once for the missing local folder and adds pair b.</summary>
+    [Fact]
+    public void A_restore_on_Settings_asks_for_the_missing_folder_while_another_device_is_picked() => wpf.Run(app => XamlSmokeTests.WithThemes(app, ThemeMode.Light, themes =>
+    {
+        var dialogs = new RecordingDialogService { FileToPick = Chosen, FolderToPick = Folder };
+        var host = new DeviceHost();
+        var restored = new List<(string? Pair, string? Local)>();
+        using var shell = new ShellViewModel(TestHost.CreateHost(), new SynchronousDispatcher(), dialogs, new RecordingExternalActions(), host, themes);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        void Go(object page) => shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == page);
+        host.Answer = (method, input) => {
+            if (input is not BackupRestore restore) return null;
+            if (method != HostMethods.For<BackupRestore>()) return new(ApiResult.Unsupported);
+            if (restore.Preview) return new(ApiResult.Ok, Copy);
+            if (restore.Pair is { } id) {
+                restored.Add((id, restore.Local));
+                return new(ApiResult.Ok, new Page<RestoreRow>([new(ApiResult.Ok, "Same: Pair added", id, "Same")], null));
+            }
+            return new(ApiResult.Partial, new Page<RestoreRow>([new(ApiResult.Missing, "Same: missing", "b", "Same")], null));
+        };
+        shell.Runs.Devices.IsOpen = true;
+        shell.Runs.Devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
+        Go(shell.Settings!);
+        shell.Settings!.Backup.Restore.Execute(null);
+        Assert.True(shell.Runs.Devices.Away);
+        Assert.Single(dialogs.Confirmations);
+        Assert.Equal([Listed[2].Text], dialogs.FolderTitles);
+        Assert.Equal([("b", Folder)], restored);
+        Assert.Equal("Same: Pair added", shell.Settings.Backup.Result);
+    }));
+
     /// <summary>The chosen folder gets the settings file, and the row says where.</summary>
     [Fact]
     public void Save_uses_the_chosen_folder_and_shows_the_written_path_or_the_failure() => WithSettings(ThemeMode.Light, (settings, host, dialogs) =>

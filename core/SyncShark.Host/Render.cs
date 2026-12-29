@@ -3,6 +3,7 @@ using SyncShark.Cli.Shared;
 using SyncShark.Core.LocalFeed;
 #endif
 using SyncShark.Core.Store;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Host;
 
@@ -51,15 +52,22 @@ internal static class Render
         return pushed ? TextKey.OnlineOnlyFreePending : TextKey.OnlineOnlyResident;
     }
 
+    /// <summary>Whether a names notice is about several items of one name in Google Drive: only its detail names its own path.</summary>
+    internal static bool SharedName(string? error,string? path,string? argument) => error == nameof(TextKey.FailNameForbidden) && argument != null && argument == path;
+
     internal static string Reason(Notice notice,PairDef pair) => Reason(pair,notice.Error,notice.Path,notice.Argument);
 
-    internal static string Reason(PairDef pair,string? error = null,string? path = null,string? argument = null) {
+    internal static string Reason(PairDef pair,string? error = null,string? path = null,string? argument = null,bool? twin = null) {
         error ??= pair.LastError ?? nameof(TextKey.PairNotSyncing);
         var known = EnumNames.TryExact<TextKey>(error, out var key);
         var reason = known ? Text.Get(key, (TextArg.Path, path ?? pair.Name), (TextArg.Account, pair.ConnectionId),
             (TextArg.Pair, pair.Name), (TextArg.Message, argument ?? "")) : error;
         if (known && key == TextKey.FailLocalInUse && !string.IsNullOrWhiteSpace(argument))
             reason = Text.Get(TextKey.FileHolderKnown, (TextArg.Message, reason), (TextArg.Holder, argument!));
+        if (twin ?? SharedName(error,path,argument)) return Text.Get(TextKey.DriveNameShared);
+        // Any character can stand in a Drive name, so the notice shows the name itself, not the spelling it is stored under.
+        if (known && key == TextKey.FailNameForbidden && Dropbox.Connections.IsGoogle(pair.ConnectionId) && PathNames.Name(argument ?? path ?? "") is { Length: > 0 } leaf)
+            return ClientText.Format(ClientKey.HomeLine, RelativePaths.IsRespelled(leaf) ? RelativePaths.RealName(leaf) : leaf, reason);
         // A respelled name can also come from a rename on this device, so its notice does not say where the item was renamed.
         if (known && key == TextKey.FailNameForbidden && !string.IsNullOrWhiteSpace(argument) && !RelativePaths.IsRespelled(argument))
             reason = Text.Get(TextKey.FailNameForbiddenRenamed, (TextArg.Path, argument));

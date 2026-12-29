@@ -26,10 +26,5 @@
   "OnlineOnlyDownloadTitle": "Download Online-Only Files?",
   "OnlineOnlyDownloadOne": "{0}: 1 file, {1}",
   "OnlineOnlyDownloadMany": "{0}: {1:N0} files, {2}",
-  "DeviceChoice": "Device",
-  "DeviceNameHint": "Your other devices show this name in Activity.",
-  "DeviceDetail": "{0} ({1})",
-  "DeviceLatest": "Latest downloaded activity: {0}, {1}",
-  "DeviceNoMatch": "No match in downloaded activity",
-  "DeviceFolder": "Folder in Dropbox: {0}"
+  "DeviceNameHint": "Your other devices show this name in Activity."
 }

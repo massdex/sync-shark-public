@@ -150,13 +150,17 @@ function Confirm-SetupClaimRetry {
     return (Test-SetupInteractive) -and (Show-SetupMessage ([Massdex.SyncShark.SetupMessages]::Text('claim.busy')) 'RetryCancel' 'Warning') -eq 'Retry'
 }
 
-function Open-SetupInstallClaim([string]$Path) {
+function Invoke-SetupRetry([int]$Code, [scriptblock]$Try) {
     while ($true) {
-        try { return [SetupFileSystem]::OpenClaim($Path) }
+        try { return (& $Try) }
         catch [ComponentModel.Win32Exception] {
-            if ($_.Exception.GetBaseException().NativeErrorCode -ne [SetupFileSystem]::SharingViolation -or -not (Confirm-SetupClaimRetry)) { throw }
+            if ($_.Exception.GetBaseException().NativeErrorCode -ne $Code -or -not (Confirm-SetupClaimRetry)) { throw }
         }
     }
+}
+
+function Open-SetupInstallClaim([string]$Path) {
+    Invoke-SetupRetry ([SetupFileSystem]::SharingViolation) { [SetupFileSystem]::OpenClaim($Path) }
 }
 
 # Holds the installed program when it is already exactly this package. An incomplete or altered copy is nothing here and is
@@ -198,7 +202,10 @@ function Stop-SetupPredecessor([string]$Root, [string]$Stage, [string]$Predecess
 
 function Move-SetupFolder([string]$From, [string]$To) {
     $folder = [SetupFileSystem]::OpenMutableDirectory($From)
-    try { $folder.Rename($To) } finally { $folder.Dispose() }
+    try {
+        # The folder stays open while setup asks, so Retry moves this folder and no other.
+        Invoke-SetupRetry ([SetupFileSystem]::AccessDenied) { $folder.Rename($To) }
+    } finally { $folder.Dispose() }
 }
 
 # Windows renames a folder only while nothing below it is open, so the moved program is proven again before it counts.
@@ -314,7 +321,13 @@ function Invoke-SetupProgram([string]$Archive) {
     $warnings = [Collections.Generic.List[string]]::new()
     try {
         $root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) '@PRODUCT@'
-        $version = Invoke-SetupInstall $Archive $root $script:RegisterProgram $script:StopProgram $script:ReadExplorerPackage 3>&1 | ForEach-Object {
+        $folder = Join-Path $root $script:SetupProgramFolder; $existed = [SetupFileSystem]::Exists($folder)
+        $version = & {
+            Invoke-SetupInstall $Archive $root $script:RegisterProgram $script:StopProgram $script:ReadExplorerPackage
+            # After setup let go of its claim, so that the program finds the host instead of an update in progress.
+            # Warning only: the installation is already complete.
+            if ($existed) { try { Start-Process (Join-Path $folder '@DESKTOP@') -WorkingDirectory $folder } catch { Write-Warning $_.Exception.Message } }
+        } 3>&1 | ForEach-Object {
             if ($_ -is [Management.Automation.WarningRecord]) { $warnings.Add($_.Message); Write-Warning $_.Message } else { $_ }
         }
         $result = [Massdex.SyncShark.SetupMessages]::Text('install.success', [object[]]@($version))

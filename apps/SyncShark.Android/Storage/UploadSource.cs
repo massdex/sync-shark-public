@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Microsoft.Win32.SafeHandles;
 
 namespace SyncShark.Android.Storage;
 
@@ -14,6 +15,7 @@ internal static class UploadSource
         try
         {
             var opened = file.SafeFileHandle;
+            ReadOneByte(opened);
             var before = StatxMetadata.Stamp(opened, full);
             void Verify()
             {
@@ -46,4 +48,8 @@ internal static class UploadSource
         }
         catch { file.Dispose(); throw; }
     }
+
+    /// <summary>Shared storage shows a remembered time of change, at the path too, until the file is read; so this comes before its first version is taken.
+    /// It moves no position. Only for a file on disk: the app of an imitated one can let it wait, and no cancel ends that.</summary>
+    internal static void ReadOneByte(SafeFileHandle file) => RandomAccess.Read(file, stackalloc byte[1], 0);
 }

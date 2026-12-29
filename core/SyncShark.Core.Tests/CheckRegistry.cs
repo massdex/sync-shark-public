@@ -103,6 +103,7 @@ internal static class CheckRegistry
         new(nameof(Loop.CaughtUpBoundaryCheck), Loop.CaughtUpBoundaryCheck.Run),
         new(nameof(Loop.UnreadableJournalEndCheck), Loop.UnreadableJournalEndCheck.Run),
         new(nameof(Loop.BusyPairEndCheck), Loop.BusyPairEndCheck.Run),
+        new(nameof(Loop.AsNewAsTheLookCheck), Loop.AsNewAsTheLookCheck.Run),
         new(nameof(Loop.UnusableRenameCheck), Loop.UnusableRenameCheck.Run),
         new(nameof(Loop.UnusableLocalNamesCheck), Loop.UnusableLocalNamesCheck.Run),
         new(nameof(Loop.ListedNamesCheck.StuckPair), Loop.ListedNamesCheck.StuckPair),

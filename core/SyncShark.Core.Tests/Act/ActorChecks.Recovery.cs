@@ -6,7 +6,7 @@ namespace SyncShark.Core.Tests.Act;
 
 internal static partial class ActorChecks
 {
-    private static async Task QueuedRestore(Db db, PairDef pair, Actor engine, Provider provider, RemoteFacts remote, string retained)
+    private static async Task QueuedRestore(Db db, PairDef pair, Actor engine, ILocalFiles files, Provider provider, RemoteFacts remote, string retained)
     {
         await db.Observed.ApplyRemoteAsync(pair.Id,[new("queued",remote with { Id="old/a" }),new("full",remote)],null,default);
         Step Download(string name) => new(Op.Download,db.Pairs.Find(pair.Id,PathNames.Key(name))!);
@@ -19,6 +19,14 @@ internal static partial class ActorChecks
         finally { provider.AdmitRestore = null; provider.Admit = null; }
         Check.Require(waiting && File.Exists(retained) && !File.Exists(Path.Combine(pair.LocalRoot,"queued")) &&
             Download("queued").Row is { Base: null, LastError: null }, "A queued restore started or settled after the disk filled");
+        // The file is left out while its restore waits for its turn.
+        var rules = pair;
+        var leaving = new Actor(pair,()=>new(rules),db.Observed,db.Base,files,provider,provider,SettingsParser.Load(),new Sink(),TimeProvider.System,()=>{});
+        provider.AdmitRestore = _ => { rules = pair with { Rules = pair.Rules with { Exclusions = [new("queued")] } }; return Task.CompletedTask; };
+        try { await leaving.RunAsync([Download("queued")],true,default); }
+        finally { provider.AdmitRestore = null; }
+        Check.Require(rules != pair && File.Exists(retained) && !File.Exists(Path.Combine(pair.LocalRoot,"queued")) && provider.Downloads == 0 &&
+            Download("queued").Row is { Base: null, LastError: null }, "A file left out while its restore waited came back from the bin, or is reported");
         await db.Observed.ApplyRemoteAsync(pair.Id,[new("queued",null),new("full",null)],null,default);
     }
 
@@ -77,7 +85,7 @@ internal static partial class ActorChecks
         try { await files.TryRestore(pair,"occupied",remote,null,copy,provider.NewHash,()=>Task.FromResult(true),default); throw new InvalidDataException("Replaced an unexpected occupant"); }
         catch (ChangedUnderneathException) { }
         Check.Require(File.ReadAllText(At("occupied"))=="keep" && File.Exists(retained),"Target change consumed the copy");
-        await QueuedRestore(reopened, pair, engine, provider, remote, retained);
+        await QueuedRestore(reopened, pair, engine, files, provider, remote, retained);
         var admitted = false;
         provider.AdmitRestore = _ => { admitted = true; return Task.CompletedTask; };
         await Download("new/a","old/a");

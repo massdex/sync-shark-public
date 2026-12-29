@@ -304,6 +304,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     {
         if (current.Roots != null && (IsLocalRead(current.LastError) || current.LastError is nameof(TextKey.DriveImagesInsidePair)
             or nameof(TextKey.AccountMoved) or nameof(TextKey.AccountMissing) or nameof(TextKey.PairNotSyncing)
+            or nameof(TextKey.GoogleReconnect) or nameof(TextKey.GoogleConnectAgain) or nameof(TextKey.FolderUnavailable)
             || owned && current.LastError == nameof(TextKey.OnlineOnlyForeignRoot)))
             return ReplaceRootNotice(current.LastError, null, ct);
         return UpdateRootNotice(null, ct);
@@ -336,13 +337,15 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             return delay; }, clock, ct);
     }
 
-    // An end of the change journal stays until the reader has come up to it and a turn has run by it with nothing held, so a busy drive puts nothing off for ever:
-    // one that was not reached in its first turn serves the next turn too. A scan or a fresh feed signal starts a new one.
+    // An end of the change journal serves one turn, and only for the rows that were read before it was asked for and are still the same: what the reader stored later can be the middle of a move.
+    // It stays while a step is held, and while a scan or an untick waits for the reader to come up to it, so a busy drive puts none of them off for ever. A later end takes its place
+    // only when the reader is there already. A scan or rules saved since start a new one.
     private async Task RunTurnsAsync(IRemoteReader reader, IRemoteWriter writer, RemoteFeed.RemoteFeed remote, Task feed,
         CancellationTokenSource session, bool owned, CancellationToken ct, Action<Exception> activityFailed)
     {
         var sessionToken=session.Token;
-        JournalPosition? head = null;
+        JournalPosition? head = null; PathScope? ruled = null; // The rules that the last turn put in force.
+        HashSet<ItemRow> before = []; // What was read before head was asked for, and is still the same.
         while (Volatile.Read(ref repair) == null)
         {
             sessionToken.ThrowIfCancellationRequested();
@@ -355,46 +358,61 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 await Task.WhenAny(feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask());
                 wait.Cancel(); wake.Reader.TryRead(out _); continue;
             }
-            head ??= ReadHead(); // A new end is asked for only once Dropbox is complete, so it comes after what the PC did while the pages came.
+            var reading = Volatile.Read(ref scope);
+            if (reading != ruled) head = null; // Rules were saved since: a folder may have changed between the end and the Save, whatever the Save says.
             var now = clock.GetUtcNow();
             var caught = head != null && volume.CaughtUp(current.Id, head);
-            var reading = Volatile.Read(ref scope);
             var (batch, nextDueMs) = DueBatch.Read(db, current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct);
+            var read = batch.MayWait;
+            if (head != null) before.IntersectWith(read);
+            // Behind the reading, and only once Dropbox is complete, so it comes after what the PC did while the pages came.
+            if (head == null || caught && before.Count != read.Count)
+            {
+                var end = ReadHead();
+                var reached = end != null && volume.CaughtUp(current.Id, end);
+                if (head == null || reached) (head, before, caught) = (end, read, reached);
+                if (reached && read.Count != 0)
+                {
+                    now = clock.GetUtcNow(); // The turn sees what the reader stored up to this end.
+                    (batch, nextDueMs) = DueBatch.Read(db, current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct);
+                    before.IntersectWith(batch.MayWait);
+                }
+            }
             // Rules saved during the read stay in force, and the batch is read again with them.
             if (Interlocked.CompareExchange(ref scope, batch.Scope, reading) != reading) continue;
-            current = batch.Pair;
+            (current, ruled) = (batch.Pair, batch.Scope);
             CheckActivity();
             var actor = ActorFor((reader, writer), session.Cancel, activityFailed);
             // The feed can commit a tombstone page during the snapshot and finish its rename before we return.
             if (cursor != remote.CompletedCursor || await RunRemoval(actor, sessionToken) || await RunRename(actor, sessionToken)) continue;
             // A scan is stored over what the observer told, so it starts only once every move reported up to that boundary is stored.
             if (caught && await ObserveRanges(reader, owned, session)) { head = null; continue; } // The scan saw the disk later than that boundary.
-            var (refreshHead, held) = (false, false);
+            var (judged, held) = (false, false);
             if (batch.Rows.Count != 0)
             {
                 var acting = status with { Phase = PairPhase.Acting };
                 if (status.Phase != PairPhase.DiskFull) Published = acting;
-                (refreshHead, held) = await BatchPlanner.Turn(this, actor, batch,
+                (judged, held) = await BatchPlanner.Turn(this, actor, batch,
                     reader, remote, caught, owned, now, db, settings, log, activity, sessionToken,
-                    unreadHead is { } unread ? settings.Backoff.RetryDelay(unread.Count) : null);
+                    unreadHead is { } unread ? settings.Backoff.RetryDelay(unread.Count) : null, [.. before.Select(r => r.Key)]);
                 Published = acting;
             }
             // One press between two batches: the rest of the pair syncs meanwhile, and no batch decided before a scan acts after it.
             if (caught && await ObservePressed(reader, owned, session)) { head = null; continue; }
             if (batch.Rows.Count != 0)
             {
-                if (held) await WaitForHead(head!, null, caught ? Side.Remote : Side.Local, feed, sessionToken); // Wait for the feed to arrive, not for a timer.
-                if (refreshHead || caught && !held) head = null; // A replacement, a moved subtree, or what moved during this turn can look absent until its journal page completes.
+                if (held && !judged) await WaitForHead(head!, null, caught ? Side.Remote : Side.Local, feed, sessionToken); // Wait for the feed to arrive, not for a timer.
+                if (judged || !held && (caught || !ScanWaits)) head = null; // What such a turn still held was read too late for this end.
                 continue;
             }
-            if (await SettleRanges(ct) || await StartRemoval(sessionToken)) continue;
-            if (head != null && !caught && ScanWaits)
+            if (await SettleRanges(ct) || caught && await StartRemoval(batch.Scope, sessionToken)) continue;
+            if (head != null && !caught && (ScanWaits || current.Rules.Removals.Any(r => !r.Started)))
             {
                 Published = status with { Phase = PairPhase.Observing };
                 await WaitForHead(head, nextDueMs, Side.Local, feed, sessionToken);
-                continue; // The boundary stays, so a busy volume cannot put the scan off for ever.
+                continue; // The boundary stays, so a busy volume cannot put the scan or the removal off for ever.
             }
-            if (await Idle(nextDueMs,batch.WaitingFile,feed,sessionToken,ct)) head=null;
+            await Idle(nextDueMs,batch.WaitingFile,feed,sessionToken,ct); head = null;
         }
     }
 }

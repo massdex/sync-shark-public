@@ -43,12 +43,11 @@ public sealed class Commands
             throw new DropboxCredentialUnavailableException(connectionId);
         // The host's provider factory runs once per connection, not once per pair or request.
         var authorization = Linked(connectionId);
-        var identity = Verified.TryGetValue(connectionId, out var known) ? known :
+        var token = Verified.TryGetValue(connectionId, out var known)
+            ? SignIn.AccessTokenSource(authorization, Credentials, connectionId, known.AccountId, known.RootNamespaceId, known.HomeNamespaceId) :
             // Off the caller's context: a UI thread that waits for the provider could never run the verification's continuations.
-            await Task.Run(() => SignIn.VerifyAccountAsync(authorization.SendAsync, Credentials, connectionId, ct, observing: true, name => RememberName(connectionId,name)), ct).ConfigureAwait(false);
-        var token = SignIn.AccessTokenSource(authorization, Credentials, connectionId,
-            identity.AccountId, identity.RootNamespaceId, identity.HomeNamespaceId);
-        var scope = authorization.WithBearer(token, identity.RootNamespaceId);
+            await Task.Run(() => SignIn.OpenAccessTokenSourceAsync(authorization, Credentials, connectionId, name => RememberName(connectionId,name), ct), ct).ConfigureAwait(false);
+        var scope = authorization.WithBearer(token, token.RootNamespaceId);
         var provider = new DropboxProvider(scope, new Dispatcher(scope));
         return (provider, provider, provider);
     }
@@ -146,6 +145,7 @@ public sealed class Commands
                 cleanup = SignIn.PrepareDisconnect((legacy,token) => SignIn.OpenIdentityAsync(authorization.SendAsync,id,legacy,token),Credentials,id);
                 var root = ProductRoot;
                 Connections.SetConnected(ProductRoot,ref root,id,false);
+                host.Providers.Detach(id); // After the removal: until then a new provider can still be opened.
                 Verified.TryRemove(id,out _);
                 linked.TryRemove(id,out _);
                 host.Changes.Changed();

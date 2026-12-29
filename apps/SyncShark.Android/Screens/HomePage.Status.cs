@@ -24,24 +24,21 @@ internal sealed partial class HomePage
     {
         var card=SettingsCard.Card(ui,ui.GetString(Resource.String.home_sync_status));
         var title=card.FindViewById<TextView>(Resource.Id.card_title)!;
-        title.SetTextAppearance(Resource.Style.PageSubtitle);title.SetSingleLine();
-        // The name in the picker gives way to the title and the actions.
-        title.LayoutParameters=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent,ViewGroup.LayoutParams.WrapContent);
+        title.SetTextAppearance(Resource.Style.RowText);title.SetSingleLine();
         var actions=card.FindViewById<LinearLayout>(Resource.Id.card_actions)!;
-        actions.LayoutParameters=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WrapContent,1);
-        actions.SetGravity(GravityFlags.End|GravityFlags.CenterVertical);
         ui.LayoutInflater.Inflate(Resource.Layout.home_actions,actions,true);
         notices=actions.FindViewById<MaterialButton>(Resource.Id.home_notices)!;
         notices.Icon=ActivityIcon.Sign(ui,GlyphPaths.Attention);
-        notices.IconTint=ColorStateList.ValueOf(Danger);notices.SetTextColor(Danger);
+        notices.IconTint=ColorStateList.ValueOf(Danger);
         notices.Click+=(_,_)=>OpenNotices();
         pause=actions.FindViewById<MaterialButton>(Resource.Id.home_pause)!;
         pause.Click+=(_,_)=>{if(Pair is {} current)ui.Command(current,false);};
-        picker=Picker(actions,Resource.Id.home_pair_picker,GlyphPaths.Link);
+        picker=actions.FindViewById<MaterialButton>(Resource.Id.home_pair_picker)!;
+        picker.Icon=ActivityIcon.Sign(ui,GlyphPaths.Link);
         picker.Click+=(_,_)=>{
             if(shown==null)return;
             (string? Id,string Name)[] choices=[(null,T(ClientKey.AllPairs)),..shown.Select(p=>(p.Definition.Id,p.Definition.Name))];
-            ChoiceMenu.Show(picker,shown.Count==1?choices[1..]:choices,Pair?.Definition.Id,Select);
+            ChoiceMenu.Show(picker,shown.Count==1?choices[1..]:choices,Pair?.Definition.Id,Select,GlyphPaths.Link);
         };
 
         var body=ui.LayoutInflater.Inflate(Resource.Layout.home_status,card.FindViewById<LinearLayout>(Resource.Id.card_body),false)!;
@@ -92,15 +89,17 @@ internal sealed partial class HomePage
         Show(mark,!empty);Show(viewport,!empty);Show(picker,!empty);
         Show(ui.Page.FindViewById(Resource.Id.home_add_pair)!,empty);
         var name=pair?.Definition.Name??T(ClientKey.AllPairs);
-        Say(picker,name);NamePicker(picker,ClientKey.Pair,name);
+        NamePicker(picker,ClientKey.Pair,name);
+        // The dot says that the card leaves pairs out.
+        bool chosen=scope.Count!=shown.Count;
+        if(picker.Activated!=chosen){picker.Activated=chosen;picker.Icon=ActivityIcon.Sign(ui,GlyphPaths.Link,chosen:chosen);}
         NamePeriod();
         var open=PairStateMapper.NoticeCount(scope);
-        // A number that is not known stands in place of the sign and opens nothing.
+        // While the number is not known, the sign is as grey as every button that is switched off, and opens nothing.
         bool unknown=!empty && open==null;
         if(notices.Enabled==unknown) {
             notices.Enabled=!unknown;
-            notices.Text=unknown?T(ClientKey.UnknownCount):null;
-            notices.Icon=unknown?null:ActivityIcon.Sign(ui,GlyphPaths.Attention);
+            notices.IconTint=unknown?pause.IconTint:ColorStateList.ValueOf(Danger);
         }
         var count=unknown?string.Format(ui.GetString(Resource.String.pair_action),T(ClientKey.Notices),T(ClientKey.UnknownCount)):ClientText.OpenNotices(open);
         Show(notices,count!=null);Name(notices,count);
@@ -169,9 +168,7 @@ internal sealed partial class HomePage
         Headline(headline);
         Show(bar,live?.ProgressName!=null);
         bar.Progress=(int)(live?.Percent??0);bar.ContentDescription=live?.ProgressName;
-        // A paused pair has its name in the picker only.
         var name=ui.Page.FindViewById<TextView>(Resource.Id.home_pair_name)!;
-        Show(name,!pair.Definition.Rules.Paused);
         Say(name,pair.Definition.Name);Name(name,pair.Definition.Name);
         Say(fact,text);Show(fact,!string.IsNullOrEmpty(text));
         factAction=act;block.Clickable=block.Focusable=act!=null;

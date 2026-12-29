@@ -44,7 +44,7 @@ internal static class ModuleEdges
     private static bool Reader(string module, string name, string file = "") => module switch
     {
         "Act" => name is "RootIdAsync" or "ReadOneAsync" or "Clock" or "DownloadAsync" or "LastDeletionAsync" or "NewHash" or "ChildrenAsync" or "WithTransferAsync" || file == "ActivityFolder.cs" && name is "ContinueAsync" or "WaitForChangeAsync",
-        "Repair" => name is "ListAsync" or "ReadOneAsync" or "RootIdAsync" or "ChildrenAsync",
+        "Repair" => name is "ValidateListing" or "ListAsync" or "ReadOneAsync" or "RootIdAsync" or "ChildrenAsync",
         "Host" => name is "RootIdAsync" or "ChildrenAsync" || (file, name) == ("HostProviders.cs", "ForObserver"),
         "RemoteFeed" => name is "RootIdAsync" or "ContinueAsync" or "WaitForChangeAsync", "Loop" => name is "Clock" or "RootIdAsync" or "ContinueAsync", _ => module is "Dropbox" or "Contracts"
     };
@@ -105,7 +105,7 @@ internal static class ModuleEdges
         if(to=="LocalFeed" && type=="LocalChildren")return (!member || name=="In") && (from=="Act" && file=="SelectedUpload.cs" || from=="Host" && file=="PairChildren.cs");
         if(to=="Act" && type=="AccountActions")return from=="Host" && (file=="DropboxRouteCalls.cs" ? !member || name is "Files" or "RouteFiles" : file=="FolderEdits.cs" ? !member || name=="CreateFolderAsync" : file.StartsWith("AccountFileActions",StringComparison.Ordinal) && (!member || name==".ctor" && file=="AccountFileActions.cs" || name is "Files" or "Stat" or "Root" or "Delete" or "Preview" or "Download" or "Upload"));
         if (to == "Act" && type == "ExplorerMarks") return from == "Loop" && (file == "PairLoop.cs" ? !member || name == "Pin" : file == "PairLoop.Ranges.cs" && (!member || name is "ReconcilePin" or "MarkAgreedRoot"));
-        if (to == "Store" && type == "NoticeStore") return from == "Host" && (file, name) is ("NoticeLists.cs", "NoticesAsync" or "NoticeCountsAsync") or ("PairReads.cs", "NoticeCountsAsync");
+        if (to == "Store" && type == "NoticeStore") return from == "Host" && (file, name) is ("NoticeLists.cs", "NoticesAsync" or "NoticeCountsAsync") or ("PairReads.cs", "NoticeCountsAsync") or ("ActivitySender.cs", "Report");
         if (to == "LocalFeed" && type == "ReadOplock")
         {
             // Act receives the native proof; only the source factory may hand it to the read stream.
@@ -203,7 +203,8 @@ internal static class ModuleEdges
             Allowed("Loop", "Act", "ExplorerMarks", "Badge", true, "PairLoop.Ranges.cs")) faults.Add("Explorer marks ownership");
         if (!Allowed("Host", "Store", "NoticeStore", "NoticesAsync", true, "NoticeLists.cs") || Allowed("Host", "Store", "NoticeStore", "NoticesAsync", true, "PairReads.cs") ||
             !Allowed("Host", "Store", "NoticeStore", "NoticeCountsAsync", true, "NoticeLists.cs") || !Allowed("Host", "Store", "NoticeStore", "NoticeCountsAsync", true, "PairReads.cs") ||
-            Allowed("Host", "Store", "NoticeStore", "NoticeCountsAsync", true, "HostApi.cs") || Allowed("Host", "Store", "NoticeStore", ".ctor", true, "NoticeLists.cs")) faults.Add("Notice reads ownership");
+            Allowed("Host", "Store", "NoticeStore", "NoticeCountsAsync", true, "HostApi.cs") || Allowed("Host", "Store", "NoticeStore", ".ctor", true, "NoticeLists.cs") ||
+            !Allowed("Host", "Store", "NoticeStore", "Report", true, "ActivitySender.cs") || Allowed("Host", "Store", "NoticeStore", "Report", true, "HostApi.cs") || Allowed("Host", "Store", "NoticeStore", "NoticesAsync", true, "ActivitySender.cs")) faults.Add("Notice reads ownership");
         if (!Allowed("Host", "Act", "AccountActions", ".ctor", true, "AccountFileActions.cs") || Allowed("Host", "Act", "AccountActions", ".ctor", true, "AccountFileActions.Content.cs") ||
             !Allowed("Host", "Act", "AccountActions", "CreateFolderAsync", true, "FolderEdits.cs") || Allowed("Host", "Act", "AccountActions", "CreateFolderAsync", true, "AccountFileActions.cs")) faults.Add("Account actions ownership");
         if (DriveEdge("DriveMount","Store","Db","OpenAsync",true,"DriveClient.cs") ||

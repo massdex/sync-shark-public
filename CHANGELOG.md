@@ -12,6 +12,48 @@ numbers do not always descend: a few versions were tagged after later numbers
 had already shipped, and their position here follows when their code actually
 landed.
 
+## 0.4.116
+
+### Other devices
+
+- Each device now also stores its pair folder names, their status and how many notices each pair has in "Sync Shark Activity"; anyone with access to that folder can read them. The notices themselves are stored up to a limit for each account, so a pair can have more notices than are listed.
+- You choose a device at the top, like an account or a pair, and Home, Pairs, Notices and Activity show that device.
+- Another device's pair says "Notices" or "Waiting for disk space" instead of "Needs attention".
+
+### Syncing
+
+- If you change a file and untick its folder at once, the change now reaches the side that keeps the folder before the other side's copy goes.
+- A new file that takes the place of a synced folder is no longer replaced when a left-out item lies deeper in that folder in Dropbox.
+- A new file that takes the place of a synced folder is no longer replaced when Dropbox keeps a subfolder of it for something that cannot be read, such as an online document.
+- A file in a folder you have just unticked no longer comes back from the recovery bin.
+- If you rename a file twice quickly, or a program saves by swapping files, Dropbox now keeps the file's history and links, except when a rename falls into the very moment in which Sync Shark looks at the file.
+- Restoring a pair into another folder no longer adds it beside the same pair added meanwhile.
+- An ignored notice stays ignored until its reason changes.
+- After a start, each Dropbox account is asked for its sign-in once instead of twice before its first sync.
+- If you change only the capitals of a name and rename the item again before Sync Shark has taken up the new capitals, Dropbox now gets one rename.
+- If a stopped pair has recovered while Sync Shark asks whether to start it afresh, nothing is reset.
+
+### Speed
+
+- On Windows, the first look at a pair after a start reads the kept logs in larger pieces.
+- When many files have notices, each refresh of their count reads far less.
+- Large batches of changes are read from Sync Shark's database several times faster.
+- The open window uses far less of the processor while nothing happens.
+
+### Look
+
+- The device choice is now a sign at the top of every page, beside the account choice, with a dot while another device is chosen.
+- On Home, the pair choice shows the pairs sign.
+- No page shows a second line under its title any more; the chosen device's name, report time, latest activity and folder are in the tip of the device sign.
+- In Files, Delete is offered for a file only once its version in Dropbox is known.
+- On Android, an older day in Activity counts as a filter, and the filter button has its dot.
+- On Android, the bell on Home is grey while the number of notices is not known.
+
+### Setup
+
+- After each update, setup opens Sync Shark's window. If Windows refuses to start it, the update is installed all the same.
+- If Windows refuses to move the program folder during an update because a file in it is open, setup now asks whether to retry or cancel. A silent setup cannot ask and ends with the error.
+
 ## 0.4.115
 
 ### Other devices
@@ -58,6 +100,19 @@ landed.
 
 - Error messages no longer show internal words or database text. The log keeps the exact error.
 - The command line now refuses five more Dropbox batch commands that are over Dropbox's limits, before sending the batch.
+
+## Android, next version
+
+- Action menus open from the bottom and long actions wrap instead of being cut off.
+- Large text has more room in screen titles and the Health Check card.
+- The folder picker scrolls its path and hint with the list and starts each new folder at the top.
+- You can change a single file's tick while only some folders are ticked, without moving the pair.
+- If a folder's watch was refused, Retry can pick up files moved there without uploading a second copy.
+- Names ending in .syncshark-case that you chose yourself are kept.
+- Activity keeps updating after you open folder history from the pair editor.
+- TalkBack can still read the pair editor's message while it is busy.
+- No page has a second line under its title any more; the chosen filter is named by the filter button.
+- On Home the pairs are chosen with a sign like the other buttons, with a dot when a choice is made.
 
 ## Android 0.1.11
 

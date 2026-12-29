@@ -21,11 +21,11 @@ public sealed record ConfirmRequest(
     internal static ConfirmRequest Roots(PairDef pair, ViewModels.FolderPairs.SyncChoices? choices) => choices == null
         ? ForPair(pair, ClientKey.ConfirmKeepRoots, ClientKey.ConfirmKeepRootsTitle) : ForPair(pair, ClientKey.ConfirmResetRoots, ClientKey.ConfirmResetRootsTitle, choices);
 
-    /// <summary>Asks to keep or reset a pair's roots and sends it. A Yes to Reset, or to the download it needs, counts as No when the stopped pair recovered while the question was open; the log says so.</summary>
-    internal static async Task<ApiResult> AskRoots(IDialogService dialogs, Host.IStructuredHost host, PairDef pair, ViewModels.FolderPairs.SyncChoices? choices, Func<bool, Task<ApiResult>> send)
+    /// <summary>Asks to keep or reset a pair's roots and sends it. A Yes to Reset, or to the download it needs, counts as No when the stopped pair has recovered meanwhile; the log says so. A notice tells of a stopped pair; the editor can also start a healthy one afresh.</summary>
+    internal static async Task<ApiResult> AskRoots(IDialogService dialogs, Host.IStructuredHost host, PairDef pair, ViewModels.FolderPairs.SyncChoices? choices, Func<bool, Task<ApiResult>> send, bool fromNotice = false)
     {
         bool Stopped() => host.Pairs.Any(p => p.Definition.Id == pair.Id && p.Definition.LastError != null);
-        var stopped = Stopped();
+        var stopped = fromNotice || Stopped();
         return Confirm(Roots(pair, choices)) ? await SendOrAskDownload(Confirm, send) : new(ApiResult.Cancelled);
 
         bool Confirm(ConfirmRequest question)

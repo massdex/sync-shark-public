@@ -13,17 +13,22 @@ internal sealed class DriveChanges(DriveApi api, PairDef pair, Func<Cancellation
 {
     private static readonly string[] ModifiedFormats = ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK"];
     private readonly string prefix = pair.ConnectionId + ":";
+    // An unread row with this in place of its revision waits for a change of the item: Drive answered, and there is nothing to sync.
+    private const string Unsupported = nameof(TextKey.FailDriveUnsupported);
     private readonly IReadOnlyList<IgnoreRule> ignores = [.. pair.Rules.Ignores, IgnoreRule.Reserved];
 
     private RemoteFacts Facts(string parent, (string Id, string Name, string Type, string? Version,
-        string? Head, string? Size, string? Modified, string? Hash) item)
+        string? Head, string? Size, string? Modified, string? Hash, bool Closed) item)
     {
         var id = prefix + item.Id;
-        if (item.Type == Route("folderType")) return new(true, id, null, null, 0, 0);
-        if (string.IsNullOrWhiteSpace(item.Type) || item.Type.StartsWith(Route("workspacePrefix"), StringComparison.Ordinal) ||
+        // Drive lists nothing in a folder that is closed to the user. A missing answer closes none.
+        if (item.Type == Route("folderType")) return new(true, id, null, null, item.Closed ? -1 : 0, 0);
+        var hash = item.Hash is { Length: SHA256.HashSizeInBytes * 2 } listed && listed.All(Uri.IsHexDigit) ? listed : null;
+        var typed = !string.IsNullOrWhiteSpace(item.Type);
+        if (typed && (hash == null || item.Type.StartsWith(Route("workspacePrefix"), StringComparison.Ordinal))) return new(false, id, Unsupported, null, -1, 0);
+        if (!typed || hash == null ||
             !long.TryParse(item.Version, NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
             !long.TryParse(item.Size, NumberStyles.None, CultureInfo.InvariantCulture, out var size) ||
-            item.Hash is not { Length: SHA256.HashSizeInBytes * 2 } hash || !hash.All(Uri.IsHexDigit) ||
             item.Head is "" || item.Modified == null || !(item.Modified.EndsWith('Z') || item.Modified.AsSpan().LastIndexOfAny('+', '-') > item.Modified.IndexOf('T')) ||
             !DateTimeOffset.TryParseExact(item.Modified, ModifiedFormats, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var modified)) return new(false, id, null, null, -1, 0);
@@ -75,17 +80,51 @@ internal sealed class DriveChanges(DriveApi api, PairDef pair, Func<Cancellation
         {
             if (at.Facts is not { IsFolder: true, Size: >= 0 } folder) throw Incomplete();
             known.TryGetValue(keys[index++], out var saved);
-            if (saved?.Remote is { Size: -1 } held && RelativePaths.IsRespelled(held.Id)) return new(path, held);
             var children = await Children(await open(ct), folder.Id[prefix.Length..], at.Path, ct);
             var child = children.SingleOrDefault(row => PathNames.Same(PathNames.Name(row.Path), part));
             if (child?.Facts is { Size: < 0 } unread) return new(path, unread with { Size = -1 });
-            // An unread sibling could be the old occupant under a different name.
-            if (saved?.Remote is { } previous && child?.Facts?.Id != previous.Id && children.Any(row => row.Facts?.Size == -1))
+            // An unread item that is not at its place any more is held there while it waits elsewhere. One parent cannot tell; the pair's whole listing can.
+            if (saved?.Remote is { Size: -1 } held && child?.Facts?.Id != held.Id) return new(path, held);
+            // The old occupant is still listed, under a different name.
+            if (saved?.Remote is { } previous && child?.Facts?.Id != previous.Id && children.Any(row => row.Facts?.Id == previous.Id))
                 throw Incomplete();
             if (child == null) return new(path, null);
             at = child;
         }
         return at;
+    }
+
+    private async Task<JsonDocument> Changes(string cursor, CancellationToken ct)
+    {
+        var url = $"{Route("changes")}?includeRemoved=true&pageToken={Uri.EscapeDataString(cursor)}&fields=nextPageToken,newStartPageToken,changes(fileId)";
+        var access = await open(ct);
+        try { return await api.SendAsync(url, access, ct); }
+        catch (HttpRequestException e) when (e.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Gone or HttpStatusCode.Unauthorized)
+        {
+            var cause = e.StatusCode == HttpStatusCode.Unauthorized ? TextKey.GoogleReconnect : TextKey.FolderListIncomplete;
+            throw new RemoteReadStoppedException(cause, Text.Get(cause));
+        }
+    }
+
+    // Empty intermediate pages prove nothing. Only the observer saves the terminal position.
+    internal async Task<string?> QuietPosition(string cursor, CancellationToken ct)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal) { cursor };
+        while (true)
+        {
+            using var page = await Changes(cursor, ct);
+            ct.ThrowIfCancellationRequested();
+            var root = page.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("changes", out var entries) ||
+                entries.ValueKind != JsonValueKind.Array) throw Incomplete();
+            var more = root.TryGetProperty("nextPageToken", out _);
+            if (more == root.TryGetProperty("newStartPageToken", out _)) throw Incomplete();
+            var next = Value(root, more ? "nextPageToken" : "newStartPageToken");
+            if (string.IsNullOrWhiteSpace(next) || more && !seen.Add(next)) throw Incomplete();
+            if (entries.GetArrayLength() != 0) return null;
+            if (!more) return next;
+            cursor = next;
+        }
     }
 
     internal async IAsyncEnumerable<RemotePage> Inventory(string path, bool recursive, [EnumeratorCancellation] CancellationToken ct)
@@ -124,27 +163,26 @@ internal sealed class DriveChanges(DriveApi api, PairDef pair, Func<Cancellation
 
     private async Task Protect(List<RemoteSeen> rows, Dictionary<string, RemoteSeen> holds, CancellationToken ct)
     {
-        var uncertain = new Dictionary<string, RemoteSeen>(StringComparer.Ordinal);
-        foreach (var row in rows)
-            if (row.Facts is { Size: < 0 } f && f.Id.StartsWith(prefix, StringComparison.Ordinal) && !uncertain.TryAdd(f.Id, row))
-                throw Incomplete();
+        // One item can be listed at two places when it moves during the walk; both stand.
+        var uncertain = rows.Where(r => r.Facts is { Size: < 0 } f && f.Id.StartsWith(prefix, StringComparison.Ordinal))
+            .ToLookup(r => r.Facts!.Id, StringComparer.Ordinal);
         if (uncertain.Count == 0) return;
-        foreach (var old in await readRows(pair.Id, [.. uncertain.Keys], [], ct))
+        foreach (var old in await readRows(pair.Id, [.. uncertain.Select(g => g.Key)], [], ct))
         {
             var id = old.Base?.RemoteId;
-            if (id == null || !uncertain.ContainsKey(id)) id = old.Remote?.Id;
-            if (id == null || !uncertain.TryGetValue(id, out var item) || old.Remote?.Size == RemoteFacts.NonDownloadable) continue;
+            if (id == null || !uncertain.Contains(id)) id = old.Remote?.Id;
+            if (id == null || !uncertain.Contains(id) || old.Remote?.Size == RemoteFacts.NonDownloadable) continue;
+            // What never synced and could not be given has nothing to protect at its old place, unless a PC item stands there.
+            if (old is { Base: null, Local: null, Remote.Rev: Unsupported }) continue;
             var path = PathNames.RootedDropboxPath(pair.RemoteRoot, old.Path);
-            var name = PathNames.Name(item.Path);
-            if (item.Facts!.Size == RemoteFacts.NonDownloadable)
-            {
-                var real = PathNames.RootedDropboxPath(PathNames.Parent(item.Path), RelativePaths.RealName(name));
-                if (PathNames.Same(path, real)) continue;
-            }
-            else if (PathNames.Same(path, item.Path)) continue;
-            var held = item.Facts.Size == RemoteFacts.NonDownloadable ? name : id;
-            holds.TryAdd(path, new(path, new(old.Base?.IsFolder ?? item.Facts.IsFolder, held, null, null, -1, 0)));
+            if (uncertain[id].Any(r => PathNames.Same(path, Place(r)))) continue;
+            var item = uncertain[id].First();
+            var held = item.Facts!.Size == RemoteFacts.NonDownloadable ? PathNames.Name(item.Path) : id;
+            holds.TryAdd(path, new(path, new(old.Base?.IsFolder ?? item.Facts.IsFolder, held, item.Facts.Rev, null, -1, 0)));
         }
+
+        static string Place(RemoteSeen row) => row.Facts!.Size != RemoteFacts.NonDownloadable ? row.Path :
+            PathNames.RootedDropboxPath(PathNames.Parent(row.Path), RelativePaths.RealName(PathNames.Name(row.Path)));
     }
 
     private async IAsyncEnumerable<RemoteSeen> Walk(RemoteSeen root, bool recursive,

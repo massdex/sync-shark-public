@@ -153,13 +153,11 @@ internal sealed class Notices(ScreenActivity ui)
         ShowMessage(result);
         body.FindViewById(Resource.Id.notice_retry_read)!.Visibility=ViewStates.Gone;
         ShowNothing(rows.Length==0);
-        long count=NoticeOffer.Count(filter.Scope);
-        body.FindViewById<TextView>(Resource.Id.notice_scope)!.Text=string.Join(ui.GetString(Resource.String.row_separator),
-            hidden?T(ClientKey.IgnoredRows):count==1?T(ClientKey.OneCurrentNotice):ClientText.Format(ClientKey.NoticeOpenForPair,count),pair?.Definition.Name??T(ClientKey.AllPairs));
         var funnel=body.FindViewById<ImageButton>(Resource.Id.notice_filter)!; funnel.Enabled=true;
         bool active=filter.Active || hidden || !string.IsNullOrEmpty(search) || Id!=null;
         funnel.SetImageResource(active?Resource.Drawable.ic_filter_active:Resource.Drawable.ic_filter);
-        funnel.ContentDescription=active?ui.GetString(Resource.String.filters_active):T(ClientKey.ActivityFilters);
+        funnel.ContentDescription=funnel.TooltipText=!active?T(ClientKey.ActivityFilters):string.Join(ui.GetString(Resource.String.row_separator),
+            ui.GetString(Resource.String.filters_active),pair?.Definition.Name??T(ClientKey.AllPairs),T(hidden?ClientKey.IgnoredRows:ClientKey.NoticeShowCurrent));
         var bulk=body.FindViewById(Resource.Id.notice_bulk)!;
         bulk.ContentDescription=string.Format(ui.GetString(Resource.String.bulk_actions),NoticeOffer.Count(scope.Select(t=>t.Item)));
         bulk.Visibility=actions.Offered(null).Length==0?ViewStates.Gone:ViewStates.Visible;

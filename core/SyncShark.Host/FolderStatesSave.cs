@@ -47,7 +47,7 @@ internal sealed class FolderStatesSave(Host host)
         var stored = pair.Rules.ExcludedPaths();
         // Prove clean baselines and one-step removals after preparation, with no intervening await. Unproven paths go item by item.
         var probed = rows.Where(row => !preview && row.Target != null && !stored.Covers(PathNames.Key(row.Path))).Select(row => row.Path).ToArray();
-        var caught = new HashSet<string>(loop == null ? [] : (await loop.CaughtUpAsync(probed, ct)).Select(PathNames.Key), StringComparer.Ordinal);
+        var caught = new HashSet<string>(((loop == null ? null : await loop.CaughtUpAsync(probed, ct)) ?? []).Select(PathNames.Key), StringComparer.Ordinal);
         var now = host.Settings.Clock.GetUtcNow();
         var inSync = caught.Count == 0 ? caught : caught.Except(host.Store!.Pairs.StillToSync(pair.Id, caught)).ToHashSet(StringComparer.Ordinal);
         var facts = new FolderStatePlan.Facts(caught, inSync, folder => children.GetValueOrDefault(folder) ?? []);
@@ -64,10 +64,11 @@ internal sealed class FolderStatesSave(Host host)
             var admit = notices ? Previewed(def, find, visible, now, rows, facts) : null;
             var (next, effects, outcomes) = new FolderStatePlan(def, find, now).Apply(rows, facts, admit);
             if(!notices && rows.Where((r,i)=>r.Outcome!=null && r.Outcome!=outcomes[i].Outcome).Any()) throw new InvalidDataException(ApiResult.Stale);
-            return (next, effects, (next, outcomes));
-        }, ct);
-        inSync.ExceptWith(result.Where(o => o.Replaced.Count != 0).Select(o => PathNames.Key(o.Path))); // Nothing was observed under a rule this Save replaced.
-        loop?.RulesSaved(rules, rules.Removals.Where(r => r.Started && inSync.Contains(PathNames.Key(r.Path))));
+            return (next, effects, (Rules: next, Rows: outcomes));
+        }, ct, saved => {
+            inSync.ExceptWith(saved.Rows.Where(o => o.Replaced.Count != 0).Select(o => PathNames.Key(o.Path))); // Nothing was observed under a rule this Save replaced.
+            loop?.RulesSaved(saved.Rules, saved.Rules.Removals.Where(r => r.Started && inSync.Contains(PathNames.Key(r.Path))));
+        });
         return new(result, rules);
     }
     // A notice Confirm also refuses a row whose planned outcome is no longer the previewed one; the Save is then planned without it.

@@ -16,6 +16,7 @@ internal static class ActivityIconTests
         using var link=ActivityIcon.Sign(main,GlyphPaths.Link);
         Check.Require(main.Navigation.Menu.FindItem(Resource.Id.tab_pairs)!.Icon is global::Android.Graphics.Drawables.BitmapDrawable pairs &&
             link.Bitmap!.SameAs(pairs.Bitmap),"Pairs navigation uses the Home link");
+        ChosenDot(main,link.Bitmap!);
         var toolbar=main.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!;
         var original=toolbar.LayoutDirection;
         try {
@@ -45,6 +46,15 @@ internal static class ActivityIconTests
             Check.Require(ActivityIcon.ItemPath(line)==GlyphPaths.For(group),name);
         }
         FailedDot(main,new(0,null,null,null,new(RunEventKind.Effect,Op.Upload.ToString(),"notes.docx","","")));
+    }
+    // The sign of a choice is the plain sign with a dot of the same colour beside its lines.
+    private static void ChosenDot(Main main,Bitmap plain)
+    {
+        using var sign=ActivityIcon.Sign(main,GlyphPaths.Link,chosen:true); var chosen=sign.Bitmap!;
+        int x=20*plain.Width/24,y=16*plain.Height/24;
+        Check.Require(Color.GetAlphaComponent(plain.GetPixel(x,y))==0 && chosen.GetPixel(x,y)==MaterialColors.GetColor(main,Resource.Attribute.colorOnSurface,nameof(ChosenDot)),nameof(ChosenDot));
+        Check.Require(Enumerable.Range(0,plain.Height).All(row=>Enumerable.Range(0,plain.Width).All(column=>
+            row>=12*plain.Height/24 && column>=16*plain.Width/24 || plain.GetPixel(column,row)==chosen.GetPixel(column,row))),"The dot changes the link");
     }
     private static void FailedDot(Main main,RunLine line)
     {

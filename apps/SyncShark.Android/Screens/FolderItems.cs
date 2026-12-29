@@ -77,6 +77,8 @@ internal sealed class FolderItems
         int line=ui.Resources.GetDimensionPixelSize(Resource.Dimension.shell_outline_width); var frame=new GradientDrawable();
         frame.SetStroke(line,new global::Android.Graphics.Color(MaterialColors.GetColor(ui,Resource.Attribute.colorOutlineVariant,nameof(FolderItems))));
         row.Background=new InsetDrawable(frame,-line,-line,-line,0);
+        // Android gave the row the insets of its background as padding.
+        int side=ui.Resources.GetDimensionPixelSize(Resource.Dimension.shell_gutter); row.SetPadding(side,0,side,0);
         return row;
     }
 }

@@ -18,7 +18,8 @@ public static class NoticeKeys
         or TextKey.FailLocalInUseOrAccessDenied or TextKey.FailDriveRestored or TextKey.FailKindDiffers
         or TextKey.FailLocalUnreadable or TextKey.FailRemoteUnreadable or TextKey.FailRootChanged or TextKey.FailRootUnbound
         or TextKey.FailSkipped or TextKey.FailNameForbidden or TextKey.FailNameForbiddenRenamed or TextKey.FailRemovalLeftItems
-        or TextKey.FailBothCopiesKept or TextKey.FailChooseVersion;
+        or TextKey.FailBothCopiesKept or TextKey.FailChooseVersion
+        or TextKey.FailDriveUnsupported or TextKey.FailDriveReadOnly;
 
     /// <summary>Whether the notice says that Dropbox's version took the place of this device's, which went to the bin.</summary>
     public static bool ReplacedLocal(string? notice) => notice != null && Key(notice) is TextKey.InfoNewestRemoteWon or TextKey.InfoTieRemoteWon;

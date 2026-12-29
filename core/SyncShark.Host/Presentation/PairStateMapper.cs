@@ -45,9 +45,13 @@ public static class PairStateMapper
         _ => TrayState.Working
     };
 
-    /// <summary>The scope's total is unknown unless the host supplied every count.</summary>
-    public static long? NoticeCount(IReadOnlyCollection<PairInfo> pairs) =>
-        pairs.Count == 0 || pairs.Any(p => p.Notices == null) ? null : pairs.Sum(p => p.Notices);
+    /// <summary>The scope's total is unknown unless the host supplied every count, and when no number here can hold it, as another device's report can claim.</summary>
+    public static long? NoticeCount(IReadOnlyCollection<PairInfo> pairs)
+    {
+        if (pairs.Count == 0 || pairs.Any(p => p.Notices == null)) return null;
+        var sum = pairs.Sum(p => (decimal)p.Notices!.Value);
+        return sum > long.MaxValue ? null : (long)sum;
+    }
 
     /// <summary>Whether a pair's row shows its activity card: a paused, failed or disk-full pair shows its state word instead.</summary>
     public static bool ShowsActivity(PairInfo pair) =>

@@ -27,8 +27,8 @@ public sealed partial class Actor
 
     // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
     /// <summary>Runs one action batch; true when a step was held for the feeds. named receives each row this batch recorded a names notice on,
-    /// with that note.</summary>
-    public async Task<bool> RunAsync(IReadOnlyList<Step> steps,bool feedsCaughtUp,CancellationToken ct,bool ownedRoot=false,System.Collections.Concurrent.ConcurrentQueue<ItemRow>? named=null,TimeSpan? unreadDelay=null,PathScope? planned=null)
+    /// with that note. known has the keys that the feeds' ends answer for, or null for all.</summary>
+    public async Task<bool> RunAsync(IReadOnlyList<Step> steps,bool feedsCaughtUp,CancellationToken ct,bool ownedRoot=false,System.Collections.Concurrent.ConcurrentQueue<ItemRow>? named=null,TimeSpan? unreadDelay=null,PathScope? planned=null,HashSet<string>? known=null)
     {
         this.named=named;
         decided=(planned ?? scope()).Rules;
@@ -64,7 +64,7 @@ public sealed partial class Actor
             {
                 foreach(var group in groups.OrderBy(g=>g.Key.phase).ThenBy(g=>g.Key.depth))
                 {
-                    var outcome=await RunGroup(group,failed,ensured,feedsCaughtUp,ownedRoot,unreadDelay,spaceExhausted,diskFull,ct);
+                    var outcome=await RunGroup(group,failed,ensured,feedsCaughtUp,known,ownedRoot,unreadDelay,spaceExhausted,diskFull,ct);
                     held |= outcome.held;
                     if(outcome.stopped) return held;
                 }
@@ -79,12 +79,13 @@ public sealed partial class Actor
     // One function: the steps of a group fill the same lists of results and of placements still running, and those have ended before the results are recorded together,
     // however the group ends. At a stop only what is done is recorded.
     private async Task<(bool held,bool stopped)> RunGroup(IGrouping<(int phase,int depth,Op Op),Step> group,
-        Dictionary<(Side,string),string?>? failed,HashSet<string>? ensured,bool feedsCaughtUp,bool ownedRoot,TimeSpan? unreadDelay,
+        Dictionary<(Side,string),string?>? failed,HashSet<string>? ensured,bool feedsCaughtUp,HashSet<string>? known,bool ownedRoot,TimeSpan? unreadDelay,
         CancellationToken spaceExhausted,Func<Exception,bool> diskFull,CancellationToken ct)
     {
         bool held=false, stopped=false; var op=group.Key.Op; var side=Destination(op); var results=new List<Recorded>(); var remote=new List<Step>(); var matching=new List<Step>();
         var placements=op==Op.Download || (failed==null && op==Op.Release) ? new List<Task<Recorded?>>() : null;
         var folders=new HashSet<string>(); var staged=new Dictionary<string,bool>();
+        bool Known(Step s)=>known==null || known.Contains(s.Row.Key) && (s.Other==null || known.Contains(s.Other.Key));
         try
         {
             foreach(var s in group)
@@ -97,8 +98,8 @@ public sealed partial class Actor
                 Recorded? completed=null; Exception? error=null;
                 try
                 {
-                    // A new folder at the old place is settled only then too: until that, the number of the last sync tells where the old one went.
-                    if(!feedsCaughtUp && (s.Op==Op.DeleteRemote || s.Row is {Local:{IsFolder:true,Size:>=0} now,Base:{IsFolder:true} last} && now.FileId!=last.LocalFileId || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true))
+                    // What was renamed on the PC, also in its capitals alone, goes on only once the PC was read up to its end: a name before that can be one in between. A new folder at the old place is settled only then too: until that, the number of the last sync tells where the old one went. Each row that can be held here is one of DueBatch.MayWait.
+                    if(!(feedsCaughtUp && Known(s)) && (s.Op==Op.DeleteRemote || s.Row is {Local:{IsFolder:true,Size:>=0} now,Base:{IsFolder:true} last} && now.FileId!=last.LocalFileId || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.RenameCaseRemote || s.Op==Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true))
                     {
                         if(unreadDelay==null) { held=true; continue; }
                         completed=Status(s,RecordKind.Waiting,wait:unreadDelay);
@@ -244,7 +245,7 @@ public sealed partial class Actor
             e is IOException && (LocalErrors.Missing(e.HResult) || (e.HResult & ushort.MaxValue)==LocalErrors.ErrorAccessDenied)) { return false; }
     }
 
-    // What lies below a folder that failed waits for it. When the name of that folder is refused for good, each new item below it fails with that reason.
+    // What lies below a folder that failed waits for it. When that folder is refused for good, each new item below it fails with that reason.
     private Recorded? BelowFailed(Step s,string path,Side side,Dictionary<(Side,string),string?> failed)
     {
         foreach(var above in PathNames.Ancestors(path))
@@ -252,8 +253,8 @@ public sealed partial class Actor
                 return refused!=null && s.Op is Op.CreateRemoteFolder or Op.Upload ? Status(s,RecordKind.Failed,refused) : Status(s,RecordKind.Waiting);
         return null;
     }
-    // Why nothing below this folder can ever go to Dropbox: this device or Dropbox refused its name. Null for any other failure, which can pass.
-    private static string? NameRefused(string? note) => note is nameof(TextKey.FailNameForbidden) or nameof(TextKey.FailDropboxNameRejected) ? note : null;
+    // Why nothing below this folder can go to the cloud: this device or Dropbox refused its name, or the service takes no writes. Null for any other failure, which can pass.
+    private static string? NameRefused(string? note) => note is nameof(TextKey.FailNameForbidden) or nameof(TextKey.FailDropboxNameRejected) or nameof(TextKey.FailDriveReadOnly) ? note : null;
 
     private static void MarkDependencies(List<Recorded> results,Op op,Side side,HashSet<string> ensured,Dictionary<(Side,string),string?> failed)
     {

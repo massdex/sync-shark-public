@@ -1,7 +1,5 @@
 <resources>
-  <item type="id" name="home_pair_picker"/>
   <item type="id" name="home_uploads_row"/>
-  <item type="id" name="home_period_picker"/>
   <item type="id" name="home_open_recent"/>
   <item type="id" name="home_health_summary"/>
   <!-- The pairs page builds its button in code. -->

@@ -11,7 +11,7 @@ internal static class SettingsFileChecks
 
     public static async Task Run()
     {
-        foreach (var check in new Func<string, Task>[] { Selection, SurvivesRestart, PreservesMobileData, KeepsOtherPlatforms, RepairState, Migration, DriveTypeMigration, NoticeMigration, UnstampedPairs, Refusals, EngineMove, FileMove, Remove, FailedSave, FailedCommit, InterruptedSave, StampCollision, LaunchAppearanceSaved, DefaultRulesOnce })
+        foreach (var check in new Func<string, Task>[] { Selection, SurvivesRestart, PreservesMobileData, KeepsOtherPlatforms, ReadsHarmonyOsFile, RepairState, Migration, DriveTypeMigration, NoticeMigration, UnstampedPairs, Refusals, EngineMove, FileMove, Remove, FailedSave, FailedCommit, InterruptedSave, StampCollision, LaunchAppearanceSaved, DefaultRulesOnce })
         {
             var temp = Directory.CreateTempSubdirectory();
             try { await check(temp.FullName); }
@@ -287,6 +287,36 @@ internal static class SettingsFileChecks
             await using var reopened = await Db.OpenAsync(path, default);
             Check.Require(reopened.AppSettings is { MobileData: true } kept && kept.PinFilesHeader == !pinned && kept.MagicCapsule == pinned, "An explicit pin or pill choice did not survive restart");
         }
+    }
+
+    // A file as the HarmonyOS app writes it. Its choices and pairs are read as written, and a save of one choice writes back all the others.
+    private static async Task ReadsHarmonyOsFile(string root)
+    {
+        const string written = """
+            {"deviceName":"Device A","theme":"Light","statusIcons":"Combined","recycleBinTrimDays":14,"mobileData":true,"drives":{"account-a":{"letter":"X","title":"Drive A"},"account-b":{"letter":"Y","title":"Drive B"}},"pinFilesHeader":true,"magicCapsule":true,"fixWindowsNames":true,"version":2,"pairs":{"a":{"name":"Pair A","localRoot":"C:/Local/Parent","remoteRoot":"/Parent/Child","provider":"dropbox","connectionId":"account-a","exclusions":[],"ignores":[]},"b":{"name":"Pair B","localRoot":"%USERPROFILE%/C:/Local/Parent","remoteRoot":"/Parent/Child","provider":"dropbox","connectionId":"account-a","exclusions":[{"path":"Held","kept":"Both"},{"path":"Local only","kept":"Local"},{"path":"Remote only","kept":"Remote"}],"ignores":[{"kind":"FileExtension","value":".tmp"},{"kind":"FileName","value":"caf\u00E9"},{"kind":"FileName","value":"cafe\u0301"},{"kind":"FolderName","value":".git"},{"kind":"FileNamePrefix","value":".~"}],"newFilesOnlineOnly":true,"dropboxIcon":true,"paused":true,"fixWindowsNames":true}},"saveTimestamp":"1970-01-02T00:00:00.0000000Z"}
+            """;
+        var settings = SettingsPath(root);
+        await File.WriteAllTextAsync(settings, written);
+        var (app, pairs) = await SettingsBackup.ReadAsync(settings, default);
+        Check.Require(app is { DeviceName: "Device A", Theme: ThemeMode.Light, StatusIcons: StatusIconStyle.Combined, RecycleBinTrimDays: 14, MobileData: true, PinFilesHeader: true, MagicCapsule: true, FixWindowsNames: true },
+            "A general choice was not read as written: " + app);
+        Check.Require(app.Drives is { Count: 2 } drives && drives["account-a"] == new DrivePreference('X', "Drive A") && drives["account-b"] == new DrivePreference('Y', "Drive B"), "The drives were not read as written");
+        PairDef plain = new("a", "Pair A", "C:/Local/Parent", "/Parent/Child", "dropbox", "account-a", new([], []), null, null);
+        var full = plain with { Id = "b", Name = "Pair B", LocalRoot = "%USERPROFILE%/C:/Local/Parent", Rules = new(
+            [new("Held", Kept.Both), new("Local only", Kept.Local), new("Remote only", Kept.Remote)],
+            [new(IgnoreRule.KindName.FileExtension, ".tmp"), Name("caf\u00E9"), Name("cafe\u0301"), new(IgnoreRule.KindName.FolderName, ".git"), new(IgnoreRule.KindName.FileNamePrefix, ".~")],
+            NewFilesOnlineOnly: true, DropboxIcon: true, Paused: true, FixWindowsNames: true) };
+        Check.Require(pairs.Count == 2 && PairDef.SameValues(pairs.Single(p => p.Id == "a"), plain) && PairDef.SameValues(pairs.Single(p => p.Id == "b"), full), "A pair was not read as written: " + string.Join("; ", pairs));
+        await using (var db = await Db.OpenAsync(Path.Combine(root, "store.db"), default))
+        {
+            Check.Require(db.AppSettings with { Drives = null } == app with { Drives = null }, "The app starts with other choices than the file has: " + db.AppSettings);
+            await db.SetAppSettingsAsync(true, ThemeMode.Dark, null, null, default);
+        }
+        var expected = System.Text.Json.Nodes.JsonNode.Parse(written)!;
+        var saved = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(settings))!;
+        expected["theme"] = nameof(ThemeMode.Dark);
+        expected["saveTimestamp"] = saved["saveTimestamp"]!.DeepClone();
+        Check.Require(System.Text.Json.Nodes.JsonNode.DeepEquals(saved, expected), "A save of the theme changed something else in the file: " + saved.ToJsonString());
     }
 
     // A store with the one pair "a" that act changed before it was closed; returns its path.

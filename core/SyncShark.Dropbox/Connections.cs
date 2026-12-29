@@ -24,7 +24,7 @@ public sealed class Connections
     internal const int ConnectionHashLength = 24;
 
     /// <summary>The Google Drive service key used by the host and the account registry.</summary>
-    public const string GoogleService = "google-drive";
+    public const string GoogleService = PairDef.GoogleDrive;
     internal const string GooglePrefix = GoogleService + "-";
 
     private static bool Matches(string? id, string prefix) => id != null &&

@@ -9,8 +9,11 @@ public sealed class RefreshingAccessTokenSource
     private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _send;
     private readonly CredentialStore _credentials;
     private readonly string _connectionId;
-    private readonly (string AccountId, string RootNamespaceId, string HomeNamespaceId) _expected;
-    internal string HomeNamespaceId => _expected.HomeNamespaceId;
+    // Empty when the namespaces are not yet known; the first successful open then sets it.
+    private (string AccountId, string RootNamespaceId, string HomeNamespaceId)? _expected;
+    /// <summary>The root namespace that every token of this source must open.</summary>
+    public string RootNamespaceId => _expected!.Value.RootNamespaceId;
+    internal string HomeNamespaceId => _expected!.Value.HomeNamespaceId;
     private readonly TimeSpan refreshMargin;
     private readonly TimeProvider clock;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -19,18 +22,22 @@ public sealed class RefreshingAccessTokenSource
 
     internal RefreshingAccessTokenSource(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
-        CredentialStore credentials, string connectionId, string accountId, string rootNamespaceId,
-        string homeNamespaceId, int refreshMarginMinutes, TimeProvider clock)
+        CredentialStore credentials, string connectionId,
+        (string AccountId, string RootNamespaceId, string HomeNamespaceId)? expected,
+        int refreshMarginMinutes, TimeProvider clock)
     {
         (refreshMargin, this.clock) = (TimeSpan.FromMinutes(refreshMarginMinutes), clock);
         ArgumentNullException.ThrowIfNull(send, nameof(send));
         ArgumentNullException.ThrowIfNull(credentials, nameof(credentials));
-        ArgumentException.ThrowIfNullOrWhiteSpace(accountId, nameof(accountId));
-        ArgumentException.ThrowIfNullOrWhiteSpace(rootNamespaceId, nameof(rootNamespaceId));
-        ArgumentException.ThrowIfNullOrWhiteSpace(homeNamespaceId, nameof(homeNamespaceId));
+        if (expected is var (accountId, rootNamespaceId, homeNamespaceId))
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(accountId, nameof(accountId));
+            ArgumentException.ThrowIfNullOrWhiteSpace(rootNamespaceId, nameof(rootNamespaceId));
+            ArgumentException.ThrowIfNullOrWhiteSpace(homeNamespaceId, nameof(homeNamespaceId));
+        }
         _ = CredentialStore.AccountTarget(connectionId);
-        (_send, _credentials, _connectionId) = (send, credentials, connectionId);
-        _expected = (accountId, rootNamespaceId, homeNamespaceId);
+        (_send, _credentials, _connectionId, _expected) =
+            (send, credentials, connectionId, expected);
     }
 
     /// <summary>Drops the token Dropbox has rejected, unless a newer one has already replaced
@@ -50,8 +57,10 @@ public sealed class RefreshingAccessTokenSource
     }
 
     /// <summary>A valid access token for this connection, refreshed and re-verified only when the
-    /// cached one nears expiry. It throws when signed out.</summary>
-    public async ValueTask<string> GetAccessTokenAsync(CancellationToken ct = default)
+    /// cached one nears expiry. It throws when signed out. A refresh gives the account's name to
+    /// <paramref name="rememberName"/>.</summary>
+    public async ValueTask<string> GetAccessTokenAsync(CancellationToken ct = default,
+        Action<string>? rememberName = null)
     {
         await _gate.WaitAsync(ct);
         try
@@ -65,16 +74,20 @@ public sealed class RefreshingAccessTokenSource
                 var reply = await _send(request, token);
                 received ??= clock.GetUtcNow();
                 return reply;
-            }, _credentials, _connectionId, ct, observing: true);
-            if (!string.Equals(account.AccountId, _expected.AccountId, StringComparison.Ordinal))
+            }, _credentials, _connectionId, ct);
+            var expected = _expected ??=
+                (account.AccountId, account.RootNamespaceId, account.HomeNamespaceId);
+            if (!string.Equals(account.AccountId, expected.AccountId, StringComparison.Ordinal))
                 throw new InvalidOperationException(Text.Get(TextKey.RootDropboxScopeChanged));
-            if (!string.Equals(account.RootNamespaceId, _expected.RootNamespaceId,
+            if (!string.Equals(account.RootNamespaceId, expected.RootNamespaceId,
                     StringComparison.Ordinal) ||
-                !string.Equals(account.HomeNamespaceId, _expected.HomeNamespaceId,
+                !string.Equals(account.HomeNamespaceId, expected.HomeNamespaceId,
                     StringComparison.Ordinal))
                 throw DropboxErrors.AccountMoved;
             _accessToken = account.AccessToken;
             _refreshAtUtc = received!.Value + account.Lifetime - refreshMargin;
+            if (account.DisplayName is { } name)
+                rememberName?.Invoke(name);
             return _accessToken;
         }
         finally

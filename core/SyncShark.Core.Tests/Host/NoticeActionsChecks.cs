@@ -44,9 +44,216 @@ internal static class NoticeActionsChecks
             new($"{nameof(StaleConfirmation)} {longPath}", () => StaleConfirmation(longPath)),
             new($"{nameof(DeletedFileSettles)} {longPath}", () => DeletedFileSettles(longPath)),
             new($"{nameof(KeptVersion)} {longPath}", () => KeptVersion(longPath)) }),
+        .. from side in Enum.GetValues<Side>() from scan in new[] { false, true }
+           select new Check($"{nameof(AnotherReasonIsShown)}, {side}, {(scan ? "scan" : "page")}", () => AnotherReasonIsShown(side, scan)),
+        new(nameof(MergeReadsItsRange), MergeReadsItsRange),
+        ..from scan in new[] { false, true } select new Check($"{nameof(ReasonChangesOnThePc)} in a {(scan ? "scan" : "page")}", () => ReasonChangesOnThePc(scan)),
         new(nameof(KeptVersionsAreOneReason), KeptVersionsAreOneReason),
         new(nameof(SavedByAnOlderVersion), SavedByAnOlderVersion),
-        new(nameof(BatchRetryWakes), BatchRetryWakes)]);
+        new(nameof(BatchRetryWakes), BatchRetryWakes),
+        new(nameof(DriveNotices), DriveNotices),
+        new(nameof(DriveNames), DriveNames)]);
+
+    private const string SharedName = "Another item in Google Drive has the same name. They wait until one is renamed.";
+
+    // What waits for Drive or for a rename there offers no Retry, on its row, in its group and to a call for every notice.
+    private static async Task DriveNotices()
+    {
+        HostChecks.Probe? probe = null;
+        await using var f = new HostContractChecks.Fixture(cloud => probe = new(cloud)); await f.Start();
+        var id = (await f.AddPaused("Drive")).Id; var db = f.Host.Store!; var api = new HostApi(f.Host, f.Commands);
+        const string unsupported = nameof(TextKey.FailDriveUnsupported), refused = nameof(TextKey.FailDriveReadOnly), names = nameof(TextKey.FailNameForbidden);
+        await NoticeRenameChecks.Seed(db, (await f.Host.Pair(id, default)), [("doc", unsupported, false), ("new", refused, false), ("twin", names + "\ttwin", false), ("a?b", names, false)]);
+        async Task<ItemInfo[]> List(ItemList input) => [.. ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", input)).Items];
+        var all = new ItemList(id, ItemList.Notices);
+        var rows = (await List(all)).ToDictionary(r => r.Path!);
+        foreach (var path in new[] { "doc", "new", "twin" })
+            Check.Require(rows[path].Actions!.SequenceEqual([NoticeOffer.Ignore, NoticeOffer.Mute]), $"{path} offers {string.Join(", ", rows[path].Actions!)}");
+        Check.Require(rows["twin"].Text == SharedName && rows["a?b"].Text == Text.Get(TextKey.FailNameForbidden) && rows["a?b"].Actions!.Contains(NoticeOffer.Rename), "Wrong words or actions for a name: " + rows["twin"].Text);
+        foreach (var reason in new[] { unsupported, refused })
+        {
+            var group = all with { GroupBy = ItemList.ByReason, Group = reason };
+            Check.Require((await List(group with { Group = null })).Single(g => g.Code == reason).Actions!.SequenceEqual([NoticeOffer.Ignore]) &&
+                (await api.Call("item.retry", group)).Status == ApiResult.Invalid, "A group that waits for Drive takes a Retry: " + reason);
+            Check.Require(RunEventText.ShortReason(reason, DeviceWords.Device) is { Length: > 0 } label && !label.Contains("Dropbox"), "No short label of its own: " + reason);
+        }
+        var byPart = all with { GroupBy = ItemList.ByCharacter };
+        var groups = await List(byPart);
+        Check.Require(groups.Select(g => (g.Code, g.Count)).Order().SequenceEqual(new (string?, long?)[] { ("?", 1), (unsupported, 1), (refused, 1), (names, 1) }.Order()) &&
+            groups.Single(g => g.Code == names) is { Text: SharedName, Actions: ["ignore"] }, "By Character dropped a notice: " + string.Join(", ", groups.Select(g => $"{g.Code}={g.Count}")));
+        Check.Require((await List(byPart with { Group = names })) is [{ Path: "twin" }] && (await List(byPart with { Group = "?" })) is [{ Path: "a?b" }], "A group By Character lists other rows than it counts");
+        var twins = byPart with { Group = names };
+        Check.Require((await api.Call("item.retry", twins)).Status == ApiResult.Invalid, "The group of one name takes a Retry");
+        async Task Act(ItemList input, params string[] visible)
+        {
+            var done = ApiExchange.Required<NoticeActionResult>(await api.Call("item.setIgnored", input));
+            Check.Require(done.Counts[NoticeActionResult.Done] == 1 && (await List(all)).Select(r => r.Path!).Order(StringComparer.Ordinal).SequenceEqual(visible), "The group of one name acted on other rows than it lists");
+        }
+        await Act(twins, "a?b", "doc", "new");
+        var hidden = twins with { View = ItemList.Ignored };
+        Check.Require((await List(hidden with { Group = null })).Single() is { Code: names, Count: 1, Actions: ["restore"] }, "The hidden group of one name offers no Restore");
+        await Act(hidden, "a?b", "doc", "new", "twin");
+        await probe!.BeforeFirstTurn(f, id, async () => { await f.Call(1, "retry-all", "--pair", id, "--confirm"); return true; }, started: true);
+    }
+
+    private static Task DriveNames()
+    {
+        var drive = Dropbox.DriveProviderChecks.Pair(); const string names = nameof(TextKey.FailNameForbidden);
+        var spelled = RelativePaths.StoredPart("a/b", "id");
+        var expected = "a/b: " + Text.Get(TextKey.FailNameForbidden);
+        foreach (var (path, argument) in new[] { ("F/" + spelled, (string?)null), ("F/old", "F/" + spelled) })
+            Check.Require(Render.Reason(drive, names, path, argument) == expected, "A Drive name is shown as " + Render.Reason(drive, names, path, argument));
+        var pair = drive with { Provider = "Dropbox", ConnectionId = "" };
+        Check.Require(Render.Reason(pair, names, "F/" + spelled) == Text.Get(TextKey.FailNameForbidden) &&
+            Render.Reason(pair, names, "old", "a:") == Text.Get(TextKey.FailNameForbiddenRenamed, (TextArg.Path, "a:")), "A Dropbox name notice changed its words");
+        return Task.CompletedTask;
+    }
+
+    // Ignore hides one reason and ends when the PC refuses the file for another one; a mute hides them all, and a skipped file keeps its detail.
+    private static async Task ReasonChangesOnThePc(bool scan)
+    {
+        const string inUse = nameof(TextKey.FailLocalInUse), refused = nameof(TextKey.FailLocalUnreadable);
+        string[] paths = ["Link", "Muted", "Plan", "Same"];
+        using var pc = new Convergence.PcUser();
+        var (pair, _) = await Loop.RepairChecks.Bound(pc);
+        await using var db = await Loop.RepairChecks.Stored(pc, pair);
+        ItemRow Row(string path) => db.Pairs.Find(pair.Id, PathNames.Key(path))!;
+        async Task<string[]> Visible(Func<string, LocalFacts> facts)
+        {
+            LocalSeen[] seen = [.. paths.Select(path => new LocalSeen(path, facts(path)))];
+            if (scan)
+            {
+                await using var repair = await db.Observed.OpenRepairAsync(pair.Id, false, null, default);
+                await repair.AddLocalAsync(seen, default);
+                await repair.MergeAsync(true, false, default);
+            }
+            else await db.Observed.ApplyLocalAsync(pair.Id, seen, null, default);
+            // As a turn decides: a readable file is in use, and an unread one keeps the detail of a skip or cannot be read.
+            await db.Base.RecordAsync(pair.Id, [.. paths.Select(Row).Select(row => new Recorded(row, RecordKind.Failed, row.Local, null, null,
+                row.Local!.Size >= 0 ? inUse : LocalFacts.IsSkipped(row.LastError) ? row.LastError : refused, long.MaxValue))], default);
+            return await db.Notices.NoticesAsync(pair.Id, default).Select(n => n.Path!).ToArrayAsync();
+        }
+        long Id(string path) => Array.IndexOf(paths, path) + 1;
+        LocalFacts Unread(string path) => LocalFacts.Unread(false, listedId: Id(path));
+        LocalFacts First(string path) => path switch {
+            "Link" => LocalFacts.Unread(false, TextKey.SkipLink, Id(path)), "Same" => Unread(path), _ => new(false, Id(path), 1, 1) };
+        Check.Require((await Visible(First)).SequenceEqual(paths) && Row("Plan").LastError == inUse, "Setup: the notices are missing");
+        var detail = SavedNotice.Of(nameof(TextKey.FailSkipped), Text.Get(TextKey.SkipLink, (TextArg.Path, "Link")));
+        Check.Require(Row("Link").LastError == detail, "A skipped file lost its detail: " + Row("Link").LastError);
+        foreach (var path in paths) Check.Require(await db.Pairs.IgnoreAsync(pair.Id, path, default, mute: path == "Muted"), "Setup: nothing was hidden");
+        Check.Require((await Visible(First)).Length == 0 && Row("Link").LastError == detail, "The same reason showed an ignored notice again");
+        Check.Require((await Visible(Unread)).SequenceEqual(["Link", "Plan"]) && Row("Plan").LastError == refused && Row("Link").LastError == refused,
+            "A new reason on the PC stayed ignored, or the same reason or a mute ended");
+    }
+
+    // Ignored while a program has the files open; then the PC finds links in their place, or Dropbox gives no details of them.
+    private static async Task AnotherReasonIsShown(Side side, bool scan)
+    {
+        const string plan = "Café", muted = "Muted", same = "Same", left = "Left", inUse = nameof(TextKey.FailLocalInUse);
+        await using var f = await Loop.SyncedPair.Synced(plan, muted, same, left);
+        var local = side == Side.Local;
+        string Reason(string path, TextKey why = TextKey.SkipLink) => local ? SavedNotice.Of(nameof(TextKey.FailSkipped), Text.Get(why, (TextArg.Path, path))) : nameof(TextKey.FailRemoteUnreadable);
+        bool Shown(string path) => f.db.Pairs.VisibleNotice(f.pair.Id, path) != null;
+        Task Ignore(string path) => f.db.Pairs.IgnoreAsync(f.pair.Id, path, default);
+        async Task Observe(LocalSeen[] seen, bool merged = true)
+        {
+            if (!scan) { await f.Observe(seen); return; }
+            await using var repair = await f.db.Observed.OpenRepairAsync(f.pair.Id, false, null, default);
+            await repair.AddLocalAsync([.. seen, .. new[] { plan, muted, same, left }.Except(seen.Select(s => s.Path), StringComparer.OrdinalIgnoreCase).Select(f.Seen)], default);
+            if (merged) await repair.MergeAsync(true, false, default);
+        }
+        async Task ObserveDropbox()
+        {
+            if (!scan) { await f.ObserveDropbox(); return; }
+            await using var repair = await f.db.Observed.OpenRepairAsync(f.pair.Id, false, null, default);
+            await repair.AddRemoteAsync([.. await Task.WhenAll(new[] { plan, muted, same, left }.Select(async path => new RemoteSeen(path, await f.InDropbox(path))))], default);
+            await repair.MergeAsync(false, true, default);
+        }
+
+        // The last item has the second reason from the start; it is ignored for that one. In the case of Dropbox it cannot be read on the PC.
+        LocalSeen first = local ? Link(same, 901) : new(same, LocalFacts.Unread(false, listedId: 901));
+        foreach (var path in new[] { plan, muted, left }) File.WriteAllBytes(f.At(path), [1, 2]);
+        FileStream[] open = [.. new[] { plan, muted, left }.Select(path => new FileStream(f.At(path), FileMode.Open, FileAccess.ReadWrite, FileShare.None))];
+        try
+        {
+            await f.Observe(f.Seen(plan), f.Seen(muted), f.Seen(left), first); await f.Turns();
+            Check.Require(new[] { plan, muted, left }.All(path => f.Row(path)!.LastError == inUse && Shown(path)) && Shown(same), "Setup: a notice is missing");
+            var before = f.Row(same)!.LastError;
+            foreach (var path in new[] { plan, same, left }) await Ignore(path);
+            await f.db.Pairs.IgnoreAsync(f.pair.Id, muted, default, mute: true);
+
+            await Observe([f.Seen(plan), first]); await f.Turns();
+            Check.Require(!Shown(plan) && !Shown(same), "The same reason showed an ignored notice again");
+            if (local)
+            {
+                await f.Exclude(left);
+                if (scan)
+                {
+                    await Observe([Link(plan, 902)], merged: false); await f.Turns();
+                    Check.Require(!Shown(plan), "A scan that was broken off ended Ignore");
+                }
+                await Observe([Link(plan, 902), Link(muted, 903), first, Link(left, 904)]);
+            }
+            else
+            {
+                foreach (var path in new[] { plan, muted, same }) f.cloud.SeedUnreadable("/Parent/" + path);
+                await ObserveDropbox();
+            }
+            await f.Turns();
+            Check.Require(Shown(plan) && f.Row(plan)!.LastError == Reason(plan), $"Another reason stayed ignored: {f.Row(plan)!.LastError}");
+            Check.Require(!Shown(muted) && f.Row(muted)!.LastError == Reason(muted), "A muted item showed its next reason");
+            Check.Require(!Shown(same) && f.Row(same)!.LastError == before, "The notice of an item that kept its reason was shown again");
+            Check.Require(!Shown(left), "What is seen of a left-out item ended Ignore");
+
+            await Ignore(plan);
+            Check.Require(!Shown(plan), "The notice that was shown again cannot be ignored");
+            if (local) await Observe([Link(plan, 905), first, Link(muted, 903), Link(left, 904)]);
+            else { f.cloud.User.Edit("/Parent/" + plan, [3]); f.cloud.SeedUnreadable("/Parent/" + plan); await ObserveDropbox(); }
+            await f.Turns();
+            Check.Require(!Shown(plan) && f.Row(plan)!.LastError == Reason(plan), "The second reason, seen again, did not stay ignored");
+            if (!local) return;
+            await Observe([Link("CAFÉ", 905), first, Link(muted, 903), Link(left, 904)]); await f.Turns();
+            Check.Require(!Shown(plan) && f.Row(plan)!.LastError == Reason("CAFÉ"), "Other capitals of the name were taken for another reason");
+            await Observe([Special("CAFÉ", 905), first, Link(muted, 903), Link(left, 904)]); await f.Turns();
+            Check.Require(Shown(plan) && f.Row(plan)!.LastError == Reason("CAFÉ", TextKey.SkipSpecial), "Another kind of skipped item at the same name stayed ignored");
+            // The link goes and comes back before a turn: its notice is gone, the mark is not.
+            await Observe([f.Seen(same), Special("CAFÉ", 905), Link(muted, 903), Link(left, 904)]);
+            Check.Require(f.Row(same)!.LastError == null, "Setup: the notice of a readable item is still there");
+            await Observe([first, Special("CAFÉ", 905), Link(muted, 903), Link(left, 904)]); await f.Turns();
+            Check.Require(Shown(same), "A mark without a notice hid the next one");
+        }
+        finally { foreach (var file in open) file.Dispose(); }
+    }
+
+    // A link or special item has a number of its own, so the file that the check left there is not taken for it.
+    private static LocalSeen Link(string path, long number) => new(path, LocalFacts.Unread(false, TextKey.SkipLink, number));
+    private static LocalSeen Special(string path, long number) => new(path, LocalFacts.Unread(false, TextKey.SkipSpecial, number));
+
+    // One range is merged, a scanned folder or the name of an item that is not left out any more, beside 1,000 and 2,000 other staged rows.
+    private static async Task MergeReadsItsRange()
+    {
+        const string folder = "Folder", inside = folder + "/File", beside = "Beside";
+        var steps = new List<int>();
+        foreach (var others in new[] { 1000, 2000 })
+        {
+            await using var f = await Loop.SyncedPair.Synced(inside, beside);
+            await f.Observe(Link(inside, 901), Link(beside, 902));
+            foreach (var path in new[] { inside, beside }) await f.db.Pairs.IgnoreAsync(f.pair.Id, path, default);
+            var c = f.db.Connect();
+            await using var repair = ((ObservedStore)f.db.Observed).OpenRepair(c, f.pair.Id, false, PathNames.Key(folder));
+            await repair.AddLocalAsync([f.Seen(folder), Special(inside, 901), Special(beside, 902), .. Enumerable.Range(0, others).Select(i => Special("Other" + i, 1000 + i))], default);
+            await repair.AddRemoteAsync([.. await Task.WhenAll(new[] { folder, inside, beside }.Select(async path => new RemoteSeen(path, await f.InDropbox(path)))),
+                .. Enumerable.Range(0, others).Select(i => new RemoteSeen("Other" + i, new(false, "id " + i, null, null, -1, 0)))], default);
+            var count = 0;
+            SQLitePCL.raw.sqlite3_progress_handler(c.Connection.Handle!, 1, _ => { count++; return 0; }, null);
+            try { await repair.MergeAsync(true, true, default); }
+            finally { SQLitePCL.raw.sqlite3_progress_handler(c.Connection.Handle!, 0, null, null); }
+            Check.Require(f.db.Pairs.VisibleNotice(f.pair.Id, inside) != null && f.db.Pairs.VisibleNotice(f.pair.Id, beside) == null, "The merge of a range did not end Ignore just there");
+            steps.Add(count);
+        }
+        Console.WriteLine($"Merge of a range, SQLite steps beside 1,000 and 2,000 other staged rows: {string.Join(" ", steps)}");
+        Check.Require(steps[0] > 0 && steps[0] == steps[1], $"The merge of a range grew with the rows outside it: {string.Join(" -> ", steps)}");
+    }
 
     // Android counts the bytes of a name, not its characters, and allows what only Windows refuses.
     private static Task AndroidNames()

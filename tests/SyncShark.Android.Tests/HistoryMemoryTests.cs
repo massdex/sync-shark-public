@@ -79,6 +79,7 @@ internal static class HistoryMemoryTests
         await WithHistory(runner, main, fixture, id, "/Pruned", async (log, names) =>
         {
             await LastWindowStays(runner, main, id, names);
+            await FilterNamesPair(runner, main, fixture, id);
             var (since, until) = ActivityFilter.Bounds(DateTime.Today, ActivityFilter.Days(ActivityFilter.SevenDays));
             var open = new ActivityRequest(ActivityRead.Open, new(since, until, ActivityFilter.FileChanges, "", [], []), Pair: id);
             HistoryMemory memory = null!;
@@ -92,6 +93,24 @@ internal static class HistoryMemoryTests
             Check.Require(sent is { Action: ActivityRead.Open, Pair: id } && memory.Reading.Page!.Rows.Length == 0 && memory.Reading.Retry == null,
                 "a window whose log is gone was not opened again");
         });
+    }
+
+    // The filter button names the chosen pair, also when the pair gets another name while the list is shown.
+    private static async Task FilterNamesPair(Instrumentation runner, Main main, TestHost fixture, string id)
+    {
+        const string renamed = "pruned again";
+        var separator = main.GetString(Resource.String.row_separator);
+        bool Names(string name) => main.FindViewById(Resource.Id.activity_filter)?.ContentDescription?.StartsWith(
+            main.GetString(Resource.String.filters_active) + separator + name + separator, StringComparison.Ordinal) == true;
+        try
+        {
+            runner.RunOnMainSync(() => main.PairHistory(id));
+            await UiWait.Rendered(runner, main, () => Names(id), "the filter button names the chosen pair");
+            await fixture.Store.Pairs.SetNameAsync(id, renamed, default);
+            await ScreensTests.RefreshPairs(runner, main);
+            await UiWait.Rendered(runner, main, () => Names(renamed), "the filter button follows the new name");
+        }
+        finally { runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_home); }
     }
 
     // A status update leaves the last window of a long history on the page, with the way back to its first rows.

@@ -16,6 +16,12 @@ public static class SavedNotice
         return (parts?[0], parts?.ElementAtOrDefault(1));
     }
 
+    /// <summary>The note of an unread Google Drive item that waits for a change there, or null. Several items of one name wait for a rename, under the
+    /// path the item is stored with, read from item only then. What Drive cannot give has its reason in place of the revision.</summary>
+    public static string? OfDrive<T>(RemoteFacts? remote, T item, Func<T, string> stored) => remote is not { Size: -1 } ? null
+        : RelativePaths.IsRespelled(remote.Id) ? Of(nameof(TextKey.FailNameForbidden), stored(item))
+        : remote.Rev == nameof(TextKey.FailDriveUnsupported) ? remote.Rev : null;
+
     /// <summary>The bin entry of the version this notice says was replaced, or null. It is the notice's detail and is never shown or logged.</summary>
     public static string? KeptEntry(string? saved) => NoticeKeys.ReplacedLocal(saved) ? Read(saved).Detail : null;
 }

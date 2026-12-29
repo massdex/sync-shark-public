@@ -1,3 +1,4 @@
+using Android.App;
 using SyncShark.Android.Storage;
 using SyncShark.Dropbox;
 
@@ -259,6 +260,13 @@ internal static class PrivateBinTests
         File.SetLastWriteTimeUtc(file, saved);
         await Refused(disk.Files.Read(pair, name)!, Confirm, "Deleted other content under the same size and time");
         File.WriteAllBytes(file, old);
+        File.SetLastWriteTimeUtc(file, written); // A time that can be set back exactly.
+        await Refused(disk.Files.Read(pair, name)!, async delete => {
+            await LocalSafetyTests.EditUnseen(file, other);
+            await Confirm(delete);
+        }, "Deleted an edit made during the confirmation under the same size and time");
+        Check.Require(File.ReadAllBytes(file).SequenceEqual(other), "The edit did not stay");
+        File.WriteAllBytes(file, old);
         await Refused(disk.Files.Read(pair, name)!, delete => {
             File.Move(file, file + ".original");
             File.WriteAllBytes(file, other);
@@ -270,6 +278,38 @@ internal static class PrivateBinTests
         content = content!.ToUpperInvariant(); // The letter case of a hash says nothing about the content.
         await Delete(disk.Files.Read(pair, name)!, Confirm);
         Check.Require(!File.Exists(file) && !Directory.EnumerateFiles(pair.LocalRoot).Any(), "The confirmed version was not deleted");
+    }
+
+    // The phone's own system changes details of a file below shared storage, not its bytes. The file goes at the first try, into the bin or confirmed for good.
+    // The report says whether the first read of a witness, which is touched with the file, changed the time of change it shows. A read of the file itself would spoil the case.
+    internal static async Task TouchedBelow(Instrumentation runner, Action<string> report)
+    {
+        const string name = "touched", beside = "witness";
+        byte[] content = [3, 1];
+        using var disk = new TestStorage(new SharedStorage(runner.TargetContext!));
+        var pair = disk.Pair("pair", disk.Root, "/pair", new([], []), "root", "ns");
+        string file = Path.Combine(disk.Root, name), witness = Path.Combine(disk.Root, beside);
+        foreach (var confirmed in new[] { false, true })
+        {
+            File.WriteAllBytes(file, content);
+            File.WriteAllBytes(witness, content);
+            var seen = disk.Files.Read(pair, name)!;
+            await SharedStorage.ExecuteLower(runner, disk.Root, $"for f in {name} {beside}; do before=$(stat -c %z $f) && chmod 660 $f && test \"$before\" != \"$(stat -c %z $f)\" || exit 1; done");
+            Check.Require(disk.Files.Read(pair, name) == seen, "The touch shows in the facts, so this proves nothing");
+            using (var opened = File.OpenRead(witness))
+            {
+                var shown = StatxMetadata.Stamp(witness);
+                UploadSource.ReadOneByte(opened.SafeFileHandle);
+                var now = StatxMetadata.Stamp(witness);
+                report($"{nameof(TouchedBelow)} confirmed={confirmed}: " + ((now.Changed, now.ChangedNs) != (shown.Changed, shown.ChangedNs) ? "changed by the first read" : "not changed by the first read"));
+            }
+            using var hash = new ContentHash();
+            if (confirmed) await StageLimit.Run("the touched version is deleted", token => disk.Files.DeleteVersionAsync(pair, name, seen, LocalSafetyTests.Remote(content).Hash!, hash,
+                delete => { delete(); return Task.CompletedTask; }, token));
+            else await StageLimit.Run("the bin takes the touched file", token => disk.Files.Recycle(pair, name, seen, token, () => new ContentHash()));
+            Check.Require(!File.Exists(file) && File.ReadAllBytes(Directory.GetFiles(Path.Combine(disk.State, ResourceNames.RootBinFolder), name, SearchOption.AllDirectories).Single()).SequenceEqual(content),
+                $"The touched file stayed, or the bin does not hold it once: confirmed={confirmed}");
+        }
     }
 
     internal static async Task CheckEmptyEntry(TestStorage disk, PairDef pair, string name)

@@ -51,6 +51,12 @@ public sealed class SelectedDocuments : ContentProvider
         return pipe[0];
     }
 
+    /// <summary>An imitated file with these bytes never answers a read. Only the end of its process ends the read, so it belongs in the other one.</summary>
+    internal static readonly byte[] Unanswered = [0];
+
+    /// <summary>Stands in the cache, which both processes share, once a read of such a file has begun.</summary>
+    internal static string ReadBegun => Path.Combine(global::Android.App.Application.Context.CacheDir!.AbsolutePath, nameof(ReadBegun));
+
     /// <summary>A file that its app only imitates: Android asks the app for each part of it.</summary>
     internal static ParcelFileDescriptor Imitated(byte[] bytes) =>
         ((StorageManager)global::Android.App.Application.Context.GetSystemService(Context.StorageService)!)
@@ -61,6 +67,12 @@ public sealed class SelectedDocuments : ContentProvider
         public override long OnGetSize() => bytes.Length;
         public override int OnRead(long offset, int size, byte[]? data)
         {
+            if (bytes.SequenceEqual(Unanswered))
+            {
+                File.WriteAllBytes(ReadBegun, []);
+                using var hold = new ManualResetEventSlim();
+                hold.Wait();
+            }
             var count = (int)Math.Clamp(bytes.Length - offset, 0, size);
             Array.Copy(bytes, offset, data!, 0, count);
             return count;

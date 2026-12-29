@@ -7,7 +7,9 @@ public sealed class RecordingDialogService : IDialogService
     /// <summary>How many times the unsaved-edit question was asked.</summary>
     public int DraftQuestions { get; private set; }
     public DraftChoice ResolveDraft() { DraftQuestions++; return DraftAnswer; }
-    public bool? Choose(ConfirmRequest request) { Confirmations.Add(request); return null; }
+    /// <summary>The answer to a question with two ways to go on; null cancels.</summary>
+    public bool? Choice { get; set; }
+    public bool? Choose(ConfirmRequest request) { Confirmations.Add(request); return Choice; }
     public Func<FolderSave,bool>? EditFolders {get;set;}
     public bool ConfirmFolders(FolderSave form) => EditFolders?.Invoke(form) ?? ConfirmResult;
     public bool ConfirmResult { get; set; } = true;

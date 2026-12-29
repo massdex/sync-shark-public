@@ -91,6 +91,17 @@ public sealed class NoticeRootTests
         Assert.Equal("keep", rig.Sent[1].Choice);
     }
 
+    /// <summary>A folder that came back before the click on its notice wins over a Yes to Reset as well. The editor starts the healthy pair afresh, as asked.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task A_reset_from_a_notice_looks_again_also_when_the_pair_recovered_before_it(bool onPairs)
+    {
+        using var rig = await Rig.Open(onHome: false);
+        rig.Accepted();
+        if (onPairs) await rig.Shell.PairsPage.ResetRoots.ExecuteAsync(rig.Host.Pairs.Single(p => p.Definition.Id == Rig.PairA));
+        else await rig.Notices.ResetRoots.ExecuteAsync(rig.Changed);
+        Assert.Single(rig.Dialogs.Confirmations); Assert.Equal(onPairs ? 1 : 0, rig.Sent.Count); Assert.False(rig.Notices.HasError);
+    }
+
     /// <summary>One pair's late answer leaves the progress and the failed end of a batch on another pair as they are.</summary>
     [Theory, InlineData("ok", null), InlineData("refused", "Pair A: Folder missing"), InlineData("thrown", "Pair A: Connection lost")]
     public async Task A_late_answer_leaves_another_pairs_batch_result_alone(string answer, string? error)

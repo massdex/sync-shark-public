@@ -108,11 +108,14 @@ public sealed partial class HostApi
         dispatch.BindProgress<FolderChanges>(nameof(FolderChanges), browser.Changes);
         dispatch.BindProgress<ItemThumbnails>(nameof(ItemThumbnails), browser.Thumbnails);
         dispatch.Bind<Watch>(CommandKeys.HostWatch,async (p,ct) => new(ApiResult.Ok,await host.Changes.Watch(p,ct)));
+        // Another device's logs are never answered with those of this one: a pair or a log can have the same ID on both.
         dispatch.Bind<RunList>(nameof(RunList),async (p,ct) => {
+            if (p.Account != null || p.Device != null) return await devices.Runs(p,ct);
             await host.Pair(p.Pair,ct);
             return await ReplyPage.Fill(host.RunReader.Runs(p,ct),ct);
         });
         dispatch.Bind<RunLines>(nameof(RunLines),async (p,ct) => {
+            if (p.Account != null || p.Device != null) return await devices.Lines(p,ct);
             await host.Pair(p.Pair,ct);
             return await host.RunReader.Lines(p,ct);
         });

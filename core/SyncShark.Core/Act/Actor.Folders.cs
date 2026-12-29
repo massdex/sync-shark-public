@@ -237,6 +237,9 @@ public sealed partial class Actor
     // it nor what is still stored below it from before holds the folder.
     private async Task<Recorded> KeptFolder(Step s,Side side,CancellationToken ct)
     {
+        // Dropbox keeps this folder while a file of the PC has the name of a folder above. Without its record it would count as new, and Dropbox would win.
+        if(side==Side.Remote) foreach(var above in PathNames.Ancestors(s.Row.Key))
+            if(await At(above,ct) is {} folder && KindChange(folder)) return Status(s,RecordKind.Refused);
         var skipped=new PrefixSet(); // The rows come in the order of their keys, so a folder before what is below it.
         await foreach(var r in observed.SubtreeAsync(pair.Id,s.Row.Key,ct))
             if(side==Side.Local && r.Local?.Size<0 && LocalFacts.IsSkipped(r.LastError)) skipped.Add(r.Key);

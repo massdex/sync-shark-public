@@ -7,7 +7,11 @@ namespace SyncShark.Host;
 /// <summary>What is known and downloaded of one device of one account since the start. Whoever changes or reads the logs has it alone.</summary>
 internal sealed class DeviceDownloads(string account, string id)
 {
-    internal sealed record Description(string Rev, DeviceRecord Record);
+    /// <summary>The device's record with the version it was read from, so that its report never carries the time of another one.</summary>
+    internal sealed record Description(RemoteFacts Listed, DeviceRecord Record)
+    {
+        internal DateTimeOffset? Reported => Record.Report == null ? null : DateTimeOffset.FromUnixTimeSeconds(Listed.Modified);
+    }
 
     /// <summary>One run log: its pieces in Dropbox as last listed, and those joined here with the length of their lines.</summary>
     internal sealed class Log(string pair, string run)
@@ -18,7 +22,11 @@ internal sealed class DeviceDownloads(string account, string id)
         internal DateTimeOffset? Latest;
         /// <summary>The ID that clients see; a new one when lines have moved that they may have marked.</summary>
         internal string Shown { get; private set; } = run;
-        internal void Renew() => Shown = ResourceNames.NewId();
+        private void Renew(DeviceDownloads device)
+        {
+            device.shown.Remove((Pair, Shown));
+            device.shown.Add((Pair, Shown = ResourceNames.NewId()), this);
+        }
 
         /// <summary>Whether a piece that the period needs is not here, or is missing between two others. What is missing before the first one has expired.</summary>
         internal bool Lacks(long since)
@@ -49,10 +57,10 @@ internal sealed class DeviceDownloads(string account, string id)
                 // A half-written log no longer supports any of its bookmarks.
                 Held.Clear();
                 Latest = null;
-                Renew();
+                Renew(device);
                 throw;
             }
-            if (!tail || lines.Length < end - start) Renew();
+            if (!tail || lines.Length < end - start) Renew(device);
             Held[number] = (revision, lines.Length);
             Latest = null;
         }
@@ -67,18 +75,24 @@ internal sealed class DeviceDownloads(string account, string id)
     internal readonly SemaphoreSlim Bringing = new(1);
     private readonly SemaphoreSlim alone = new(1);
     private readonly CancellationTokenSource dropped = new();
-    private readonly Dictionary<(string Pair, string Run), Log> logs = [];
+    private readonly Dictionary<string, Dictionary<string, Log>> logs = []; // By pair, then by run.
+    private readonly Dictionary<(string Pair, string Shown), Log> shown = []; // The same logs.
     /// <summary>The device's record as last read; it stays when a later one cannot be read.</summary>
     internal Description? Described;
     /// <summary>The record in Dropbox as last listed.</summary>
     internal RemoteFacts? Record { get; private set; }
     /// <summary>The version of this device's request to it.</summary>
     internal string? Request;
+    /// <summary>The last request to it, perhaps still under way.</summary>
+    internal Task<ApiResult?>? Asking;
     /// <summary>Why the last list is not whole; null when it is.</summary>
     internal TextKey? Unlisted = TextKey.DeviceHistoryOffline;
     internal CancellationToken Dropped => dropped.Token;
-    internal IEnumerable<Log> Logs => logs.Values;
-    internal bool Empty => Described == null && logs.Values.All(log => log.Held.Count == 0);
+    internal IEnumerable<Log> Logs => logs.Values.SelectMany(runs => runs.Values);
+    internal IEnumerable<Log> LogsOf(string pair) => logs.TryGetValue(pair, out var runs) ? runs.Values : [];
+    /// <summary>The log that clients see under an ID, if anything of it is here.</summary>
+    internal Log? Find(string pair, string id) => shown.GetValueOrDefault((pair, id)) is { Held.Count: not 0 } log ? log : null;
+    internal bool Empty => Described == null && Logs.All(log => log.Held.Count == 0);
 
     internal async Task<T> Alone<T>(Func<Task<T>> work, CancellationToken ct)
     {
@@ -107,7 +121,7 @@ internal sealed class DeviceDownloads(string account, string id)
         if (all)
         {
             Record = null;
-            foreach (var log in logs.Values) log.Listed.Clear();
+            foreach (var log in Logs) log.Listed.Clear();
         }
         foreach (var entry in seen)
         {
@@ -116,7 +130,12 @@ internal sealed class DeviceDownloads(string account, string id)
             if (name == ResourceNames.DeviceRecordFile) { Record = facts; heard = true; }
             if (DevicePaths.PieceOf(name) is not var (pair, run, number)) continue;
             heard = true;
-            if (!logs.TryGetValue((pair, run), out var log)) logs.Add((pair, run), log = new(pair, run));
+            if (!logs.TryGetValue(pair, out var runs)) logs.Add(pair, runs = []);
+            if (!runs.TryGetValue(run, out var log))
+            {
+                runs.Add(run, log = new(pair, run));
+                shown.Add((pair, log.Shown), log);
+            }
             if (entry.Facts == null) log.Listed.Remove(number);
             else log.Listed[number] = entry.Facts;
         }
@@ -124,15 +143,15 @@ internal sealed class DeviceDownloads(string account, string id)
         return heard;
     }
 
-    /// <summary>Why the activity since a time cannot be shown, or not whole; null when everything sent is here.</summary>
-    internal TextKey? Problem(long since) => Described is { Record.IsNewer: true } ? TextKey.DeviceFormatNewer
-        : Unlisted ?? (Record == null || Record.Rev != Described?.Rev || logs.Values.Any(log => log.Lacks(since)) ? TextKey.DeviceHistoryIncomplete : null);
+    /// <summary>Why the activity since a time, over the logs to look at, cannot be shown, or not whole; null when everything sent is here.</summary>
+    internal TextKey? Problem(long since, IEnumerable<Log> logs) => Described is { Record.IsNewer: true } ? TextKey.DeviceFormatNewer
+        : Unlisted ?? (Record == null || Record.Rev != Described?.Listed.Rev || logs.Any(log => log.Lacks(since)) ? TextKey.DeviceHistoryIncomplete : null);
 
     /// <summary>The names of its pairs; a pair without one shows its ID.</summary>
     internal Dictionary<string, string> Names()
     {
         var names = PairNames(Described?.Record);
-        foreach (var log in logs.Values) if (log.Held.Count != 0) names.TryAdd(log.Pair, log.Pair);
+        foreach (var log in Logs) if (log.Held.Count != 0) names.TryAdd(log.Pair, log.Pair);
         return names;
     }
 

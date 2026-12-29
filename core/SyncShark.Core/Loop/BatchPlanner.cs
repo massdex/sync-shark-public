@@ -71,16 +71,15 @@ internal static class BatchPlanner
         if (current.Rules.NewFilesOnlineOnly) return (true, false);
         return (await db.Observed.PinnedAncestorAsync(current.Id, row.Key, ct) == true, true);
     }
-    // Only a place claimed by several items waits for a rename: Dropbox IDs start with id: and PC file IDs are numbers.
-    // Other unread items keep their retry without starting a Repair.
-    private static Step PlanUnread(ItemRow row) => new(Op.Fail, row, Note:
-        row.Remote is { Size: -1 } remote && RelativePaths.IsRespelled(remote.Id) ? SavedNotice.Of(nameof(TextKey.FailNameForbidden), row.Path)
-        : row.Local?.Size != -1 ? nameof(TextKey.FailRemoteUnreadable)
-        : LocalFacts.IsSkipped(row.LastError) ? row.LastError : nameof(TextKey.FailLocalUnreadable));
-    // The new name of a due old name can join their move; only a due row is decided on its own.
-    internal static async Task<(bool,bool)> Turn(PairLoop loop, Actor actor, DueBatch batch,
+    // Unread items that do not wait for a change in Google Drive keep their retry without starting a Repair.
+    private static Step PlanUnread(ItemRow row) => new(Op.Fail, row, Note: SavedNotice.OfDrive(row.Remote, row, static r => r.Path)
+        ?? (row.Local?.Size != -1 ? nameof(TextKey.FailRemoteUnreadable)
+        : LocalFacts.IsSkipped(row.LastError) ? row.LastError : nameof(TextKey.FailLocalUnreadable)));
+    // The new name of a due old name can join their move; only a due row is decided on its own. Known has the keys whose deletion, rename on the PC or folder move the end of the PC's side answers for, or null for all.
+    // Returns whether both sides were read up to their ends, and whether a step was held.
+    internal static async Task<(bool Judged,bool Held)> Turn(PairLoop loop, Actor actor, DueBatch batch,
         IRemoteReader reader, RemoteFeed.RemoteFeed remote, bool caught, bool owned, DateTimeOffset now,
-        Db db, EngineSettings settings, ILog log, PairActivitySlot activity, CancellationToken ct, TimeSpan? unreadDelay = null)
+        Db db, EngineSettings settings, ILog log, PairActivitySlot activity, CancellationToken ct, TimeSpan? unreadDelay = null, HashSet<string>? known = null)
     {
         activity.SetPhase(PairActivityKind.Compare,batch.Rows.Count);
         var keys = batch.Rows.Concat(batch.Moves.Select(m => m.To)).Select(r => r.Key).ToHashSet(); var notes = new Dictionary<string,string>();
@@ -130,8 +129,7 @@ internal static class BatchPlanner
         for (int i = 0; i < steps.Count; i++)
             if (steps[i].Note == null && notes.TryGetValue(steps[i].Row.Key, out var note)) steps[i] = steps[i] with {Note = note};
         lock(activity) activity.Phase=new(PairActivityKind.Apply,PlannedChanges:steps.Count,ProcessedChanges:0);
-        var named = new System.Collections.Concurrent.ConcurrentQueue<ItemRow>(); var held=await actor.RunAsync(steps, remote.CaughtUp && caught, ct, ownedRoot: owned, named: named, unreadDelay: unreadDelay, planned: batch.Scope); await loop.FixNames(actor, named, ct);
-        return (steps.Any(s => s.Op == Op.Download && s.Row.Local != null ||
-            !held && s.Op == Op.MoveLocal && s.Row.Base?.IsFolder == true),held);
+        var named = new System.Collections.Concurrent.ConcurrentQueue<ItemRow>(); var judged = remote.CaughtUp && caught; var held=await actor.RunAsync(steps, judged, ct, ownedRoot: owned, named: named, unreadDelay: unreadDelay, planned: batch.Scope, known: known); await loop.FixNames(actor, named, ct);
+        return (judged, held);
     }
 }

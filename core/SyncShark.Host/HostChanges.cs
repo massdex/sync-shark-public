@@ -11,13 +11,15 @@ internal sealed class HostChanges(Host host)
     private TaskCompletionSource? wake;
     internal long Generation { get { lock(changes) return generation; } }
     internal void Changed(bool state = true) => Publish(state,state);
-    internal void Publish(bool advance,bool status) {
+    internal void Publish(bool advance,bool status,string? account = null) {
         lock(changes) {
             if (advance) generation++;
             if (status) lastStatusChange=generation;
             wake?.TrySetResult();
             wake = null;
         }
+        // The other devices are told of a change whenever this device's own window reads its pairs again; what one pair reports concerns only its account.
+        if (status) host.Sender?.Compare(account);
     }
     internal async Task<Wake> Watch(Watch input,CancellationToken ct) {
         if (input.Generation < 0 || (input.Pair == null) != (input.Log == null) || input.Pair == null && (input.Position != null || input.FollowActivity == false) || input.Position < 0) throw new ArgumentException(nameof(input));

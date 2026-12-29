@@ -210,6 +210,7 @@ public sealed class CompiledWordingTests
         ["SyncShark.Host.Presentation.NoticeFilter.get_GroupBy"] = ["character"],
         ["SyncShark.Host.Presentation.NoticeFilter.get_ReadsCharacters"] = ["FailNameForbidden"],
         ["SyncShark.Host.Presentation.NoticePreview.TooLarge"] = ["unrepresentable"],
+        ["SyncShark.Host.Presentation.OtherDevices.Reported"] = ["DiskFull"],
         ["SyncShark.Host.Presentation.PairStateMapper..cctor"] = ["check", "pause", "sync"],
         ["SyncShark.Host.Presentation.PairStateMapper.Map"] = ["DiskFull", "Idle"],
         ["SyncShark.Host.Presentation.PairStateMapper.ShowsActivity"] = ["DiskFull"],

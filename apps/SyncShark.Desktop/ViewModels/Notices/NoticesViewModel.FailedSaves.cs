@@ -16,6 +16,11 @@ public sealed partial class NoticesViewModel
     private string? savesError;
     /// <summary>Why the stopped drives or the preserved saves could not be read, or null.</summary>
     public string? SavesError {get=>savesError;private set=>SetProperty(ref savesError,value);}
+    // Another device's page shows none of them, also not from a read that is still on its way.
+    private void ForgetSaves() {
+        savesRead?.Cancel(); StoppedDrives=[]; FailedSaves=[]; SavesError=null;
+        OnPropertyChanged(nameof(StoppedDrives)); OnPropertyChanged(nameof(FailedSaves));
+    }
     private async Task ReadFailedSaves() {
         savesRead?.Cancel();using var stop=new CancellationTokenSource();savesRead=stop;var ct=stop.Token;
         try {

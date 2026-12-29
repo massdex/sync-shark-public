@@ -1,9 +1,12 @@
 using System.IO.Compression;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
 using SyncShark.Host;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Core.Tests.Host;
 
@@ -20,6 +23,15 @@ internal static class DeviceFormatChecks
         new(nameof(OwnPaths), () => { OwnPaths(); return Task.CompletedTask; }),
         new(nameof(ListedNames), () => { ListedNames(); return Task.CompletedTask; }),
         new(nameof(Record), Record),
+        new(nameof(Report), Report),
+        new(nameof(DamagedReport), DamagedReport),
+        new(nameof(LongRecord), LongRecord),
+        new(nameof(LongRecordInDropbox), LongRecordInDropbox),
+        new(nameof(LargeTotal), LargeTotal),
+        new(nameof(OtherVersions), OtherVersions),
+        new(nameof(ReportOnTheWire), () => { ReportOnTheWire(); return Task.CompletedTask; }),
+        new(nameof(ScopedLogs), ScopedLogs),
+        new(nameof(ReportWords), () => { ReportWords(); return Task.CompletedTask; }),
         new(nameof(RecordPairs), () => { RecordPairs(); return Task.CompletedTask; }),
         new(nameof(RecordNamesOnce), () => { RecordNamesOnce(); return Task.CompletedTask; }),
         new(nameof(Pieces), () => RunLogChecks.InFolder(Pieces)),
@@ -86,6 +98,155 @@ internal static class DeviceFormatChecks
             "{\"format\":1," + known + ",\"pairs\":[{\"id\":\"\",\"name\":\"A\"}]}", "{\"format\":1," + known + ",\"pairs\":[{\"id\":\"a\",\"name\":\"A\"},{\"id\":\"a\",\"name\":\"B\"}]}" })
             Check.Require(await Throws<InvalidDataException>(() => Read(bad)), $"A damaged record was read: {bad}");
     }
+
+    // Two pairs, one of which is a whole drive with the whole Dropbox, and one notice of the pair itself.
+    private const string PlainRecord = """{"format":1,"id":"0123456789abcdef0123456789abcdef","name":"Device A","device":"PC","bin":"private recovery bin","pairs":[{"id":"a","name":"Pair A"},{"id":"b","name":"Pair B"}]""";
+    private const string PairRows = """[{"id":"a","local":"D:\\","remote":"/","paused":false,"attention":true,"total":3,"preview":[{"path":null,"code":"FailLocalNoSpace"}]},{"id":"b","local":"Folder","remote":"Folder","paused":true,"attention":false,"total":0,"preview":[]}]""";
+    private const string ReportedRecord = PlainRecord + ",\"report\":" + PairRows + "}";
+    private static readonly DevicePair[] Rows = [new("a", "D:\\", "/", false, true, 3, [new(null, "FailLocalNoSpace")]), new("b", "Folder", "Folder", true, false, 0, [])];
+    private static DeviceRecord Plain() => new(1, Own, "Device A", "PC", "private recovery bin", [new("a", "Pair A"), new("b", "Pair B")]);
+    private static string Text(DeviceRecord record) => Encoding.UTF8.GetString(record.Write());
+    private static bool Same(IReadOnlyList<DevicePair>? found, IReadOnlyList<DevicePair> expected) => JsonSerializer.Serialize(found) == JsonSerializer.Serialize(expected);
+
+    private static async Task Report()
+    {
+        Check.Require(Text(Plain()) == PlainRecord + "}", "Without a report the bytes of the record changed: " + Text(Plain()));
+        Check.Require(Text(Plain() with { Report = Rows }) == ReportedRecord, "The report is written as " + Text(Plain() with { Report = Rows }));
+        var read = await Read(ReportedRecord);
+        Check.Require(Same(read.Report, Rows) && Text(read) == ReportedRecord, "The report, with a whole drive and the whole Dropbox in it, did not come back as it was written");
+        Check.Require((await Read(PlainRecord + "}")).Report is null, "A record without a report has one");
+        var none = await Read(PlainRecord + ",\"report\":[]}");
+        Check.Require(none.Report is { Count: 0 } && Text(none) == PlainRecord + ",\"report\":[]}", "A device without current pairs reads as one that has not reported");
+        Check.Require(Same((await Read(PlainRecord + ",\"report\":" + PairRows.Replace("\"paused\"", "\"later\":{},\"paused\"") + "}")).Report, Rows), "A field the app does not know spoiled the report");
+        Check.Require(await Read("{\"format\":2,\"id\":\"i\",\"name\":\"n\",\"report\":" + PairRows + "}") is { IsNewer: true, Name: "n", Pairs: [], Report: null }, "The report of a newer format was read");
+        Check.Require(await Read(ReportedRecord.Replace("\"format\":1", "\"format\":2")) is { IsNewer: true, Name: "Device A", Device: "", Bin: "", Pairs: [], Report: null }, "More than the name of a newer format was read");
+    }
+
+    private static async Task DamagedReport()
+    {
+        string Changed(string part, string by) => PairRows.Contains(part, StringComparison.Ordinal) ? PairRows.Replace(part, by) : throw new InvalidDataException(part);
+        foreach (var damaged in new[] { "null", "7", "{}", "[null]", "[{}]", Changed("\"total\":3", "\"total\":0"), Changed("\"total\":3", "\"total\":\"3\""), Changed("\"id\":\"b\"", "\"id\":\"a\""),
+            Changed("\"id\":\"b\"", "\"id\":\"c\""), Changed("\"local\":\"Folder\"", "\"local\":null"), Changed("\"paused\":true,", ""), Changed("\"preview\":[]", "\"preview\":null"),
+            Changed("{\"path\":null,\"code\":\"FailLocalNoSpace\"}", "null"), Changed("\"code\":\"FailLocalNoSpace\"", "\"code\":null") })
+        {
+            var read = await Read(PlainRecord + ",\"report\":" + damaged + "}");
+            Check.Require(read.Report is null && read.Name == "Device A" && read.Pairs.SequenceEqual(Plain().Pairs), $"A damaged report was shown, or took the names with it: {damaged}");
+        }
+    }
+
+    private static byte[] Sized(DeviceRecord record, int size) => (record with { Bin = new('a', size - (record with { Bin = "" }).Write().Length) }).Write();
+
+    private static async Task LongRecord()
+    {
+        using var fits = new CountedReads(Sized(Plain() with { Report = Rows }, PipeFrame.MaximumPayload));
+        Check.Require(Same((await DeviceRecord.ReadAsync(fits, default)).Report, Rows) && fits.Count == 2 * fits.Length, $"A record as long as the largest message was not read whole, or in {fits.Count} bytes");
+        using var longer = new CountedReads(Sized(Plain(), PipeFrame.MaximumPayload + 1));
+        Check.Require(await Throws<InvalidDataException>(() => DeviceRecord.ReadAsync(longer, default)) && longer.Count == 0, $"A record longer than the largest message was read: {longer.Count} bytes");
+    }
+
+    // Such a record gives no name: this device writes its own again, and another one keeps the name that was known.
+    private static async Task LongRecordInDropbox()
+    {
+        var clock = new FakeTimeProvider();
+        var cloud = new DeviceSendChecks.Cloud(clock, default);
+        await using var fixture = new HostContractChecks.Fixture(cloud: cloud.Box, accountFiles: cloud.Files, clock: clock, systemDeviceName: "Desk");
+        var root = fixture.Folder.FullName;
+        var commands = new Commands(root, fixture.Commands.Api, new(_ => null, (_, _) => { }, _ => { }));
+        commands.Connections.SetConnected(root, ref root, Account, true);
+        var store = new DeviceStore(root);
+        var own = store.DeviceId();
+        static byte[] Long(string id) => Sized(new(1, id, "Foreign", "PC", "", [new("gone", "Foreign")]), PipeFrame.MaximumPayload + 1);
+        cloud.Box.User.Create(DevicePaths.Record(own), Long(own));
+        cloud.Box.User.Create(DevicePaths.Record(Other), Plain().Write());
+        Directory.CreateDirectory(fixture.LogFolder);
+        await File.WriteAllLinesAsync(Path.Combine(fixture.LogFolder, "gone-" + Run1 + ".log"), [clock.GetUtcNow().ToString(LogLine.TimestampFormat) + LogLine.FieldSeparator + LogLine.Of(LogLine.StageKind, LogLine.LogAccount, "", Account, LogLine.EndedOutcome)]);
+        fixture.Host.Sender = new(fixture.Host, store, () => [Account]);
+        await fixture.Start();
+        byte[] Sent() => cloud.In(PathNames.Parent(DevicePaths.Record(own)))[PathNames.Name(DevicePaths.Record(own))];
+        await HostWaits.Until("the record was written again", () => Sent().Length <= PipeFrame.MaximumPayload);
+        Check.Require(await DeviceRecord.ReadAsync(new MemoryStream(Sent()), default) is { Name: "Desk", Pairs: [{ Id: "gone", Name: "gone" }] }, "A name came from this device's own record that is too long");
+        var api = new HostApi(fixture.Host, commands);
+        async Task<DeviceInfo[]?> Listed() => ApiExchange.Optional<DeviceInfo[]>(await api.Call("device.list", new DeviceList(Account)));
+        Check.Require(await Listed() is [{ Name: "Device A", Problem: null }], "The other device was not listed");
+        cloud.Box.User.Edit(DevicePaths.Record(Other), Long(Other));
+        Check.Require(await Listed() is [{ Name: "Device A", Problem: TextKey.DeviceHistoryIncomplete }], "A record that is too long took the known name of the other device");
+    }
+
+    private sealed class CountedReads(byte[] bytes) : MemoryStream(bytes, false)
+    {
+        internal long Count { get; private set; }
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            var read = await base.ReadAsync(buffer, ct);
+            Count += read;
+            return read;
+        }
+    }
+
+    private static async Task LargeTotal()
+    {
+        var json = ReportedRecord.Replace("\"total\":3", "\"total\":3000000000");
+        Check.Require(Text(await Read(json)) == json, "A report with more notices than an int can count was lost");
+    }
+
+    // The record as 0.4.115 reads it, with its options.
+    private sealed record Earlier(int Format, string Id, string Name, string Device, string Bin, IReadOnlyList<DeviceRecord.Pair> Pairs);
+    private static readonly JsonSerializerOptions EarlierJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true
+    };
+
+    private static async Task OtherVersions()
+    {
+        var earlier = JsonSerializer.Deserialize<Earlier>((Plain() with { Report = Rows }).Write(), EarlierJson)!;
+        Check.Require(earlier is { Format: 1, Id: Own, Name: "Device A", Device: "PC" } && earlier.Pairs.SequenceEqual(Plain().Pairs), "0.4.115 does not read a record with a report");
+        // The second is as HarmonyOS writes it.
+        foreach (var (json, name, bin) in new[] { (Encoding.UTF8.GetString(JsonSerializer.SerializeToUtf8Bytes(earlier, EarlierJson)), "Device A", "private recovery bin"),
+            ("""{"format":1,"id":"0123456789abcdef0123456789abcdef","name":"Device B","device":"device","bin":"hidden bin","pairs":[{"id":"pair","name":"Pair"}]}""", "Device B", "hidden bin") })
+        {
+            var read = await Read(json);
+            Check.Require(read.Name == name && read.Bin == bin && read.Pairs.Count != 0 && read.Report is null && Text(read) == json, "A record of an earlier version changed: " + json);
+        }
+    }
+
+    private static void ReportOnTheWire()
+    {
+        static string Wire<T>(T value) => JsonSerializer.Serialize(value, ApiWire.Json);
+        var told = new DeviceActivity(new(Account, Own, "Device A", new Dictionary<string, string>()));
+        var before = Wire(told);
+        Check.Require(before.EndsWith(",\"latest\":null}", StringComparison.Ordinal), "An arrival without a report changed: " + before);
+        Check.Require(Wire(told with { Report = Rows, ChangedAt = Start }) == before[..^1] + ",\"report\":" + PairRows + ",\"changedAt\":\"2026-01-02T03:04:05.678+00:00\"}",
+            "The report of an arrival differs from the one in the record: " + Wire(told with { Report = Rows, ChangedAt = Start }));
+        Check.Require(Wire(new RunList("a")) == """{"pair":"a","after":null}""" && Wire(new RunLines("a", "l")) == """{"pair":"a","log":"l","after":0,"showFiles":false,"end":null}""",
+            "A request for this device's logs changed");
+        RunList list = new("a", Account: Account, Device: Own);
+        RunLines lines = new("a", "l", Account: Account, Device: Own);
+        const string scope = ",\"account\":\"" + Account + "\",\"device\":\"" + Own + "\"}";
+        Check.Require(Wire(list).EndsWith(scope, StringComparison.Ordinal) && Wire(lines).EndsWith(scope, StringComparison.Ordinal) &&
+            ApiWire.Input<RunList>(JsonSerializer.SerializeToElement(list, ApiWire.Json)) == list && ApiWire.Input<RunLines>(JsonSerializer.SerializeToElement(lines, ApiWire.Json)) == lines,
+            "A request for another device's logs lost its account or device");
+    }
+
+    // The same pair and log exist here and nothing came from the other device: its answer never shows this device's rows.
+    private static async Task ScopedLogs()
+    {
+        await using var fixture = new HostContractChecks.Fixture();
+        await fixture.Start();
+        var pair = (await fixture.Add("Pair")).Id;
+        var log = fixture.Host.CurrentLog(pair)!.Id;
+        var api = new HostApi(fixture.Host, fixture.Commands);
+        Check.Require((await api.Call("run.list", new RunList(pair))).IsOk() && (await api.Call("run.lines", new RunLines(pair, log))).IsOk(), "This device's own logs were not read");
+        foreach (var (account, device) in new (string?, string?)[] { (Account, Other), (Account, null), (null, Other) })
+        {
+            ApiResult list = await api.Call("run.list", new RunList(pair, Account: account, Device: device)), lines = await api.Call("run.lines", new RunLines(pair, log, Account: account, Device: device));
+            Check.Require(account == null || device == null ? list is { Status: ApiResult.Invalid, Value: null } && lines is { Status: ApiResult.Invalid, Value: null }
+                : list is { Status: ApiResult.Partial, Refusal: TextKey.DeviceHistoryOffline } && ApiExchange.Optional<Page<RunInfo>>(list) is { Items.Count: 0, Next: null } && lines is { Status: ApiResult.Missing, Value: null }, $"Logs of device '{device}' in account '{account}' were answered: {list.Status}, {lines.Status}");
+        }
+    }
+
+    private static void ReportWords() =>
+        Check.Require(ClientText.Format(ClientKey.DeviceReport, "today") == "View only · Report changed today" && ClientText.Get(ClientKey.DeviceNoReport) == "Not reported" &&
+            ClientText.Format(ClientKey.DevicePreview, 5, 12) == "First 5 of 12", "The words about a report changed");
 
     private static void RecordPairs()
     {

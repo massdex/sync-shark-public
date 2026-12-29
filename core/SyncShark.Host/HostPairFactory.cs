@@ -23,6 +23,6 @@ internal static class HostPairFactory
         }
         var binding = getOrCreateBinding(pair);
         return binding.Entry = new PairLoop(pair, host.Store!, Feed(), host.LocalFiles, host.Providers.ObserverProvider(pair.ConnectionId), host.Settings, new Host.DiagnosticLog(host, pair.Id), host.Settings.Clock,
-            () => binding.State(eligible()), binding.SetBound, () => host.Changes.Changed(), () => host.FixWindowsNames, Cli.Shared.LogFiles.App) { ActivityChanged = activity, Observer = Feed };
+            () => binding.State(eligible()), binding.SetBound, () => host.Changes.Publish(true, true, pair.ConnectionId), () => host.FixWindowsNames, Cli.Shared.LogFiles.App) { ActivityChanged = activity, Observer = Feed };
     }
 }

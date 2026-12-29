@@ -6,8 +6,10 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 /// <summary>A current notice as presented in a list or the shared detail panel.</summary>
 public sealed record NoticeRow(NoticeTarget Target,AsyncRelayCommand? OpenPairCommand, NoticesViewModel? Actions = null)
 {
+    /// <summary>Words about the list in place of a notice, or null.</summary>
+    internal string? Note { get; init; }
     public string PairName => Target.PairName;
-    public string Title => FileName is { Length: > 0 } name ? name : ClientText.Get(ClientKey.Notices);
+    public string Title => Note ?? (FileName is { Length: > 0 } name ? name : ClientText.Get(ClientKey.Notices));
     public string? Subtitle => string.IsNullOrEmpty(Target.Item.Path) || Target.Item.Path == FileName ? Target.Item.Text :
         string.IsNullOrEmpty(Target.Item.Text) ? Target.Item.Path : Target.Item.Text + ": " + Target.Item.Path;
     public string? FileName => Path.GetFileName(Target.Item.Path);
@@ -18,7 +20,7 @@ public sealed record NoticeRow(NoticeTarget Target,AsyncRelayCommand? OpenPairCo
     public NoticeActionDisplay Mute => Target.Item.IsFolder ? NoticeActionDisplay.MuteFolder : NoticeActionDisplay.MuteFile;
     /// <summary>What the detail panel offers for an unlinked folder.</summary>
     public IEnumerable<NoticeButton> UnlinkedActions => Actions is { } view ? NoticeActionDisplay.All.Where(a => a.ForUnlinked).Select(a => new NoticeButton(a, view, Target)) : [];
-    public string IconName => "attention";
+    public string IconName => Note == null ? "attention" : "info";
     internal Func<string, AsyncRelayCommand>? PathLink { get; init; }
     public IEnumerable<Field> DetailFields
     {

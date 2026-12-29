@@ -12,16 +12,7 @@ public sealed partial class Actor
             .GroupBy(p=>p.Count(c=>c=='/')).OrderBy(g=>g.Key);
         foreach(var depth in parents)
         {
-            var names=depth.Where(p=>!PathNames.Ancestors(p).Any(a=>failed.ContainsKey((Side.Remote,PathNames.Key(a))))).ToArray();
-            var missing=new List<string>();
-            foreach(var name in names)
-            {
-                var k=PathNames.Key(name);
-                if(await At(k,ct) is { Remote: { IsFolder:true, Size:>=0 } }) ensured.Add(k);
-                else if(RelativePaths.IsRespelled(name)) failed[(Side.Remote,k)]=nameof(TextKey.FailNameForbidden);
-                else missing.Add(name);
-            }
-            names=missing.ToArray();
+            var names=await MissingFolders(depth,failed,ensured,ct);
             if(names.Length==0) continue;
             try
             {
@@ -44,6 +35,23 @@ public sealed partial class Actor
         }
         remote.RemoveAll(s=> {if(BelowFailed(s,s.Row.Path,Side.Remote,failed) is not {} below) return false;
             results.Add(Report(s,Side.Remote,below)); return true;});
+    }
+
+    // The folders of one depth that Dropbox has to make. One that it has is ensured, and one that it cannot get has failed.
+    private async Task<string[]> MissingFolders(IEnumerable<string> depth,Dictionary<(Side,string),string?> failed,HashSet<string> ensured,CancellationToken ct)
+    {
+        var names=depth.Where(p=>!PathNames.Ancestors(p).Any(a=>failed.ContainsKey((Side.Remote,PathNames.Key(a))))).ToArray();
+        var missing=new List<string>();
+        foreach(var name in names)
+        {
+            var k=PathNames.Key(name);
+            var row=await At(k,ct);
+            if(row is { Remote: { IsFolder:true, Size:>=0 } }) ensured.Add(k);
+            else if(RelativePaths.IsRespelled(name)) failed[(Side.Remote,k)]=nameof(TextKey.FailNameForbidden);
+            else if(row!=null && KindChange(row)) failed[(Side.Remote,k)]=null; // Dropbox has a file there: what is below waits with the folder.
+            else missing.Add(name);
+        }
+        return missing.ToArray();
     }
 
     private void ReportParents(string[] names, IReadOnlyList<WriteResult> replies)

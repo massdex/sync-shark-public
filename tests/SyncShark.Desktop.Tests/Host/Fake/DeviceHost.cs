@@ -16,8 +16,12 @@ internal sealed class DeviceHost : ForwardingHost
     private readonly ReleasedCommandHost remote;
     internal Func<JsonElement, Task>? Output { get; private set; }
     internal Task<ApiResult>? PendingList { get; set; }
+    /// <summary>The account that is no longer connected here.</summary>
+    internal string? Disconnected { get; set; }
     internal Task<ApiResult>? Repair { get; set; }
     internal ApiResult? ReadFailure { get; set; }
+    /// <summary>Answers a call that reached this device's host; null leaves it to the sample host.</summary>
+    internal Func<string, object?, ApiResult?>? Answer { get; set; }
     private TaskCompletionSource<ApiResult> ended = new();
 
     internal DeviceHost(string outcome = RunHistory.Completed) : base(ReleasedCommandHost.Sample())
@@ -32,10 +36,16 @@ internal sealed class DeviceHost : ForwardingHost
     internal ApiResult? ListReply { get; set; }
     internal List<DeviceFollow> Follows { get; } = [];
     internal List<ActivityRequest> Reads { get; } = [];
+    /// <summary>The account IDs of the account list reads this host was asked for, null for every account.</summary>
+    internal List<string?> AccountAsks { get; } = [];
+    /// <summary>Holds every account list answer that can include an account other than a disconnected one.</summary>
+    internal Task? HeldAccountAnswer { get; set; }
     internal CancellationToken Following { get; private set; }
     /// <summary>Local calls over the full lifetime of this host, including the initial local selection.</summary>
     internal int LocalCalls { get; private set; }
 
+    /// <summary>The lines of its log, as Home reads them.</summary>
+    internal ApiResult Lines => TestHost.Lines(log.Lines);
     internal void Append(string name) => log.Append(FakeHostSamples.Effect(Op.Download, name, Side.Local));
     internal void AnotherLog(string name)
     {
@@ -57,7 +67,13 @@ internal sealed class DeviceHost : ForwardingHost
     }
     /// <summary>Why the log of the cut run cannot be read; null once it can.</summary>
     internal string? CutLogRefusal { set => state.Runs["cut-log"].LinesRefusalText = value; }
-    internal Task Arrive(DeviceInfo device, DateTimeOffset? latest = null) => Output!(JsonSerializer.SerializeToElement(new DeviceActivity(device, latest), ApiWire.Json));
+    /// <summary>When the device last changed its report.</summary>
+    internal DateTimeOffset? ReportedAt { get; set; }
+    /// <summary>What the device sent; null in place of the pairs is no report.</summary>
+    internal Task Arrive(DeviceInfo device, DateTimeOffset? latest = null, params DevicePair[]? report) => Output!(JsonSerializer.SerializeToElement(new DeviceActivity(device, latest, report, ReportedAt), ApiWire.Json));
+    /// <summary>The methods that reached this device's host, reads included.</summary>
+    internal List<string> Calls { get; } = [];
+    internal static DevicePair Reported(params DeviceNotice[] preview) => new(PairId, "Papers", "/", false, preview.Length != 0, preview.Length, preview);
     internal void End(ApiResult result) => ended.SetResult(result);
 
     // As the real host: the rows that are here, and that something is missing since the time that the page or its run begins.
@@ -70,6 +86,7 @@ internal sealed class DeviceHost : ForwardingHost
 
     public override Task<ApiResult> StreamAsync<T>(string method, T input, Func<JsonElement, Task> output, CancellationToken ct)
     {
+        Calls.Add(method);
         if (input is ActivityRequest { Device: not null } read) {
             Reads.Add(read);
             if (ReadFailure is { } failure) return Task.FromResult(failure);
@@ -85,12 +102,32 @@ internal sealed class DeviceHost : ForwardingHost
         return ended.Task.WaitAsync(ct);
     }
 
+    private async Task<ApiResult> Connected(Task<ApiResult> all)
+    {
+        var reply = await all;
+        return reply with { Value = ApiExchange.Optional<AccountInfo[]>(reply)!.Where(a => a.Id != Disconnected).ToArray() };
+    }
+
+    private static async Task<ApiResult> Held(Task<ApiResult> reply, Task hold)
+    {
+        await hold;
+        return await reply;
+    }
+
     public override Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
     {
+        Calls.Add(method);
+        if (Answer?.Invoke(method, input) is { } answer) return Task.FromResult(answer);
         if (input is Watch or ActivityRequest) LocalCalls++;
+        if (input is AccountList list) {
+            AccountAsks.Add(list.Id);
+            var reply = Host.Call(method, input, ct);
+            if (Disconnected != null) reply = Connected(reply);
+            return HeldAccountAnswer != null && list.Id != Disconnected ? Held(reply, HeldAccountAnswer) : reply;
+        }
         if (input is RepairPair && Repair != null) return Repair;
-        return input is DeviceList list
-            ? PendingList ?? Task.FromResult(ListReply ?? new(ApiResult.Ok, Devices.Where(d => list.Account == null || d.Account == list.Account).ToArray()))
+        return input is DeviceList deviceList
+            ? PendingList ?? Task.FromResult(ListReply ?? new(ApiResult.Ok, Devices.Where(d => deviceList.Account == null || d.Account == deviceList.Account).ToArray()))
             : Host.Call(method, input, ct);
     }
 }

@@ -4,14 +4,17 @@ using Massdex.SyncShark.Desktop.ViewModels;
 
 namespace Massdex.SyncShark.Desktop.Views.Shared;
 
-/// <summary>The workspace and tray share one title row and account scope.</summary>
+/// <summary>The workspace and tray share one title row and account scope; the choice of device is the workspace's alone.</summary>
 public partial class PageHeader : UserControl
 {
     public PageHeader() => InitializeComponent();
     private void Attach(object sender, RoutedEventArgs e)
     {
-        var shell = Window.GetWindow(this)?.DataContext as ShellViewModel ?? System.Windows.Application.Current?.MainWindow?.DataContext as ShellViewModel;
+        var workspace = Window.GetWindow(this)?.DataContext as ShellViewModel;
+        var shell = workspace ?? System.Windows.Application.Current?.MainWindow?.DataContext as ShellViewModel;
         Account.DataContext = shell;
+        Devices.DataContext = workspace;
+        Devices.Visibility = workspace == null ? Visibility.Collapsed : Visibility.Visible;
     }
     internal void ShowSearch() => Filters.ShowSearch();
     public static readonly DependencyProperty SearchCommandProperty=DependencyProperty.Register(nameof(SearchCommand),typeof(System.Windows.Input.ICommand),typeof(PageHeader));

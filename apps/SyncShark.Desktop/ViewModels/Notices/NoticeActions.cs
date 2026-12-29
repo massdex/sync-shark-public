@@ -50,29 +50,30 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
         if (reply.IsOk() && (word == NoticeOffer.Retry || target.Item.Code == global::SyncShark.Core.Contracts.Text.MutedItemCode)) view.Refresh();
     }, parameter => parameter is NoticeChoices ? set && SetAllows(word) : RowAllows(parameter,word));
 
-    // Every action keeps the error its click found on the page, so that its answer can tell that one from a newer error.
-    private AsyncRelayCommand Bind(Func<object?,string?,Task> run,Func<object?,bool> allowed) => view.Bind(async parameter =>
+    // Every action keeps its click: the error found on the page, so that its answer can tell that one from a newer error, and the host for all its steps.
+    private AsyncRelayCommand Bind(Func<object?,(string? Error,IStructuredHost Host),Task> run,Func<object?,bool> allowed) => view.Bind(async parameter =>
     {
-        var clicked = view.ErrorMessage; var owner = Target(parameter);
+        var clicked = (view.ErrorMessage,host.BindCommand()); var owner = Target(parameter);
         try { await run(parameter,clicked); }
         catch (Exception e) { var text = view.Report(e); Tell(clicked,owner == null ? text : HostOutcomeText.ForPair(owner.PairName,text)); }
     }, allowed);
 
     // The page's one error line: an answer replaces only the error that its own click found there. A newer error stays, and a failure is added to it.
-    private void Tell(string? clicked,string? failure)
+    private void Tell((string? Error,IStructuredHost Host) clicked,string? failure)
     {
-        if (view.ErrorMessage == null || view.ErrorMessage == clicked) view.ErrorMessage = failure;
-        else if (failure != null) view.ErrorMessage = ClientText.Format(ClientKey.HomeDetailPair,view.ErrorMessage,failure);
+        ViewModelBase page = view; // Also the error that waits for the return to this device.
+        if (page.ErrorMessage == null || page.ErrorMessage == clicked.Error) page.ErrorMessage = failure;
+        else if (failure != null) page.ErrorMessage = ClientText.Format(ClientKey.HomeDetailPair,page.ErrorMessage,failure);
     }
 
     // The error line outlives the selection, so it names the pair even when Sync Shark itself did not answer.
     private static string? Failure(string pairName,ApiResult reply) => reply.IsOk() ? null : HostOutcomeText.ForPair(pairName,HostOutcomeText.Display(reply));
 
     // Bind before the preview or dialog. Only the host's terminal advances a page or contributes to the result.
-    private async Task ApplySet(string? clicked,string id,string method,string label,ClientKey done,Func<Task<object[]>> prepare)
+    private async Task ApplySet((string? Error,IStructuredHost Host) clicked,string id,string method,string label,ClientKey done,Func<Task<object[]>> prepare)
     {
         var operation = done.ToString(); LogFiles.Start(operation,id); string? firstWord = null; string? stopped = LogFiles.Stopped;
-        var send = host.BindNoticeAction();
+        var send = clicked.Host.BindNoticeAction();
         var totals = new Dictionary<string,long>();
         bool sent = false;
         view.Done = null;
@@ -92,7 +93,7 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
                         // The new previews hold what is still to be done, of every pair.
                         if (await prepare() is { Length: > 0 } fresh) { left = new(fresh); break; }
                     }
-                    if (result == null) { stopped = reply == null || reply.IsOk() ? LogFiles.Unconfirmed : reply.Status; ShowResult(id, totals, done, stop); return; }
+                    if (result == null) { stopped = reply == null || reply.IsOk() ? LogFiles.Unconfirmed : reply.Status; ShowResult(id, totals, done, stop); if (view.Away || view.Done == null) Tell(clicked,HostOutcomeText.ForPair(label,stop!)); return; }
                     firstWord ??= result.FirstNotDone;
                     foreach (var (word,count) in result.Counts) totals[word] = totals.GetValueOrDefault(word) + count;
                     ShowResult(id, totals, done, null);
@@ -144,7 +145,7 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
     {
         var (set,found) = Targets(parameter);
         if (found is not {} owner) return;
-        var form = new RenameForm(host,set == null ? new(owner.PairId,[new RenameLine(owner.Item.Path!,owner.Item.Code!)],true,Part:swap ? view.Choices.Filter.Part : null)
+        var form = new RenameForm(clicked.Host,set == null ? new(owner.PairId,[new RenameLine(owner.Item.Path!,owner.Item.Code!)],true,Part:swap ? view.Choices.Filter.Part : null)
             : view.Choices.Filter.SetRename(owner.PairId,set,swap,view.HostSearch),swap);
         async Task<object[]> Confirm() {
             form.Edited();
@@ -155,7 +156,7 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
         await ConfirmAction(clicked,owner,set != null,HostMethods.For<ItemRename>(),form.Title,ClientKey.RenameDoneCount,Confirm);
     }, parameter => parameter is NoticeChoices ? OneGroupAllows(word) : RowAllows(parameter,word));
 
-    private async Task ConfirmAction(string? clicked,NoticeTarget owner,bool set,string method,string title,ClientKey done,Func<Task<object[]>> confirm)
+    private async Task ConfirmAction((string? Error,IStructuredHost Host) clicked,NoticeTarget owner,bool set,string method,string title,ClientKey done,Func<Task<object[]>> confirm)
     {
         if (set) { await ApplySet(clicked,view.SelectedPairId ?? owner.PairId,method,title,done,confirm); return; }
         view.Done = null;
@@ -163,7 +164,7 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
             ApiResult reply;
             do {
                 if (await confirm() is not [var input]) return;
-                reply = await Task.Run(() => host.Call(method,input));
+                reply = await Task.Run(() => clicked.Host.Call(method,input));
             } while (method == HostMethods.PairSetExclusion && HostOutcomeText.TryAgain(reply, dialogs));
             var refused = Result(owner.PairName,reply,done == ClientKey.RenameDoneCount);
             Tell(clicked,refused);
@@ -176,8 +177,8 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
     {
         if (Target(parameter) is not {} t || Pair(t.PairId) is not {} pair) return;
         var choices = reset ? new SyncChoices() : null;
-        var reply = await ConfirmRequest.AskRoots(dialogs, host, pair, choices, download => host.Call(HostMethods.PairAcceptRoots,
-            AcceptRoots.For(pair,choices?.DiffersValue,choices?.OneSide.Value) with { Download = download }));
+        var reply = await ConfirmRequest.AskRoots(dialogs, clicked.Host, pair, choices, download => clicked.Host.Call(HostMethods.PairAcceptRoots,
+            AcceptRoots.For(pair,choices?.DiffersValue,choices?.OneSide.Value) with { Download = download }), fromNotice: true);
         if (reply.Status != ApiResult.Cancelled) Tell(clicked,Failure(t.PairName,reply));
     }, parameter => !Applying && view.Offers == null && Target(parameter) is {} t && NoticeFilter.OffersRootChoices(t.Item,t.Hidden));
 
@@ -185,7 +186,7 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
     internal AsyncRelayCommand Folder(string word, FolderChangeRow.Option from, FolderChangeRow.Option to) => Bind(async (parameter,clicked) =>
     {
         view.Done = null;
-        if (Target(parameter) is not {} t || await FolderSave.Confirm(host, dialogs, t.PairId, [new(t.Item.Path!, from, to)], t.Item.Code,
+        if (Target(parameter) is not {} t || await FolderSave.Confirm(clicked.Host, dialogs, t.PairId, [new(t.Item.Path!, from, to)], t.Item.Code,
             mapping: Pair(t.PairId)) is not {} reply) return;
         var refused = Result(t.PairName, reply, rename: false);
         Tell(clicked, refused);
@@ -209,7 +210,7 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
         async Task<object[]> Confirm() {
             var previews = new List<(NoticeTarget Owner,string Notice,IReadOnlyList<FolderStateOutcome> Rows)>();
             foreach (var (owner,notice,request) in asked) {
-                var reply = await Task.Run(() => host.Call(HostMethods.PairSetExclusion,request));
+                var reply = await Task.Run(() => clicked.Host.Call(HostMethods.PairSetExclusion,request));
                 var preview = reply.IsOk() ? ApiExchange.Optional<Page<FolderStateOutcome>>(reply) : null;
                 if (NoticePreview.TooLarge(reply,preview)) { Tell(clicked,ClientText.Get(ClientKey.NoticeSelectFewer)); return []; }
                 if (!reply.IsOk()) { Tell(clicked,Failure(owner.PairName,reply)); return []; }
@@ -219,7 +220,8 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
             var batches = previews.Select(p => (p.Owner,p.Notice,Rows:NoticePreview.Admitted(p.Rows,Text.DesktopText.Device))).Where(p => p.Rows.Length != 0)
                 .Select(p => FolderChangeBatch.Batch(p.Owner.PairId,p.Rows.Select(o => (o.Path,state,(string?)null,(string?)null)),p.Notice,FolderChangeBatch.Outcomes(p.Rows))).ToArray();
             if (batches.Length == 0) {
-                Tell(clicked,string.Join(Environment.NewLine,previews.GroupBy(p => p.Owner.PairId).Select(pair => HostOutcomeText.ForPair(pair.First().Owner.PairName,Lines(pair.SelectMany(p => p.Rows))))));
+                Tell(clicked,string.Join(Environment.NewLine,previews.Where(p => p.Rows.Count != 0).GroupBy(p => p.Owner.PairId)
+                    .Select(pair => HostOutcomeText.ForPair(pair.First().Owner.PairName,Lines(pair.SelectMany(p => p.Rows)))).DefaultIfEmpty(ClientText.Get(ClientKey.NoticeChanged))));
                 return [];
             }
             if (!dialogs.Confirm(new(title,Lines(previews.SelectMany(p => p.Rows)),ClientText.Format(confirmKey,batches.Sum(b => b.Rows.Count)),ClientText.Get(ClientKey.Cancel),false))) return [];

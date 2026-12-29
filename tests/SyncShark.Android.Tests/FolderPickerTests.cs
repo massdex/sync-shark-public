@@ -48,7 +48,7 @@ internal static class FolderPickerTests
         Task Listed(string name)=>UiWait.Rendered(runner,main,()=>Row(name)!=null,"the phone page lists "+name);
         LinearLayout under=null!; string title=null!; runner.RunOnMainSync(()=>{ under=main.Page; title=main.Title!; });
         Open(); var root=new Java.IO.File(disk.Root).CanonicalPath;
-        runner.RunOnMainSync(()=>Check.Require(main.Page!=under && main.Title=="Choose Phone Folder" && main.Subtitle==main.GetString(Resource.String.picker_storage) &&
+        runner.RunOnMainSync(()=>Check.Require(main.Page!=under && main.Title=="Choose Phone Folder" && string.IsNullOrEmpty(main.SupportActionBar!.Subtitle) &&
             Find<TextView>(Resource.Id.folder_hint).Text==ClientText.Get(ClientKey.PickerTick) && Names().First()==Path.GetFileName(root) &&
             Crumbs().First().Text==main.GetString(Resource.String.picker_storage) && Crumbs().All(c=>c.Enabled),"The phone page does not say where it is"));
         Tap(Resource.Id.folder_new);
@@ -240,7 +240,7 @@ internal static class FolderPickerTests
             return reply==nameof(OperationCanceledException) ? Task.FromCanceled<ApiResult>(new CancellationToken(true)) :
                 Task.FromResult(new ApiResult(reply,reply==ApiResult.Ok ? create.DropboxPath() : null));
         }
-        var picker=PairBrowser.AccountRoot(main,account,account,Request);
+        var picker=PairBrowser.AccountRoot(main,account,Request);
         bool? result=null; int exits=0; bool changed=false;
         void Open() => runner.RunOnMainSync(()=>picker.Show("/"+start,"",p=>{ result=p; exits++; },()=>changed));
         void Press(int id) => runner.RunOnMainSync(()=>Check.Require(Find<View>(id).PerformClick(),nameof(View.PerformClick)));
@@ -256,7 +256,7 @@ internal static class FolderPickerTests
             await PartialSearch(runner,main,start,name);
             WalkerReads(runner,main); await WalkerMarks(runner,main,Tap); WalkerCreates(runner,main,Tap);
             PairBrowser? wide=null; ManyFolders(runner,main,(rows,model)=>{
-                wide=PairBrowser.AccountRoot(main,account,account); wide.Children=_=>Task.FromResult(rows); wide.Model=model; wide.Show(start,"",_=>{},()=>false);
+                wide=PairBrowser.AccountRoot(main,account); wide.Children=_=>Task.FromResult(rows); wide.Model=model; wide.Show(start,"",_=>{},()=>false);
             }); runner.RunOnMainSync(wide!.Detach); await StartsAtTop(runner,main);
             Open(); runner.RunOnMainSync(picker.Back);
             Check.Require(exits==1 && result==false,"Back committed or failed to return");
@@ -289,7 +289,7 @@ internal static class FolderPickerTests
             if(args is ItemSearch) await page!(JsonSerializer.SerializeToElement(new[]{new FolderChild(name,true,Folder:start),new FolderChild(name,true,Folder:name)},JsonSerializerOptions.Web));
             return new ApiResult(ApiResult.Partial);
         }
-        var picker=PairBrowser.AccountRoot(main,name,name,Search);
+        var picker=PairBrowser.AccountRoot(main,name,Search);
         runner.RunOnMainSync(()=>picker.Show(start,name,_=>{},()=>false));
         try {
             await UiWait.Rendered(runner,main,()=>Says(main.GetString(Resource.String.editor_partial)!));
@@ -302,10 +302,10 @@ internal static class FolderPickerTests
     private static async Task StartsAtTop(Instrumentation runner,Main main)
     {
         const string start="long-list"; FolderChild[] rows=[..Enumerable.Range(0,200).Select(at=>new FolderChild("item-"+at,true))]; var last=rows[^1].Name;
-        bool found=false; runner.RunOnMainSync(()=>found=main.Window!.DecorView.IsInTouchMode);
+        bool found=false; runner.RunOnMainSync(()=>found=main.Window!.DecorView.IsInTouchMode); Exception? bodyFailure=null;
         try {
             foreach(var touch in new[]{false,true}) {
-                var picker=PairBrowser.AccountRoot(main,start,start); picker.Children=_=>Task.FromResult(rows);
+                var picker=PairBrowser.AccountRoot(main,start); picker.Children=_=>Task.FromResult(rows);
                 void Top(string folder) { UiWait.Rest(runner); runner.RunOnMainSync(()=>{
                     var list=Find<ListView>(Resource.Id.folder_children); var first=list.GetChildAt(0)!;
                     Check.Require(list.CanScrollVertically(1) && list.FirstVisiblePosition==0 && first.Top==0 && Find<TextView>(Resource.Id.folder_hint).Text==ClientText.Get(ClientKey.PickerTick) && Crumbs().Length!=0 && Names().First()==folder,
@@ -315,24 +315,31 @@ internal static class FolderPickerTests
                 bool stayed=true; ListView? folders=null; var window=main.Window!.DecorView.ViewTreeObserver!; void Moved(object? sender,ViewTreeObserver.GlobalFocusChangeEventArgs e) => stayed&=folders!.HasFocus;
                 try {
                     await UiWait.Rendered(runner,main,()=>main.HasWindowFocus,"Main has the window focus");
-                    bool inTouch=false; int[] at=new int[2]; int width=0,height=0;
-                    runner.RunOnMainSync(()=>{ var decor=main.Window!.DecorView; inTouch=decor.IsInTouchMode; decor.GetLocationOnScreen(at); width=decor.Width; height=decor.Height; });
-                    // An open window takes a requested mode in only at a new layout, so leave or enter it with a real key or touch.
-                    if(inTouch!=touch) {
-                        if(touch) {
-                            var when=global::Android.OS.SystemClock.UptimeMillis();
-                            using var down=MotionEvent.Obtain(when,global::Android.OS.SystemClock.UptimeMillis(),MotionEventActions.Down,at[0]+width/2f,at[1]+height/2f,0)!;
-                            using var cancel=MotionEvent.Obtain(when,global::Android.OS.SystemClock.UptimeMillis(),MotionEventActions.Cancel,at[0]+width/2f,at[1]+height/2f,0)!;
-                            try { runner.SendPointerSync(down); runner.SendPointerSync(cancel); } finally { down.Recycle(); cancel.Recycle(); }
-                        } else runner.SendKeyDownUpSync(Keycode.DpadDown);
-                    }
-                    await UiWait.Rendered(runner,main,()=>main.Window!.DecorView.IsInTouchMode==touch,"touch "+touch);
+                    await Enter(touch);
                     runner.RunOnMainSync(()=>picker.Show(start,"",_=>{},()=>false)); Top(start);
                     runner.RunOnMainSync(()=>{ var row=Reach(last)!; folders=Find<ListView>(Resource.Id.folder_children); window.GlobalFocusChange+=Moved; Check.Require((touch || row.RequestFocus()) && row.PerformClick(),last); }); Top(last);
                     runner.RunOnMainSync(()=>Check.Require(touch || stayed && Find<ListView>(Resource.Id.folder_children).HasFocus,"The focus left the list of the opened folder"));
                 } finally { runner.RunOnMainSync(()=>{ window.GlobalFocusChange-=Moved; picker.Detach(); }); }
             }
-        } finally { runner.SetInTouchMode(found); }
+        } catch(Exception error) { bodyFailure=error; throw; }
+        finally {
+            try { await Enter(found); }
+            catch(Exception cleanup) when(bodyFailure!=null) { throw new AggregateException(bodyFailure!,cleanup); } // The first failure stays the first.
+        }
+
+        // An open window takes a requested mode in only at a new layout, so leave or enter it with a real key or touch.
+        async Task Enter(bool touch) {
+            bool inTouch=false; int[] at=new int[2]; int width=0,height=0;
+            runner.RunOnMainSync(()=>{ var decor=main.Window!.DecorView; inTouch=decor.IsInTouchMode; decor.GetLocationOnScreen(at); width=decor.Width; height=decor.Height; });
+            if(inTouch==touch) return;
+            if(touch) {
+                var when=global::Android.OS.SystemClock.UptimeMillis();
+                using var down=MotionEvent.Obtain(when,global::Android.OS.SystemClock.UptimeMillis(),MotionEventActions.Down,at[0]+width/2f,at[1]+height/2f,0)!;
+                using var cancel=MotionEvent.Obtain(when,global::Android.OS.SystemClock.UptimeMillis(),MotionEventActions.Cancel,at[0]+width/2f,at[1]+height/2f,0)!;
+                try { runner.SendPointerSync(down); runner.SendPointerSync(cancel); } finally { down.Recycle(); cancel.Recycle(); }
+            } else runner.SendKeyDownUpSync(Keycode.DpadDown);
+            await UiWait.Rendered(runner,main,()=>main.Window!.DecorView.IsInTouchMode==touch,"touch "+touch);
+        }
     }
 
     /// <summary>With text at 1.5, between all the bars of the pair page, with its title, its way back, the bell, Cancel and Save: a whole folder row can be scrolled to on a phone on its side. On an upright one with its keyboard open the search stays whole above the list, and a whole row can be scrolled to while the title has one line; with a title of two lines only the picture and the name of a folder have room.
@@ -349,7 +356,7 @@ internal static class FolderPickerTests
             var shell=inflater.Inflate(Resource.Layout.screen_shell,null)!; var bar=shell.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!;
             // As the screens of the app set up their bar: long words take a second line.
             bar.ChildViewAdded+=(_,e)=>{ if(e.Child is TextView words) { words.SetSingleLine(false); words.SetMaxLines(2); } };
-            bar.Title=title; bar.Subtitle=main.GetString(Resource.String.picker_storage); bar.NavigationIcon=ActivityIcon.Sign(context,GlyphPaths.Next);
+            bar.Title=title; bar.NavigationIcon=ActivityIcon.Sign(context,GlyphPaths.Next);
             var bell=bar.Menu!.Add(0,Resource.Id.notices_action,0,ClientText.Get(ClientKey.Notices))!; bell.SetShowAsAction(ShowAsAction.Always); bell.SetActionView(Resource.Layout.notice_bell);
             DetailSheet.Pair(shell.FindViewById<LinearLayout>(Resource.Id.page_buttons)!,ClientText.Get(ClientKey.Cancel),()=>{},ClientText.Get(ClientKey.Save),()=>{}); shell.FindViewById(Resource.Id.page_actions)!.Visibility=ViewStates.Visible;
             var body=shell.FindViewById<FrameLayout>(Resource.Id.screen_body)!; var root=inflater.Inflate(Resource.Layout.folder_task,body,false)!; body.AddView(root);
@@ -416,7 +423,7 @@ internal static class FolderPickerTests
         var reads=new List<string>(); var painted=new List<string>(); bool ticked=true; int exits=0,dropped=0;
         var held=new TaskCompletionSource<FolderChild[]>(); Func<Task<FolderChild[]>> answer=()=>held.Task;
         var unasked=new List<string>(); // The pair's own listing answers here, never the host.
-        var picker=PairBrowser.AccountRoot(main,top,top,(method,_,_,_)=>{ unasked.Add(method); return Task.FromResult(new ApiResult(ApiResult.Failed)); });
+        var picker=PairBrowser.AccountRoot(main,top,(method,_,_,_)=>{ unasked.Add(method); return Task.FromResult(new ApiResult(ApiResult.Failed)); });
         picker.Children=path=>{ reads.Add(path); return path==top?Task.FromResult(listed):answer(); };
         picker.Model=(path,_,refresh)=>{ painted.Add(path); return new(ticked?on:off,ticked,false,()=>{ ticked=!ticked; refresh(); }); };
         picker.Created=()=>dropped++;
@@ -428,7 +435,7 @@ internal static class FolderPickerTests
                 (Retry()!=null)==(line.Length!=0 && line!=loading) && Find<View>(Resource.Id.folder_new).Enabled==(rows.Length!=0),"Wrong folder shown: "+line);
         }
         var direct=default(CancellationToken); var listing=new TaskCompletionSource<ApiResult>(); var sent=new List<object>();
-        var account=PairBrowser.AccountRoot(main,top,top,(_,args,token,_)=>{ sent.Add(args); direct=token; return listing.Task; });
+        var account=PairBrowser.AccountRoot(main,top,(_,args,token,_)=>{ sent.Add(args); direct=token; return listing.Task; });
         try {
             Open(picker);
             runner.RunOnMainSync(()=>{ Shows(ClientText.Get("LoadingRows")); Up(); Shows("",inner,other); held.SetResult([new(late,true)]); });
@@ -488,7 +495,7 @@ internal static class FolderPickerTests
     {
         const string top="marked",inner="inner",deep="deep",made="made",path=top+"/"+inner;
         var marks=new Dictionary<string,bool>(); var created=""; bool appeared=true; TaskCompletionSource<FolderChild[]>? held=null; var asked=new List<object>();
-        var picker=PairBrowser.AccountRoot(main,top,top,(_,args,_,_)=>{ asked.Add(args); return Task.FromResult(new ApiResult(ApiResult.Ok,"/"+created)); });
+        var picker=PairBrowser.AccountRoot(main,top,(_,args,_,_)=>{ asked.Add(args); return Task.FromResult(new ApiResult(ApiResult.Ok,"/"+created)); });
         FolderChild[] own=[new(deep,true)];
         picker.Children=folder=>folder==path && held!=null ? held.Task : Task.FromResult<FolderChild[]>(folder==top ? [new(inner,true,Appeared:appeared)] : folder==path ? own : []);
         picker.Model=(folder,child,_)=>{ marks[folder]=child.Appeared; return new(null,false,false,()=>{}); };
@@ -519,7 +526,7 @@ internal static class FolderPickerTests
     {
         const string parent="walked",name="created";
         var steps=new List<string>(); var asked=new List<object>(); Func<Task<ApiResult>> reply=null!;
-        var picker=PairBrowser.AccountRoot(main,parent,parent,(_,args,_,_)=>{
+        var picker=PairBrowser.AccountRoot(main,parent,(_,args,_,_)=>{
             asked.Add(args); steps.Add(nameof(CreateFolder)); return reply();
         });
         picker.Children=path=>{ steps.Add(path); return Task.FromResult(Array.Empty<FolderChild>()); };
@@ -575,7 +582,7 @@ internal static class FolderPickerTests
         Check.Require(reads.SequenceEqual(new[]{start}),"Browser did not open at the current path");
         runner.RunOnMainSync(()=>{
             var top=ClientText.Get(ClientKey.DropboxTop);
-            Check.Require(main.Title==ClientText.Get(ClientKey.DropboxFolderBrowserTitle) && main.Subtitle=="picker-account" && Names().First()==PathNames.Name(start),"The page does not say where it is");
+            Check.Require(main.Title==ClientText.Get(ClientKey.DropboxFolderBrowserTitle) && string.IsNullOrEmpty(main.SupportActionBar!.Subtitle) && Names().First()==PathNames.Name(start),"The page does not say where it is");
             Check.Require(Crumbs().Length==2 && Crumbs()[1].PerformClick() && reads.Last()==PathNames.Parent(start),nameof(PathNames.Parent));
             Check.Require(Crumbs().Single() is {} root && root.Text==top && root.PerformClick(),"Root breadcrumb unavailable");
             Check.Require(reads.Last()=="" && Crumbs().Length==0 && Names().First()==top,nameof(Resource.Id.folder_crumbs));

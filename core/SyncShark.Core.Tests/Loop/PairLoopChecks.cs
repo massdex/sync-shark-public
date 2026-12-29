@@ -1152,6 +1152,10 @@ internal static class PairLoopChecks
         await RootNoticeAfterRepair(nameof(TextKey.FailRootChanged), wrongRemote: true);
         await RootNoticeAfterRepair(nameof(TextKey.FailRootChanged), request: false);
         await RootNoticeAfterRepair(null, prior: nameof(TextKey.PairNotSyncing));
+        await Check.All([
+            ..from stop in new[] { nameof(TextKey.GoogleReconnect), nameof(TextKey.GoogleConnectAgain), nameof(TextKey.FolderUnavailable), nameof(TextKey.FolderListIncomplete) }
+              select new Check("Listed after " + stop, () => RootNoticeAfterRepair(null, prior: stop)),
+            new("A refused position waits for a listing", () => RootNoticeAfterRepair(nameof(TextKey.FolderListIncomplete), request: false, prior: nameof(TextKey.FolderListIncomplete)))]);
         await RootNoticeAfterRepair(nameof(TextKey.FailRootChanged), missingLocal: true);
         await ReturnedLocalRoot(null);
         await ReturnedLocalRoot(nameof(TextKey.FailRootChanged));

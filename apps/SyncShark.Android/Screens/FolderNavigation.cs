@@ -10,10 +10,10 @@ namespace SyncShark.Android.Screens;
 /// <summary>Shared picker chrome; a crumb navigates without committing the selection.</summary>
 internal static class FolderNavigation
 {
-    /// <summary>Starts the folder page of either side: its title and the line below it, what the ticks do for sync, the signs, and Cancel and Save. <paramref name="syncs"/> is null for a folder that is not chosen for sync.</summary>
-    internal static View Open(ScreenActivity ui,string title,string subtitle,bool? syncs,Action<bool> close)
+    /// <summary>Starts the folder page of either side: its title, what the ticks do for sync, the signs, and Cancel and Save. <paramref name="syncs"/> is null for a folder that is not chosen for sync.</summary>
+    internal static View Open(ScreenActivity ui,string title,bool? syncs,Action<bool> close)
     {
-        ui.StartPage(title,false); ui.Subtitle=subtitle;
+        ui.StartPage(title,false);
         ui.Actions((ClientText.Get(ClientKey.Cancel),()=>close(false),false,true),(ClientText.Get(ClientKey.Save),()=>close(true),true,true));
         var bar=ui.FindViewById<LinearLayout>(Resource.Id.page_buttons)!; bar.GetChildAt(0)!.Id=Resource.Id.folder_cancel; bar.GetChildAt(1)!.Id=Resource.Id.folder_save;
         var root=ui.LayoutInflater.Inflate(Resource.Layout.folder_task,ui.Page,false)!; ui.Page.AddView(root); Signs(root);

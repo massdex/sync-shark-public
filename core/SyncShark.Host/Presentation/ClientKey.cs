@@ -113,6 +113,7 @@ public enum ClientKey
     NoticeShortRecycleFailed, NoticeShortRecycleUnavailable, NoticeShortFailKindDiffers, NoticeShortInfoFolderKept, NoticeShortInfoHistoryUnread, NoticeShortFailBothCopiesKept, NoticeShortFailChooseVersion, NoticeShortInfoNewestPcWon,
     NoticeShortInfoNewestRemoteWon, NoticeShortInfoTiePcWon, NoticeShortInfoTieRemoteWon, NoticeShortInfoCapitalsDiffer, NoticeShortInfoMovedTwice, NoticeShortInfoMoveDeleted, NoticeShortInfoMoveEdited,
     NoticeShortInfoFolderMovedEdited,
+    NoticeShortFailDriveUnsupported, NoticeShortFailDriveReadOnly,
     NoticeShortFailRemovalLeftItems, NoticeShortDownloadIncomplete, NoticeShortDownloadHashMismatch, NoticeShortDownloadRevisionMismatch, NoticeShortDropboxRefused, NoticeShortClashNameTaken,
     NoticeShortFailDropboxTooManyFiles, NoticeShortFailDropboxNoPermission, NoticeShortFailDropboxNoSpace, NoticeShortFailDropboxNameRejected, NoticeShortInfoAppearedOnPc, NoticeShortInfoAppearedInDropbox,
     /// <summary>Retention editor title.</summary>
@@ -214,6 +215,10 @@ public enum ClientKey
     DisconnectFromPc,
     /// <summary>Search Activity by Name</summary>
     FilesSearchActivity,
+    /// <summary>The device choice and the page of another device in Activity.</summary>
+    DeviceChoice, DeviceDetail, DeviceLatest, DeviceNoMatch, DeviceFolder,
+    /// <summary>What another device last reported of its pairs and notices, on the pages that show it.</summary>
+    DeviceReport, DeviceNoReport, DevicePreview,
 #if WINDOWS
     // Texts of client-strings-windows.json: only Windows has these things.
     ExplorerOutsidePair, ExplorerOpenFailed, ExplorerInvalid, ExplorerIcon, OpenLocalFolder, FailedMarkAgreedRoot,
@@ -231,8 +236,6 @@ public enum ClientKey
     ApprovalHint,
     /// <summary>The question before a change to a pair downloads online-only files, and its line for each pair.</summary>
     OnlineOnlyDownload, OnlineOnlyDownloadAfter, OnlineOnlyDownloadTitle, OnlineOnlyDownloadOne, OnlineOnlyDownloadMany,
-    /// <summary>The device choice and the page of another device in Activity.</summary>
-    DeviceChoice, DeviceDetail, DeviceLatest, DeviceNoMatch, DeviceFolder,
     /// <summary>What the device's name in Settings is for.</summary>
     DeviceNameHint,
 #endif

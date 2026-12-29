@@ -22,11 +22,11 @@ internal sealed partial class HomePage(Main ui,Bundle? state)
     // Null while the page shows no pairs: before it opens, after it stops, and while the host gives no list.
     private IReadOnlyList<PairInfo>? shown;
     // The Build methods set every view and row list below before the page is painted.
-    private TextView status=null!,fact=null!,picker=null!,periodPicker=null!,changesTitle=null!;
+    private TextView status=null!,fact=null!,periodPicker=null!,changesTitle=null!;
     private View recentEmpty=null!;
     private bool? paintedPause;
     private string? recentNote;
-    private Google.Android.Material.Button.MaterialButton pause=null!,notices=null!;
+    private Google.Android.Material.Button.MaterialButton pause=null!,notices=null!,picker=null!;
     private ImageView mark=null!;
     private StableRows<string,(string Id,string Name,TrayState State,StatusIconStyle Badges,string Word,int? Percent)> pairLines=null!;
     private ScrollView viewport=null!;

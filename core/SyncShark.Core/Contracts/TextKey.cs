@@ -220,7 +220,9 @@ public enum TextKey
     DriveExpectedRevisionMissing,
     DriveChildExited,
     DriveInvalidLabel, DriveMountFailed,
-    StartupEntryInUse, WinFspSize, WinFspSignature, WinFspStart, WinFspRestart, WinFspExit, WinFspCleanup, FailureHttp,
+    /// <summary>Another command uses this Windows startup entry.</summary>
+    StartupEntryInUse,
+    WinFspSize, WinFspSignature, WinFspStart, WinFspRestart, WinFspExit, WinFspCleanup, FailureHttp,
     NoticeKeepPcRefused,
     RepairCauseDetail,
     SignInTimedOut,
@@ -308,4 +310,12 @@ public enum TextKey
     DeviceHistoryIncomplete,
     /// <summary>The other device sends a format this version cannot read.</summary>
     DeviceFormatNewer,
+    /// <summary>Google Drive changed while it was being read. Sync Shark reads it again.</summary>
+    GoogleDriveChanged,
+    /// <summary>Google documents, shortcuts and files without a checksum can't be synced yet.</summary>
+    FailDriveUnsupported,
+    /// <summary>Sync Shark doesn't write to Google Drive yet. This change stays on the PC.</summary>
+    FailDriveReadOnly,
+    /// <summary>Another item in Google Drive has the same name. They wait until one is renamed.</summary>
+    DriveNameShared,
 }

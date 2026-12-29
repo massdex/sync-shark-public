@@ -235,7 +235,6 @@ public sealed partial class Host
             heldRunners?.Remove(p.Id);
             Bindings.Remove(p.Id);
         }
-        Providers.Detach(connectionId);
     }
     internal async Task<SyncShark.Cli.Shared.Api.Removal> Remove(string id, string? choice, CancellationToken ct)
     {

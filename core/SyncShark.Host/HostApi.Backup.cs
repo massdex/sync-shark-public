@@ -56,7 +56,7 @@ public sealed partial class HostApi
         // A path from another platform is never looked up: Windows would resolve it on the current drive.
         var local = chosen ?? (Path.IsPathFullyQualified(pair.LocalRoot) && host.LocalFiles.RootExists(pair.LocalRoot) ? pair.LocalRoot : null);
         return local == null ? Task.FromResult(new ApiResult(ApiResult.Missing)) : PairEndpoints.Add(host,new(pair.Name,local,pair.RemoteRoot,pair.ConnectionId,
-            OptionKeys.NewestValue,FolderStateChange.Keep,[.. pair.Rules.Ignores]),ct,pair.Rules);
+            OptionKeys.NewestValue,FolderStateChange.Keep,[.. pair.Rules.Ignores]),ct,pair);
     }
 
     // One pair's or drive's failure is its own; the rest still go ahead.

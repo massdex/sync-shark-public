@@ -16,11 +16,64 @@ internal static class DriveProviderChecks
         Task.FromResult<IReadOnlyList<ItemRow>>([]);
 
     internal static Task<string> Access(CancellationToken ct) => Task.FromResult("fixture");
-    internal const TextKey Pending = TextKey.GoogleAccessRefused;
+    internal const TextKey Pending = TextKey.FailDriveReadOnly;
     internal static readonly EngineSettings Settings = SettingsParser.Load() with { InitialLimiterLevel = 1, StoreBatchRows = 2 };
-    public static Task Run() => Check.All(new(nameof(Binding), Binding), new(nameof(Refuse), Refuse),
+    public static Task Run() => Check.All([new(nameof(Binding), Binding), new(nameof(Refuse), Refuse),
         new(nameof(Paths), Paths), new("Gone", () => SavedPath("gone")), new("Replacement", () => SavedPath("replacement")),
-        new("Unread sibling", () => SavedPath("unread")), new(nameof(Transfers), Transfers), new(nameof(Busy), Busy));
+        new("Unread sibling", () => SavedPath("unread")), new("Document sibling", () => SavedPath("document")), new(nameof(Transfers), Transfers), new(nameof(Busy), Busy),
+        ..from reply in new[] { "quiet", "removal", "cycle", "both", "blank", "neither", "no array", "rejected", "expired", "unauthorized" }
+          select new Check("Changes: " + reply, () => Changes(reply)),
+        ..from fault in new[] { "trash", "gone", "sign-in", "no sign-in" } select new Check("Root: " + fault, () => LostRoot(fault))]);
+
+    internal const string Changed = "Google Drive changed while it was being read. Sync Shark reads it again.";
+    internal const string Quiet = """{"changes":[],"newStartPageToken":"end"}""";
+
+    private static async Task LostRoot(string fault)
+    {
+        using var http = new HttpClient(new ReplyWire((request, _) => request.RequestUri!.Segments.Last() == "root"
+            ? Json(DriveApiChecks.Root) : fault == "trash" ? Json("""{"id":"chosen","name":"Chosen","parents":["parent"],"mimeType":"application/vnd.google-apps.folder","trashed":true,"capabilities":{"canListChildren":true}}""")
+            : Task.FromResult(new HttpResponseMessage(fault == "gone" ? HttpStatusCode.NotFound : HttpStatusCode.Unauthorized))));
+        var reader = new DriveApi(http).Bind(Account, fault == "no sign-in" ? _ => throw new InvalidDataException() : Access, Settings, Pending, Empty)(Pair("chosen")).Reader;
+        var key = fault is "sign-in" or "no sign-in" ? TextKey.GoogleReconnect : TextKey.FolderUnavailable;
+        await GoogleSignInChecks.Fails<RemoteReadStoppedException>(() => reader.RootIdAsync("/", default), key);
+        await GoogleSignInChecks.Fails<RemoteReadStoppedException>(() => reader.ContinueAsync("saved", default), key);
+    }
+
+    private static async Task Changes(string reply)
+    {
+        var calls = new List<string>();
+        using var http = new HttpClient(new ReplyWire((request, _) => {
+            var uri = request.RequestUri!;
+            if (uri.Segments.Last() == "root") { calls.Add("root"); return Json(DriveApiChecks.Root); }
+            var query = SignInChecks.Query(uri);
+            Check.Require(request.Method == HttpMethod.Get && uri.Segments.Last() == "changes" && query["includeRemoved"] == "true", "Wrong changes request");
+            calls.Add(query["pageToken"]);
+            if (calls.Count == 2) return Json(reply == "removal" ? """{"changes":[{"fileId":"twin","removed":true}],"nextPageToken":"a+&"}""" : """{"changes":[],"nextPageToken":"a+&"}""");
+            if (calls.Count != 3) throw new InvalidOperationException("Repeated a page");
+            return reply switch {
+                "rejected" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)),
+                "expired" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Gone)),
+                "unauthorized" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)),
+                "quiet" => Json(Quiet), "removal" => Json(Quiet),
+                "cycle" => Json("""{"changes":[],"nextPageToken":"saved"}"""), "blank" => Json("""{"changes":[],"newStartPageToken":" "}"""),
+                "both" => Json("""{"changes":[],"nextPageToken":"a","newStartPageToken":"end"}"""),
+                "neither" => Json("""{"changes":[]}"""), _ => Json("""{"newStartPageToken":"end"}""") };
+        }));
+        var reader = new DriveApi(http).Bind(Account, Access, Settings, Pending, Empty)(Pair()).Reader.ForObserver();
+        await GoogleSignInChecks.Fails<RemoteReadStoppedException>(() => reader.ContinueAsync("saved", default, false), TextKey.FolderListIncomplete);
+        Check.Require(calls.Count == 0, "A one-shot removal or Save probe claimed a Drive position");
+        Task<RemotePage> Next() => reader.ContinueAsync("saved", default);
+        if (reply == "quiet") Check.Require(await Next() is { Entries.Count: 0, HasMore: false, Cursor: "end" }, "Wrong terminal page");
+        else if (reply == "removal")
+        {
+            try { await Next(); throw new InvalidOperationException("An ID-only removal looked quiet"); }
+            catch (ListingCursorResetException e) when (e.Message == Changed) { }
+        }
+        else if (reply is "rejected" or "expired" or "unauthorized") await GoogleSignInChecks.Fails<RemoteReadStoppedException>(Next,
+            reply == "unauthorized" ? TextKey.GoogleReconnect : TextKey.FolderListIncomplete);
+        else await GoogleSignInChecks.Fails<InventoryIncompleteException>(Next, TextKey.FolderListIncomplete);
+        Check.Require(calls.SequenceEqual(reply == "removal" ? ["root", "saved"] : ["root", "saved", "a+&"]), "Did not check the root and drain empty pages in order");
+    }
 
     private static async Task Binding()
     {
@@ -84,10 +137,11 @@ internal static class DriveProviderChecks
         using var http = new HttpClient(new ReplyWire((request, _) => Json(request.RequestUri!.Segments.Last() == "root" ? DriveApiChecks.Root :
             DriveInventoryChecks.Page(state switch {
                 "replacement" => [DriveInventoryChecks.Item("other", "File")],
-                "unread" => [DriveInventoryChecks.Item("bad", "Other", hash: "bad")], _ => [] }))));
+                "unread" => [DriveInventoryChecks.Item("old", "Other", hash: "bad")],
+                "document" => [DriveInventoryChecks.Item("doc", "Other", DriveInventoryChecks.Document)], _ => [] }))));
         var reader = new DriveApi(http).Bind(Account, Access, Settings, Pending, Read)(Pair()).Reader;
         if (state == "unread") await GoogleSignInChecks.Fails<InventoryIncompleteException>(() => reader.ReadOneAsync("/File", default), TextKey.FolderListIncomplete);
-        else Check.Require((await reader.ReadOneAsync("/File", default)).Facts?.Id == (state == "gone" ? null : Account + ":other"), "Stale saved identity");
+        else Check.Require((await reader.ReadOneAsync("/File", default)).Facts?.Id == (state is "gone" or "document" ? null : Account + ":other"), "Stale saved identity");
     }
 
     private static Task Busy() => Check.Within("one slowdown per busy period", async ct =>

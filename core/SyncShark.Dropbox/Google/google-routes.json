@@ -12,7 +12,7 @@
   "changes": "https://www.googleapis.com/drive/v3/changes",
   "media": "alt=media",
   "revisionFields": "id,parents,trashed,driveId,version,headRevisionId",
-  "itemFields": "id,name,parents,mimeType,trashed,driveId,modifiedTime,size,sha256Checksum,version,headRevisionId",
+  "itemFields": "id,name,parents,mimeType,trashed,driveId,modifiedTime,size,sha256Checksum,version,headRevisionId,capabilities(canListChildren)",
   "folderFields": "id,name,parents,mimeType,trashed,driveId,capabilities(canListChildren)",
   "listFields": "nextPageToken,incompleteSearch,files(id,name,parents,mimeType,trashed,driveId)"
 }

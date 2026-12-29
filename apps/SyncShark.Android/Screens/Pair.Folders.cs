@@ -22,8 +22,7 @@ internal sealed partial class Pair
     private void Browse(string path, string query = "", int? editorScroll = null, Bundle? restored = null)
     {
         var returnTo = editorScroll ?? form.Scroll.ScrollY;
-        var label = AccountName.Label(accounts,draft.ConnectionId);
-        browser = PairBrowser.AccountRoot(ui,draft.ConnectionId,label);
+        browser = PairBrowser.AccountRoot(ui,draft.ConnectionId);
         browser.Model=(address,child,refresh)=>FolderModel(SetExclusion.Remote,FolderPicker.ChosenRoot(address),child,refresh);
         browser.Children=address=>BrowseChildren(SetExclusion.Remote,FolderPicker.ChosenRoot(address));
         browser.Created=InvalidateFolders;

@@ -104,13 +104,16 @@ internal sealed class VisualTour(Instrumentation runner, Main main, string profi
         await Tap(() => Id(Resource.Id.notice_close), "close notices");
         await Tap(() => Id(Resource.Id.tab_pairs), "return to Pairs");
         await Ready(() => main.HasWindowFocus && main.Navigation.SelectedItemId == Resource.Id.tab_pairs, "Pairs visible");
-        page = await LivingPair(await UiWait.Opened<PairActivity>(runner, () => PairActivity.Open(main, id)));
-        await Tap(() => Views.OfType<ImageButton>().FirstOrDefault(v => v.ContentDescription == Account), "selected account");
+        var pair = await LivingPair(await UiWait.Opened<PairActivity>(runner, () => PairActivity.Open(main, id)));
+        page = pair;
+        View? Chosen() => Views.OfType<ImageButton>().FirstOrDefault(v => v.ContentDescription == Account);
+        await Tap(Chosen, "selected account");
         await Capture("account-selector-populated", () => Text(Account) != null && Text(ClientText.Get(ClientKey.AddAccount)) != null);
         await Tap(() => Text(Account), Account);
-        // The line below the browser's title identifies which account owns the displayed children.
+        // The editor names the account whose folders the next page shows; that page has no line below its title.
+        await Ready(() => pair.HasWindowFocus && Chosen() != null, "the pair editor names the chosen account");
         await Tap(() => Named(ClientText.Format(ClientKey.ChangeFolderSpoken, ClientText.Get(ClientKey.Dropbox))), "open selected account");
-        await Capture("account-selected", () => Text(Account) != null && Text(Folder) != null && Id(Resource.Id.folder_new)?.Enabled == true);
+        await Capture("account-selected", () => string.IsNullOrEmpty(pair.SupportActionBar!.Subtitle) && Text(Folder) != null && Id(Resource.Id.folder_new)?.Enabled == true);
         runner.RunOnMainSync(() => {
             var primary = Google.Android.Material.Color.MaterialColors.GetColor(page, Resource.Attribute.colorPrimary, nameof(SavedFolder));
             Check.Require(BackgroundPixel(Id(Resource.Id.folder_save)!) == primary, "Folder Save must be filled");
@@ -118,8 +121,10 @@ internal sealed class VisualTour(Instrumentation runner, Main main, string profi
         });
         await Tap(() => Id(Resource.Id.folder_cancel), "return to editor");
         await Tap(() => Named(ClientText.Format(ClientKey.ChangeFolderSpoken, DeviceWords.Device)), "open the phone page");
+        await Ready(() => Id(Resource.Id.folder_new) != null, "the signs of the phone page");
         // A list keeps only the rows on screen, and with large text its last row starts below them: the picture at the end of the list must show it.
-        await Capture("phone-folder-page", () => Id(Resource.Id.folder_new)?.Enabled == true && Text(ClientText.Get("LoadingRows")) == null &&
+        // The signs scroll away with the list, which still finds them.
+        await Capture("phone-folder-page", () => pair.FindViewById(Resource.Id.folder_new)?.Enabled == true && Text(ClientText.Get("LoadingRows")) == null &&
             Id(Resource.Id.folder_children) is ListView list && (list.CanScrollVertically(1) || Text(main.GetString(Resource.String.picker_system)) != null));
         await Tap(() => Id(Resource.Id.folder_cancel), "return to editor");
         await Tap(() => Text(ClientText.Get(ClientKey.Exclusions)), "saved rules");

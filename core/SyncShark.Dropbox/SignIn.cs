@@ -117,9 +117,22 @@ public sealed class SignIn
     public static RefreshingAccessTokenSource AccessTokenSource(DropboxApi scope,
         CredentialStore credentials, string connectionId, string accountId, string rootNamespaceId,
             string homeNamespaceId) =>
-        new RefreshingAccessTokenSource(scope.SendAsync, credentials, connectionId, accountId,
-            rootNamespaceId, homeNamespaceId, scope.Settings.TokenRefreshMarginMinutes,
-            scope.Clock);
+        new RefreshingAccessTokenSource(scope.SendAsync, credentials, connectionId,
+            (accountId, rootNamespaceId, homeNamespaceId),
+            scope.Settings.TokenRefreshMarginMinutes, scope.Clock);
+
+    /// <summary>Opens a retained connection whose namespaces are not yet known, and returns its
+    /// source with the first token. A credential of another account is refused; a missing one
+    /// reports the reconnect action.</summary>
+    public static async Task<RefreshingAccessTokenSource> OpenAccessTokenSourceAsync(
+        DropboxApi scope, CredentialStore credentials, string connectionId,
+        Action<string> rememberName, CancellationToken ct)
+    {
+        var source = new RefreshingAccessTokenSource(scope.SendAsync, credentials, connectionId,
+            null, scope.Settings.TokenRefreshMarginMinutes, scope.Clock);
+        await source.GetAccessTokenAsync(ct, rememberName);
+        return source;
+    }
 
     /// <summary>The grant's scopes must be exactly the registered envelope (order-insensitive)
     /// before any credential is saved.</summary>
@@ -131,22 +144,6 @@ public sealed class SignIn
             .SetEquals(RequiredScopes);
     }
 
-    /// <summary>Opens a retained connection by id and returns the account namespaces it actually
-    /// holds; a credential that does not derive the requested connection id is refused. A missing
-    /// credential reports the reconnect action.</summary>
-    public static async Task<(
-        string AccountId, string RootNamespaceId, string HomeNamespaceId)> VerifyAccountAsync(
-        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
-            CredentialStore credentials, string connectionId, CancellationToken ct,
-            bool observing = false, Action<string>? rememberName = null)
-    {
-        var account = await RetainedAccount.OpenAsync(send, credentials, connectionId, ct,
-            observing);
-        if (account.DisplayName is { } name)
-            rememberName?.Invoke(name);
-        return (account.AccountId, account.RootNamespaceId, account.HomeNamespaceId);
-    }
-
     /// <summary>Reads list-only facts for the verified connection without retaining quota or
     /// plan.</summary>
     public static async Task<(
@@ -155,7 +152,7 @@ public sealed class SignIn
             CancellationToken ct)
     {
         var account = await RetainedAccount.OpenAsync(scope.SendAsync, credentials, connectionId,
-            ct, observing: true);
+            ct);
         try
         {
             var bearer = scope.WithFixedToken(account.AccessToken, string.Empty);

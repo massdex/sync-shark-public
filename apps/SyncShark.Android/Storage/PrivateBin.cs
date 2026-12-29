@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Android.OS;
 using Android.Systems;
 using SyncShark.Core.Act;
+using FileVersion = (long Device, long Inode, long Size, long Modified, long ModifiedNs, long Changed, long ChangedNs);
 
 namespace SyncShark.Android.Storage;
 
@@ -75,9 +76,12 @@ public sealed class PrivateBin(string dataRoot, ILog? appLog = null)
         var item = LocalWrites.Target(pair, path);
         LocalWrites.Check(item, item.Path, expected);
         var full = Path.Combine(pair.LocalRoot, item.Path);
-        var stamp = StatxMetadata.Stamp(full);
+        FileVersion stamp;
         using (var source = UploadSource.Open(full, expected, () => LocalWrites.Check(pair, item.Path, expected)))
+        {
+            stamp = StatxMetadata.Stamp(full); // The opening has read the file, so this is its true version.
             if (!await ContentDigest.Matches(source, hash, content, ct)) throw new ChangedUnderneathException(path);
+        }
         await confirm(() =>
         {
             ct.ThrowIfCancellationRequested();
@@ -125,9 +129,10 @@ public sealed class PrivateBin(string dataRoot, ILog? appLog = null)
     private async Task KeepFile(PairDef pair, string path, LocalFacts facts, string full, string copy, string[] kept, CancellationToken ct)
     {
         if (!MakeRoom(root, facts.Size, kept, ct)) throw new InsufficientSpaceException(new IOException(path));
-        var stamp = StatxMetadata.Stamp(full);
+        FileVersion stamp;
         using (var input = UploadSource.Open(full, facts, () => LocalWrites.Check(pair, path, facts)))
         {
+            stamp = StatxMetadata.Stamp(full); // The opening has read the file, so this is its true version.
             using var output = new FileStream(copy, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             try { await CopyVersion(path, input, facts, output, ct); }
             catch { output.Dispose(); File.Delete(copy); throw; } // Earlier siblings may already be safe only in the bin.
@@ -146,8 +151,7 @@ public sealed class PrivateBin(string dataRoot, ILog? appLog = null)
         if (output.Length != facts.Size) throw new ChangedUnderneathException(path);
     }
 
-    private static void Remove(PairDef pair, string path, LocalFacts facts, string full,
-        (long Device, long Inode, long Size, long Modified, long ModifiedNs, long Changed, long ChangedNs) stamp)
+    private static void Remove(PairDef pair, string path, LocalFacts facts, string full, FileVersion stamp)
     {
         LocalWrites.Check(pair, path, facts);
         if (StatxMetadata.Stamp(full) != stamp) throw new ChangedUnderneathException(path);

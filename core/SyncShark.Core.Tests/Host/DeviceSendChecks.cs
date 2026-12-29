@@ -43,7 +43,18 @@ internal static class DeviceSendChecks
         new(nameof(Cuts) + " longer", () => Cuts(120)),
         new(nameof(PairReads), () => PairReads(2)),
         new(nameof(PairReads) + " more runs", () => PairReads(20)),
-        new(nameof(ExpiryResults), ExpiryResults));
+        new(nameof(ExpiryResults), ExpiryResults),
+        new(nameof(LastItem), LastItem),
+        new(nameof(FullDisk), FullDisk),
+        new(nameof(UnpluggedDrive), UnpluggedDrive),
+        new(nameof(UnsavedResume), UnsavedResume),
+        new(nameof(SameFacts), SameFacts),
+        new(nameof(ManyFiles), ManyFiles),
+        new(nameof(OtherAccount), OtherAccount),
+        new(nameof(ObservedOnly), ObservedOnly),
+        new(nameof(LongPaths), LongPaths),
+        new(nameof(FittedReport), FittedReport),
+        new(nameof(TwoLookers), TwoLookers));
 
     /// <summary>One account of the fake Dropbox, with every call of the sender in order.</summary>
     internal sealed class Cloud
@@ -57,9 +68,10 @@ internal static class DeviceSendChecks
         /// <summary>Runs after the first page of a listing, which then finds no folder any more.</summary>
         internal volatile Action? AfterFirstPage;
         internal readonly IAccountFiles Files;
-        internal Cloud(TimeProvider clock, TimeSpan offset)
+        internal Cloud(TimeProvider clock, TimeSpan offset) : this(new(clock) { ServerOffset = offset }) { }
+        internal Cloud(FakeDropbox box)
         {
-            Box = new(clock) { ServerOffset = offset };
+            Box = box;
             Files = new HomeSpace(Watched<IRemoteReader>(), Watched<IRemoteWriter>());
         }
         private T Watched<T>() where T : class
@@ -128,14 +140,40 @@ internal static class DeviceSendChecks
         internal readonly string Id;
         internal string Own => Reserved + "/" + Id;
         internal string Logs => Path.Combine(folder.FullName, ResourceNames.LogsFolder);
-        private Device(TimeSpan offset)
+        private Device(TimeSpan offset, Device? beside)
         {
             Settings = SettingsParser.Load() with { Clock = Clock, DeviceHistoryPieceBytes = Stretch };
-            Clouds = new() { [A] = new(Clock, offset), [B] = new(Clock, offset) };
+            Clouds = beside?.Clouds.ToDictionary(cloud => cloud.Key, cloud => new Cloud(cloud.Value.Box)) ?? new() { [A] = new(Clock, offset), [B] = new(Clock, offset) };
             Directory.CreateDirectory(Logs);
             Id = new DeviceStore(folder.FullName).DeviceId();
         }
-        internal static Device Off(TimeSpan offset = default) => new(offset);
+        /// <summary>A device that has not started yet, with a Dropbox of its own or that of the one <paramref name="beside"/> it.</summary>
+        internal static Device Off(TimeSpan offset = default, Device? beside = null) => new(offset, beside);
+        /// <summary>A started device that sends to the first account only, and one pair of it that runs and has nothing to do.</summary>
+        internal static async Task<(Device, PairDef)> Running(string name = "Pair")
+        {
+            var made = Off();
+            made.Connected.Remove(B);
+            await made.Start(storeClock: made.Clock);
+            var pair = await made.AddPaused(name);
+            made.Clock.AdvanceSave();
+            await made.Host.Pause(pair, false, default);
+            await HostWaits.Idle(made.Host, pair.Id);
+            await made.Rest();
+            return (made, made.Host.Store!.Pairs.Find(pair.Id)!);
+        }
+        /// <summary>Sends to the first account what is not there yet, and lets the five minutes pass.</summary>
+        internal async Task Rest()
+        {
+            // One comparison can find a change, the next one sends it, and the third one starts when that send is over.
+            for (var writes = -1; writes != Clouds[A].Uploads.Length;)
+            {
+                writes = Clouds[A].Uploads.Length;
+                for (var time = 0; time < 3; time++) await Comparisons(made => Compared(this, () => made() != 0));
+            }
+            await Sent(A);
+            Elapse(Pause);
+        }
         internal static async Task<Device> Open()
         {
             var made = Off();
@@ -169,6 +207,14 @@ internal static class DeviceSendChecks
         }
         /// <summary>A change as each command of the app makes it.</summary>
         internal async Task Change(Func<Task> apply) => await Host.Mutate(async () => { await apply(); return new(ApiResult.Ok); }, default);
+
+        /// <summary>A link beside the pairs' folders that leads to a folder of its own.</summary>
+        internal string Alias()
+        {
+            var alias = Path.Combine(folder.FullName, "alias");
+            Directory.CreateSymbolicLink(alias, folder.CreateSubdirectory("real").FullName);
+            return alias;
+        }
 
         internal string LogOf(string pair, string run) => Path.Combine(Logs, pair + "-" + run + ".log");
         internal static string Uploaded(string path) => LogLine.Effect(nameof(Op.Upload), path, "", nameof(Outcome.Done), 5);
@@ -225,9 +271,9 @@ internal static class DeviceSendChecks
             return await DeviceRecord.ReadAsync(new MemoryStream(there["device.json"]), default);
         }
         /// <summary>Another device asks. What is to be sent must be in the log before: a line written while a send runs can miss it.</summary>
-        internal void Ask(string account, byte version)
+        internal void Ask(string account, byte version, string viewer = Viewer)
         {
-            var path = Reserved + "/request-" + Id + "-" + Viewer;
+            var path = Reserved + "/request-" + Id + "-" + viewer;
             if (version == 1) Clouds[account].Box.User.Create(path, [version]); else Clouds[account].Box.User.Edit(path, [version]);
         }
 
@@ -612,6 +658,7 @@ internal static class DeviceSendChecks
         d.Ask(A, 2);
         DeviceRecord first = await d.Sent(A), second = await d.Sent(B);
         Check.Require(first.Pairs is [{ Name: "First name" }] && second.Pairs is [{ Name: "Second name" }], $"The names are {first.Pairs[0].Name} and {second.Pairs[0].Name}");
+        Check.Require(first.Report is [] && second.Report is [{ Local: "First name", Remote: "Second", Paused: true, Attention: false, Total: 0, Preview: [] }], "The reports do not follow the moved pair");
         await d.Stop();
         await d.Start();
         d.Write(pair.Id, old, A, Device.Uploaded("after a restart.txt"));
@@ -871,5 +918,377 @@ internal static class DeviceSendChecks
             var outcome = i == 1 ? nameof(Outcome.Lost) : nameof(Outcome.Done);
             Check.Require(lines.Take(failure).Any(line => RunEvent.TryParseStored(line, out _, out var item) && item.What == nameof(ActivitySender) && item.Path == paths[i] && item.Outcome == outcome), $"Missing {outcome} for {paths[i]} before the failure");
         }
+    }
+
+    private static DevicePair[]? ReportOf(Device d) => d.Clouds[A].In(d.Own).TryGetValue("device.json", out var bytes)
+        ? DeviceRecord.ReadAsync(new MemoryStream(bytes), default).GetAwaiter().GetResult().Report?.ToArray() : null;
+    private static Task Reports(Device d, string what, Func<DevicePair, bool> holds) => Check.Within("the report said " + what, async ct =>
+    {
+        while (ReportOf(d) is not [var pair] || !holds(pair)) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+    }, state: () => ReportOf(d) is { } report ? string.Join("; ", report.Select(pair => $"{pair} {string.Join(", ", pair.Preview)}")) : "no report");
+
+    // How often the sender reads the pairs, and with them their notices, while the work goes on.
+    private static async Task<int> Comparisons(Func<Func<int>, Task> work)
+    {
+        var reads = 0;
+        var query = Sql.Get(SqlKey.ListPairs);
+        await TraceOpened(sql => { if (sql == query) Interlocked.Increment(ref reads); }, () => work(() => Volatile.Read(ref reads)));
+        return reads;
+    }
+
+    private static async Task Compared(Device d, Func<bool> reached)
+    {
+        await d.Change(() => Task.CompletedTask);
+        Task? passed = null;
+        await HostWaits.Until("the sender compared", () =>
+        {
+            // While something waits to be sent, it looks again only when the five minutes have passed.
+            if (d.Clouds[A].Held is { IsCompleted: false } listening && listening != passed)
+            {
+                passed = listening;
+                d.Lapse(A);
+            }
+            return reached();
+        });
+    }
+
+    // Lets a pair that waits for its next try make it at once.
+    private static Task Retried(Device d, PairDef pair, string awaited, Func<bool> reached) => Check.Within(awaited, async ct =>
+    {
+        while (!reached())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (d.Host.Loop(pair.Id)?.Activity?.Kind == PairActivityKind.WaitForRetry) d.Clock.AdvanceToNextTimer();
+            await Task.Yield();
+        }
+    }, state: () => $"{d.Host.Progress(pair.Id)}, {d.Host.Loop(pair.Id)?.Activity}, " + string.Join("; ", DueBatch.Read(d.Host.Store!, pair.Id, long.MaxValue, int.MaxValue, default).Batch.Rows));
+
+    // The status is announced once more and changes nothing: one comparison, no write.
+    private static async Task Unchanged(Device d)
+    {
+        var before = d.Clouds[A].Uploads.Length;
+        var reads = await Comparisons(async made =>
+        {
+            for (var line = 0; line < 10; line++) d.Host.Changes.Changed(false);
+            d.Host.Changes.Changed();
+            await HostWaits.Until("the sender compared", () => made() != 0);
+            await Compared(d, () => made() > 1); // It starts when the first one is over.
+        }) - 1;
+        Check.Require(reads == 1 && d.Clouds[A].Uploads.Length == before, $"Unchanged facts took {reads} comparisons and {d.Clouds[A].Uploads.Length - before} writes");
+    }
+
+    // An item's line stands in the log before its result is saved. A send that starts at that line, the last one there is, still has the old state.
+    private static async Task LastItem()
+    {
+        var (d, pair) = await Device.Running();
+        await using var ended = d;
+        var cloud = d.Clouds[A];
+        const string name = "last.txt";
+        async Task After(Action change, Func<ItemRow?, bool> saved)
+        {
+            using var sending = new ManualResetEventSlim();
+            cloud.BeforeUpload = _ => { sending.Set(); return Task.CompletedTask; };
+            using (d.Host.CurrentLog(pair.Id)!.Watch((line, _) => { if (line.Path == name && line.Kind != RunEventKind.Wait) sending.Wait(Check.HangLimit); }, out _))
+            {
+                change();
+                await Retried(d, pair, "the result was saved", () => saved(d.Host.Store!.Pairs.Find(pair.Id, PathNames.Key(name))));
+            }
+            Check.Require(sending.IsSet, "Setup: no send started at the line");
+            await HostWaits.Until(d.Host, "the turn was over", () => HostWaits.Running(d.Host, pair.Id).Phase == PairPhase.Idle);
+            await d.Listens(A); // Nothing else happens; that something waits to be sent is the pair's own doing.
+        }
+        var path = Path.Combine(pair.LocalRoot, name);
+        cloud.Box.User.Create("/Pair/" + name, [1]);
+        await HostWaits.Until("the file arrived", () => d.Host.Store!.Pairs.Find(pair.Id, PathNames.Key(name))?.Base != null);
+        await HostWaits.Idle(d.Host, pair.Id);
+        await d.Rest();
+        FileStream? held = null;
+        try
+        {
+            await After(() => { held = new(path, FileMode.Open, FileAccess.Read, FileShare.None); cloud.Box.User.Edit("/Pair/" + name, [2]); }, row => row?.LastError != null);
+            Check.Require(ReportOf(d) is [{ Total: 0 }], "Setup: the send at the line had the new state");
+            d.Ask(A, 1);
+            await Reports(d, "the last item failed", row => row is { Local: "Pair", Remote: "Pair", Paused: false, Attention: true, Total: 1, Preview: [{ Path: name, Code: nameof(TextKey.RecycleFailed) }] });
+            d.Ask(A, 2); // It is used at the next line.
+            await After(() => held!.Dispose(), row => row is { Base: not null, LastError: null });
+            Check.Require(ReportOf(d) is [{ Total: 1 }], "Setup: the send at the line had the new state");
+            d.Ask(A, 3);
+            await Reports(d, "the last notice is gone", row => row is { Attention: false, Total: 0, Preview: [] });
+        }
+        finally { held?.Dispose(); } // Before the folder goes.
+        await d.Rest();
+        await Unchanged(d);
+    }
+
+    private static async Task FullDisk()
+    {
+        var (d, pair) = await Device.Running();
+        await using var ended = d;
+        var box = d.Clouds[A].Box;
+        box.DuringDownload = () => throw new System.ComponentModel.Win32Exception(112);
+        box.User.Create("/Pair/large.txt", [1]);
+        await HostWaits.Until(d.Host, "the disk was full", () => d.Host.Progress(pair.Id)?.Phase == PairPhase.DiskFull);
+        d.Ask(A, 1);
+        await Reports(d, "the disk is full", row => row is { Paused: false, Attention: true });
+        box.DuringDownload = null;
+        await Retried(d, pair, "the file arrived", () => d.Host.Store!.Pairs.Find(pair.Id, PathNames.Key("large.txt"))?.Base != null);
+        await HostWaits.Idle(d.Host, pair.Id);
+        d.Ask(A, 2);
+        await Reports(d, "the disk has room again", row => row is { Attention: false, Total: 0 });
+    }
+
+    // The way to the pair's folder leads to a drive that is not there, and then to the folder again.
+    private static async Task UnpluggedDrive()
+    {
+        await using var d = Device.Off();
+        d.Connected.Remove(B);
+        await d.Start(storeClock: d.Clock);
+        var alias = d.Alias();
+        var pair = await d.AddPaused("alias/Linked");
+        d.Clock.AdvanceSave();
+        await d.Host.Pause(pair, false, default);
+        await HostWaits.Idle(d.Host, pair.Id);
+        await d.Rest();
+        await d.Stop();
+        var real = new DirectoryInfo(alias).LinkTarget!;
+        var absent = Enumerable.Range('A', 26).Select(letter => (char)letter + @":\").Except(DriveInfo.GetDrives().Select(drive => drive.Name)).Last();
+        Directory.Delete(alias);
+        Directory.CreateSymbolicLink(alias, absent + "gone");
+        await d.Start(storeClock: d.Clock);
+        d.Ask(A, 1);
+        await Reports(d, "the drive is gone", row => row is { Local: "Linked", Remote: "Linked", Attention: true, Total: 1, Preview: [{ Path: null, Code: nameof(TextKey.LocalRootMissing) }] });
+        Directory.Delete(alias);
+        Directory.CreateSymbolicLink(alias, real);
+        await HostWaits.Until("the pair went on", () => { d.Clock.AdvanceToNextTimer(); return d.Host.Progress(pair.Id)?.Phase == PairPhase.Idle; });
+        d.Ask(A, 2);
+        await Reports(d, "the drive is back", row => row is { Attention: false, Total: 0, Preview: [] });
+    }
+
+    // The time of a pause has come, and its end cannot be saved.
+    private static async Task UnsavedResume()
+    {
+        var (d, pair) = await Device.Running();
+        await using var ended = d;
+        await d.Host.Pause(pair, true, default, d.Clock.GetUtcNow().AddDays(1));
+        await d.Rest();
+        await Reports(d, "the pair is paused", row => row is { Paused: true, Attention: false });
+        await d.Host.Pause(d.Host.Store!.Pairs.Find(pair.Id)!, true, default, d.Clock.GetUtcNow().AddDays(1));
+        await d.Rest();
+        Store.SettingsFileChecks.Raw(d.Host.Store!, Store.FullDiskChecks.FillAtCommit("UPDATE OF state_json ON pair"));
+        await Store.FullDiskChecks.WithoutGrowth(() => HostWaits.Until("the end was not saved", () => { d.Clock.AdvanceToNextTimer(); return d.Host.resumes.DiskFull(pair.Id); }));
+        d.Ask(A, 1);
+        await Reports(d, "the pause could not end", row => row is { Paused: true, Attention: true, Total: 0 });
+        Store.SettingsFileChecks.Raw(d.Host.Store!, "DROP TRIGGER fill");
+        await HostWaits.Until("the pause ended", () => { d.Clock.AdvanceToNextTimer(); return d.Host.Progress(pair.Id) != null; });
+        d.Ask(A, 2);
+        await Reports(d, "the pair goes on", row => row is { Paused: false, Attention: false });
+    }
+
+    // Only facts of the report are in it: no full path, no detail of an error, no time. Asked for or not, the same facts are written once.
+    private static async Task SameFacts()
+    {
+        await using var d = Device.Off();
+        d.Connected.Remove(B);
+        await d.Start(storeClock: d.Clock);
+        var pair = await d.AddPaused("Pair");
+        await d.Host.Store!.Pairs.SetPairErrorAsync(pair.Id, SavedNotice.Of(nameof(TextKey.FailRootChanged), pair.LocalRoot), default);
+        d.Host.Changes.Changed();
+        d.Ask(A, 1);
+        await Reports(d, "the pair has an error", row => row is { Paused: true, Attention: true, Total: 1, Preview: [{ Path: null, Code: nameof(TextKey.FailRootChanged) }] });
+        var text = System.Text.Encoding.UTF8.GetString(d.Clouds[A].In(d.Own)["device.json"]);
+        Check.Require(!text.Contains(d.Logs[..^ResourceNames.LogsFolder.Length].Replace(@"\", @"\\"), StringComparison.OrdinalIgnoreCase) && !text.Contains(d.Clock.GetUtcNow().Year + "-"), "The report holds a full path or a time: " + text);
+        await d.Rest();
+        d.Ask(A, 2);
+        await Unchanged(d);
+        // The same number of notices, another reason.
+        await d.Host.Store!.Pairs.SetPairErrorAsync(pair.Id, nameof(TextKey.AccountMissing), default);
+        d.Host.Changes.Changed();
+        await Reports(d, "another error", row => row is { Total: 1, Preview: [{ Code: nameof(TextKey.AccountMissing) }] });
+    }
+
+    // The line of a finished file is sent with one comparison. That the log has grown, which is announced only while this send runs, causes no other one.
+    private static async Task ManyFiles()
+    {
+        var (d, pair) = await Device.Running();
+        await using var ended = d;
+        var log = d.Host.CurrentLog(pair.Id)!;
+        using var sending = new ManualResetEventSlim();
+        d.Clouds[A].BeforeUpload = _ => { sending.Set(); return Task.CompletedTask; };
+        var reads = await Comparisons(async _ =>
+        {
+            for (var file = 0; file < 10; file++)
+            {
+                sending.Reset();
+                using (log.Watch((_, _) => sending.Wait(Check.HangLimit), out var _)) log.Line(Device.Uploaded($"{file}.txt"));
+                Check.Require(sending.IsSet, "Setup: no send started at the line");
+                await d.Sent(A);
+                d.Elapse(d.Pause);
+            }
+        });
+        Check.Require(reads == 10, $"Ten finished files took {reads} comparisons");
+    }
+
+    // The pair of another account works and rests again. Nothing of this account's record can have changed by that, so its notices are not read.
+    // A comparison that is asked for is under way meanwhile, so a wake from the other pair stays for the time after it, however fast the sender is.
+    // The second one that is asked for, known by its reason in Dropbox, ends the count.
+    private static async Task OtherAccount()
+    {
+        var (d, quiet) = await Device.Running();
+        await using var ended = d;
+        var busy = await d.AddPaused("Busy", B);
+        d.Clock.AdvanceSave();
+        await d.Host.Pause(busy, false, default);
+        await HostWaits.Idle(d.Host, busy.Id);
+        await d.Rest();
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Not asynchronous: the sender goes on within SetResult, and has taken up a wake that stayed before anything else is asked for.
+        var release = new TaskCompletionSource();
+        d.Clouds[A].BeforeUpload = _ =>
+        {
+            sending.TrySetResult();
+            return release.Task;
+        };
+        async Task Announce(string reason)
+        {
+            await d.Host.Store!.Pairs.SetPairErrorAsync(quiet.Id, reason, default);
+            d.Host.Changes.Changed();
+        }
+        var reads = await Comparisons(async _ =>
+        {
+            await Announce(nameof(TextKey.AccountMissing));
+            await HostWaits.Comes("the comparison asked for found the first reason", sending.Task);
+            for (var file = 0; file < 3; file++)
+            {
+                var name = $"{file}.txt";
+                d.Clouds[B].Box.User.Create("/Busy/" + name, [1]);
+                await HostWaits.Until("the file arrived", () => d.Host.Store!.Pairs.Find(busy.Id, PathNames.Key(name))?.Base != null);
+                await HostWaits.Idle(d.Host, busy.Id);
+            }
+            release.SetResult();
+            d.Elapse(d.Pause);
+            await Announce(nameof(TextKey.FailRootChanged));
+            await Reports(d, "the second reason", row => row is { Preview: [{ Code: nameof(TextKey.FailRootChanged) }] });
+        });
+        Check.Require(reads == 2, $"Three files of another account took {reads - 2} comparisons beside the two asked for");
+        d.Elapse(d.Pause);
+        await d.Host.Pause(quiet, true, default);
+        await Reports(d, "the quiet pair is paused", row => row.Paused);
+    }
+
+    // Known limit: a notice that an observation alone begins, while the pair stays idle, is announced to nobody, neither to this device's own window
+    // nor to the other devices. The next announcement tells both.
+    private static async Task ObservedOnly()
+    {
+        await using var d = Device.Off();
+        d.Connected.Remove(B);
+        await d.Start(storeClock: d.Clock);
+        var pair = await d.AddPaused("Pair");
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot, "Left"));
+        d.Clock.AdvanceSave();
+        await d.Host.Store!.Pairs.SetRulesAsync(pair.Id, rules => rules with { Exclusions = [new("Left", Kept.Local)] }, default);
+        d.Clock.AdvanceSave();
+        await d.Host.Pause(d.Host.Store.Pairs.Find(pair.Id)!, false, default);
+        await HostWaits.Idle(d.Host, pair.Id);
+        await d.Rest();
+        async Task<long> Announced() => (await d.Host.Changes.Watch(new(0), default)).LastStatusChange;
+        var (before, uploads, turns, reads) = (await Announced(), d.Clouds[A].Uploads.Length, 0, 0);
+        var query = Sql.Get(SqlKey.ListPairs);
+        bool Appeared() => d.Host.Store.Notices.NoticeCountsAsync(pair.Id, false, default).GetAwaiter().GetResult()!.ContainsKey(nameof(TextKey.InfoAppearedInDropbox));
+        await TraceOpened(sql =>
+        {
+            if (sql == query) Interlocked.Increment(ref reads);
+            if (sql.StartsWith("SELECT min(next_try)", StringComparison.Ordinal)) Interlocked.Increment(ref turns);
+        }, async () =>
+        {
+            d.Clouds[A].Box.User.CreateFolder("/Pair/Left");
+            await HostWaits.Until("the notice was stored", Appeared);
+            var turn = Volatile.Read(ref turns);
+            d.Host.Loop(pair.Id)!.Signal();
+            await HostWaits.Until("the pair looked once more", () => Volatile.Read(ref turns) > turn);
+            await HostWaits.Idle(d.Host, pair.Id);
+        });
+        Check.Require(await Announced() == before && reads == 0 && d.Clouds[A].Uploads.Length == uploads, $"The notice was announced: {before} to {await Announced()}, {reads} comparisons");
+        d.Host.Changes.Changed();
+        await Reports(d, "the folder appeared", row => row is { Attention: true, Total: 1, Preview: [{ Path: "Left", Code: nameof(TextKey.InfoAppearedInDropbox) }] });
+    }
+
+    private static async Task LongPaths()
+    {
+        await using var d = Device.Off();
+        d.Connected.Remove(B);
+        await d.Start(storeClock: d.Clock);
+        var pair = await d.AddPaused("Pair");
+        await NoticeRenameChecks.Seed(d.Host.Store!, pair, [.. Enumerable.Range(0, 150).Select(number => ($"{number:D3} {new string('\u00e9', 2500)}", (string?)nameof(TextKey.FailLocalInUse), false))]);
+        d.Host.Changes.Changed();
+        d.Ask(A, 1);
+        await Reports(d, "how many there are", row => row is { Attention: true, Total: 150 } && row.Preview.Count > 0 && row.Preview.Count < d.Settings.StoragePageSize &&
+            row.Preview.Select(notice => notice.Path![..3]).SequenceEqual(Enumerable.Range(0, row.Preview.Count).Select(number => $"{number:D3}")));
+        await d.Rest();
+        await Unchanged(d);
+    }
+
+    private static async Task FittedReport()
+    {
+        var record = DeviceRecord.Of(Viewer, "Desk", new Dictionary<string, string> { ["a"] = "A", ["b"] = "B" }, [], null);
+        static DeviceNotice Row(int length) => new(new string('\u00e9', length / 6) + new string('x', length % 6), "Code");
+        static DevicePair Pair(string id, params int[] lengths) => new(id, "Local", "/", false, true, 9, [.. lengths.Select(Row)]);
+        async Task<int[]?> Left(params DevicePair[] report)
+        {
+            var (made, bytes) = record.Reporting(report);
+            Check.Require(bytes.Length <= PipeFrame.MaximumPayload && bytes.SequenceEqual(made.Write()), $"The report was fitted into {bytes.Length} bytes");
+            var read = await DeviceRecord.ReadAsync(new MemoryStream(bytes), default);
+            Check.Require(read.Pairs.Count == 2 && read.Report?.All(pair => pair.Total == 9) != false, "Fitting the report changed a name or a total");
+            return read.Report?.Select(pair => pair.Preview.Count).ToArray();
+        }
+        // The longest first path with which everything fits, to the byte.
+        int Length(params int[] second) => (record with { Report = [Pair("a", 0, 5000), Pair("b", second)] }).Write().Length;
+        int with = Length(5000, 5000) - Length(5000), alone = Length(5000) - Length();
+        var room = PipeFrame.MaximumPayload - Length(5000, 5000);
+        foreach (var (first, left) in new (int, int[])[] { (room, [2, 2]), (room + 1, [2, 1]), (room + with, [2, 1]), (room + with + 1, [2, 0]), (room + with + alone, [2, 0]), (room + with + alone + 1, [1, 0]) })
+            Check.Require(await Left(Pair("a", first, 5000), Pair("b", 5000, 5000)) is { } found && found.SequenceEqual(left), $"{first - room} bytes too many left other notices than {string.Join(" and ", left)}");
+        Check.Require(await Left(Pair("a", PipeFrame.MaximumPayload), Pair("b")) is [0, 0], "The only notice, too long by itself, took the pairs with it");
+        Check.Require(await Left(Pair("a", 1) with { Local = new('x', PipeFrame.MaximumPayload) }, Pair("b", 1)) == null, "A report whose pairs do not fit was written");
+    }
+
+    // Two devices look at each other, as an open page does: each writes a request whenever something of the other one has changed.
+    private static async Task TwoLookers()
+    {
+        await using var left = Device.Off();
+        await using var right = Device.Off(beside: left);
+        PairDef[] pairs = [null!, null!];
+        foreach (var (at, d) in new[] { left, right }.Index())
+        {
+            d.Connected.Remove(B);
+            await d.Start(storeClock: d.Clock);
+            pairs[at] = await d.AddPaused("Pair " + at);
+            await d.Rest();
+        }
+        using var closed = new CancellationTokenSource();
+        async Task Look(Device from, Device to)
+        {
+            Dictionary<string, byte[]> seen = [];
+            for (byte version = 0; !closed.IsCancellationRequested; await Task.Yield())
+            {
+                var now = to.Clouds[A].In(to.Own);
+                if (now.Count == seen.Count && now.All(file => seen.TryGetValue(file.Key, out var old) && old.SequenceEqual(file.Value))) continue;
+                seen = now;
+                to.Ask(A, ++version, from.Id);
+            }
+        }
+        var looking = Task.WhenAll(Task.Run(() => Look(left, right)), Task.Run(() => Look(right, left)));
+        for (var round = 0; round < 3; round++)
+            foreach (var (at, d) in new[] { left, right }.Index())
+            {
+                var reason = round % 2 == 0 ? nameof(TextKey.AccountMissing) : null;
+                await d.Host.Store!.Pairs.SetPairErrorAsync(pairs[at].Id, reason, default);
+                d.Host.Changes.Changed();
+                await Reports(d, $"what changed in round {round}", row => row.Total == (reason == null ? 0 : 1));
+            }
+        foreach (var d in new[] { left, right }) await Unchanged(d);
+        var writes = left.Clouds[A].Box.History.Count;
+        foreach (var d in new[] { left, right }) await Unchanged(d);
+        Check.Require(left.Clouds[A].Box.History.Count == writes, "The two devices kept each other writing");
+        await closed.CancelAsync();
+        await looking;
     }
 }

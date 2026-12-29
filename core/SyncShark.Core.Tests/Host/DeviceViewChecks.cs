@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading.Channels;
 using SyncShark.Cli.Shared;
@@ -7,6 +8,7 @@ using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
 using SyncShark.Dropbox;
 using SyncShark.Host;
+using SyncShark.Host.Presentation;
 using Fixture = SyncShark.Core.Tests.Host.HostContractChecks.Fixture;
 
 namespace SyncShark.Core.Tests.Host;
@@ -22,11 +24,13 @@ internal static class DeviceViewChecks
     public static Task Run() => Check.All(
         new(nameof(PausedWatch), PausedWatch), new(nameof(EachOther), EachOther), new(nameof(TwoViewers), TwoViewers),
         new(nameof(BusyChoice), BusyChoice), new(nameof(QuietWatch), QuietWatch), new(nameof(LostWatch), LostWatch), new(nameof(SenderWait), SenderWait),
-        new(nameof(RefusedRequest), RefusedRequest), new(nameof(UnreadablePiece), UnreadablePiece), new(nameof(BlockedPage), BlockedPage),
+        new(nameof(RefusedRequest), RefusedRequest), new(nameof(LeftPage), LeftPage), new(nameof(SharedRequest), SharedRequest), new(nameof(UnreadablePiece), UnreadablePiece), new(nameof(BlockedPage), BlockedPage),
         new(nameof(OrderedPieces), OrderedPieces), new(nameof(Choice), Choice), new(nameof(ChoiceOffline), ChoiceOffline), new(nameof(Periods), Periods), new(nameof(OnlyThePeriod), OnlyThePeriod),
         new(nameof(HalfSent), HalfSent), new(nameof(MovedPair), MovedPair), new(nameof(Unfinished), Unfinished), new(nameof(Live), Live), new(nameof(AnswerDuringFirstList), AnswerDuringFirstList),
         new(nameof(NewName), NewName), new(nameof(Gap), Gap), new(nameof(Damaged), Damaged), new(nameof(Expired), Expired), new(nameof(FirstReport), FirstReport), new(nameof(LaterLog), LaterLog), new(nameof(Vanished), Vanished), new(nameof(Newer), Newer),
-        new(nameof(Offline), Offline), new(nameof(BadIds), BadIds), new(nameof(EmptyStore), EmptyStore), new(nameof(RefusedDisk), RefusedDisk), new(nameof(CommandLine), CommandLine));
+        new(nameof(Offline), Offline), new(nameof(BadIds), BadIds), new(nameof(EmptyStore), EmptyStore), new(nameof(RefusedDisk), RefusedDisk), new(nameof(CommandLine), CommandLine),
+        new(nameof(ReportArrives), ReportArrives), new(nameof(ReportTime), ReportTime), new(nameof(DamagedReport), DamagedReport), new(nameof(LongReport), LongReport), new(nameof(LongLabels), LongLabels),
+        new(nameof(SameIds), SameIds), new(nameof(LogScope), LogScope), new(nameof(LogsOfAPeriod), LogsOfAPeriod), new(nameof(MovedLines), MovedLines), new(nameof(DroppedLogs), DroppedLogs), new(nameof(HalfALog), HalfALog), new(nameof(OtherPairsGap), OtherPairsGap), new(nameof(RefusedLog), RefusedLog), new(nameof(NewerLogs), NewerLogs), new(nameof(LogWait), LogWait));
 
     /// <summary>One started host with two connected accounts, both of which reach the same fake Dropbox.</summary>
     private sealed class Here : IAsyncDisposable
@@ -101,6 +105,7 @@ internal static class DeviceViewChecks
         internal bool? Retry;
         internal Func<RemoteSeen, RemoteSeen>? Change;
         internal TaskCompletionSource<bool>? Held;
+        internal TaskCompletionSource? Sending;
         internal IRemoteReader Home => (IRemoteReader)this;
         internal Action<string>? Before;
         internal static T Of<T>(object inner, List<string> seen, out Wire wire) where T : class
@@ -122,6 +127,8 @@ internal static class DeviceViewChecks
                 Quiet = false;
                 return method.Name == nameof(IRemoteBrowser.Poll) ? Polled(wait) : wait;
             }
+            if (method.Name == nameof(IRemoteWriter.UploadAsync) && Sending is { } sending)
+                return Sent(sending.Task.WaitAsync((CancellationToken)args![1]!), () => (Task<IReadOnlyList<WriteResult>>)method.Invoke(inner, args)!);
             if (method.Name == nameof(IRemoteBrowser.Changes)) return Changes((string)args![0]!, (CancellationToken)args[1]!);
             if (method.Name == nameof(IRemoteReader.ContinueAsync)) Retry = (bool)args![2]!;
             var answer = method.Invoke(inner, args);
@@ -137,6 +144,11 @@ internal static class DeviceViewChecks
                 yield return page;
                 cursor = page.Cursor;
             } while (page.HasMore);
+        }
+        private static async Task<IReadOnlyList<WriteResult>> Sent(Task free, Func<Task<IReadOnlyList<WriteResult>>> write)
+        {
+            await free;
+            return await write();
         }
         private static async Task<(bool, TimeSpan?)> Polled(Task<bool> wait) => (await wait, null);
         private static async IAsyncEnumerable<RemotePage> Changed(IAsyncEnumerable<RemotePage> pages, Func<RemoteSeen, RemoteSeen> change)
@@ -604,9 +616,9 @@ internal static class DeviceViewChecks
         Check.Require(told.Single().Latest != null && here.Asked == 1 && Files(await here.Page(Day, Day.AddDays(1))).Contains("night.txt"), "Request failure lost history or retried");
         await using (var page = new Watching(here))
         {
-            await page.Next("the first list");
-            Check.Require((await page.Next("the refused request")).Device.Problem == TextKey.RequestFailed, "The refusal was not reported");
+            Check.Require((await page.Next("the first list")).Device.Problem == TextKey.RequestFailed, "A refusal that is known was not told with the list");
             await here.Listening(1, page.Call);
+            Check.Require(page.Quiet, "One refusal was told twice");
             here.Cloud.User.Create(PathNames.Child(DevicePaths.Folder(Far), "notes.txt"), [1]);
             await here.Listening(2, page.Call);
             Check.Require(here.Asked == 2 && page.Quiet, "An unrelated change repeated the failed request");
@@ -624,10 +636,94 @@ internal static class DeviceViewChecks
             await here.Listening(4, page.Call);
             Check.Require(here.Asked == 4, "The next group did not ask exactly once");
         }
+        var sending = here.Writer.Sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using (var page = new Watching(here))
+        {
+            Check.Require((await page.Next("the list before the refusal")).Device.Problem == null, "The list waited for the request");
+            sending.SetException(new HttpRequestException("no connection"));
+            Check.Require((await page.Next("the later refusal")).Device.Problem == TextKey.RequestFailed, "A later refusal was not told");
+            here.Writer.Sending = null;
+        }
         here.Cloud.Faults.Add(new(nameof(IRemoteWriter.UploadAsync), 0, 1, FaultKind.LostAfterWrite));
         var lost = (await here.Bring(Day, ask: true)).Result;
         Partly(lost, TextKey.RequestFailed, "The request lost its reply");
-        Check.Require(lost.Reason == nameof(TextKey.FailDropboxOutcomeUnknown) && here.Asked == 5, "A lost write was replayed or lost its reason");
+        Check.Require(lost.Reason == nameof(TextKey.FailDropboxOutcomeUnknown) && here.Asked == 6, "A lost write was replayed or lost its reason");
+    }
+
+    // Over the pipe, as the window asks: a page that is left, or a host that stops, ends the call at once. The request goes on without it, until the account is disconnected.
+    private static async Task LeftPage()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        string? Request() => here.Cloud.Snapshot(DevicePaths.Root, recursive: false).Entries.SingleOrDefault(entry => entry.Facts is { IsFolder: false })?.Facts!.Rev;
+        var info = ApiExchange.Required<HostInfo>(await here.Api.Call("host.get", new Empty()));
+        foreach (var (left, connected, asked) in new[] { (true, true, 1), (false, true, 2), (true, false, 3) })
+        {
+            var before = Request();
+            var sending = here.Writer.Sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var page = new CancellationTokenSource();
+            using var lifetime = new CancellationTokenSource();
+            var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await CliAnswerChecks.Served(async server =>
+            {
+                try { await HostWaits.Comes("the end of the call", HostServer.DispatchAsync(server, here.Api, lifetime.Token)); }
+                catch (Exception e) when (e is IOException or OperationCanceledException) { }
+            }, async client =>
+            {
+                var call = ApiExchange.Send(client, "device.follow", new DeviceFollow(here.Account, Far, Day, Ask: true), info.Instance, page.Token, _ => { first.TrySetResult(); return Task.CompletedTask; });
+                await HostWaits.Comes("the first list", first.Task, call);
+                await (left ? page : lifetime).CancelAsync();
+                await HostWaits.Comes("the page's end", call);
+                return true;
+            });
+            await HostWaits.Until("the request was on its way", () => here.Asked == asked);
+            Check.Require(Request() == before, "The request did not wait for its connection");
+            if (!connected) Check.Require((await here.Api.Call("account.disconnect", new AccountId(here.Account))).IsOk(), "The account was not disconnected");
+            sending.SetResult();
+            if (connected) await HostWaits.Until("the request after its page ended", () => Request() != before);
+            Check.Require(here.Asked == asked && (Request() != before) == connected, "The request was repeated, or written for an account that is gone");
+        }
+    }
+
+    // Refresh is pressed again while Dropbox makes the request wait: one is under way for the device, whoever leaves, and only a press after its end makes another.
+    // Whoever waits for it is told how it ended, a refusal too.
+    private static async Task SharedRequest()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        await new There(here, Second, Moved, Second).Name("Study");
+        var sending = here.Writer.Sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            foreach (var press in new[] { "first", "second" })
+            {
+                await using var left = new Watching(here);
+                await left.Next($"the list of the {press} press");
+            }
+            await using var page = new Watching(here);
+            await page.Next("the list of the third press");
+            Check.Require(here.Asked == 1, $"Three presses made {here.Asked} requests");
+            here.Writer.Sending = null;
+            var other = await HostWaits.Comes("the answer about another device", here.Bring(Day, ask: true, device: Second));
+            Check.Require(other.Result.IsOk() && here.Asked == 2 && here.Listens == 0, "Another device waited for the request, or the page did not");
+            sending.SetResult();
+            await here.Listening(1, page.Call);
+            Check.Require(page.Quiet && here.Asked == 2, "The page that stayed did not get the end of the request");
+            Check.Require((await here.Bring(Day, ask: true)).Result.IsOk() && here.Asked == 3, "A press after the end did not make one new request");
+
+            sending = here.Writer.Sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var first = new Watching(here);
+            await first.Next("the list of the page that asked");
+            await using var second = new Watching(here);
+            await second.Next("the list of the page that joined");
+            Check.Require(here.Asked == 4, $"Two pages made {here.Asked - 3} requests");
+            sending.SetException(new HttpRequestException("no connection"));
+            foreach (var waiting in new[] { first, second })
+                Check.Require((await waiting.Next("the refusal")).Device.Problem == TextKey.RequestFailed, "A page that waited for the refused request was told something else");
+            here.Writer.Sending = null;
+            Check.Require((await here.Bring(Day, ask: true)).Result.IsOk() && here.Asked == 5, "A press after the refusal did not make one new request");
+        }
+        finally { sending.TrySetResult(); } // A check that failed leaves no request held.
     }
 
     private static async Task UnreadablePiece()
@@ -862,7 +958,7 @@ internal static class DeviceViewChecks
         here.Reader.Down = here.Writer.Down = true;
         var (result, told) = await here.Bring(Day, ask: true);
         Partly(result, TextKey.DeviceHistoryOffline, "Without a connection");
-        Check.Require(told.Single() is { Latest: not null, Device: { Name: "Desk", Problem: TextKey.DeviceHistoryOffline } }, "The history that is here was not told");
+        Check.Require(told.Single() is { Latest: not null, Device: { Name: "Desk", Problem: TextKey.RequestFailed } }, "The history that is here was not told with the failed request");
         foreach (var refused in new[] { true, false })
         {
             here.Writer.Down = refused;
@@ -921,22 +1017,328 @@ internal static class DeviceViewChecks
         Check.Require((await here.Bring(Day)).Result.IsOk() && (await here.Page(Day, Day.AddDays(1))).IsOk(), "Connected again, the account cannot be looked at");
     }
 
-    // A log whose lines could not be put in place counts for nothing, and comes whole at the next try.
-    private static async Task RefusedDisk()
+    /// <summary>The first pieces of the device's log are here, and the others came while its file could not be written. Gives that file.</summary>
+    private static async Task<string> Refused(Here here)
     {
-        await using var here = await new Here().Start();
         var far = await Long(here);
         await far.Send(number => number < 2);
         var since = Day.AddDays(-2);
         await here.Bring(since);
+        Check.Require(LinesOf(await Lines(here, Moved, FirstRun)).Items.Count > 0, "The log is not here, so the check proves nothing");
         var log = here.Stored.Single(File.Exists);
         await far.Send();
         using (new FileStream(log, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             Partly((await here.Bring(since)).Result, TextKey.DeviceHistoryIncomplete, "A log that could not be written");
+        return log;
+    }
+
+    // A log whose lines could not be put in place counts for nothing, and comes whole at the next try.
+    private static async Task RefusedDisk()
+    {
+        await using var here = await new Here().Start();
+        var since = Day.AddDays(-2);
+        var log = await Refused(here);
         await File.WriteAllTextAsync(log, "half a li"); // As a full disk can leave it.
         Partly(await here.Page(since, Day.AddDays(1)), TextKey.DeviceHistoryIncomplete, "The page after it");
         Check.Require((await here.Bring(since)).Result.IsOk(), "The log did not come again");
         Same(Files(await here.Page(since, Day.AddDays(1))).Reverse(), Enumerable.Range(0, 20).Select(number => $"{number}.txt"), "The log that came again");
+    }
+
+    private static readonly DevicePair[] Reported = [new("farpair123456789", "D:\\", "/", false, true, 3, [new(null, "FailLocalNoSpace"), new("a.txt", "FailLocalNoSpace")]), new(Moved, "Folder", "Folder", true, false, 0, [])];
+    private static DeviceRecord Record(string name, IReadOnlyList<DevicePair>? report) =>
+        DeviceRecord.Of(Far, name, new Dictionary<string, string> { ["farpair123456789"] = "Pair A", [Moved] = "Pair B" }, [], null) with { Report = report };
+    private static void Reports(DeviceActivity told, string name, IReadOnlyList<DevicePair>? report, DateTimeOffset? changed, string what) =>
+        Check.Require(told.Device.Name == name && JsonSerializer.Serialize(told.Report) == JsonSerializer.Serialize(report) && told.ChangedAt == changed, $"{what}: {told.Device.Name}, {told.ChangedAt:O}, {JsonSerializer.Serialize(told.Report)}");
+
+    /// <summary>The device has sent one file, and at three the report of its two pairs.</summary>
+    private static async Task<There> SentReport(Here here)
+    {
+        var far = await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"));
+        await far.Put(DevicePaths.Record(Far), Record("Desk", Reported).Write(), At(3));
+        return far;
+    }
+
+    // The report comes with the time of its own version to the page that follows, and never to the list of devices.
+    private static async Task ReportArrives()
+    {
+        await using var here = await new Here().Start();
+        var far = await SentReport(here);
+        await using (var page = new Watching(here, ask: false))
+        {
+            Reports(await page.Next("the report"), "Desk", Reported, At(3), "The first report");
+            await far.Put(DevicePaths.Record(Far), Record("Desk", []).Write(), At(4));
+            Reports(await page.Next("no pairs"), "Desk", [], At(4), "A device without current pairs");
+            await far.Put(DevicePaths.Record(Far), Record("Desk", null).Write(), At(5));
+            var gone = await page.Next("no report");
+            Reports(gone, "Desk", null, null, "A report that vanished");
+            Check.Require(gone.Latest == At(1) && gone.Device.Problem == null, "The history went with the report");
+            await far.Put(DevicePaths.Record(Far), Record("Desk", Reported).Write(), At(6));
+            Reports(await page.Next("the report again"), "Desk", Reported, At(6), "The report again");
+        }
+        var list = JsonSerializer.Serialize(await here.Api.Call("device.list", new DeviceList(here.Account)), ApiWire.Json);
+        Check.Require(list.Contains("Desk", StringComparison.Ordinal) && !list.Contains("report", StringComparison.OrdinalIgnoreCase) && !list.Contains("changedAt", StringComparison.Ordinal), "The list of devices carries a report: " + list);
+    }
+
+    // A later version that does not arrive whole gives neither its time nor its rows to the one that is here.
+    private static async Task ReportTime()
+    {
+        await using var here = await new Here().Start();
+        var far = await SentReport(here);
+        await here.Bring(Day);
+        await far.Put(DevicePaths.Record(Far), Record("Study", []).Write(), At(9));
+        here.Reader.Before = call => { if (call == nameof(IRemoteReader.DownloadAsync)) throw new ItemFailedException("record", TextKey.DownloadIncomplete, null); };
+        var half = await here.Bring(Day);
+        Partly(half.Result, TextKey.DeviceHistoryIncomplete, "A record that came by half");
+        Reports(half.Told.Single(), "Desk", Reported, At(3), "The version that is here");
+        here.Reader.Before = null;
+        Reports((await here.Bring(Day)).Told.Single(), "Study", [], At(9), "The later version");
+        here.Reader.Down = true;
+        Reports((await here.Bring(Day)).Told.Single(), "Study", [], At(9), "Without a connection");
+    }
+
+    private static async Task DamagedReport()
+    {
+        await using var here = await new Here().Start();
+        var far = await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"));
+        var hour = 3;
+        foreach (var (what, bad) in new (string, DevicePair[])[] {
+            ("a wrong count", [Reported[0] with { Total = 1 }, Reported[1]]), ("an unknown pair", [Reported[0], Reported[1] with { Id = "unknown" }]), ("one pair twice", [Reported[0], Reported[1] with { Id = Reported[0].Id }]) })
+        {
+            await far.Put(DevicePaths.Record(Far), Record("Desk", Reported).Write(), At(hour++));
+            Reports((await here.Bring(Day)).Told.Single(), "Desk", Reported, At(hour - 1), "A good report before " + what);
+            await far.Put(DevicePaths.Record(Far), Record("Study", bad).Write(), At(hour++));
+            var (result, told) = await here.Bring(Day);
+            Reports(told.Single(), "Study", null, null, "A report with " + what);
+            Check.Require(result.IsOk() && told.Single().Device.Pairs.Count == 2 && Files(await here.Page(Day, Day.AddDays(1))) is ["one.txt"], "The names or the history went with a report with " + what);
+        }
+    }
+
+    // As HarmonyOS writes it: these letters take two bytes there and six in a message.
+    private static readonly JsonSerializerOptions Plain = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>What the follow tells of a device with this report, each message checked as the pipe checks it.</summary>
+    private static async Task<DeviceActivity> Framed(Here here, DevicePair[] report)
+    {
+        var far = await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"));
+        var record = JsonSerializer.SerializeToUtf8Bytes(Record("Desk", report), Plain);
+        Check.Require(record.Length <= PipeFrame.MaximumPayload && ApiWire.Frame(PipeFrame.Output, report).Length > PipeFrame.MaximumPayload, "The sample proves nothing");
+        await far.Put(DevicePaths.Record(Far), record, At(3));
+        List<DeviceActivity> told = [];
+        var info = ApiExchange.Required<HostInfo>(await here.Api.Call("host.get", new Empty()));
+        var result = await here.Api.Call(ApiWire.CallFrame("device.follow", new DeviceFollow(here.Account, Far, Day, false, Once: true), info.Instance), default, row =>
+        {
+            PipeFrame.Validate(ApiWire.Frame(PipeFrame.Output, row));
+            told.Add((DeviceActivity)row!);
+            return Task.CompletedTask;
+        });
+        Check.Require(result.IsOk() && told is [{ Latest: { } latest, Device: { Name: "Desk", Problem: null, Pairs.Count: 2 } }] && latest == At(1), $"The names or the history did not arrive: {result.Status} {result.Reason}");
+        return told.Single();
+    }
+
+    private static async Task LongReport()
+    {
+        await using var here = await new Here().Start();
+        DeviceNotice[] Notices(string start) => [.. Enumerable.Range(0, 200).Select(number => new DeviceNotice(start + number + new string('\u00e9', 1000), "FailLocalNoSpace"))];
+        DevicePair[] report = [Reported[0] with { Preview = Notices("a"), Total = 5000 }, Reported[1] with { Preview = Notices("b"), Total = 200 }];
+        var told = await Framed(here, report);
+        Check.Require(told.ChangedAt == At(3) && told.Report is { Count: 2 } fitting && fitting[0].Total == 5000 && fitting[1] is { Total: 200, Preview.Count: 0 } &&
+            fitting[0].Preview is { Count: > 0 and < 200 } rows && rows.SequenceEqual(report[0].Preview.Take(rows.Count)), "The notices do not go from the end, or a total changed");
+        var one = told with { Report = [told.Report![0] with { Preview = [.. report[0].Preview.Take(told.Report[0].Preview.Count + 1)] }, told.Report[1]] };
+        Check.Require(ApiWire.Frame(PipeFrame.Output, one).Length - 1 > PipeFrame.MaximumPayload, "One more notice had room");
+    }
+
+    private static async Task LongLabels()
+    {
+        await using var here = await new Here().Start();
+        var told = await Framed(here, [Reported[0] with { Local = new string('\u00e9', 200_000) }, Reported[1]]);
+        Check.Require(told is { Report: null, ChangedAt: null }, "Pairs without room did not take the report with them");
+    }
+
+    private static Task<ApiResult> Logs(Here here, string pair, DateTimeOffset? since = null, string? after = null) => here.Api.Call("run.list", new RunList(pair, after, since, here.Account, Far));
+    private static Task<ApiResult> Lines(Here here, string pair, string log, long after = 0, long? end = null) => here.Api.Call("run.lines", new RunLines(pair, log, after, true, end, Account: here.Account, Device: Far));
+    private static RunInfo[] LogsOf(ApiResult result) => [.. (ApiExchange.Optional<Page<RunInfo>>(result) ?? throw new InvalidDataException($"No logs: {result.Status} {result.ShownReason()}")).Items];
+    private static LinePage LinesOf(ApiResult result) => ApiExchange.Optional<LinePage>(result) ?? throw new InvalidDataException($"No lines: {result.Status} {result.ShownReason()}");
+    private static string[] Paths(ApiResult result) => [.. LinesOf(result).Items.Where(line => line.Event.Path.Length != 0).Select(line => line.Event.Path)];
+    private static void Unavailable(ApiResult result, string what) => Check.Require(result is { Status: ApiResult.Missing, Value: null }, $"{what}: {result.Status}");
+
+    // The pair runs here too, and writes to a log of the same ID.
+    private static async Task SameIds()
+    {
+        await using var here = await new Here().Start();
+        var pair = (await here.F.Add("Pair")).Id;
+        var run = here.F.Host.CurrentLog(pair)!.Id;
+        Unavailable(await Lines(here, pair, run), "A log that is only here was read as one of the other device");
+        Nothing(await here.Page(Day, Day.AddDays(1), pair: pair), TextKey.DeviceHistoryOffline, "The page before anything came");
+        Check.Require(await Logs(here, pair) is { Status: ApiResult.Partial, Refusal: TextKey.DeviceHistoryOffline } none && LogsOf(none).Length == 0, "The logs of this device were listed for the other one");
+        var far = new There(here, Far, pair, run);
+        await far.Name("Desk", (pair, "Far"));
+        var names = Enumerable.Range(0, 60).Select(number => $"far {number}.txt").ToArray();
+        far.Write([Starts(1), .. names.Select((name, number) => File_(2 + number / 60.0, name))]);
+        await far.Send();
+        Check.Require(here.F.Host.CurrentLog(pair) is { Snapshot: { Available: true } live } && live.Position < new FileInfo(far.Log).Length, "The log here is not the shorter one, so the check proves nothing");
+        await here.Bring(Day);
+        var list = await Logs(here, pair);
+        Check.Require(list.IsOk() && LogsOf(list) is [{ Current: false } only] && only.Log == run, "The other device's log is not listed, or as one that is written here");
+        var lines = await Lines(here, pair, run);
+        Check.Require(lines.IsOk() && LinesOf(lines) is { Next: null, Items: [{ Open: false }, ..] }, "The other device's run counts as one that runs here: " + lines.Status);
+        Same(Paths(lines), names, "The lines of the other device");
+        Same(Files(await here.Page(Day, Day.AddDays(1), pair: pair)).Reverse(), names, "The page of the other device");
+        var own = await here.Api.Call("run.lines", new RunLines(pair, run, ShowFiles: true));
+        Check.Require(own.IsOk() && !Paths(own).Any(names.Contains), "This device's own log was not read as before");
+    }
+
+    private static async Task LogScope()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        await here.Bring(Day);
+        foreach (var (account, device) in new (string?, string?)[] { (here.Account, null), (null, Far), ("", Far), (here.Account, "../state") })
+            foreach (var result in new[] { await here.Api.Call("run.list", new RunList(Moved, Account: account, Device: device)), await here.Api.Call("run.lines", new RunLines(Moved, Second, Account: account, Device: device)) })
+                Check.Require(result is { Status: ApiResult.Invalid, Value: null }, $"Account '{account}' with device '{device}' was answered: {result.Status}");
+        Unavailable(await here.Api.Call("run.lines", new RunLines(Moved, "f00d0000000000000000000000000004", Account: here.Accounts[1], Device: Far)), "The log of the device under another account");
+        Unavailable(await Lines(here, Moved, FirstRun), "The log of one pair under another");
+        Check.Require(await Logs(here, "unknown", At(0)) is var unknown && unknown.IsOk() && LogsOf(unknown).Length == 0, "A pair that the device does not have has logs");
+    }
+
+    private static async Task LogsOfAPeriod()
+    {
+        await using var here = await new Here().Start();
+        await Days(here);
+        var third = new There(here, Far, Moved, FirstRun);
+        third.Write(File_(30, "third.txt"));
+        await third.Send();
+        await here.Bring(Day.AddDays(-2));
+        var all = await Logs(here, Moved);
+        Check.Require(all.IsOk() && LogsOf(all).Select(log => log.Log).SequenceEqual([FirstRun, "f00d0000000000000000000000000004"]), "The logs are not listed by their newest line");
+        var late = await Logs(here, Moved, At(24));
+        Check.Require(late.IsOk() && LogsOf(late) is [{ Log: FirstRun, PreviousUtc: null }], "A log that ended before the period was listed");
+        Check.Require(LogsOf(await Logs(here, Moved, At(8))).Length == 2, "A log that ends as the period begins was left out");
+    }
+
+    // A bookmark from before the lines moved reads nothing, neither the moved lines nor those of this device.
+    private static async Task MovedLines()
+    {
+        const string pair = "farpair123456789";
+        await using var here = await new Here().Start();
+        await Days(here);
+        await here.Bring(Day.AddDays(1));
+        var narrow = await Logs(here, pair, At(24));
+        Check.Require(narrow.IsOk() && LogsOf(narrow) is [{ Log: FirstRun }], "The narrow period is not whole");
+        Partly(await Logs(here, pair), TextKey.DeviceHistoryIncomplete, "Logs of days that were not brought");
+        var whole = LinesOf(await Lines(here, pair, FirstRun));
+        var first = whole.Items[0].RecordEnd!.Value;
+        Check.Require(LinesOf(await Lines(here, pair, FirstRun, end: first)).Items.Count == 1, "The first page is not one line");
+        Same(Paths(await Lines(here, pair, FirstRun, first, whole.Position)), Paths(await Lines(here, pair, FirstRun)).Skip(1), "The second page");
+        await here.Bring(Day.AddDays(-2));
+        Unavailable(await Lines(here, pair, FirstRun, first, whole.Position), "The second page after the period was widened");
+        var log = LogsOf(await Logs(here, pair)).Single().Log;
+        Check.Require(log != FirstRun, "The log kept its ID though its lines moved");
+        Same(Paths(await Lines(here, pair, log)), ["first.txt", "before midnight.txt", "at midnight.txt", "night.txt", "last of the day.txt", "next day.txt", "after the run.txt"], "The widened log");
+    }
+
+    private static async Task DroppedLogs()
+    {
+        await using var here = await new Here().Start();
+        await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"), File_(2, "two.txt"));
+        await here.Bring(Day);
+        var first = LinesOf(await Lines(here, Moved, FirstRun)).Items[0].RecordEnd!.Value;
+        Same(Paths(await Lines(here, Moved, FirstRun, first)), ["two.txt"], "The second page");
+        Check.Require((await here.Api.Call("account.disconnect", new AccountId(here.Account))).IsOk(), "The account was not disconnected");
+        Unavailable(await Lines(here, Moved, FirstRun, first), "The second page after the disconnect");
+        here.Connect(here.Account);
+        Unavailable(await Lines(here, Moved, FirstRun, first), "The second page once it is connected again");
+        Check.Require(await Logs(here, Moved) is { Status: ApiResult.Partial, Refusal: TextKey.DeviceHistoryOffline } none && LogsOf(none).Length == 0, "The logs stayed after the disconnect");
+    }
+
+    // What came is read, and the list of logs says that it is not all.
+    private static async Task HalfALog()
+    {
+        await using var here = await new Here().Start();
+        var far = await Long(here);
+        await far.Send(number => number != 1);
+        await here.Bring(Day.AddDays(-2));
+        var list = await Logs(here, Moved, At(-48));
+        Partly(list, TextKey.DeviceHistoryIncomplete, "The logs with a piece missing");
+        var half = Paths(await Lines(here, Moved, LogsOf(list).Single().Log));
+        Check.Require(half.Length is > 0 and < 20, $"With a piece missing {half.Length} files were read");
+        await far.Send(number => number == 1);
+        await here.Bring(Day.AddDays(-2));
+        list = await Logs(here, Moved, At(-48));
+        Check.Require(list.IsOk(), "The piece came and the logs are still not whole");
+        Same(Paths(await Lines(here, Moved, LogsOf(list).Single().Log)), Enumerable.Range(0, 20).Select(number => $"{number}.txt"), "The whole log");
+    }
+
+    // A piece that one pair lacks says nothing about the logs of another; a list of the device that is not whole does.
+    private static async Task OtherPairsGap()
+    {
+        const string pair = "farpair123456789";
+        await using var here = await new Here().Start();
+        await (await Long(here)).Send(number => number != 1);
+        var whole = new There(here, Far, pair, FirstRun);
+        whole.Write(File_(1, "one.txt"));
+        await whole.Send();
+        var since = Day.AddDays(-2);
+        Partly((await here.Bring(since)).Result, TextKey.DeviceHistoryIncomplete, "The device with a piece missing");
+        Partly(await Logs(here, Moved, At(-48)), TextKey.DeviceHistoryIncomplete, "The pair with a piece missing");
+        var list = await Logs(here, pair, At(-48));
+        Check.Require(list.IsOk() && LogsOf(list) is [{ Log: FirstRun }], $"The whole pair: {list.Status} {list.Refusal}");
+        Same(Paths(await Lines(here, pair, FirstRun)), ["one.txt"], "The log of the whole pair");
+        Partly(await here.Page(since, Day.AddDays(1), pair: pair), TextKey.DeviceHistoryIncomplete, "The page of the whole pair");
+        here.Reader.Down = true;
+        await here.Bring(since);
+        list = await Logs(here, pair, At(-48));
+        Partly(list, TextKey.DeviceHistoryOffline, "The whole pair without a connection");
+        Check.Require(LogsOf(list).Length == 1, "The log went with the connection");
+    }
+
+    // A log that could not be written is not found by any ID until it came again, and then only by its new one.
+    private static async Task RefusedLog()
+    {
+        await using var here = await new Here().Start();
+        await Refused(here);
+        Unavailable(await Lines(here, Moved, FirstRun), "The log that could not be written");
+        Check.Require((await here.Bring(Day.AddDays(-2))).Result.IsOk(), "The log did not come again");
+        Unavailable(await Lines(here, Moved, FirstRun), "The old ID of the log that came again");
+        var log = LogsOf(await Logs(here, Moved)).Single().Log;
+        Same(Paths(await Lines(here, Moved, log)), Enumerable.Range(0, 20).Select(number => $"{number}.txt"), "The log that came again");
+    }
+
+    private static async Task NewerLogs()
+    {
+        await using var here = await new Here().Start();
+        var far = await Sent(here, FirstRun, "Pair B", File_(1, "one.txt"));
+        await here.Bring(Day);
+        await far.Put(DevicePaths.Record(Far), """{"format":2,"id":"x","name":"Desk","pairs":7}"""u8.ToArray(), At(3));
+        await here.Bring(Day);
+        foreach (var result in new[] { await Logs(here, Moved), await Lines(here, Moved, FirstRun) })
+            Check.Require(result is { Status: ApiResult.Refused, Refusal: TextKey.DeviceFormatNewer, Value: null }, "The logs of a later format were read: " + result.Status);
+    }
+
+    // The wait knows only this device's logs, so it ends at once for a log of another one, and its follower does not ask again.
+    private static async Task LogWait()
+    {
+        await using var here = await new Here().Start();
+        var pair = (await here.F.Add("Pair")).Id;
+        await new There(here, Far, pair, FirstRun).Name("Desk", (Moved, "Far"), (pair, "Far too"));
+        foreach (var shared in new[] { Moved, pair }) // The second runs here too, with another log.
+        {
+            var far = new There(here, Far, shared, FirstRun);
+            far.Write(File_(1, "one.txt"));
+            await far.Send();
+            await here.Bring(Day);
+            var log = LogsOf(await Logs(here, shared)).Single();
+            Check.Require(!log.Current && LinesOf(await Lines(here, shared, log.Log)).Items.Count == 1, "The log is not there to be read, or counts as one that still grows");
+            int waits = 0;
+            List<string> refused = [];
+            var follow = ActivityReader.FollowLog(shared, log.Log, async (watch, ct) =>
+            {
+                waits++;
+                return ApiExchange.Required<Wake>(await here.Api.Call("host.watch", watch, ct));
+            }, () => 5, (_, _) => throw new InvalidDataException("The wait gave a place in the log"), refused.Add, default);
+            await HostWaits.Comes("the end of the wait", follow);
+            // The first answer takes the place away; the second, without a place, is the last.
+            Check.Require(refused is [ApiResult.Missing] && waits == 2, $"The wait was asked {waits} times and refused with {string.Join(", ", refused)}");
+        }
     }
 
     private static async Task CommandLine()

@@ -1,5 +1,6 @@
 using Massdex.SyncShark.Desktop.Services;
 using Massdex.SyncShark.Desktop.ViewModels.Notices;
+using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Text;
@@ -12,6 +13,7 @@ public sealed class HomeViewModel : ViewModelBase
     private readonly IStructuredHost host;
     private readonly IDialogService dialogs;
     private readonly HomeHistory history;
+    private readonly DeviceChoice? devices;
     private StatusRead status = new(new(ApiResult.Unavailable), null, []);
     private bool starting, shownHome;
     private IReadOnlyList<PairInfo> displayed = [];
@@ -19,18 +21,19 @@ public sealed class HomeViewModel : ViewModelBase
     private string period=ActivityFilter.DefaultPeriod, show=ActivityFilter.DefaultShow, output=string.Empty;
 
     /// <summary>Binds Home actions and navigation to the supplied host and page callbacks.</summary>
-    public HomeViewModel(IStructuredHost host, Func<string?,Task> openPairs, Action<string?> openRuns, Action<string?> openNotices, IDialogService dialogs, IUiDispatcher dispatcher, IExternalActions external, Action<string?,string,string,int?>? openActivity=null, IHostClient? reader=null, global::SyncShark.Core.Contracts.EngineSettings? settings=null)
+    public HomeViewModel(IStructuredHost host, Func<string?,Task> openPairs, Action<string?> openRuns, Action<string?> openNotices, IDialogService dialogs, IUiDispatcher dispatcher, IExternalActions external, Action<string?,string,string,int?>? openActivity=null, IHostClient? reader=null, global::SyncShark.Core.Contracts.EngineSettings? settings=null, DeviceChoice? devices=null)
     {
-        this.host = host; this.dialogs=dialogs;
+        this.host = host; this.dialogs=dialogs; this.devices=devices;
         history=new(host,reader ?? host as IHostClient,dispatcher,
             ()=>new(SelectedPairId,displayed,Show,Period,Account(),status.Host,shownHome && !starting && Usable),
-            pair=>{ var open=Command(()=>openPairs(pair.Definition.Id)); return row=>{row.OpenPairCommand=open;row.WithPathActions(pair.Definition,external);}; },
-            error=>ErrorMessage=error);
-        history.PropertyChanged+=(_,e)=>OnPropertyChanged(e.PropertyName);
+            pair=>{ var open=Away ? null : Command(()=>openPairs(pair.Definition.Id)); var here=Away ? null : pair.Definition; return row=>{row.OpenPairCommand=open;row.WithPathActions(here,external);}; },
+            error=>ErrorMessage=error,devices);
+        history.PropertyChanged+=(_,e)=>{ OnPropertyChanged(e.PropertyName); OnPropertyChanged(nameof(EmptyText)); };
         history.NeedsReload+=Reload;
-        Notices=new NoticesViewModel(host,dialogs,external,hasPicker:false,settings:settings) { PreviewPairs=()=>shownHome ? displayed : null };
+        if(devices!=null) devices.PropertyChanged+=(_,_)=>OnPropertyChanged(nameof(EmptyText));
+        Notices=new NoticesViewModel(host,dialogs,external,hasPicker:false,settings:settings) { Devices=devices, PreviewPairs=()=>shownHome ? displayed : null };
         OpenCount=Command<int>(category=>openActivity?.Invoke(SelectedPairId,ActivityFilter.FileChanges,Period,category),()=>openActivity!=null);
-        TogglePause=Bind(duration=>PausePair(Selected?.Definition.Rules.Paused != true, duration), _=>Selected!=null);
+        TogglePause=Bind(duration=>PausePair(Selected?.Definition.Rules.Paused != true, duration), _=>CanPause);
         var pairs=host.Pairs; selectedId=StartingPair(pairs); displayed=InPicker(pairs,selectedId); PairOptions=PairOption.For([],pairs,SelectedPairId,true);
         countdown.Tick+=(_,_)=>UpdateActivity();
         RunsPage = Command(() => { if (openActivity != null) openActivity(SelectedPairId,Show,Period,null); else openRuns(SelectedPairId); });
@@ -41,6 +44,13 @@ public sealed class HomeViewModel : ViewModelBase
     internal LogWatch? Logs { init => history.Logs=value; }
     internal TimeProvider Clock { init => history.Clock=value; }
     private bool Usable => HostConnectionStateMapper.IsUsable(HostConnectionStateMapper.Map(status));
+
+    private bool Away => devices?.Away==true;
+    /// <summary>The first shown day.</summary>
+    internal DateTime Since => history.Since;
+    /// <summary>What an empty list of activity says; of another device it claims no match only once everything of the period was read.</summary>
+    public string EmptyText => !Away ? ClientText.Get(ClientKey.ActivityNoMatch)
+        : devices!.LastReport!=null && (devices.Message!=null || history.ReadState!=HomeReadState.Settled) ? string.Empty : devices.EmptyText(ClientKey.DeviceNoMatch);
 
     public int PreviewCapacity { get => history.PreviewCapacity; set => history.PreviewCapacity=value; }
     /// <summary>The selected pair's first page of notices, each row with its own actions; the Notices page holds the rest.</summary>
@@ -65,8 +75,8 @@ public sealed class HomeViewModel : ViewModelBase
     /// <summary>Opens Notices with the same pair filter as Home.</summary>
     public AsyncRelayCommand NoticesPage { get; }
     public string PauseLabel => ClientText.Format(Selected?.Definition.Rules.Paused == true ? ClientKey.HomeResumePair : ClientKey.HomePausePair,Selected?.Definition.Name);
-    /// <summary>The returned command text displayed on this page.</summary>
-    public string Output { get => output; private set => SetProperty(ref output, value); }
+    /// <summary>The returned command text displayed on this page; a failure that comes while another device is shown is told after the return.</summary>
+    public string Output { get => Away ? string.Empty : output; private set => SetProperty(ref output, value); }
 
     /// <summary>The choices shown in the pair picker.</summary>
     public IReadOnlyList<PairOption> PairOptions { get; private set; }
@@ -74,6 +84,8 @@ public sealed class HomeViewModel : ViewModelBase
     public PairInfo? Selected => selectedId is { Length:>0 } ? displayed.FirstOrDefault() : null;
     /// <summary>Pair-only commands have a real target.</summary>
     public bool SinglePair => Selected != null;
+    /// <summary>Whether the selected pair is one of this device.</summary>
+    public bool CanPause => SinglePair && !Away;
     /// <summary>Setting a null, unknown or unchanged pair ID leaves the selection unchanged.</summary>
     public string? SelectedPairId {
         get=>selectedId;
@@ -89,7 +101,11 @@ public sealed class HomeViewModel : ViewModelBase
     public string? NoticeCountText => displayed.Count==0 ? null
         : PairStateMapper.NoticeCount(displayed) is {} count ? ClientText.OpenNotices(count) : ClientText.Get(ClientKey.UnknownCount);
     /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
-    public string PairState => Card?.Headline ?? PairStateMapper.StateText(State, Selected);
+    public string PairState => Card?.Headline ?? (Away && displayed.Count==0 ? devices!.EmptyText(ClientKey.EmptyPairs) : StateText(displayed, Selected));
+    private string StateText(IReadOnlyList<PairInfo> pairs, PairInfo? pair) {
+        var state=TrayStateMapper.Map(status,starting,pairs);
+        return Away ? OtherDevices.StateText(state, pair) : PairStateMapper.StateText(state, pair);
+    }
     public TrayState State => TrayStateMapper.Map(status,starting,displayed);
 
     public void ApplyStatus(StatusRead value,bool isStarting,bool refreshNotices=false) {
@@ -102,6 +118,13 @@ public sealed class HomeViewModel : ViewModelBase
     public void Refresh(bool refreshNotices=false) {
         RefreshSelection(host.Pairs,false,refreshNotices);
     }
+    /// <summary>Shows what has arrived from the picked device.</summary>
+    internal Task ShowArrived() { RefreshSelection(host.Pairs,picked:true); return history.Load; }
+    /// <summary>Empties the page for another device's pairs.</summary>
+    internal void Clear(bool leaves) {
+        ClearError(); if(leaves) Output=string.Empty; OnPropertyChanged(nameof(Output)); selectedId=null;
+        ShowActivity(false); history.Forget(); Notices.Clear(leaves);
+    }
     private void RefreshSelection(IReadOnlyCollection<PairInfo> pairs,bool picked,bool refreshNotices=false) {
         var next=selectedId==PairOption.All.PairId && pairs.Count!=0 || pairs.Any(p=>p.Definition.Id==selectedId) ? selectedId : StartingPair(pairs);
         bool newId=picked || next!=selectedId;
@@ -110,7 +133,7 @@ public sealed class HomeViewModel : ViewModelBase
         bool changed=newId || membershipChanged || displayed.Zip(rows).Any(x=>x.First.Definition.Name!=x.Second.Definition.Name ||
             x.Second.CurrentLog!=null && x.Second.CurrentLog!=x.First.CurrentLog);
         bool noticesChanged=!displayed.Select(p=>(p.Definition.Name,p.Notices)).SequenceEqual(rows.Select(p=>(p.Definition.Name,p.Notices)));
-        displayed=rows; selectedId=next; OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(SinglePair));
+        displayed=rows; selectedId=next; OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(SinglePair)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(EmptyText));
         var options=PairOption.For(PairOptions,pairs,next,true); bool newOptions=!ReferenceEquals(options,PairOptions);
         if(newOptions) { PairOptions=options; OnPropertyChanged(nameof(PairOptions)); }
         if(newOptions || newId) OnPropertyChanged(nameof(SelectedPairId));
@@ -123,7 +146,7 @@ public sealed class HomeViewModel : ViewModelBase
             history.FollowFiles();
         }
     }
-    private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = await PairActions.Pause(host,p,paused,dialogs,duration); Refresh(); } }
+    private async Task PausePair(bool paused, object? duration=null) { if (Selected is not {} p) return; var failure = await PairActions.Pause(host,p,paused,dialogs,duration,failuresOnly:true); Output = Away || failure.Length!=0 ? failure : HostOutcomeText.ForPair(p.Definition.Name,ApiResult.Success); Refresh(); }
 
     internal void StopHistory() { history.Stop(); Notices.StopPreview(); }
     internal void Reload()
@@ -133,6 +156,7 @@ public sealed class HomeViewModel : ViewModelBase
         if(!shownHome) return;
         Notices.Refresh();
         history.Read();
+        devices?.Widen();
     }
 
     // The status card.
@@ -171,7 +195,7 @@ public sealed class HomeViewModel : ViewModelBase
                 cards.Add(new(pair.Definition.Name,operation));
                 ticking |= HomeActivityCard.CountsDown(pair,now);
             }
-            headline ??= PairStateMapper.StateText(TrayStateMapper.Map(status,starting,[pair]),pair);
+            headline ??= StateText([pair],pair);
             var label=HostOutcomeText.ForPair(pair.Definition.Name,headline);
             next.Add(pair.Definition.Id,label);
             if(headlines.GetValueOrDefault(pair.Definition.Id)!=label) changed.Add(label);

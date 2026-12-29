@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace SyncShark.Core.Store;
 
 /// <summary>The next items due for a decision, with the moves found among them and the rules they are decided by.</summary>
@@ -5,6 +7,9 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
 {
     /// <summary>When nothing is due: the file of the next try, unless another item has a next try too.</summary>
     internal string? WaitingFile { get; private init; }
+    /// <summary>What a turn can hold until the PC's side was read up to its end: both names of each move, and every row but a file on the PC with no folder of its name and no other capitals in Dropbox.
+    /// The actor holds nothing else; a row that it held and that is missing here would wait for ever.</summary>
+    internal HashSet<ItemRow> MayWait => [.. Rows.Where(r => r is not { Local.IsFolder: false, Remote: not { IsFolder: true } } || r is { LocalName: { } here, RemoteName: { } there } && here != there), .. Moves.SelectMany(m => new[] { m.From, m.To })];
     internal static bool Covered(Db db, PairDef pair, MoveMatch move, CancellationToken ct) => Proof(db, pair, move, ct, (c, args) => c.Scalar(SqlKey.MoveGap, args) == null);
     /// <summary>Whether a folder renamed on this device takes along what Dropbox added or edited in it, and then whether a file with visible
     /// notices was edited. Null when something there would be hidden or taken for deleted, or the look failed.</summary>
@@ -57,39 +62,59 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
     {
         var moves = new List<MoveMatch>();
         var seen = new HashSet<(Side, object, bool)>();
-        void Join(Side side, object? id, bool folder, bool departed)
+        SqliteCommand? localArrival = null, localSource = null, remoteArrival = null, remoteSource = null;
+        SqliteCommand Look(ref SqliteCommand? command, SqlKey key) => command ??= c.Cmd(key, ("p", pairId), ("now", nowMs), ("id", null), ("folder", null));
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (id is null or 0L or "" || !seen.Add((side, id, folder))) return;
-            var (newNames, oldNames) = side == Side.Local ? (SqlKey.DueLocalArrival, SqlKey.MoveLocal) : (SqlKey.DueRemoteArrival, SqlKey.MoveRemote);
-            List<(ItemRow Row, bool Waits)> Arrivals() => c.Rows(newNames, r => (StoreConnection.Row(r), StoreConnection.Num(r, "waits") == 1), ("p", pairId), ("id", id), ("folder", folder), ("now", nowMs));
-            var arrivals = departed ? Arrivals() : null;
-            if (arrivals is { Count: 0 }) return;
-            var sources = c.Rows(oldNames, r => (Row: StoreConnection.Row(r), Due: StoreConnection.Num(r, "next_try") <= nowMs, Only: StoreConnection.Num(r, "only_name") == 1), ("p", pairId), ("id", id), ("folder", folder));
-            if (sources.Count == 0 && !departed) return;
-            arrivals ??= Arrivals();
-            var waits = false;
-            // Until its folder was scanned an item is decided by that first sync, never moved there or from there.
-            if (sources is [var source] && source.Only && arrivals is [var arrival] && scope.Range(source.Row.Key) is not { Scanned: false } && scope.Range(arrival.Row.Key) is not { Scanned: false })
+            void Join(Side side, object? id, bool folder, bool departed)
             {
-                // A name refused as unusable waits only for that name; another new name is tried at once.
-                waits = !source.Due && (source.Row.LastError?.StartsWith(Forbidden, StringComparison.Ordinal) != true || source.Row.LastError == Forbidden + arrival.Row.Path);
-                moves.Add(new(source.Row, arrival.Row, side, waits));
+                ct.ThrowIfCancellationRequested();
+                if (id is null or 0L or "" || !seen.Add((side, id, folder))) return;
+                List<(ItemRow Row, bool Waits)> Arrivals()
+                {
+                    SqliteCommand newNames;
+                    if (side == Side.Local) newNames = Look(ref localArrival, SqlKey.DueLocalArrival);
+                    else newNames = Look(ref remoteArrival, SqlKey.DueRemoteArrival);
+                    return c.Rows(newNames, r => (StoreConnection.Row(r), StoreConnection.Num(r, "waits") == 1), ("id", id), ("folder", folder));
+                }
+                var arrivals = departed ? Arrivals() : null;
+                if (arrivals is { Count: 0 }) return;
+                SqliteCommand oldNames;
+                if (side == Side.Local) oldNames = Look(ref localSource, SqlKey.MoveLocal);
+                else oldNames = Look(ref remoteSource, SqlKey.MoveRemote);
+                var sources = c.Rows(oldNames, r => (Row: StoreConnection.Row(r), Due: StoreConnection.Num(r, "next_try") <= nowMs, Only: StoreConnection.Num(r, "only_name") == 1), ("id", id), ("folder", folder));
+                if (sources.Count == 0 && !departed) return;
+                arrivals ??= Arrivals();
+                var waits = false;
+                // Until its folder was scanned an item is decided by that first sync, never moved there or from there.
+                if (sources is [var source] && source.Only && arrivals is [var arrival] && scope.Range(source.Row.Key) is not { Scanned: false } && scope.Range(arrival.Row.Key) is not { Scanned: false })
+                {
+                    // A name refused as unusable waits only for that name; another new name is tried at once.
+                    waits = !source.Due && (source.Row.LastError?.StartsWith(Forbidden, StringComparison.Ordinal) != true || source.Row.LastError == Forbidden + arrival.Row.Path);
+                    moves.Add(new(source.Row, arrival.Row, side, waits));
+                }
+                if (!waits) foreach (var over in arrivals.Where(a => a.Waits)) ended?.Invoke(over.Row);
             }
-            if (!waits) foreach (var over in arrivals.Where(a => a.Waits)) ended?.Invoke(over.Row);
+            foreach (var row in candidates)
+            {
+                if (row.Base is { } saved)
+                {
+                    if (row.Local?.FileId != saved.LocalFileId) Join(Side.Local, saved.LocalFileId, saved.IsFolder, departed: true);
+                    if (row.Remote?.Id != saved.RemoteId) Join(Side.Remote, saved.RemoteId, saved.IsFolder, departed: true);
+                    continue;
+                }
+                if (row.Local is { } local) Join(Side.Local, local.FileId, local.IsFolder, departed: false);
+                if (row.Remote is { } remote) Join(Side.Remote, remote.Id, remote.IsFolder, departed: false);
+            }
+            return moves;
         }
-        foreach (var row in candidates)
+        finally
         {
-            if (row.Base is { } saved)
-            {
-                if (row.Local?.FileId != saved.LocalFileId) Join(Side.Local, saved.LocalFileId, saved.IsFolder, departed: true);
-                if (row.Remote?.Id != saved.RemoteId) Join(Side.Remote, saved.RemoteId, saved.IsFolder, departed: true);
-                continue;
-            }
-            if (row.Local is { } local) Join(Side.Local, local.FileId, local.IsFolder, departed: false);
-            if (row.Remote is { } remote) Join(Side.Remote, remote.Id, remote.IsFolder, departed: false);
+            localArrival?.Dispose();
+            localSource?.Dispose();
+            remoteArrival?.Dispose();
+            remoteSource?.Dispose();
         }
-        return moves;
     }
     private static readonly string Forbidden = SavedNotice.Of(nameof(TextKey.FailNameForbidden), string.Empty);
 

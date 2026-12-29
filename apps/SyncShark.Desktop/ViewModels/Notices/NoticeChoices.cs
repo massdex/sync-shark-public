@@ -4,7 +4,7 @@ using Massdex.SyncShark.Desktop.ViewModels.Runs;
 namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 
 /// <summary>The Notices filter's click options over the shared <see cref="NoticeFilter"/>, which owns what they choose.</summary>
-public sealed class NoticeChoices(Action changed) : ObservableObject
+public sealed class NoticeChoices(Action changed, Func<string> device) : ObservableObject
 {
     internal NoticeFilter Filter { get; } = new();
     public IReadOnlyList<ActivityChoice> Reasons { get; private set; } = [];
@@ -27,7 +27,7 @@ public sealed class NoticeChoices(Action changed) : ObservableObject
 
     private void Rebuild()
     {
-        Reasons = Options(Filter.Reasons, row => NoticeFilter.ReasonLabel(row, Text.DesktopText.Device), Filter.Reason, Filter.ChooseReason);
+        Reasons = Options(Filter.Reasons, row => NoticeFilter.ReasonLabel(row, device()), Filter.Reason, Filter.ChooseReason);
         Characters = Options(Filter.Characters, NoticeFilter.PartLabel, Filter.Part, Filter.ChoosePart);
         OnPropertyChanged(nameof(Reasons)); OnPropertyChanged(nameof(Characters)); OnPropertyChanged(nameof(HasCharacters));
     }

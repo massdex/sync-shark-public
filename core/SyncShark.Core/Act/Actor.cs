@@ -27,7 +27,8 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
     private Recorded Status(Step s, RecordKind kind, string? note = null, TimeSpan? wait = null)
     {
         var next = kind switch {
-            RecordKind.Failed when SavedNotice.Read(note).Reason is nameof(TextKey.FailNameForbidden) or nameof(TextKey.FailChooseVersion) || LocalFacts.IsSkipped(note) => long.MaxValue,
+            RecordKind.Failed when SavedNotice.Read(note).Reason is nameof(TextKey.FailNameForbidden) or nameof(TextKey.FailChooseVersion)
+                or nameof(TextKey.FailDriveUnsupported) or nameof(TextKey.FailDriveReadOnly) || LocalFacts.IsSkipped(note) => long.MaxValue,
             RecordKind.Waiting or RecordKind.Failed or RecordKind.Refused => (clock.GetUtcNow() + (wait ?? settings.Backoff.RetryDelay(kind == RecordKind.Waiting ? 1 : s.Row.Tries + 1))).ToUnixTimeMilliseconds(),
             _ => 0 };
         // For these four kinds the note is the operation name, used as a log label rather than a stored notice.
@@ -142,11 +143,11 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             default: throw new ArgumentOutOfRangeException(nameof(s));
         }
     }
-    // Whether a file from Dropbox is to take this folder's place. The steps of one group share their parents, so each parent is read once for them.
+    // Whether a file and a folder of this name meet. The steps of one group share their parents, so each parent is read once for them.
     private async Task<bool> Staged(string folder,Dictionary<string,bool> known,CancellationToken ct)
     {
         if(!known.TryGetValue(folder,out var staged))
-            known[folder]=staged=await At(folder,ct) is { Local.IsFolder:true, Remote.IsFolder:false };
+            known[folder]=staged=await At(folder,ct) is {} row && KindChange(row);
         return staged;
     }
     // Only a Windows Cloud Files root is ever owned; elsewhere the settled facts are recorded as read.

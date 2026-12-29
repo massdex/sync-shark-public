@@ -71,6 +71,9 @@ public sealed class FolderStatePlan
     internal (PairRules Rules, IReadOnlyList<RangeEffect> Effects, IReadOnlyList<FolderStateOutcome> Rows) Apply(IReadOnlyList<Row> rows, Facts facts,
         Func<Row, ItemRow?, string?, string?>? refuse = null)
     {
+        // An item cannot sync in a folder that the same Save leaves out: its row would end the folder's new rule, and all of the folder would sync.
+        var leftOut = rows.Where(row => row.Target != null).Select(row => PathNames.Key(row.Path)).ToHashSet();
+        if (rows.Any(row => row.Synced && PathNames.Ancestors(PathNames.Key(row.Path)).Any(leftOut.Contains))) throw new ArgumentException(nameof(Row.Synced));
         var folders = rows.Select(row => (Row: row, Root: find(PathNames.Key(row.Path)))).ToArray();
         // Until the Save each folder is as a row without a new state reports it before the first row is planned, and its counts are as old as that state.
         var reports = folders.Select(f => One(f.Row with { Target = null, Synced = false, Notice = null }, f.Root, facts, null)).ToArray();

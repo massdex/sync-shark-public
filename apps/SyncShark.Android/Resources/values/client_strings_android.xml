@@ -41,6 +41,7 @@
   <string name="this_phone">This Phone</string>
   <string name="phone">Phone</string>
   <string name="glyph_check" translatable="false">✓</string>
+  <string name="chosen_dot" translatable="false">M20,13a3,3 0,1 0,0.01 0</string>
   <string name="pair_action">{0}: {1}</string>
   <string name="pair_command_done">{0}: {1} completed.</string>
   <string name="pair_command_unknown">{0}: Sync Shark could not confirm that {1} completed.</string>

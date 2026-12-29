@@ -31,6 +31,7 @@ internal static class BackupChecks
         await DeviceNameComesBack();
         await LostDatabase();
         await OneAtATime();
+        await SavedPairAddedMeanwhile();
         await AppliesTheConfirmedList();
         await RefusedPreviewsAreLogged();
     }
@@ -94,6 +95,26 @@ internal static class BackupChecks
         Check.Require((await HostWaits.Comes("the restore was answered", restore)).IsOk() && (await HostWaits.Comes("the save was answered", save)).IsOk(), "The restore or the save that waited for it failed");
         var (_, saved) = await SettingsBackup.ReadAsync(copy, default);
         Check.Require(saved.Count == 1 && saved[0].Name == "One", $"The copy saved after the restore holds {saved.Count} pairs");
+    }
+
+    // A saved pair is restored into another folder, and while Dropbox is asked about it another request adds the saved pair itself: it is not added a second time.
+    private static async Task SavedPairAddedMeanwhile()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System); var probe = new HostChecks.Probe(cloud);
+        await using var old = await App(cloud); var saved = await old.AddPaused("One", Account);
+        var path = await Save(old);
+        await using var fresh = await App(cloud, reader: probe);
+        var chosen = fresh.Folder.CreateSubdirectory("Chosen").FullName; var listed = await List(fresh, path);
+        var root = probe.Hold(nameof(IRemoteReader.RootIdAsync));
+        var restore = Send(fresh, new(Pair: saved.Id, Local: chosen, Listed: listed));
+        try {
+            await HostWaits.Comes("the restore read the Dropbox folder of its pair", root.Entered.Task, restore);
+            Check.Require((await PairEndpoints.Add(fresh.Host, new("Added", saved.LocalRoot, saved.RemoteRoot, Account), default)).IsOk(), "The other request did not add the pair");
+        } finally { root.Release.TrySetResult(); }
+        var row = Rows(await HostWaits.Comes("the restore was answered", restore)).Items.Single();
+        var pairs = await fresh.Host.List(default);
+        Check.Require(pairs.Select(p => (p.Name, p.LocalRoot)).SequenceEqual([("Added", saved.LocalRoot)]), "Both pairs are there: " + string.Join(", ", pairs.Select(p => p.Name + " " + p.LocalRoot)));
+        Check.Require(row is { Status: ApiResult.Conflict, Text: "One: Already paired" }, $"The restore was answered with {row}");
     }
 
     private static async Task<HostContractChecks.Fixture> App(FakeDropbox cloud, bool onlineOnly = false, IRemoteReader? reader = null)

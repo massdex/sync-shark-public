@@ -15,7 +15,7 @@ using SyncShark.Host.Presentation;
 namespace SyncShark.Android.Screens;
 
 /// <summary>The pair page's Dropbox chooser: ticks, texts, Save and discard over one account walker.</summary>
-internal sealed class PairBrowser(ScreenActivity ui, string account, string accountLabel, Func<string,object,CancellationToken,Func<JsonElement,Task>?,Task<ApiResult>> call)
+internal sealed class PairBrowser(ScreenActivity ui, string account, Func<string,object,CancellationToken,Func<JsonElement,Task>?,Task<ApiResult>> call)
 {
     private static Task<ApiResult> HostRequest(string method,object input,CancellationToken token,Func<JsonElement,Task>? page) =>
         new ScreenHost(token).Request(method,input,page);
@@ -31,8 +31,8 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
     private (FolderChild Child,string Path)[] destinations = [];
     private (bool Reading,string? Failed) read;
     /// <summary>Creates a browser scoped to a single account.</summary>
-    internal static PairBrowser AccountRoot(ScreenActivity ui,string account,string label,
-        Func<string,object,CancellationToken,Func<JsonElement,Task>?,Task<ApiResult>>? request = null) => new(ui,account,label,request ?? HostRequest);
+    internal static PairBrowser AccountRoot(ScreenActivity ui,string account,
+        Func<string,object,CancellationToken,Func<JsonElement,Task>?,Task<ApiResult>>? request = null) => new(ui,account,request ?? HostRequest);
 
     internal void Store(Bundle state)
     {
@@ -42,7 +42,7 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
     internal void Show(string start, string query, Action<bool> closed, Func<bool> changed)
     {
         finish = closed; this.changed = changed;
-        var root = FolderNavigation.Open(ui,ClientText.Get(ClientKey.DropboxFolderBrowserTitle),accountLabel,Syncs,Close);
+        var root = FolderNavigation.Open(ui,ClientText.Get(ClientKey.DropboxFolderBrowserTitle),Syncs,Close);
         walker ??= new(ui,account,call,Shown); walker.Children=Children; walker.Created=Created;
         items=new(root,walker.Navigate);
         var refresh=FolderNavigation.Sign(root,Resource.Id.folder_refresh,GlyphPaths.Refresh,ClientKey.Refresh); refresh.Visibility=ViewStates.Visible;

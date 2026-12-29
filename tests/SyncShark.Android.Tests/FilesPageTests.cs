@@ -832,6 +832,8 @@ internal static class FilesPageTests
         Check.Require(new[]{Resource.Id.folder_crumbs,Resource.Id.folder_refresh,Resource.Id.folder_search,Resource.Id.folder_new}.All(id=>head.GetChildAt(0)!.FindViewById(id)!=null) &&
             head.GetChildAt(1)!.Id==Resource.Id.folder_hint && list.HeaderViewsCount==1 && root.GetChildAt(0)!.Id==Resource.Id.folder_search_box && root.GetChildAt(1)!.Id==Resource.Id.folder_message &&
             root.GetChildAt(2)==list && lines.Count==3 && lines[0].Own==null && lines[1].Own?.Id==Resource.Id.folder_below && lines[2].Own?.Id==Resource.Id.folder_system,"The chooser's page changed");
+        var row=lines.GetView(0,null,list); int gutter=s.Main.Resources!.GetDimensionPixelSize(Resource.Dimension.shell_gutter);
+        Check.Require(row.PaddingStart==gutter && row.PaddingEnd==gutter,"The folder on screen does not stand in line with the page");
     });
 
     /// <summary>Counts what one read of one and of two full Dropbox pages does to the list on screen.</summary>

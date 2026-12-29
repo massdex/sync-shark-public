@@ -21,6 +21,8 @@ public interface IObservedStore
     Task ApplyRemoteAsync(string pairId, IReadOnlyList<RemoteSeen> seen, string? cursor, CancellationToken ct);
     Task<IRepairSession> OpenRepairAsync(string pairId, bool firstSync, string? rangeKey, CancellationToken ct);
     IAsyncEnumerable<DirtyKey> DirtyKeysAsync(string pairId, CancellationToken ct);
+    /// <summary>Rows at the requested keys or matching a last-synced ID or a dirty row's current remote ID, once per key.</summary>
+    Task<IReadOnlyList<ItemRow>> RemoteRowsAsync(string pairId, string[] ids, string[] keys, CancellationToken ct) => throw new NotSupportedException();
     Task<ILookup<long,string>> PathsByLocalIdAsync(string pairId, long[] fileIds, CancellationToken ct);
     /// <summary>The paths of the folders recorded as unread on the PC, by key.</summary>
     Task<IReadOnlyList<string>> UnreadFoldersAsync(string pairId, CancellationToken ct);
