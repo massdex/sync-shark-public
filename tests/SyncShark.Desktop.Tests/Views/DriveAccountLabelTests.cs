@@ -30,7 +30,8 @@ public sealed class DriveAccountLabelTests(WpfTestApp wpf)
             const int width = 900, height = 620;
             view.Width = width; view.Height = height; view.Measure(new Size(width, height)); view.Arrange(new Rect(0, 0, width, height)); view.UpdateLayout();
             var tabs = XamlSmokeTests.FindVisualChildren<TabControl>(view).Single();
-            tabs.SelectedIndex = 1; view.UpdateLayout();
+            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, ClientText.Get(ClientKey.AccountDrives)));
+            view.UpdateLayout();
             var picker = XamlSmokeTests.FindVisualChildren<ComboBox>(view).Single(combo => ReferenceEquals(combo.ItemsSource, settings.Drives.Accounts));
             var labels = XamlSmokeTests.FindVisualChildren<TextBlock>(picker).Select(block => block.Text).ToArray();
             Assert.Contains("Work account", labels);

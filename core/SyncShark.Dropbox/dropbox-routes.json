@@ -345,7 +345,8 @@
   ],
   "limits": {
     "contentRequestMiB": 150,
-    "relocationFiles": 10000
+    "relocationFiles": 10000,
+    "uploadPackFiles": 334
   },
   "loopback": {
     "httpVersion": "HTTP/1.1",

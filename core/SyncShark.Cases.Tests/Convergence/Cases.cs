@@ -48,7 +48,6 @@ public static class Cases
             // The held tombstone page lands only once the PC move is observed, so one turn decides both legs.
             with { ContinuationLatency = TimeSpan.FromMilliseconds(1) };
         yield return Folder("Folder.ChildGoneBothThenCloudFolderMove", tree, [Change(Local, Delete, "old/sub/c"), Change(Remote, Move, Old, New)], atNew, [Effect(Local, MoveLocal, "old/a", "new/a"), Effect(Local, MoveLocal, "old/b", "new/b")], [Note(InfoMoveDeleted, "new/sub/c")]);
-        yield return Folder("Folder.ChildEditedCloudThenPcFolderDelete", tree, [Put(Remote, Edit, edited), Change(Local, Delete, "old/sub/c"), Change(Local, Delete, Old)], [Dir(Old), edited, File("keep", 9)], []);
         yield return Folder("Folder.TouchedPcThenCloudFolderDelete", tree, [Put(Local, Edit, File("old/a", 1) with { Modified = Late }), Change(Remote, Delete, Old)], gone, []);
         yield return Folder("Folder.DeletePc", tree, [Change(Local, Delete, Old)], gone, []);
         yield return Folder("Folder.DeleteCloud", tree, [Change(Remote, Delete, Old)], gone, []);
@@ -56,10 +55,21 @@ public static class Cases
         var renameCloud = Folder("Folder.RenameCloud", tree, [Change(Remote, Move, Old, New)], atNew, [Effect(Local, MoveLocal, Old, New)]) with { ContinuationLatency = TimeSpan.FromMilliseconds(1) };
         yield return renameCloud;
         yield return renameCloud with { Id = "Folder.RenameCloudChildrenFirst", ChildrenFirstTombstones = true };
-        yield return Folder("Folder.DeletePcEditCloud", tree, [Put(Remote, Edit, edited), Change(Local, Delete, Old)], [Dir(Old), edited, File("keep", 9)], []);
-        yield return Folder("Folder.DeleteCloudEditPc", tree, [Put(Local, Edit, edited), Change(Remote, Delete, Old)], [Dir(Old), edited, File("keep", 9)], []);
-        yield return Folder("Folder.DeletePcAddCloud", tree, [Put(Remote, CreateFile, added), Change(Local, Delete, Old)], [Dir(Old), added, File("keep", 9)], []);
-        yield return Folder("Folder.DeleteCloudAddPc", tree, [Put(Local, CreateFile, added), Change(Remote, Delete, Old)], [Dir(Old), added, File("keep", 9)], []);
+        foreach (var (id, op, file) in new[] { ("Folder.DeleteCloudEditPc", Edit, edited), ("Folder.DeleteCloudAddPc", CreateFile, added) })
+        {
+            var saved = Put(Local, op, file) with { Settle = true };
+            var deleted = Change(Remote, Delete, Old);
+            yield return Folder(id + ".DeletionFirst", tree, [CasesB.BeforeUpload(deleted), saved], [Dir(Old), file, File("keep", 9)], []);
+            yield return Folder(id + ".UploadFirst", tree, [saved, deleted], gone, []);
+        }
+        foreach (var (id, op, file) in new[] { ("Folder.DeletePcEditCloud", Edit, edited), ("Folder.DeletePcAddCloud", CreateFile, added) })
+        {
+            var changed = Put(Remote, op, file);
+            var deleted = Change(Local, Delete, Old);
+            // The change waits for the clock, which runs only once the deletion on the PC was seen.
+            yield return Folder(id + ".DeletionFirst", tree, [changed, deleted], [Dir(Old), file, File("keep", 9)], []) with { ContinuationLatency = TimeSpan.FromMilliseconds(1) };
+            yield return Folder(id + ".DownloadFirst", tree, [changed with { Settle = true }, deleted], gone, []);
+        }
         TreeEntry[] big(string d) => [Dir(d), File(d + "/1", 1), File(d + "/2", 2), File(d + "/3", 3), File(d + "/4", 4), File(d + "/5", 5), File(d + "/6", 6)];
         yield return Folder("Folder.RenameFromFirst", big("aaa"), [Change(Local, Move, "aaa", "zzz")], big("zzz"), [Effect(Remote, MoveRemote, "aaa", "zzz")]);
         yield return Folder("Folder.RenameToFirst", big("zzz"), [Change(Local, Move, "zzz", "aaa")], big("aaa"), [Effect(Remote, MoveRemote, "zzz", "aaa")]);

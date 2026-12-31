@@ -77,25 +77,28 @@ foreach ($exe in 'Sync Shark Desktop.exe','Sync Shark.exe') {
             VerifyAbsent { Assert-ExplorerAbsent $facts }
         }
     }
-    function Reject($op,$message) { try { Apply $op; throw 'Unexpected acceptance.' } catch { if ($_.Exception.Message -notlike $message) { throw } } }
-    $state.packageSigner=$roles.publisher.subject;Reject Register '*signer mismatch*';if ($state.adds) { throw 'Registered before signer check.' };$state.packageSigner=$roles.package.subject
-    $state.packagePin=$roles.package.thumbprints[0];Reject Candidate '*signer mismatch*';if ($state.adds) {throw 'Wrong leaf changed registration.'};$state.packagePin=$roles.package.thumbprints[-1]
+    function Reject($op,$key) {
+        $text = [Massdex.SyncShark.SetupMessages]::Text($key,[object[]]@())
+        try { Apply $op; throw 'Unexpected acceptance.' } catch { if ($_.Exception.Message -notlike "*$text*") { throw } }
+    }
+    $state.packageSigner=$roles.publisher.subject;Reject Register 'explorer.signer';if ($state.adds) { throw 'Registered before signer check.' };$state.packageSigner=$roles.package.subject
+    $state.packagePin=$roles.package.thumbprints[0];Reject Candidate 'explorer.signer';if ($state.adds) {throw 'Wrong leaf changed registration.'};$state.packagePin=$roles.package.thumbprints[-1]
     # Our own certificate that Windows does not trust is no fault: the menu is left out. A changed file is one.
     $state.status='UnknownError';Apply Register;Apply Verify;if ($state.adds) { throw 'Registered a package Windows does not trust.' }
-    $state.untrustedRoot=$false;Reject Register '*signer mismatch*'
-    $state.status='HashMismatch';Reject Register '*signer mismatch*';$state.status='Valid'
+    $state.untrustedRoot=$false;Reject Register 'explorer.signer'
+    $state.status='HashMismatch';Reject Register 'explorer.signer';$state.status='Valid'
     Apply Register;Apply Verify;Apply Register
     $state.package.EffectivePath=$installed+'\'; Apply Verify; Apply Register
     $state.package.EffectivePath=$installed; $state.package.InstalledLocation.Path=$installed+'\'; Apply Verify; Apply Register
     if ($state.adds -ne 1 -or $state.removes) { throw 'Repeat registration was not idempotent.' }
-    $state.package.EffectivePath=$null; Reject Verify '*package root mismatch*'; Apply Register; Apply Verify
+    $state.package.EffectivePath=$null; Reject Verify 'explorer.version'; Apply Register; Apply Verify
     if ($state.adds -ne 2 -or $state.removes) { throw 'An unknown root must re-register without removing the package.' }
-    $state.package.EffectivePath=$runtime; Reject Verify '*package root mismatch*'; Apply Register
+    $state.package.EffectivePath=$runtime; Reject Verify 'explorer.version'; Apply Register
     $state.package.Id.Version=[version]'0.0.0.0';$keys[$key]='Massdex.SyncShark';Apply Register;Apply Verify
     if ($state.adds -ne 4 -or $state.removes -ne 1) { throw 'Only sparse conversion should remove the registered family before adding.' }
     if ($keys.ContainsKey($key)) { throw 'Owned legacy key was not removed.' }
-    $state.wrongHash=$true;Reject Verify '*differs from the signed package*';$state.wrongHash=$false
-    $keys[$key]='foreign';Reject Remove '*ownership collision*';if (!$state.package -or $keys[$key] -cne 'foreign') { throw 'Collision changed registration.' };$keys[$key]='Massdex.SyncShark'
+    $state.wrongHash=$true;Reject Verify 'explorer.dll';$state.wrongHash=$false
+    $keys[$key]='foreign';Reject Remove 'explorer.menu.collision';if (!$state.package -or $keys[$key] -cne 'foreign') { throw 'Collision changed registration.' };$keys[$key]='Massdex.SyncShark'
     $state.roots=$true;Apply Remove;Apply VerifyAbsent
     if ($keys.Count -ne 1 -or $keys[$other] -cne 'foreign' -or $state.roots) { throw 'Uninstall left owned data or removed a foreign key.' }
 }

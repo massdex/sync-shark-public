@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using Android.Views;
 using Android.Widget;
-using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Host.Presentation;
 using static SyncShark.Android.Screens.Notices;
 
@@ -17,20 +16,22 @@ internal sealed class NoticeFilters(ScreenActivity ui,Notices notices,IReadOnlyL
         var sheet=DetailSheet.Create(ui,T(ClientKey.ActivityFilters),out var form,out var actions);
         var filter=notices.filter;
         var search=EditorInput.Add(ui,form,T(ClientKey.NoticeSearch),notices.search ?? string.Empty);
-        var view=Choice(form,ClientKey.ActivityShow,[T(ClientKey.NoticeShowCurrent),T(ClientKey.IgnoredRows)],notices.hidden ? 1 : 0);
+        // Another device reports only its current notices.
+        var view=ui.Away!=null ? null : Choice(form,ClientKey.ActivityShow,[T(ClientKey.NoticeShowCurrent),T(ClientKey.IgnoredRows)],notices.hidden ? 1 : 0);
         var options=pairs.Prepend(null).ToArray();
         var picker=Choice(form,ClientKey.Pair,options.Select(p=>p?.Definition.Name??T(ClientKey.AllPairs)).ToArray(),Array.FindIndex(options,p=>p?.Definition.Id==notices.Id));
         var counts=Column(form);
         var all=ui.GetString(Resource.String.all_choices);
         string?[] reasons=[null,..filter.Reasons.Select(r=>r.Code)], parts=[null,..filter.Characters.Select(c=>c.Code)];
         var reason=Choice(counts,ClientKey.NoticeReason,[ClientText.Format(ClientKey.NoticeChoice,all,NoticeOffer.Count(filter.Reasons)),
-            ..filter.Reasons.Select(r=>NoticeFilter.ReasonLabel(r,DeviceWords.Device))],Array.IndexOf(reasons,filter.Reason));
+            ..filter.Reasons.Select(r=>NoticeFilter.ReasonLabel(r,ui.Words.Device))],Array.IndexOf(reasons,filter.Reason));
         var characters=Column(counts);
         var part=filter.Characters.Count==0 ? null : Choice(characters,ClientKey.NoticeCharacter,[all,..filter.Characters.Select(NoticeFilter.PartLabel)],Array.IndexOf(parts,filter.Part));
         // The counts belong to the scope they were read for, and the characters to its reason.
-        bool Hidden()=>view.Index==1;
+        bool Hidden()=>view?.Index==1;
         void ScopeChanged()=>counts.Visibility=options[picker.Index]?.Definition.Id==notices.Id && Hidden()==notices.hidden && search.Text==(notices.search??"")?ViewStates.Visible:ViewStates.Gone;
-        view.Changed+=ScopeChanged; picker.Changed+=ScopeChanged; search.TextChanged+=(_,_)=>ScopeChanged();
+        if(view!=null)view.Changed+=ScopeChanged;
+        picker.Changed+=ScopeChanged; search.TextChanged+=(_,_)=>ScopeChanged();
         reason.Changed+=()=>characters.Visibility=reasons[reason.Index]==filter.Reason?ViewStates.Visible:ViewStates.Gone;
         HistoryFilters.ClearHint(form,T(ClientKey.NoticeShowCurrent),T(ClientKey.AllPairs));
         DetailSheet.Pair(actions,T(ClientKey.ClearFilters),()=>{ sheet.Dismiss(); notices.ClearFilters(); },ui.GetString(Resource.String.apply_filters),()=>{

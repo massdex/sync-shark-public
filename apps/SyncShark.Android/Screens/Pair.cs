@@ -1,4 +1,3 @@
-using Android.Content;
 using Android.OS;
 using Android.Widget;
 using SyncShark.Android.Storage;
@@ -16,16 +15,17 @@ namespace SyncShark.Android.Screens;
 internal sealed partial class Pair(ScreenActivity ui)
 {
     private PairDef saved = null!, draft = null!; // Open sets both before the page shows anything; until then a caller asks Editing or saved itself.
-    private string name = "", ignores = "", baseline = "", typedRule = ""; // The rule field's own text counts as a change and is saved with the list.
+    private string name = "";
+    private readonly IgnoreEditor editor = new(ui);
     private Dictionary<string,string> accounts = [];
     private bool busy;
     private readonly PairEditorView form = new(ui);
-    private EditText? nameField, ignoreField; // Each only while its tab is shown.
+    private EditText? nameField;
     private bool Fresh => PairDraft.IsUnsaved(saved);
     private bool Moving => !Fresh && PairDraft.Move(saved, draft) != null;
     private bool NeedsRoots => NoticeFilter.OffersRootChoices(saved.LastError);
     private bool Edited => Edits(folders.Staged.Count);
-    private bool Edits(int ticks) => PairDraft.HasEdits(ticks, typedRule, ignores, baseline, name, saved.Name);
+    private bool Edits(int ticks) => PairDraft.HasEdits(ticks, editor.Input, editor.Draft, editor.Baseline, name, saved.Name);
     internal bool Editing => saved != null && opening == null;
     internal bool CanRemove => Editing && !Fresh;
     internal string? Name => saved?.Name;
@@ -49,14 +49,14 @@ internal sealed partial class Pair(ScreenActivity ui)
             LocalRoot = state?.GetString("savedLocal") ?? now.LocalRoot, RemoteRoot = state?.GetString("savedRemote") ?? now.RemoteRoot };
         draft = saved with { ConnectionId = state?.GetString("account") ?? saved.ConnectionId };
         name = state?.GetString("name") ?? saved.Name;
-        baseline = PairDraft.IgnoreText(now.Rules.Ignores); ignores = state?.GetString("ignores") ?? baseline; typedRule = state?.GetString("typedRule") ?? "";
+        editor.Open(now.Rules.Ignores,state);
         RestoreFolderState(state);
-        bool elsewhere = !Fresh && Take(now, baseline);
+        bool elsewhere = !Fresh && Take(now);
         differs = (FirstRunPolicy)(state?.GetInt("differs", (int)differs) ?? (int)differs); oneSide = state?.GetString("oneSide") ?? oneSide;
         form.Section = state?.GetInt(nameof(form.Section)) ?? 0;
         Render();
         var focus = state?.GetString("focus");
-        if (state != null && (focus == "name" ? nameField : focus == "ignores" ? ignoreField : null) is {} field) { field.RequestFocus(); field.SetSelection(Math.Min(state.GetInt("cursor"), field.Text!.Length)); }
+        if (state != null && (focus == "name" ? nameField : focus == "ignores" ? editor.Field : null) is {} field) { field.RequestFocus(); field.SetSelection(Math.Min(state.GetInt("cursor"), field.Text!.Length)); }
         if (state != null) form.RestorePosition(state.GetInt("scroll"));
         if (elsewhere) return; // An open folder page belongs to the folders of before.
         if (appeared != null) await EditFolder(appeared, true);
@@ -71,16 +71,16 @@ internal sealed partial class Pair(ScreenActivity ui)
     {
         var now = await Definition(saved.Id);
         if (!Alive) return;
-        Take(now, PairDraft.IgnoreText(now.Rules.Ignores));
+        Take(now);
         foreach (var tree in inlineTrees.Values) tree.Stop();
         inlineTrees.Clear(); Render(); // New trees: the hits of a search are folders of before.
     }
-    /// <summary>Puts the pair as it is now under the draft; true when it has other folders. A typed name and edited rules stay; ticks and a move that are not saved stay only while the pair has the same folders. <paramref name="rules"/> is its ignore list as text.</summary>
-    private bool Take(PairDef now, string rules)
+    /// <summary>Puts the pair as it is now under the draft; true when it has other folders. A typed name and edited rules stay; ticks and a move that are not saved stay only while the pair has the same folders.</summary>
+    private bool Take(PairDef now)
     {
         bool elsewhere = PairDraft.RootsChanged(saved, now);
         if (name == saved.Name) name = now.Name;
-        if (ignores == baseline || ignores == rules) ignores = baseline = rules; // An edit that the pair has already is saved.
+        if (editor.Draft.SequenceEqual(editor.Baseline) || editor.Draft.SequenceEqual(now.Rules.Ignores)) editor.Draft = editor.Baseline = now.Rules.Ignores;
         saved = now;
         if (elsewhere) DropFolders(); else if (!Moving) draft = now;
         LoadRules(); ObserveRules(true);
@@ -93,11 +93,11 @@ internal sealed partial class Pair(ScreenActivity ui)
         if (saved == null) return;
         state.PutInt(nameof(form.Section),form.Section);
         if (form.Scroll is {} scroll) state.PutInt("scroll",scroll.ScrollY);
-        if ((nameField?.HasFocus == true ? nameField : ignoreField?.HasFocus == true ? ignoreField : null) is {} field) { state.PutString("focus",field == nameField ? "name" : "ignores"); state.PutInt("cursor",field.SelectionStart); }
+        if ((nameField?.HasFocus == true ? nameField : editor.Field?.HasFocus == true ? editor.Field : null) is {} field) { state.PutString("focus",field == nameField ? "name" : "ignores"); state.PutInt("cursor",field.SelectionStart); }
         state.PutString("pair", saved.Id);
-        state.PutString("account", draft.ConnectionId); state.PutString("typedRule", typedRule);
+        state.PutString("account", draft.ConnectionId);
+        editor.Store(state);
         if (Fresh || name != saved.Name) state.PutString("name", name); // A name that was not typed is read again; only the page has the name of a new pair.
-        if (ignores != baseline) state.PutString("ignores", ignores); // A list that was not edited is read again.
         // Android can end the app while the page is out of sight; what the page had read is then only in this bundle: https://developer.android.com/topic/libraries/architecture/saving-states
         // Without the folders that the draft was made for, a pair that has other folders since then looks like a move: the page would offer to move it back, and take the ticks for the new folders.
         state.PutString("savedAccount", saved.ConnectionId); state.PutString("savedLocal", saved.LocalRoot); state.PutString("savedRemote", saved.RemoteRoot);
@@ -134,7 +134,7 @@ internal sealed partial class Pair(ScreenActivity ui)
     }
     private void RenderSection()
     {
-        nameField = ignoreField = null;
+        nameField = editor.Field = null;
         if (form.Section == 0) RenderFolders();
         else if (form.Section == 1) RenderExclusions();
         else {
@@ -167,7 +167,7 @@ internal sealed partial class Pair(ScreenActivity ui)
     private void ShowError(int section,string message,bool ignore=false,bool invalidName=false)
     {
         form.Section=section; Render();
-        var field=ignore?ignoreField:invalidName?nameField:null;
+        var field=ignore?editor.Field:invalidName?nameField:null;
         if(field!=null) field.Error=message; else ui.Message(message); // The end of the Save gives a refused field the focus.
     }
     private void ChooseAccount(global::Android.Views.View anchor) =>
@@ -187,7 +187,7 @@ internal sealed partial class Pair(ScreenActivity ui)
         if (busy) return; busy = true;
         var window = ui.Window!; window.AddFlags(global::Android.Views.WindowManagerFlags.NotTouchable);
         // The flag stops taps, not the keyboard on screen: text typed while a Save runs would be in neither what is sent nor what is stored.
-        var typed = new[]{nameField,ignoreField}.OfType<EditText>().Where(f => f.Enabled).ToArray();
+        var typed = new[]{nameField,editor.Field}.OfType<EditText>().Where(f => f.Enabled).ToArray();
         foreach (var field in typed) field.Enabled = false;
         // Nor does the flag stop a hardware keyboard or a switch device: until the end the whole screen takes no focus, and all its parts but the message line are hidden from TalkBack and switches, also what is drawn meanwhile, so a message shown meanwhile is still read out.
         var page = ui.FindViewById<LinearLayout>(Resource.Id.screen_shell)!;
@@ -198,8 +198,8 @@ internal sealed partial class Pair(ScreenActivity ui)
         ui.Run(async () => {
             try { await action(); }
             catch (ItemFailedException e) when (e.Cause == TextKey.SettingsSaveFailed) {
-                var submitted = (saved, draft, name, ignores, typedRule, form.Section);
-                ui.TryAgain(() => { if (Alive && submitted == (saved, draft, name, ignores, typedRule, form.Section)) Start(action); });
+                var submitted = (saved, draft, name, editor.Snapshot, form.Section);
+                ui.TryAgain(() => { if (Alive && submitted == (saved, draft, name, editor.Snapshot, form.Section)) Start(action); });
             }
             catch (WarningException e) when (ChangedElsewhere(e)) { await ReadAgain(); throw; } // The host's sentence stands on the page as drawn again.
             finally {
@@ -209,7 +209,7 @@ internal sealed partial class Pair(ScreenActivity ui)
                     page.DescendantFocusability = global::Android.Views.DescendantFocusability.BeforeDescendants;
                     foreach (var part in parts) part.ImportantForAccessibility = global::Android.Views.ImportantForAccessibility.Auto;
                     // A refused field shows its reason only with the focus, which it could not take before.
-                    new[]{nameField,ignoreField}.FirstOrDefault(f => f?.Error != null)?.RequestFocus();
+                    new[]{nameField,editor.Field}.FirstOrDefault(f => f?.Error != null)?.RequestFocus();
                     if (Editing) Bar();
                 }
             }

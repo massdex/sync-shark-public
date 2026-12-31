@@ -146,14 +146,22 @@ internal static class GoogleSignInChecks
         var reconnect = await Connect(account.Bundle);
         Check.Require(reconnect.Sub == subject && reconnect.Bundle == account.Bundle, "File-free reconnect failed");
         subject = "";
-        await Fails<InvalidDataException>(() => signIn.OpenAsync(account.Bundle, ct), TextKey.GoogleAccessRefused);
+        await Fails<HttpRequestException>(() => signIn.OpenAsync(account.Bundle, ct), TextKey.GoogleUnavailable);
         await Fails<InvalidDataException>(() => Connect(account.Bundle), TextKey.GoogleAccessRefused);
+        foreach (var incomplete in new[] { "{}", "[]", """{"access_token":"","token_type":"Bearer"}""", """{"access_token":"fixture-access"}""" })
+        {
+            reply = () => Json(incomplete);
+            await Fails<HttpRequestException>(() => signIn.OpenAsync(account.Bundle, ct), TextKey.GoogleUnavailable);
+            await Fails<InvalidDataException>(() => Connect(account.Bundle), TextKey.GoogleAccessRefused);
+        }
+        reply = () => Json("""{"scope":"openid"}""");
+        await Fails<InvalidDataException>(() => signIn.OpenAsync(account.Bundle, ct), TextKey.GoogleAccessRefused);
         await Refusals(signIn, account.Bundle, Connect, value => reply = value, calls, ct);
         subject = "second";
         reply = () => Json("""{"access_token":"fixture-access","token_type":"Bearer"}""");
         calls.Clear();
         var opened = await signIn.OpenAsync(account.Bundle, ct);
-        Check.Require(opened == (subject, "fixture-access") && calls.SequenceEqual(["/token", "/v1/userinfo"]) &&
+        Check.Require(opened == (subject, "fixture-access", TimeSpan.Zero) && calls.SequenceEqual(["/token", "/v1/userinfo"]) &&
             Connections.CreateGoogleId(opened.Sub) != Connections.CreateGoogleId(account.Sub), "Stale or unverified subject");
     }
 

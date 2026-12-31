@@ -13,6 +13,8 @@ public interface IRemoteReader
     Task<RemoteSeen> ReadOneAsync(string remotePath, CancellationToken ct);
     /// <summary>Lists a subtree in pages, optionally including deleted entries.</summary>
     IAsyncEnumerable<RemotePage> ListAsync(string remotePath, bool includeDeleted, CancellationToken ct);
+    /// <summary>The reader for one scan, which leaves out by the scan's own rules.</summary>
+    IRemoteReader For(PathScope scope) => this;
     /// <summary>When required, prove the entire scan is still current before either side can merge.</summary>
     Func<string?, CancellationToken, Task>? ValidateListing => null;
     /// <summary>One folder's children; retry false fails at once instead of waiting out transport errors, for one-shot checks.</summary>

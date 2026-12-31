@@ -31,6 +31,9 @@ internal sealed class Notices(ScreenActivity ui)
     private NoticeActions actions = null!;
     private NoticeRows items = null!;
     private ListView list = null!;
+    private TextView? first; // Another device's list only: its last row says how many of its notices are here.
+    // What of another device the rows were made of.
+    private (int Arrivals,(string,bool)? Said)? shown;
     internal bool RowsReady=>body.FindViewById(Resource.Id.notice_filter)!.Enabled;
     internal string? Id => pair?.Definition.Id;
     /// <summary>A view of the open sheet, over which a message can stand.</summary>
@@ -45,15 +48,20 @@ internal sealed class Notices(ScreenActivity ui)
         var layout=sheet.LayoutParameters!; layout.Height=ViewGroup.LayoutParams.MatchParent; sheet.LayoutParameters=layout;
         actions=new NoticeActions(ui,this);
         list=body.FindViewById<ListView>(Resource.Id.notice_items)!;
+        if(ui.Away!=null) {
+            var last=new FrameLayout(ui); // Without its text it takes no room.
+            last.AddView(first=new TextView(ui) {Gravity=GravityFlags.Center,Visibility=ViewStates.Gone});
+            list.AddFooterView(last,null,false);
+        }
         list.Adapter=items=new NoticeRows(ui,this,actions);
-        body.FindViewById(Resource.Id.notice_filter)!.Click+=(_,_)=>{if(!working && (ui.Snapshot.Items ?? availablePairs) is {} pairs)new NoticeFilters(ui,this,pairs).Show();};
+        body.FindViewById(Resource.Id.notice_filter)!.Click+=(_,_)=>{if(!working && (ui.Viewed ?? availablePairs) is {} pairs)new NoticeFilters(ui,this,pairs).Show();};
         var bulk=body.FindViewById(Resource.Id.notice_bulk)!;
         bulk.Click+=(_,_)=>{if(!working)actions.Menu(bulk,null);};
         body.FindViewById<Button>(Resource.Id.notice_next)!.Text=T(ClientKey.NoticeNextPage);
         body.FindViewById(Resource.Id.notice_next)!.Click+=(_,_)=>{if(working || next==null)return; LogFiles.Result(LogFiles.Navigate,LogFiles.Requested,nameof(ClientKey.NoticeNextPage)); ui.Run(()=>Load(next));};
         body.FindViewById<TextView>(Resource.Id.notice_title)!.Text=T(ClientKey.Notices);
         body.FindViewById<Button>(Resource.Id.notice_retry_read)!.Text=T(ClientKey.Refresh);
-        body.FindViewById(Resource.Id.notice_retry_read)!.Click+=(_,_)=>{if(working)return; LogFiles.Result(LogFiles.Navigate,LogFiles.Requested,nameof(ClientKey.Refresh)); ui.Run(()=>Load());};
+        body.FindViewById(Resource.Id.notice_retry_read)!.Click+=(_,_)=>{if(working)return; LogFiles.Result(LogFiles.Navigate,LogFiles.Requested,nameof(ClientKey.Refresh)); if(ui.Away!=null)ui.FollowAgain(); else ui.Run(()=>Load());};
         var close=body.FindViewById<ImageButton>(Resource.Id.notice_close)!;
         close.SetImageDrawable(ActivityIcon.Sign(ui,GlyphPaths.Close));
         close.Click+=(_,_)=>overlay.Dismiss();
@@ -70,6 +78,10 @@ internal sealed class Notices(ScreenActivity ui)
     internal void PairsChanged(ScreenHost? host=null)
     {
         if(!overlay.IsShowing)return;
+        if(ui.Away is {} away) {
+            if(shown!=(away.Arrivals,away.Said) || availablePairs==null && ui.Viewed!=null)ui.Run(()=>Load()); // A sheet opened without the host has read nothing yet.
+            return;
+        }
         IEnumerable<(string,string?,long?)> Status(IReadOnlyList<PairInfo> pairs) =>
             pairs.Where(InScope).Select(p=>(p.Definition.Id,p.Definition.LastError,p.Notices));
         // Compare with the requested status: a change back to the displayed count also supersedes it. A read by hand counts too, and one that failed was asked for its status.
@@ -85,10 +97,22 @@ internal sealed class Notices(ScreenActivity ui)
     {
         if(!overlay.IsShowing)return;
         live?.Cancel();
+        var away=ui.Away;
+        if(away!=null) {
+            shown=(away.Arrivals,away.Said);
+            if(ui.Viewed==null) { // Nothing is reported, so there is nothing to choose from either.
+                ShowPending();
+                items.Update(list,[]);
+                body.FindViewById(Resource.Id.notice_empty)!.Visibility=ViewStates.Gone;
+                Reported(away,[],null);
+                if(ui.Snapshot.Items==null)ShowFailure(null,InlineFolderLoad.General);
+                return;
+            }
+        }
         if(refresh==null)ShowPending();
         // A request that runs ends with the page; the source says that a newer read has taken this one's place, which then sends no further request.
         var newest=refresh ?? new CancellationTokenSource();
-        var pairs=ui.Snapshot.Items;
+        var pairs=ui.Viewed;
         reading=(newest,pairs);
         page=(cursor,result); // A newer read goes on from the page and the result this one was asked for.
         try {
@@ -96,8 +120,11 @@ internal sealed class Notices(ScreenActivity ui)
             // A closed sheet reads no further pair.
             var owners=pairs.Where(InScope).Select(p=>p.Definition.Id==changed?.Definition.Id?changed:p).TakeWhile(_=>overlay.IsShowing);
             var source=host ?? ui.Host;
-            var read=await NoticePages.Read((query,replaced)=>{ replaced.ThrowIfCancellationRequested(); return source.Request(ScreenHost.Method(nameof(ItemList)),query); },
-                owners,filter.Page(string.Empty,hidden,null,search),hidden,filter.ReadsCharacters,cursor,ScreenHost.PageSize,newest.Token);
+            // Another device's notices are those of its report: nothing is asked for them, and all stand on one page.
+            var report=away?.News?.Report?.ToDictionary(p=>p.Id);
+            var read=await NoticePages.Read((query,replaced)=>{ replaced.ThrowIfCancellationRequested(); return report==null ? source.Request(ScreenHost.Method(nameof(ItemList)),query) :
+                    Task.FromResult(new ApiResult(ApiResult.Ok,new Page<ItemInfo>(OtherDevices.Notices(report[query.Pair],query,ui.Words.Device),null))); },
+                owners,filter.Page(string.Empty,hidden,null,search),hidden,filter.ReadsCharacters,cursor,report==null ? ScreenHost.PageSize : int.MaxValue,newest.Token);
             if(!overlay.IsShowing || newest.IsCancellationRequested)return;
             var refused=read.Failed is {} reply?InlineFolderLoad.Refused(reply):null;
             if(refused!=null && read.Rows.Count==0)throw refused; // Nothing newer to show in place of the rows.
@@ -108,6 +135,7 @@ internal sealed class Notices(ScreenActivity ui)
             scope=refused!=null?[]:filter.Chosen(reasons,parts,t=>t.Item).Where(t=>t.Item.Actions!=null).ToArray();
             availablePairs=pairs;
             Paint(Targets(read.Rows),result);
+            if(away!=null)Reported(away,owners.ToArray(),report);
             if(refused!=null) {
                 LogFiles.Report(nameof(Notices),refused);
                 ShowFailure(result,refused.Message);
@@ -122,6 +150,22 @@ internal sealed class Notices(ScreenActivity ui)
             if(live==newest)reading=default;
             newest.Dispose();
         }
+    }
+    /// <summary>Says how many of the notices are here, before the filters, and what is to be said about the report.</summary>
+    private void Reported(ShownDevice away,PairInfo[] owners,Dictionary<string,DevicePair>? report)
+    {
+        var total=PairStateMapper.NoticeCount(owners);
+        bool some=owners.Any(p=>p.Notices>0);
+        first!.Visibility=some ? ViewStates.Visible : ViewStates.Gone;
+        first.Text=some ? ClientText.Format(ClientKey.DevicePreview,owners.Sum(p=>(long)report![p.Definition.Id].Preview.Count),(object?)total ?? T(ClientKey.UnknownCount)) : null;
+        if(some) {
+            list.Visibility=ViewStates.Visible;
+            // Without a filter an empty list means that the device sent none of them, not that there are none.
+            if(!Filtered)body.FindViewById(Resource.Id.notice_empty)!.Visibility=ViewStates.Gone;
+        }
+        if(away.Said is not var (text,retry))return;
+        ShowMessage(text);
+        body.FindViewById(Resource.Id.notice_retry_read)!.Visibility=retry ? ViewStates.Visible : ViewStates.Gone;
     }
     private static NoticeRows.Target[] Targets(IEnumerable<(PairInfo Owner,ItemInfo Item)> found) =>
         found.Select(t=>new NoticeRows.Target(t.Owner,t.Item)).ToArray();
@@ -159,12 +203,13 @@ internal sealed class Notices(ScreenActivity ui)
         funnel.ContentDescription=funnel.TooltipText=!active?T(ClientKey.ActivityFilters):string.Join(ui.GetString(Resource.String.row_separator),
             ui.GetString(Resource.String.filters_active),pair?.Definition.Name??T(ClientKey.AllPairs),T(hidden?ClientKey.IgnoredRows:ClientKey.NoticeShowCurrent));
         var bulk=body.FindViewById(Resource.Id.notice_bulk)!;
-        bulk.ContentDescription=string.Format(ui.GetString(Resource.String.bulk_actions),NoticeOffer.Count(scope.Select(t=>t.Item)));
+        bulk.ContentDescription=string.Format(ui.GetString(Resource.String.bulk_menu),NoticeOffer.Count(scope.Select(t=>t.Item)));
         bulk.Visibility=actions.Offered(null).Length==0?ViewStates.Gone:ViewStates.Visible;
         body.FindViewById(Resource.Id.notice_next)!.Visibility=next==null?ViewStates.Gone:ViewStates.Visible;
         items.Update(list,rows);
     }
     // A pair chosen by the page behind the sheet is no filter that hides notices of that pair.
+    private bool Filtered => filter.Active || hidden || !string.IsNullOrEmpty(search);
     private void ShowNothing(bool empty)
     {
         var place=body.FindViewById<FrameLayout>(Resource.Id.notice_empty)!;
@@ -172,7 +217,7 @@ internal sealed class Notices(ScreenActivity ui)
         list.Visibility=empty ? ViewStates.Gone : ViewStates.Visible;
         place.Visibility=empty ? ViewStates.Visible : ViewStates.Gone;
         if(!empty) return;
-        bool filtered=filter.Active || hidden || !string.IsNullOrEmpty(search);
+        bool filtered=Filtered;
         EmptyState.Show(place,T(filtered ? ClientKey.NoticesNoMatch : ClientKey.EmptyNotices),action:filtered ? T(ClientKey.ClearFilters) : null,act:ClearFilters);
     }
 }

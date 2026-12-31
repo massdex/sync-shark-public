@@ -1,13 +1,12 @@
 using System.Globalization;
 using SyncShark.Core.Contracts;
 using System.Buffers;
-using System.ComponentModel;
 using System.Text;
 
 namespace SyncShark.Cli.Shared;
 
-/// <summary>Owns process and run log file I/O, including the shared append and bounded export.</summary>
-// One type: every reader, writer, export and removal of a log goes through the one file-name grammar and one tear format here, so no second log I/O type exists.
+/// <summary>Owns process and run log files: file names, record framing, append and bounded reads.</summary>
+// One type: every reader and writer of a log goes through the one file-name grammar and one tear format here, so no second log I/O type exists.
 public sealed class LogFiles : ILogFiles, ILog, IDisposable
 {
     /// <summary>Outcome and operation for a navigation request, before the destination opens.</summary>
@@ -18,8 +17,6 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
     /// <summary>Records the operation totals and why the set stopped, if it did not finish.</summary>
     public static void Summary(string operation,long done,long failed,string? stop = null,long unknown = 0,long cancelled = 0) =>
         Result(operation,stop ?? LogLine.EndedOutcome,detail:LogLine.OperationCounts(done, failed, unknown, cancelled));
-    internal static string ExportName => "SyncShark-" + ResourceNames.NewId() + ".txt";
-    internal static readonly Guid Downloads = new("374DE290-123F-4565-9164-39C4925E467B"); // FOLDERID_Downloads, KnownFolders.h
     /// <summary>Writes an outcome to the open process log, not to a pair run.</summary>
     public static void Result(string operation, string outcome, string path = "", string detail = "") =>
         LogLine.Result(App, operation, outcome, path, detail);
@@ -27,14 +24,8 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
     public static string Report(string operation, Exception error)
     {
         LogLine.Result(App, operation, error.GetType().Name, error: error);
-        return Ours(error) ? error.Message : Core.Contracts.Text.Get(TextKey.RequestFailed);
+        return Core.Contracts.Text.Ours(error) ? error.Message : Core.Contracts.Text.Get(TextKey.RequestFailed);
     }
-    // .NET and Windows word their failures for programmers; ours is a text that our code wrote.
-    // The thrower tells .NET apart: its assemblies are strong-named and ours are not. An exception that nothing threw, as WPF hands over for a video, has none.
-    // Our code can also throw a failure with the text Windows gives its code, or with none, which .NET then fills in.
-    internal static bool Ours(Exception error) => error.TargetSite?.Module.Assembly.GetName().GetPublicKeyToken() is { Length: 0 }
-        && error.Message != new Win32Exception(error is Win32Exception native ? native.NativeErrorCode : error.HResult & ushort.MaxValue).Message
-        && error.Message != (error.GetType().GetConstructor(Type.EmptyTypes)?.Invoke(null) as Exception)?.Message;
     private readonly ILogFiles? files;
     private readonly string? path;
     private readonly int bufferCharacters;
@@ -111,40 +102,7 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
         try { return bufferCharacters == default ? new StreamWriter(file) : new StreamWriter(file, new UTF8Encoding(false), bufferCharacters); }
         catch { file.Dispose(); throw; }
     }
-    private static FileStream Output(string path, FileMode mode, FileShare share) => new(path, new FileStreamOptions { Mode=mode, Access=FileAccess.Write, Share=share, Options=mode == FileMode.CreateNew ? FileOptions.Asynchronous : FileOptions.None });
-
-    /// <summary>Copies every retained log under the app data root into one new file in the given folder and returns its path.</summary>
-    internal static async Task<string> ExportToAsync(string root, string downloads, int bufferBytes, CancellationToken ct)
-    {
-        var path = Path.Combine(downloads, ExportName);
-        await ExportAsync(ResourceNames.LogDirectory(root), path, bufferBytes, ct);
-        return path;
-    }
-    internal static async Task ExportAsync(string folder, string destination, int bufferBytes, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferBytes);
-        ct.ThrowIfCancellationRequested();
-        await using var output = Output(destination, FileMode.CreateNew, FileShare.None);
-        var buffer = new byte[bufferBytes];
-        IEnumerator<string> paths;
-        try { paths = Directory.EnumerateFiles(folder, ResourceNames.LogPattern).GetEnumerator(); }
-        catch (DirectoryNotFoundException) { return; } // No operation has created the lazy log directory yet.
-        using var entries = paths;
-        while (entries.MoveNext()) {
-            var path = entries.Current;
-            if (LogId(path, out _) == null) continue;
-            await using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferBytes, true);
-            var remaining = source.Length;
-            await output.WriteAsync(Encoding.UTF8.GetBytes(Environment.NewLine + Path.GetFileName(path) + Environment.NewLine), ct);
-            while (remaining > 0) {
-                var chunk = buffer.AsMemory(..(int)Math.Min(buffer.Length, remaining));
-                await source.ReadExactlyAsync(chunk, ct);
-                await output.WriteAsync(chunk, ct);
-                remaining -= chunk.Length;
-            }
-        }
-        await output.FlushAsync(ct);
-    }
+    internal static FileStream Output(string path, FileMode mode, FileShare share) => new(path, new FileStreamOptions { Mode=mode, Access=FileAccess.Write, Share=share, Options=mode == FileMode.CreateNew ? FileOptions.Asynchronous : FileOptions.None });
 
     /// <summary>Resolves one exact pair/run log through the owned file-name grammar and a containment check, or
     /// returns null when an id is empty or cannot be a file name. No directory is created.</summary>
@@ -332,32 +290,6 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
             if (LogId(file.Name, out var pair) is {} id && pair != null) yield return (pair,id,file);
         }
     }
-    internal async Task<(Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string folder,string pair,int buffer,CancellationToken ct) {
-        Api.RepairSpan? latest = null; DateTimeOffset? success = null; bool complete = true;
-        try {
-            foreach (var (id,file) in Retained(folder,pair)) {
-                long from = 0; (long Position, DateTimeOffset Time)? start = null;
-                try {
-                    await foreach (var (line,valid,next) in Positioned(file.FullName,0,file.Length,buffer,ct)) {
-                        var position = from; from = next;
-                        // shortcut: a tear may hide a Repair boundary; recover its span only after a fresh start.
-                        if (valid && line == null) { start = null; continue; }
-                        if (!valid || !RunEvent.TryParseStored(line,out var at,out var evt)) { complete = false; start = null; }
-                        else if (evt.FullRepair) {
-                            if (evt.Outcome == LogLine.InProgressOutcome) start = (position,at);
-                            if (evt.Outcome == LogLine.EndedOutcome) {
-                                if (start is {} marker && (latest == null || at >= latest.EndTime)) latest = new(id,marker.Position,next,at,evt.RepairEnd,marker.Time);
-                                if (evt.SuccessfulRepairEnd && (success == null || at > success)) success = at;
-                                start = null;
-                            }
-                        }
-                    }
-                } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { complete = false; }
-            }
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { complete = false; }
-        return (latest,success,complete);
-    }
-
     private static readonly byte[] TearMarkerBytes = Encoding.UTF8.GetBytes(LogLine.TearMarker);
     private const byte NewLineByte = (byte)'\n';
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -416,7 +348,7 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
     // Older pairs kept their original alphanumeric ids.
     internal static bool IsPairId(string id) => id.Length != 0 && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c));
     // Process logs have no pair.
-    private static string? LogId(string path, out string? pair) {
+    internal static string? LogId(string path, out string? pair) {
         var ids = Path.GetFileNameWithoutExtension(path).Split(ResourceNames.LogNameSeparator);
         pair = ids.Length == 1 ? null : ids[0];
         if (pair != null && (ids.Length != 2 || !IsPairId(pair))) return null;
@@ -425,38 +357,4 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
             Guid.TryParseExact(id,ResourceNames.IdFormat,out _) ? id : null;
     }
 
-    /// <summary>Deletes the engine's run logs (files with the log extension directly in the folder, not recursive)
-    /// whose last write is older than the retention period. Reports each failure and continues with other logs. A missing folder prunes nothing.</summary>
-    public void Prune(string folder, TimeSpan olderThan, DateTimeOffset now, Action<Exception> report, ILog? logSink = null)
-    {
-        var logs = new DirectoryInfo(folder);
-        try
-        {
-            foreach (var log in logs.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
-            {
-                try
-                {
-                    if (log.Name.EndsWith(ResourceNames.ActivitySuffix,StringComparison.Ordinal)) {
-                        var source=log.FullName[..^ResourceNames.ActivitySuffix.Length];
-                        if (!Owned(source)) continue;
-                        try { File.GetAttributes(source); }
-                        catch (FileNotFoundException) { log.Delete(); }
-                    } else if (log.Name.EndsWith(ResourceNames.LogExtension,OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) && now.UtcDateTime - log.LastWriteTimeUtc > olderThan) {
-                        log.Delete();
-                        if (Owned(log.Name)) File.Delete(log.FullName+ResourceNames.ActivitySuffix);
-                        logSink.Result(nameof(Prune), nameof(File.Delete), log.Name);
-                    }
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    if (logSink == null) report(error); else logSink.Result(nameof(Prune), error.GetType().Name, log.Name);
-                }
-            }
-        }
-        catch (DirectoryNotFoundException) { } // The lazy log directory does not yet exist.
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            report(error);
-        }
-    }
 }

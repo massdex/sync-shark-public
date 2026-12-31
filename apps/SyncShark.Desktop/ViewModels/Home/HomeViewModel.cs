@@ -28,9 +28,20 @@ public sealed class HomeViewModel : ViewModelBase
             ()=>new(SelectedPairId,displayed,Show,Period,Account(),status.Host,shownHome && !starting && Usable),
             pair=>{ var open=Away ? null : Command(()=>openPairs(pair.Definition.Id)); var here=Away ? null : pair.Definition; return row=>{row.OpenPairCommand=open;row.WithPathActions(here,external);}; },
             error=>ErrorMessage=error,devices);
-        history.PropertyChanged+=(_,e)=>{ OnPropertyChanged(e.PropertyName); OnPropertyChanged(nameof(EmptyText)); };
+        history.PropertyChanged+=(_,e)=>{
+            OnPropertyChanged(e.PropertyName); OnPropertyChanged(nameof(EmptyText));
+        };
         history.NeedsReload+=Reload;
-        if(devices!=null) devices.PropertyChanged+=(_,_)=>OnPropertyChanged(nameof(EmptyText));
+        history.WorkRead+=UpdateActivity;
+        RetryHistory = Command(() => {
+            global::SyncShark.Cli.Shared.LogFiles.Result(global::SyncShark.Cli.Shared.LogFiles.Navigate, global::SyncShark.Cli.Shared.LogFiles.Requested, ClientKey.Retry.ToString());
+            Reload();
+        });
+        if(devices!=null) devices.PropertyChanged+=(_,e)=>{
+            if(e.PropertyName==nameof(devices.WaitReason) && !CountdownEnabled) UpdateActivity(); // The one clock also counts the picked device's wait, on every page.
+            if (e.PropertyName is not (nameof(devices.Loading) or nameof(devices.Message))) return;
+            foreach(var name in new[]{nameof(PairState),nameof(EmptyText),nameof(FirstRead),nameof(RefreshingCounts),nameof(PartialStatus)}) OnPropertyChanged(name);
+        };
         Notices=new NoticesViewModel(host,dialogs,external,hasPicker:false,settings:settings) { Devices=devices, PreviewPairs=()=>shownHome ? displayed : null };
         OpenCount=Command<int>(category=>openActivity?.Invoke(SelectedPairId,ActivityFilter.FileChanges,Period,category),()=>openActivity!=null);
         TogglePause=Bind(duration=>PausePair(Selected?.Definition.Rules.Paused != true, duration), _=>CanPause);
@@ -46,6 +57,10 @@ public sealed class HomeViewModel : ViewModelBase
     private bool Usable => HostConnectionStateMapper.IsUsable(HostConnectionStateMapper.Map(status));
 
     private bool Away => devices?.Away==true;
+    /// <summary>The window's choice of device.</summary>
+    public DeviceChoice? Devices => devices;
+    /// <summary>Whether nothing of another device is here to show while it is still being read.</summary>
+    public bool FirstRead => devices?.Loading==true && displayed.Count==0;
     /// <summary>The first shown day.</summary>
     internal DateTime Since => history.Since;
     /// <summary>What an empty list of activity says; of another device it claims no match only once everything of the period was read.</summary>
@@ -58,12 +73,14 @@ public sealed class HomeViewModel : ViewModelBase
     public string Period { get => period; set { if (SetProperty(ref period,value)) Reload(); } }
     public string Show { get => show; set { if (SetProperty(ref show,value)) Reload(); } }
     public bool Reading => history.Reading;
+    /// <summary>Reads this page again without asking the other device to send anything.</summary>
+    public AsyncRelayCommand RetryHistory { get; }
     /// <summary>Show the Changes loader only until this scope has counts.</summary>
     public bool LoadingCounts => history.LoadingCounts;
-    /// <summary>Show the header loader while a read replaces counts shown before it started.</summary>
-    public bool RefreshingCounts => history.RefreshingCounts;
+    /// <summary>Show the header loader while a read replaces counts shown before it started, and while more of another device is read behind them.</summary>
+    public bool RefreshingCounts => history.RefreshingCounts || devices?.Loading==true && displayed.Count!=0 && !LoadingCounts;
     /// <summary>The partial-result message while counts are incomplete; null while counting or complete.</summary>
-    public string? PartialStatus => history.ReadState==HomeReadState.Partial ? ClientText.Get(ClientKey.HomePartial) : null;
+    public string? PartialStatus => history.ReadState==HomeReadState.Partial && devices?.Loading!=true && (!Away || !HasError && devices?.Message==null) ? ClientText.Get(ClientKey.HomePartial) : null;
     public string Progress => Reading ? ClientText.Get(ClientKey.HomeCounting) : PartialStatus ?? string.Empty;
     /// <summary>The period's completed changes by category, in category order, each the link to Activity filtered to that category.</summary>
     public IReadOnlyList<HomeCount> Counts => history.Counts;
@@ -104,7 +121,24 @@ public sealed class HomeViewModel : ViewModelBase
     public string PairState => Card?.Headline ?? (Away && displayed.Count==0 ? devices!.EmptyText(ClientKey.EmptyPairs) : StateText(displayed, Selected));
     private string StateText(IReadOnlyList<PairInfo> pairs, PairInfo? pair) {
         var state=TrayStateMapper.Map(status,starting,pairs);
-        return Away ? OtherDevices.StateText(state, pair) : PairStateMapper.StateText(state, pair);
+        if(state==TrayState.Paused && pair!=null) return PausedText(pair);
+        var word=Away ? OtherDevices.StateText(state, pair) : PairStateMapper.StateText(state, pair);
+        return pair?.Definition.Rules is {Paused:true,ResumeAt:not null} && word==ClientText.Get(ClientKey.Notices) ? ClientText.Format(ClientKey.HomeJoined,word,PausedText(pair)) : word;
+    }
+    // The state word, with the end of a timed pause; the date only when it ends on another day.
+    private static string PausedText(PairInfo pair) {
+        var word=ClientText.Get(ClientKey.PausedState);
+        if(pair.Definition.Rules.ResumeAt?.LocalDateTime is not {} end) return word;
+        var time=end.ToShortTimeString();
+        return ClientText.Format(ClientKey.PauseEnds,word,end.Date==DateTime.Today ? time : ClientText.Format(ClientKey.RowNameFormat,end.ToShortDateString(),time));
+    }
+    // The row of a pair that is paused, held or failed, in this order; null for a pair at rest.
+    private static (int Rank,HomeActivityCard Card)? Halted(PairInfo pair,string word) {
+        var paused=pair.Definition.Rules.Paused;
+        if(!PairStateMapper.ShowsActivity(pair) && (!paused || PairStateMapper.Map([pair with {Notices=0}])==TrayState.NeedsAttention))
+            return (2,new(word,Contents:pair.ProblemText,Reason:pair.ProblemText));
+        if(paused) return (0,new(PausedText(pair)));
+        return !pair.Running && pair.HoldReason is {} hold ? (1,new(hold)) : null;
     }
     public TrayState State => TrayStateMapper.Map(status,starting,displayed);
 
@@ -118,8 +152,6 @@ public sealed class HomeViewModel : ViewModelBase
     public void Refresh(bool refreshNotices=false) {
         RefreshSelection(host.Pairs,false,refreshNotices);
     }
-    /// <summary>Shows what has arrived from the picked device.</summary>
-    internal Task ShowArrived() { RefreshSelection(host.Pairs,picked:true); return history.Load; }
     /// <summary>Empties the page for another device's pairs.</summary>
     internal void Clear(bool leaves) {
         ClearError(); if(leaves) Output=string.Empty; OnPropertyChanged(nameof(Output)); selectedId=null;
@@ -133,7 +165,7 @@ public sealed class HomeViewModel : ViewModelBase
         bool changed=newId || membershipChanged || displayed.Zip(rows).Any(x=>x.First.Definition.Name!=x.Second.Definition.Name ||
             x.Second.CurrentLog!=null && x.Second.CurrentLog!=x.First.CurrentLog);
         bool noticesChanged=!displayed.Select(p=>(p.Definition.Name,p.Notices)).SequenceEqual(rows.Select(p=>(p.Definition.Name,p.Notices)));
-        displayed=rows; selectedId=next; OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(SinglePair)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(EmptyText));
+        displayed=rows; selectedId=next; OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(SinglePair)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(EmptyText)); OnPropertyChanged(nameof(FirstRead)); OnPropertyChanged(nameof(RefreshingCounts));
         var options=PairOption.For(PairOptions,pairs,next,true); bool newOptions=!ReferenceEquals(options,PairOptions);
         if(newOptions) { PairOptions=options; OnPropertyChanged(nameof(PairOptions)); }
         if(newOptions || newId) OnPropertyChanged(nameof(SelectedPairId));
@@ -151,7 +183,7 @@ public sealed class HomeViewModel : ViewModelBase
     internal void StopHistory() { history.Stop(); Notices.StopPreview(); }
     internal void Reload()
     {
-        ClearError();
+        if (!Away) ClearError();
         StopHistory();
         if(!shownHome) return;
         Notices.Refresh();
@@ -165,7 +197,7 @@ public sealed class HomeViewModel : ViewModelBase
     private HomeActivityCard? card;
     internal event Action<string>? Announce;
     internal bool CountdownEnabled => countdown.IsEnabled;
-    /// <summary>The observed operations in picker order. Each operation carries its pair label.</summary>
+    /// <summary>The observed operations in picker order, each with its pair label; All pairs adds the paused, held and failed pairs below them.</summary>
     public IReadOnlyList<KeyValuePair<string,HomeActivityCard>> Operations { get; private set; } = [];
     public HomeActivityCard? Card { get=>card; private set {
         var old=card; if(!SetProperty(ref card,value)) return;
@@ -187,19 +219,28 @@ public sealed class HomeViewModel : ViewModelBase
     internal void UpdateActivity(DateTimeOffset now) {
         var visible=shownHome && !starting && Usable;
         var cards=new List<KeyValuePair<string,HomeActivityCard>>();
-        var next=new Dictionary<string,string>(); var changed=new List<string>(); bool ticking=false;
+        var halted=new List<(int Rank,KeyValuePair<string,HomeActivityCard> Row)>();
+        var next=new Dictionary<string,string>();
+        var changed=new List<string>();
+        bool ticking=devices?.Wait(now)==true;
+        var working=Recent.OfType<RunLineRowViewModel>().Where(row=>row.Line.IsWorking).ToLookup(row=>row.Line.Pair,row=>row.Line);
         if(visible) foreach(var pair in displayed) {
-            string? headline=null;
-            if(HomeActivityCard.Summary(pair,now,ClientText.Format(ClientKey.ThisDevice,DesktopText.Device),DesktopText.Device) is {} operation) {
+            string headline;
+            var latest=HomeActivityCard.Latest(pair,working[pair.Definition.Id],history.SamplingFailed,history.MoreWork);
+            if(HomeActivityCard.Summary(latest,now,ClientText.Format(ClientKey.ThisDevice,DesktopText.Device),DesktopText.Device) is {} operation) {
                 headline=operation.Headline;
-                cards.Add(new(pair.Definition.Name,operation));
-                ticking |= HomeActivityCard.CountsDown(pair,now);
+                if(SinglePair || pair.Activity!.Kind!=global::SyncShark.Core.Contracts.PairActivityKind.Idle) cards.Add(new(pair.Definition.Name,operation));
+                ticking |= operation.Running!=null || HomeActivityCard.CountsDown(pair,now);
             }
-            headline ??= StateText([pair],pair);
+            else {
+                headline=StateText([pair],pair);
+                if(!SinglePair && Halted(pair,headline) is {} row) halted.Add((row.Rank,new(pair.Definition.Name,row.Card)));
+            }
             var label=HostOutcomeText.ForPair(pair.Definition.Name,headline);
             next.Add(pair.Definition.Id,label);
             if(headlines.GetValueOrDefault(pair.Definition.Id)!=label) changed.Add(label);
         }
+        cards.AddRange(halted.OrderBy(h=>h.Rank).Select(h=>h.Row));
         Card=SinglePair && cards.Count!=0 ? cards[0].Value : null;
         if(!Operations.SequenceEqual(cards)) { Operations=cards; OnPropertyChanged(nameof(Operations)); }
         countdown.IsEnabled=ticking;

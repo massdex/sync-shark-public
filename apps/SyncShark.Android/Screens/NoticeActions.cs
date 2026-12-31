@@ -20,6 +20,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
     private static readonly NoticeAction[] Roots=[new(OptionKeys.KeepValue,ClientKey.ConfirmKeepRoots),new(OptionKeys.FirstSyncValue,ClientKey.ConfirmResetRoots)];
     internal NoticeAction[] Offered(Target? target)
     {
+        if(ui.Away!=null)return []; // A notice of another device is only read here.
         if(target!=null)return NoticeFilter.OffersRootChoices(target.Item,notices.hidden)?Roots:
             Choices.Where(c=>NoticeOffer.Row(target.Item,notices.hidden,c.Word))
                 .Select(c=>c==NoticeAction.MuteFile && target.Item.IsFolder ? NoticeAction.MuteFolder : c).ToArray();
@@ -68,7 +69,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         notices.live?.Cancel();
         try { await work(); }
         catch (global::SyncShark.Core.Contracts.ItemFailedException e) when (e.Cause == global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed) {
-            ui.TryAgain(() => ui.Run(() => Busy(work)));
+            ui.TryAgain(() => ui.Run(() => Busy(work)), notices.overlay.IsShowing);
         }
         catch (Exception e) when (InlineFolderLoad.Expected(e)) {
             await notices.Load(result:LogFiles.Report(nameof(NoticeActions),e));
@@ -96,7 +97,8 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         if(!set && NoticeFilter.OffersRootChoices(item,notices.hidden)) {
             var accounts=await Pair.Accounts(ui);
             if(!notices.overlay.IsShowing)return;
-            if(await Pair.AcceptExisting(ui,owner.Definition,accounts,c.Word==OptionKeys.KeepValue,FirstSyncChoice.DefaultDiffers,FirstSyncChoice.DefaultOneSide) is {} updated)
+            // The notice says why its pair is stopped, also when the pair was read after it had recovered.
+            if(await Pair.AcceptExisting(ui,owner.Definition with {LastError=item.Code},accounts,c.Word==OptionKeys.KeepValue,FirstSyncChoice.DefaultDiffers,FirstSyncChoice.DefaultOneSide) is {} updated)
                 await notices.Load(changed:owner with {Definition=updated,ProblemText=null});
             return;
         }
@@ -136,11 +138,17 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         var method=ScreenHost.Method(nameof(ItemRename));
         async Task<RenameLine> Line(RenameLine asked)=>(await Preview<ItemRename,RenameLine>(method,new(id,[asked],true))).Items.Single();
         var first=await Line(notice);
-        if(first.Outcome==NoticeActionResult.Changed) { await notices.Load(result:T(ClientKey.NoticeChanged)); return; }
+        if(first.Outcome==NoticeActionResult.Changed) {
+            LogFiles.Result(nameof(ClientKey.Rename),NoticeActionResult.Changed);
+            await notices.Load(result:T(ClientKey.NoticeChanged)); return;
+        }
         if(!notices.overlay.IsShowing)return;
         PairBrowser.AskName(ui,RenameCheck.Explanation([first],DeviceWords.Device)!,async name=>{
             var line=await Line(first with {NewName=name,Outcome=null});
-            if(RenameCheck.Status(line,name) is {} wrong)return wrong;
+            if(RenameCheck.Status(line,name) is {} wrong) {
+                LogFiles.Result(nameof(ClientKey.Rename),ApiResult.Refused);
+                return wrong;
+            }
             ui.Run(()=>Busy(async()=>{
                 var reply=await ui.Host.Request(method,RenameCheck.Confirm(id,[line]));
                 await notices.Load(result:reply.IsOk() ? NoticePreview.Result(ScreenHost.Value<NoticeActionResult>(reply.Value),true,DeviceWords.Device) : ScreenHost.Failure(reply));
@@ -194,7 +202,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         }
         await notices.Load(result:said==null ? Total() : counts.Count==0 ? said : ClientText.Format(ClientKey.HomeDetailPair,Total(),said));
         // The new previews hold what is still to be done, of every pair.
-        if(retry && again!=null)ui.TryAgain(again);
+        if(retry && again!=null)ui.TryAgain(again,notices.overlay.IsShowing);
         string Total()
         {
             if(state)return NoticePreview.Result(new(counts,notDone),false,DeviceWords.Device);

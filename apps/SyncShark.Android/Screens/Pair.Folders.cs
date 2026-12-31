@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Threading.Tasks;
-using Android.App;
 using Android.OS;
 using Android.Widget;
 using SyncShark.Cli.Shared;
@@ -31,56 +30,15 @@ internal sealed partial class Pair
         browser.Show(path,query,keep => { EndFolderPage(keep); form.RestorePosition(returnTo); }, FolderPageChanged);
     }
     internal async Task<FolderStates> Preview(string id, params FolderStateChange[] changes) => ScreenHost.Value<FolderStates>(await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsExclude),new SetExclusion(id,changes,Preview:true)));
-    private LinearLayout? pending, rules;
+    private LinearLayout? pending;
+    internal void RefreshInherited() { if (Alive && Editing && editor.Field != null) editor.RefreshInherited(); }
     private void RenderExclusions()
     {
         if (Moving) ui.Label(ui.GetString(Resource.String.editor_moving),form.Fields);
-        ignoreField = form.Field(ClientText.Get(ClientKey.RuleInputHint),typedRule,true,!Moving,s=>{ typedRule=s; Bar(); });
-        ((Google.Android.Material.TextField.TextInputLayout)ignoreField.Parent!.Parent!).PlaceholderText = ClientText.Get(ClientKey.RuleExample);
-        ui.Label(ClientText.Get(ClientKey.RulesHint),form.Fields).SetTextAppearance(Resource.Style.RowText);
-        form.Button(ClientText.Get(ClientKey.Add),() => { if (AddRules(typedRule)) ignoreField.Text = ""; }).Enabled = !Moving;
-        rules = form.Card(ClientText.Get(ClientKey.RulesLabel)); RuleRows();
-        var common = form.Card(ClientText.Get(ClientKey.CommonRules));
-        foreach (var (label,detail,values) in new (ClientKey,ClientKey?,ClientKey)[] { (ClientKey.TempRules,null,ClientKey.TempRuleValues), (ClientKey.WindowsRules,ClientKey.WindowsRulesDetail,ClientKey.WindowsRuleValues), (ClientKey.NodeRules,null,ClientKey.NodeRuleValues) })
-            Row(common,ClientText.Get(label),detail is {} more ? ClientText.Get(more) : null,GlyphPaths.Add,ClientKey.Add,() => AddRules(ClientText.Get(values)));
+        editor.Show(form,Moving,Bar,ClientKey.PairRulesLabel);
         pending = Moving || Fresh ? null : form.Card(ClientText.Get(ClientKey.ExclusionListLabel));
         // The rows show ticks made before, and a choice in a row is made over them.
         if (projectUnchanged) Start(async () => { await StageTicks(); if (Alive) PendingRows(); }); else PendingRows();
-    }
-    // A row of the Exclusions tab, with one action when the rules can change. Without a tap the action is shown greyed out.
-    private global::Android.Views.View Row(LinearLayout card,string title,string? detail,string? sign = null,ClientKey action = default,Action? tap = null)
-    {
-        var row = ListRow.Create(card); ListRow.Bind(row,null,title,detail); row.SetPaddingRelative(0,0,0,0);
-        row.FindViewById<TextView>(Resource.Id.row_detail)!.SetMaxLines(int.MaxValue);
-        row.FindViewById(Resource.Id.row_icon)!.Visibility = global::Android.Views.ViewStates.Gone;
-        if (string.IsNullOrEmpty(detail)) row.FindViewById(Resource.Id.row_detail)!.Visibility = global::Android.Views.ViewStates.Gone;
-        if (sign != null && !Moving) {
-            var button = PairEditorView.Sign(ui,ListRow.Trailing(row),sign,ClientText.Get(action),tap == null ? null : _=>tap());
-            if (tap == null) { button.Enabled = false; button.Alpha = PairChoices.Unavailable; }
-            button.ContentDescription = string.Join(ui.GetString(Resource.String.row_separator),ClientText.Get(action),title);
-        }
-        card.AddView(row); return row;
-    }
-    private void RuleRows()
-    {
-        if (rules == null) return;
-        rules.RemoveAllViews();
-        var list = IgnoreRule.ParseForEdit(ignores);
-        foreach (var rule in list)
-            Row(rules,IgnoreRule.Format(rule),ClientText.Get(rule.Kind switch {
-                IgnoreRule.KindName.FileExtension => ClientKey.FileExtension, IgnoreRule.KindName.FileName => ClientKey.FileName,
-                IgnoreRule.KindName.FolderName => ClientKey.RuleFolders, IgnoreRule.KindName.FileNamePrefix => ClientKey.FileNamePrefix,
-                _ => throw new System.Diagnostics.UnreachableException() }),GlyphPaths.Close,ClientKey.Remove,
-                () => { ignores = PairDraft.IgnoreText(list.Where(r => r != rule)); RuleRows(); Bar(); });
-        // The rule that holds in every pair. It is only shown: it is not in the text of the rules, so no Save stores it.
-        Row(rules,IgnoreRule.Format(IgnoreRule.Reserved),global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason),GlyphPaths.Close,ClientKey.Remove);
-    }
-    // A rule that cannot be read stays in its field with the reason.
-    private bool AddRules(string typed)
-    {
-        try { ignores = PairDraft.IgnoreText(PairDraft.Ignores(ignores,typed)); }
-        catch (System.IO.InvalidDataException e) { if (ignoreField != null) ignoreField.Error = e.Message; else ui.Message(e.Message); return false; }
-        RuleRows(); Bar(); return true;
     }
     private void PendingRows()
     {
@@ -89,7 +47,7 @@ internal sealed partial class Pair
         foreach (var path in saved.Rules.Shown.Select(r => r.Path).Union(folders.Staged.Keys,PathNames.Comparer)) {
             var state = folders.Displayed(path,false,saved,listings);
             var prefix = ui.GetString(Changes(path,state) ? Resource.String.editor_pending : Resource.String.editor_saved_rule);
-            var button = Row(pending,path,string.Join(ui.GetString(Resource.String.row_separator),prefix,FolderChangeText.StateName(state,DeviceWords.Device)));
+            var button = SettingsCard.Row(pending,path,string.Join(ui.GetString(Resource.String.row_separator),prefix,FolderChangeText.StateName(state,DeviceWords.Device)));
             button.Click+=(_,_)=>ui.Run(()=>EditFolder(path));
             button.LongClick+=(_,e)=>{e.Handled=true; HistoryMenu.Show(button,()=>((PairActivity)ui).History(saved.Id,path,true));};
         }

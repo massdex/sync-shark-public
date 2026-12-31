@@ -5,7 +5,7 @@ using Massdex.SyncShark.Desktop.Text;
 namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 
 /// <summary>The shared preview of Rename in Dropbox and Swap character: one line per target with its editable new name, the clash count, a
-/// display-only search and "Show only clashes"; notices that cleared meanwhile are dropped. Every edit previews the whole set again; Confirm sends exactly the lines the last preview admitted.
+/// display-only search and "Show only name conflicts"; notices that cleared meanwhile are dropped. Every edit previews the whole set again; Confirm sends exactly the lines the last preview admitted.
 /// The box shows before the first preview answers; a preview that admits nothing says why in the box.</summary>
 public sealed class RenameForm : ViewModelBase
 {
@@ -28,7 +28,7 @@ public sealed class RenameForm : ViewModelBase
     public string? Explanation => RenameCheck.Explanation([.. Lines.Select(l => l.Line)], DesktopText.Device);
     public string Search { get => search; set { if (SetProperty(ref search, value)) Show(keep: false); } }
     public bool ShowOnlyClashes { get => showOnlyClashes; set { if (SetProperty(ref showOnlyClashes, value)) Show(keep: false); } }
-    /// <summary>The lines search and Show only clashes display; neither changes what Confirm sends.</summary>
+    /// <summary>The lines search and Show only name conflicts display; neither changes what Confirm sends.</summary>
     public IReadOnlyList<RenameRow> Shown { get; private set; } = [];
     // The list is published only when its rows change, and a preview takes no shown row away: either would take the keyboard from the box being typed in.
     private void Show(bool keep)

@@ -127,6 +127,8 @@ internal sealed class AppUpdates(Main ui, LinearLayout card, CancellationToken v
             _ => ClientText.Get(ClientKey.HomeDownload)
         };
         if (part is double fraction) text += " · " + fraction.ToString("P0");
+        // A download that waits keeps the numbers of its last transfer.
+        if (sample.Status != DownloadStatus.Running) return text;
         if (sample.Rate > 0) text += string.Format(ui.GetString(Resource.String.update_speed), ClientText.FormatSize((ulong)sample.Rate));
         if (sample.Seconds is double seconds) text += string.Format(ui.GetString(Resource.String.update_eta), seconds);
         return text;

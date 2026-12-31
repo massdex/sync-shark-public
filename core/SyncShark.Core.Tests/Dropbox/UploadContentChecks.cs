@@ -70,7 +70,7 @@ internal static class UploadContentChecks
         var upload = Provider(BoundApi(http, clock)).UploadAsync([Large(content)], default);
         return (await Retried(upload, clock)).Single();
     }
-    private static async Task<T> Retried<T>(Task<T> upload, FakeTimeProvider clock)
+    internal static async Task<T> Retried<T>(Task<T> upload, FakeTimeProvider clock)
     {
         await Check.Within("the end of a broken upload", async ct =>
         {
@@ -250,7 +250,7 @@ internal static class UploadContentChecks
 
     /// <summary>A file of any size without its bytes in memory: each byte is the number of its MiB.
     /// Written bytes are only counted.</summary>
-    private sealed class SyntheticFile(long size, Action? closed = null) : Stream
+    internal sealed class SyntheticFile(long size, Action? closed = null) : Stream
     {
         private Action? _closed = closed;
         protected override void Dispose(bool disposing)
@@ -562,5 +562,6 @@ internal static class UploadContentChecks
         await BrokenBesideReady();
         await LostPart();
         await ReleasedBetweenParts();
+        await JoinedUploadChecks.Run();
     }
 }

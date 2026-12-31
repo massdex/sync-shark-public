@@ -1,46 +1,64 @@
 # Structure debt register
 
 ## apps/SyncShark.Desktop/ViewModels/ShellViewModel.cs
-<!-- spec-source: 19437730a75e~f3c76d9e7439~a8bba4f2de7e~42ad659938d3~3ae03abc7ef7~7845 -->
+<!-- spec-source: 15d40e52aff6~21b82c23c92c~189f344b22fc~35108b272448~f7675e3cca5e~dba1 -->
 
 ## core/SyncShark.Cli/Shared/LogFiles.cs
-<!-- spec-source: d22b261dd3fe~aac2b7fe2b9d~36bfc17c9875~7ed247b06e29~4deb90a13580~f4c6 -->
+<!-- spec-source: f2b0739c3a9a~a44c2acff822~faa46309af90~2d22204b4192~128e60d3fe66~fb69 -->
 
 ## core/SyncShark.Core/Act/Actor.Batch.cs
-<!-- spec-source: 381f383a63fb~03d7096fae3e~a566232a7c3f~e285b80dd157~47990631effa~2a73 -->
-
-## core/SyncShark.Core/LocalFeed/VolumeFeed.cs
-<!-- spec-source: c4cadef6b178~3a29feaa49ff~1b4108f680e7~f9463baaffbb~6e0312a1a651~a5ee -->
+<!-- spec-source: 2ac28ceeddc2~829905e7f10d~e11feaba1334~27abf4d1f771~efa03c363d2b~e1e9 -->
 
 ## core/SyncShark.Core/Loop/PairLoop.Ranges.cs
-<!-- spec-source: 34ccb45bf206~8aa2650ed1e2~fb49e11e1527~a782f428bdda~468fe2bad56b~c898 -->
+<!-- spec-source: e6a392eb8523~c6df902c646d~2e646cb3e674~4f3c35eee966~672b5ca3e717~019d -->
 
 ## core/SyncShark.Core/Loop/PairLoop.cs
-<!-- spec-source: 61054f8a15e7~37a918fb3d48~6db076418d30~053556ec615b~b2486e5570ce~9c81 -->
+<!-- spec-source: 398207002f3a~a1f3c1963ca5~6777d668293d~8b202c93dce1~63f738527704~4656 -->
 
 ## core/SyncShark.Core/Store/Db.cs
-<!-- spec-source: d40634faa7c4~e3043d675466~8e73b1701864~fe09be46a027~04e596efc2c6~fc50 -->
+<!-- spec-source: e3296cbba6e4~2bdf705eb006~79c9ff3d9797~f81096be762d~f0d1f4fe77da~e589 -->
 
 ## core/SyncShark.Core/Store/ObservedStore.cs
-<!-- spec-source: 157ce34f0ec2~9d68e87076db~047b465c6ea0~49c59b36d9a4~b4b7f22482c9~6fa4 -->
+<!-- spec-source: 02baacb1d26a~dd411ed20f4d~bbf99ae133a4~f1baf9dabab0~72eb51c4698b~7dde -->
 
 ## core/SyncShark.Host/Devices/DeviceHistory.cs
-<!-- spec-source: 9ab9c969636a~0225ac766aec~81df38cbbafd~db8e33079193~7bce4d894ce0~dad8 -->
+<!-- spec-source: 753f84c222ad~6f71fe70a10b~6658a3c9a3b0~f3e45e65f5d6~11e5abd2f96d~e537 -->
 
 ## core/SyncShark.Host/Host.cs
-<!-- spec-source: 269bb275e048~33965a539e47~934ad7267b99~0f3f062c1910~0c3bc89da908~0300 -->
+<!-- spec-source: b623c88c66f0~bea12d39c798~b73ae3eec4df~084593889fbf~903f030bdbc4~5310 -->
 
 ## core/SyncShark.Host/Presentation/ActivityReader.cs
-<!-- spec-source: 7998d349b77f~c4cc073f3fe3~ad54fbcb82bf~36fb9da70b77~7917ce59fc33~8ea1 -->
+<!-- spec-source: 82661bf3f40a~b0d19224c67d~10c292abf690~4cb2312f2deb~e0da931f87b4~79c2 -->
 
 ## core/SyncShark.Host/RunReader.cs
-<!-- spec-source: 02fd2b89c78c~d7ea5e22d6c5~59e9ba91522b~c7d0aa2a9418~5e399507e107~6cd9 -->
+<!-- spec-source: c2d41b7d50a7~d3158d2cc254~672a5daf9f91~435e828e189f~cc7055e454bc~3e89 -->
 
 ## apps/SyncShark.Desktop/ViewModels/Runs/DeviceChoice.cs
-<!-- spec-source: 788cd70d3753~e53370f85da3~a55502d855ab~6e740bf2f0d8~c3a2f8517cd5~df45 -->
+<!-- spec-source: 3cbf306b8167~3cb151321269~eaa2d6bb45db~0e50c569691e~2a657477547c~a8be -->
 
 ## core/SyncShark.Core/Store/PairStore.cs
-<!-- spec-source: c0e41f5801d8~7f43f757af6e~47ad4b2b9d85~8812fc7f250f~15bdcf16470a~edcf -->
+<!-- spec-source: c20884a9676c~01a02853f6ac~2aca81d5fcb1~9fe6f9feb46c~8d75c4e6a4a2~d3ba -->
 
 ## core/SyncShark.Host/Devices/ActivitySender.cs
 <!-- spec-source: 9b4f72e93d48~f8f8f2d784fc~656345bea05d~572c5819d0c8~89532af25afc~9993 -->
+
+## apps/SyncShark.Android/Screens/Main.cs
+<!-- spec-source: 39f5ed1d5061~6dcddaef0c47~a38f27d9fadb~8d56ecb93c79~a91976ff53bc~3e6e -->
+
+## apps/SyncShark.Android/Storage/ChangeObserver.cs
+<!-- spec-source: c597123df220~9fd7c4b61650~bcec268af94c~e214aa10fd2f~31fc7226f2d7~70ef -->
+
+## apps/SyncShark.Android/Storage/PrivateBin.cs
+<!-- spec-source: 8a32fa30d14d~fa935352f0a6~cb01f89bd03b~475035862e0e~8cf2e0e6c9be~e4d0 -->
+
+## apps/SyncShark.Desktop/ViewModels/Tray/TrayViewModel.cs
+<!-- spec-source: d183bb45ddba~d1090e611d6c~ff13cddfd6dc~df70d850657b~3eafd94fb51b~d347 -->
+
+## core/SyncShark.Core/Act/Actor.Online.cs
+<!-- spec-source: 73a151c013e3~53309bd874e6~964fc7154044~5b28a6c59e84~86d557865f25~0af2 -->
+
+## apps/SyncShark.Android/Storage/LocalWrites.cs
+<!-- spec-source: 97f09db8b585~6ad3f6684f91~a3d675e68fd4~d091fb9c650f~1c9e827c1909~ad4f -->
+
+## core/SyncShark.Core/Act/RecycleBin.cs
+<!-- spec-source: 5cfc139b3a63~c87caf561bda~a083dacd8948~b1f3169080d6~24f7db80a8c0~7104 -->

@@ -14,9 +14,13 @@ namespace SyncShark.Android.Storage;
 /// <summary>Keeps displaced versions in private, no-backup storage. Retention starts at recycling, not the source mtime.</summary>
 public sealed class PrivateBin(string dataRoot, ILog? appLog = null)
 {
-    private readonly string root = Path.Combine(dataRoot, ResourceNames.RootBinFolder);
+    internal static string Folder(string dataRoot) => Path.Combine(dataRoot, ResourceNames.RootBinFolder);
+    private readonly string root = Folder(dataRoot);
     // Trim cannot remove a copy between the flush and removal of its original, and nothing removes a version while it is read.
     private static readonly SemaphoreSlim custody = new(1, 1);
+
+    /// <inheritdoc cref="ILocalFiles.BinMoved"/>
+    internal Action<string, long>? Moved { private get; set; }
 
     /// <summary>Lets go of the bin once, when the version read from it is closed.</summary>
     private sealed class Custody : IDisposable
@@ -137,6 +141,7 @@ public sealed class PrivateBin(string dataRoot, ILog? appLog = null)
             try { await CopyVersion(path, input, facts, output, ct); }
             catch { output.Dispose(); File.Delete(copy); throw; } // Earlier siblings may already be safe only in the bin.
         }
+        Moved?.Invoke(root, facts.Size); // The copy stays in the bin even if the original cannot go.
         ct.ThrowIfCancellationRequested();
         Remove(pair, path, facts, full, stamp);
     }
@@ -194,22 +199,37 @@ public sealed class PrivateBin(string dataRoot, ILog? appLog = null)
         finally { if (body == null) custody.Release(); }
     }
 
-    public async Task<long> SizeAsync(CancellationToken ct)
-    {
-        await custody.WaitAsync(ct);
-        try
-        {
-            return Size(root, ct);
-        }
-        catch (DirectoryNotFoundException) when (!Directory.Exists(root)) { return 0; }
-        finally { custody.Release(); }
-    }
+    /// <summary>The one bin of this device, also before something is in it.</summary>
+    internal IReadOnlyList<string> Folders => [root];
 
-    private static long Size(string folder, CancellationToken ct) => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Sum(file =>
+    /// <summary>Counts on the calling thread and does not hold the bin, so nothing waits for it. What comes or goes meanwhile may be counted or not.</summary>
+    public Task<long> SizeAsync(CancellationToken ct) => Task.FromResult(Sizes(root, ct).Sum());
+
+    // Each item is one visit, and a stop is seen before it: a file gives its size, a folder what its own items give, and what has gone counts as nothing.
+    internal static IEnumerable<long> Sizes(string path, CancellationToken ct, bool isFolder = true)
     {
         ct.ThrowIfCancellationRequested();
-        return new FileInfo(file).Length;
-    });
+        if (!isFolder) { yield return LocalInventory.Read(path)?.Size ?? 0; yield break; }
+        IEnumerator<(string Name, bool IsFolder)> items;
+        try { items = LocalInventory.Items(path).GetEnumerator(); }
+        catch (DirectoryNotFoundException) { yield break; }
+        using (items)
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            try { if (!items.MoveNext()) break; }
+            catch (DirectoryNotFoundException) { break; }
+            var item = items.Current;
+            foreach (var size in Sizes(Path.Combine(path, item.Name), ct, item.IsFolder)) yield return size;
+        }
+    }
+
+    // The caller holds custody and has measured the entry.
+    private void DeleteEntry(string entry, long size)
+    {
+        Directory.Delete(entry, recursive: true);
+        Moved?.Invoke(root, -size);
+    }
 
     /// <summary>Deletes the oldest entries until <paramref name="bytes"/> fit on the volume of <paramref name="folder"/>. False when they
     /// would not fit even without the whole bin, which then stays as it is. The entry <paramref name="reading"/> names stays too; its open version already holds the bin.</summary>
@@ -237,15 +257,53 @@ public sealed class PrivateBin(string dataRoot, ILog? appLog = null)
     // The caller holds custody.
     private bool MakeRoom(string folder, long bytes, string[] kept, CancellationToken ct)
     {
-        return BinRoom.Make(bytes, () => Free(folder), OldestFirst, entry => Size(entry.FullName, ct), Delete, ct);
+        return BinRoom.Make(bytes, () => Free(folder), OldestFirst, entry => entry.Size, Delete, ct);
 
-        IReadOnlyList<DirectoryInfo> OldestFirst() => Directory.Exists(root)
-            ? new DirectoryInfo(root).GetDirectories().Where(e => !kept.Contains(e.FullName, StringComparer.Ordinal)).OrderBy(e => e.LastWriteTimeUtc).ToArray() : [];
-        void Delete(DirectoryInfo entry)
+        IReadOnlyList<(DirectoryInfo Folder, long Size)> OldestFirst() => Directory.Exists(root)
+            ? new DirectoryInfo(root).GetDirectories().Where(e => !kept.Contains(e.FullName, StringComparer.Ordinal)).OrderBy(e => e.LastWriteTimeUtc)
+                .Select(e => (e, Sizes(e.FullName, ct).Sum())).ToArray() : [];
+        void Delete((DirectoryInfo Folder, long Size) entry)
         {
-            entry.Delete(recursive: true);
-            appLog.Result(nameof(MakeRoom), nameof(Outcome.Done), entry.Name);
+            DeleteEntry(entry.Folder.FullName, entry.Size);
+            appLog.Result(nameof(MakeRoom), nameof(Outcome.Done), entry.Folder.Name);
         }
+    }
+
+    internal async Task<IReadOnlySet<string>> LimitAsync(long bytes, CancellationToken ct)
+    {
+        var gone = new HashSet<string>();
+        if (bytes <= 0) return gone;
+        DirectoryInfo[] entries;
+        try { entries = new DirectoryInfo(root).GetDirectories().OrderBy(e => e.LastWriteTimeUtc).ToArray(); }
+        catch (DirectoryNotFoundException) { return gone; }
+        // An equal timestamp cannot establish which entry came first. Keep the whole group at the crossing.
+        var crossing = DateTime.MinValue;
+        for (var i = entries.Length - 1; i >= 0; i--)
+        {
+            var entry = entries[i];
+            try { bytes -= Sizes(entry.FullName, ct).Sum(); }
+            catch (Exception e) when (LocalErrors.IsFileFailure(e)) { Report(entry, e); }
+            if (bytes > 0) continue;
+            crossing = entry.LastWriteTimeUtc;
+            break;
+        }
+        foreach (var entry in entries)
+        {
+            if (entry.LastWriteTimeUtc >= crossing) break;
+            try
+            {
+                var size = Sizes(entry.FullName, ct).Sum();
+                await custody.WaitAsync(ct);
+                try { DeleteEntry(entry.FullName, size); }
+                finally { custody.Release(); }
+                gone.Add(entry.Name);
+                appLog.Result(nameof(LimitAsync), nameof(Outcome.Done), entry.Name);
+            }
+            catch (Exception e) when (LocalErrors.IsFileFailure(e)) { Report(entry, e); }
+        }
+        return gone;
+
+        void Report(DirectoryInfo entry, Exception error) => appLog.Result(nameof(LimitAsync), error.GetType().Name, entry.Name);
     }
 
     internal Task<IReadOnlySet<string>> TrimAsync(TimeProvider clock, int days, CancellationToken ct) => ClearAsync(AppSettings.TrimCutoff(clock, days), null, ct);
@@ -262,7 +320,7 @@ public sealed class PrivateBin(string dataRoot, ILog? appLog = null)
             {
                 ct.ThrowIfCancellationRequested();
                 var remove = cutoff == null ? listed?.Contains(Path.GetFileName(entry)) == true : Directory.GetLastWriteTimeUtc(entry) < cutoff;
-                if (remove) Directory.Delete(entry, recursive: true);
+                if (remove) DeleteEntry(entry, Sizes(entry, ct).Sum());
                 if (remove == (listed != null)) names.Add(Path.GetFileName(entry));
             }
             return names;

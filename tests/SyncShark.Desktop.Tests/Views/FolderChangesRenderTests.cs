@@ -73,6 +73,20 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
             Assert.True(form.Rows[0].ShowChoices); XamlSmokeTests.FirstSyncRendered(content,content.FindResource("StackedSettingRow")); // the Synced row offers both first-sync choices
             form.Rows[0].Outcome=Pc; content.UpdateLayout(); screen.Picture(content,"Save-PC-only","Sync Shark removes the copy of Photos from Dropbox."); Assert.Contains(Pc.Text,Drawn(content,form.Rows[0]));
         });
+        var drive=PairsPageTests.ServicePair(true);
+        var driveHost=new ReleasedCommandHost([drive]);
+        await driveHost.Call("pair.setExclusion",new SetExclusion(drive.Definition.Id,[new("Photos","both",null,null)],false));
+        var again=new FolderSave(driveHost,drive.Definition.Id,[new("Photos",Both,Synced,new SyncChoices {Rejoin=true,Service=ClientText.Service(drive.Definition)})]);
+        await again.Preview();
+        Assert.True(again.Ready);
+        Themed(theme,screen=>{
+            var content=SaveBox(screen,again);
+            screen.Picture(content,"Save-Drive","Confirm Folder Changes");
+            var row=Assert.Single(again.Rows);
+            Assert.True(row.ShowChoices);
+            var offered=Tree(content).OfType<ComboBox>().Select(box=>box.ItemsSource).OfType<IEnumerable<FirstSyncOption>>();
+            Assert.Contains(offered,options=>options.Select(option=>option.Value).Order().SequenceEqual([FolderStateChange.Keep,FolderStateChange.Match]));
+        });
     }
 
     /// <summary>A mixed folder shows its plan and no selection. Picking Synced includes its children and refreshes the box.</summary>

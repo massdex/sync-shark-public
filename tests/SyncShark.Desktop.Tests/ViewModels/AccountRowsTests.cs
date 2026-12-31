@@ -25,6 +25,7 @@ public sealed class AccountRowsTests
         Assert.Equal(["", "files"], shell.AccountOptions.Select(option => option.Key));
         var question = Assert.Single(dialogs.Confirmations);
         Assert.Contains(ClientText.Get(ClientKey.GoogleReadAccess), question.Message);
+        Assert.DoesNotContain("Nothing will sync.", question.Message);
         Assert.Contains(ClientText.Get(ClientKey.GoogleDowngrade), question.Message);
         Assert.Equal(new ConnectAccount(global::SyncShark.Cli.Shared.CliSyntax.GoogleService, dialogs.FileToPick), Assert.Single(host.Connects));
         var card = Assert.Single(accounts.VisibleRows, row => row.Picker != null);

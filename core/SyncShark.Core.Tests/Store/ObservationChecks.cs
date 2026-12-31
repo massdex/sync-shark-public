@@ -150,9 +150,35 @@ internal static class ObservationChecks
         await Remote(db, p, "folder/k", r);
         await Remote(db, p, "folder", null);
         Check.Require((await Row(db, p, "folder/k"))?.Remote == null, "Folder tombstone retained child facts");
+        await FolderSpelling(pair.LocalRoot);
         await ArrivedWithTheEnding(pair.LocalRoot);
         await RenamedHereToTheEnding(pair.LocalRoot);
         await CapitalsChangedElsewhere(pair.LocalRoot);
+    }
+
+    private static async Task FolderSpelling(string root)
+    {
+        await using var db = await Db.OpenAsync(Path.Combine(root, "spelling.db"), default);
+        const string p = "spelling";
+        var facts = await OneSpelling(db, p, root, folder: true);
+        await Local(db, p, OtherCapitals, facts[0].Pc);
+        await Remote(db, p, Named, null);
+        await Remote(db, p, WithEnding, facts[0].Dropbox);
+        var child = new RemoteSeen(ChildWithEnding, facts[1].Dropbox);
+        foreach (var staged in new[] { false, true })
+        {
+            if (staged)
+            {
+                await using var pass = await db.Observed.OpenRepairAsync(p, false, null, default);
+                await pass.AddRemoteAsync([new(WithEnding, facts[0].Dropbox)], default);
+                await pass.AddRemoteAsync([child], default);
+                await pass.MergeAsync(false, true, default);
+            }
+            else await Remote(db, p, child.Path, child.Facts);
+            Check.Require((await Row(db, p, NamedChild))?.Remote == child.Facts && await Empty(db, p, ChildWithEnding), "Child left its folder during a case rename");
+            await Remote(db, p, ChildWithEnding, null);
+            Check.Require((await Row(db, p, NamedChild))?.Remote == null, "Deleted child survived in the mapped folder");
+        }
     }
 
     private const string Named = "same", NamedChild = Named + "/child", OtherCapitals = "SAME", ItemId = "id:item", ChildId = "id:child";

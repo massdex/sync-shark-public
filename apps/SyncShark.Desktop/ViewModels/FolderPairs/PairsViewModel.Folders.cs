@@ -22,7 +22,8 @@ public sealed partial class PairsViewModel
             if(pair==null || rules==null || rules.Count==0) { TicksChanged(); return; }
             var snapshot=await Task.Run(()=>{
                 var index=FolderDraft.Index(rules);
-                return (index.States,index.Below,Rows:index.Paths.Select(path=>new RuleRow(path,State(index.States[path]).Text,
+                var service=ClientText.Service(pair);
+                return (index.States,index.Below,Rows:index.Paths.Select(path=>new RuleRow(path,State(index.States[path],service).Text,
                     Command(()=>EditsAllowed && RulesLoaded(pair) ? SaveOnce(()=>folderDraft.Stage(path,Synced.Value)) : Task.CompletedTask),true)).ToList());
             });
             if(!RulesLoaded(pair)) return;

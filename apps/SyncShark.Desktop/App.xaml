@@ -26,6 +26,7 @@
         <ResourceDictionary Source="Views/Shared/ActivityRow.xaml" />
         <ResourceDictionary Source="Views/Shared/DetailPanel.xaml" />
         <ResourceDictionary Source="Views/Shared/ActivityFilter.xaml" />
+        <ResourceDictionary Source="Views/Shared/IgnoreEditor.xaml" />
       </ResourceDictionary.MergedDictionaries>
 
       <DataTemplate DataType="{x:Type HomeVm:HomeViewModel}"><HomeView:HomeView /></DataTemplate>

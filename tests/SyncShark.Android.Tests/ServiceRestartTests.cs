@@ -5,6 +5,7 @@ using Android.Widget;
 using SyncShark.Android.Runtime;
 using SyncShark.Android.Screens;
 using SyncShark.Cli.Shared.Api;
+using static SyncShark.Core.Store.AppSettingsEdits;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Tests;
@@ -33,7 +34,7 @@ internal static class ServiceRestartTests
             }
             await first.Open(observer => new InterruptedWalk(observer, (_, _) => Task.CompletedTask, async () => {
                 atStop.TrySetResult(); await finishStop.Task.WaitAsync(deadline); throw refused;
-            }), local: new StartupFiles(first.Disk.Files, async () => { atTrim.TrySetResult(); await finishStart.Task.WaitAsync(deadline); }));
+            }), local: new StartupFiles(first.Disk.Files, async () => { atTrim.TrySetResult(); await finishStart.Task.WaitAsync(deadline); }) { EmptyBin = first.Disk.Files.EmptyBin });
             await first.Add(id); await next.Open();
             SyncService.CreateHost = (_, _) => Task.FromResult(first.ServiceEndpoint);
             runner.RunOnMainSync(() => SyncService.Open(activity));
@@ -43,8 +44,7 @@ internal static class ServiceRestartTests
             // Trim follows membership creation. Even on allowed cellular there must be no launch until startup finishes.
             Check.Require(first.Observer == null && !opened.IsCompleted, "runner admitted during startup");
             await first.Store.SetAppSettingsAsync(false, null, null, null, deadline, mobileData: false);
-            finishStart.TrySetResult();
-            var api = (await opened.WaitAsync(deadline))!;
+            var api = (await SizeAfterStart(runner, context, () => { finishStart.TrySetResult(); return opened.WaitAsync(deadline); }))!;
             async Task<PairInfo> Pair() => ScreenHost.Value<PairInfo>((await api.Call("pair.get", new PairId(id, true), deadline)).Value);
             var held = await Pair();
             Check.Require(!held.Running && !held.Definition.Rules.Paused && held.HoldReason == context.GetString(Resource.String.waiting_for_wifi), "service ignored the choice saved during its start");
@@ -78,17 +78,9 @@ internal static class ServiceRestartTests
     {
         using var intent = new Intent(context, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
         var main = UiWait.Start<Main>(runner, intent);
-        var measure = Main.BinSize;
-        var reads = 0;
-        Main.BinSize = _ => Task.FromResult((long)Interlocked.Increment(ref reads));
         try {
             runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_settings);
             var page = main.Page;
-            var size = ClientText.Format(ClientKey.BinBytes, ClientText.FormatSize(1));
-            // The bin is measured by the app itself, so its size is there before the host has started.
-            runner.RunOnMainSync(() => Check.Require(UiWait.Tree(page).Single(v => v.Clickable && v.FindViewById<TextView>(Resource.Id.row_title)?.Text == ClientText.Get(ClientKey.SeeBinSize)).PerformClick(), nameof(ClientKey.SeeBinSize)));
-            await UiWait.Rendered(runner, main, () => UiWait.Tree(page).OfType<TextView>().Any(v => v.Text == size));
-            Check.Require(reads == 1 && !SyncService.Api.IsCompleted, $"Bin size waited for startup or measured twice: {reads} reads, start {SyncService.Api.Status}");
             var banner = main.FindViewById<TextView>(Resource.Id.screen_message)!;
             var offline = main.GetString(Resource.String.sign_in_offline);
             void Connect() {
@@ -115,7 +107,25 @@ internal static class ServiceRestartTests
                 main.Message(nameof(OfflineSignIn)); Connect();
                 Check.Require(banner.IsShown && banner.Text == nameof(OfflineSignIn), "Connect cleared unrelated feedback");
             });
-        } finally { Main.BinSize = measure; runner.RunOnMainSync(main.Finish); }
+        } finally { runner.RunOnMainSync(main.Finish); }
+    }
+
+    /// <summary>The host keeps the size of the bin, so until it has started Settings says that it loads and can ask for nothing more. The size then comes without a tap. Red when it goes on loading.</summary>
+    private static async Task<T> SizeAfterStart<T>(Instrumentation runner, Context context, Func<Task<T>> start)
+    {
+        using var intent = new Intent(context, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
+        var main = UiWait.Start<Main>(runner, intent);
+        try {
+            bool Says(string text, bool enabled) => UiWait.Tree(main.Page).Single(v => v.Clickable && v.FindViewById<TextView>(Resource.Id.row_title)?.Text == ClientText.Get(ClientKey.FilesSize)) is var size &&
+                size.Enabled == enabled && size.FindViewById<TextView>(Resource.Id.row_detail) is { Visibility: global::Android.Views.ViewStates.Visible } said && said.Text == text;
+            runner.RunOnMainSync(() => {
+                main.Navigation.SelectedItemId = Resource.Id.tab_settings;
+                Check.Require(Says(ClientText.Get(ClientKey.LoadingRows), false) && !SyncService.Api.IsCompleted, $"The bin does not say that it loads during startup, start {SyncService.Api.Status}");
+            });
+            var started = await start();
+            await UiWait.Rendered(runner, main, () => Says("0 B", true), "the size after a slow start");
+            return started;
+        } finally { runner.RunOnMainSync(main.Finish); }
     }
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);

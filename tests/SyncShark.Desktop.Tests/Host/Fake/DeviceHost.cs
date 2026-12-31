@@ -33,6 +33,17 @@ internal sealed class DeviceHost : ForwardingHost
     }
 
     internal List<DeviceInfo> Devices { get; } = [Laptop];
+    /// <summary>Whether nothing of the device was downloaded yet.</summary>
+    internal bool NothingHere
+    {
+        get;
+        set
+        {
+            field = value;
+            state.Runs.Clear();
+            if (!value) state.Runs.Add(log.RunId, log);
+        }
+    }
     internal ApiResult? ListReply { get; set; }
     internal List<DeviceFollow> Follows { get; } = [];
     internal List<ActivityRequest> Reads { get; } = [];
@@ -69,8 +80,24 @@ internal sealed class DeviceHost : ForwardingHost
     internal string? CutLogRefusal { set => state.Runs["cut-log"].LinesRefusalText = value; }
     /// <summary>When the device last changed its report.</summary>
     internal DateTimeOffset? ReportedAt { get; set; }
-    /// <summary>What the device sent; null in place of the pairs is no report.</summary>
-    internal Task Arrive(DeviceInfo device, DateTimeOffset? latest = null, params DevicePair[]? report) => Output!(JsonSerializer.SerializeToElement(new DeviceActivity(device, latest, report, ReportedAt), ApiWire.Json));
+    /// <summary>What the device sent, at the end of a reading that brought it; null in place of the pairs is no report.</summary>
+    internal Task Arrive(DeviceInfo device, DateTimeOffset? latest = null, params DevicePair[]? report)
+    {
+        History++;
+        return Tell(false, device, latest, null, report);
+    }
+    internal long History { get; set; }
+    internal bool Busy { get; set; }
+    /// <summary>The whole present state: whether the host reads, what is here, and when a reading goes on that Dropbox makes wait.</summary>
+    internal Task Tell(bool? reading, DeviceInfo? device = null, DateTimeOffset? latest = null, DateTimeOffset? retryAt = null, params DevicePair[]? report)
+    {
+        device ??= Laptop;
+        if (device.Pairs.TryGetValue(PairId, out var name)) {
+            var pair = state.Pairs[PairId];
+            state.Pairs[PairId] = pair with { Definition = pair.Definition with { Name = name } };
+        }
+        return Output!(JsonSerializer.SerializeToElement(new DeviceActivity(device, latest, report, ReportedAt, reading == true, retryAt, History, Busy || retryAt != null), ApiWire.Json));
+    }
     /// <summary>The methods that reached this device's host, reads included.</summary>
     internal List<string> Calls { get; } = [];
     internal static DevicePair Reported(params DeviceNotice[] preview) => new(PairId, "Papers", "/", false, preview.Length != 0, preview.Length, preview);

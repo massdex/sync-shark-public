@@ -20,7 +20,7 @@ public sealed class FolderStatePlan
     private readonly PathRecords<Exclusion> rejoined = new([], e => e.Path); // The rules that Rejoin has ended in this Save.
     private readonly PathRecords<FirstSyncRange> ranges;
     private readonly PathRecords<PendingRemoval> removals;
-    private readonly HashSet<PendingRemoval> saved;
+    private readonly PathRecords<PendingRemoval> saved;
     private readonly List<RangeEffect> effects = [];
 
     internal FolderStatePlan(PairDef pair, Func<string, ItemRow?> find, DateTimeOffset now)
@@ -29,7 +29,7 @@ public sealed class FolderStatePlan
         exclusions = new(pair.Rules.Exclusions, e => e.Path);
         ranges = new(pair.Rules.FirstSyncs, r => r.Path);
         removals = new(pair.Rules.Removals, r => r.Path);
-        saved = [.. pair.Rules.Removals];
+        saved = new(pair.Rules.Removals, r => r.Path);
     }
 
     /// <summary>Plans one Save from the supplied item records without reading or saving the pair. With caughtUp, each folder outside the saved rules is in sync.</summary>
@@ -92,7 +92,7 @@ public sealed class FolderStatePlan
         var reason = had?.AppearanceReason(root);
         var appeared = reason != null;
         // A folder in a removal of this pair, unless an earlier row of this Save ended it, already has the state it is to become.
-        var removal = removals.Nearest(key) is { } nearest && saved.Contains(nearest) ? nearest : null;
+        var removal = removals.Nearest(key) is { } nearest && saved.At(PathNames.Key(nearest.Path)) == nearest ? nearest : null;
         var inside = removal != null && PathNames.Key(removal.Path) != key;
         Kept? stored = removal?.Kept ?? above?.Kept;
         Kept? displayed = appeared ? Kept.Both : stored;
@@ -101,7 +101,8 @@ public sealed class FolderStatePlan
         bool change = (row.Target != null || row.Synced) && (target != stored || appeared || own == null && (above != null || inside) && target != null);
         // A confirmed removal finishes before its folder or anything in it changes: a delete Dropbox has not answered can still take effect.
         // One that has not started can still be taken back, but only as a whole.
-        var removing = change && (inside || removal?.Started == true) ? removal : null;
+        var opposite = change && (target is Kept.Local or Kept.Remote) ? saved.Within(key).FirstOrDefault(r => r.Started && r.Kept != target) : null;
+        var removing = change && (inside || removal?.Started == true) ? removal : opposite;
         if (row.Notice != null && (refuse?.Invoke(row, root, reason) ?? (removing == null ? null : NoticeActionResult.Changed)) is {} refused)
             return new(row.Path, FolderStateChange.Word(stored), FolderStateChange.Word(displayed), appeared, FolderStateChange.Word(target), refused, null, null, FolderStateOutcome.NotKnown, FolderStateChange.Reachable(FolderStateChange.Word(displayed), row.Notice != null), []);
         if (removing != null) throw new InvalidDataException(Text.Get(TextKey.FolderStillRemoving, (TextArg.Path, removing.Path)));

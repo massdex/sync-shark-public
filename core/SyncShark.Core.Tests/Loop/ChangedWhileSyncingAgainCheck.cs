@@ -71,6 +71,7 @@ internal static class ChangedWhileSyncingAgainCheck
             Check.Require(step.Op == (onPc ? Op.DeleteRemote : Op.Download) && await actor.RunAsync([step], false, default), $"{step.Op} was not held while the journal is behind");
         }
         await f.Settled();
+        Check.Require(f.cloud.Faults.PendingCount == 0, "Dropbox was never asked while it was busy");
         await RequireKind(f, folder: onPc);
     }
 
@@ -106,10 +107,12 @@ internal static class ChangedWhileSyncingAgainCheck
         if (closed)
         {
             // Dropbox confirms the deletion and is busy for the new folder; the app ends before the next try.
+            await f.HoldClock();
             f.cloud.Faults.Add(new(nameof(IRemoteWriter.CreateFoldersAsync), 0, 1, FaultKind.RateLimited));
-            await f.Turns();
+            await f.BusyTurns();
             await f.RequireSent(["DeleteRemote " + File], Other);
             await f.Reopen();
+            await f.NamedWaitPasses(File);
         }
         await f.Settled();
         await RequireKind(f, folder);
@@ -226,6 +229,7 @@ internal static class ChangedWhileSyncingAgainCheck
         foreach (var path in saved) System.IO.File.WriteAllBytes(f.At(path), [2, 3]);
         f.cloud.User.Delete("/Parent/" + Inner); f.cloud.User.Create("/Parent/" + Inner, [4]);
         await f.Observe([.. saved.Select(f.Seen)]); await f.ObserveDropbox();
+        await f.HoldClock(); // What stays waits and is tried again for as long as both have the name.
         await f.Turns();
         await f.RequireSent(["DeleteLocal " + InnerFile, "DeleteLocal " + nested], Inner, Other);
         foreach (var path in (string[])[.. saved, leftOut]) Check.Require(System.IO.File.Exists(f.At(path)), "Gone from the PC: " + path);
@@ -243,6 +247,7 @@ internal static class ChangedWhileSyncingAgainCheck
         foreach (var path in (string[])[.. onlyHere, leftOut]) System.IO.File.WriteAllBytes(f.At(path), [2, 3]);
         f.cloud.User.Create("/Parent/" + Inner, [4]);
         await f.Observe([f.Seen(Inner), f.Seen(sub), .. onlyHere.Select(f.Seen)]); await f.ObserveDropbox();
+        await f.HoldClock();
         await f.Turns();
         await f.RequireSent([], Inner, Other);
         foreach (var path in (string[])[.. onlyHere, leftOut]) Check.Require(System.IO.File.Exists(f.At(path)), "Gone from the PC: " + path);

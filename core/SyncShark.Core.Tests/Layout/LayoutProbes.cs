@@ -78,6 +78,9 @@ internal static class LayoutProbes
         const string recorder = "using SyncShark.Core.Contracts; using SyncShark.Core.Store; class P { readonly Dictionary<string, IRepairSession> listings = []; " +
             "async Task List(IObservedStore store, PairDef pair, LocalSeen folder, CancellationToken ct) { var listing = await store.OpenRepairAsync(pair.Id, false, PathNames.Key(RelativePaths.StoredPath(folder.Path)), ct); await listing.AddLocalAsync([folder], ct); } " +
             "async Task Record(IRepairSession listing, LocalSeen name, CancellationToken ct) { await listing.AddLocalAsync([name], ct); await listing.MergeAsync(true, false, ct); } }";
+        // The one method that removes old logs, as it is declared; a second one of its name beside it is refused.
+        const string retention = "namespace SyncShark.Cli.Shared; static class LogRetention { static void Prune(string folder, TimeSpan olderThan, DateTimeOffset now, " +
+            "Action<Exception> report, SyncShark.Core.Contracts.ILog? logSink = null) => File.Delete(folder); }";
         (string? Rule, string Module, string File, string Source)[] cases = [
             (null, "Android.Storage", "ObservationRecorder.cs", recorder),
             ("C6 Android.Storage -> IObservedStore.OpenRepairAsync", "Android.Storage", "ObservationRecorder.cs", recorder.Replace("PathNames.Key(RelativePaths.StoredPath(folder.Path))", "null")),
@@ -95,6 +98,10 @@ internal static class LayoutProbes
             ("C2", "Repair", "DecideCall.cs", "class P { void M() => SyncShark.Core.Decide.Decider.For(null!); }"),
             ("C3 file write", "Host", "HostServer.cs", "class P { void M(string file) => File.Delete(file); }"),
             ("C3 file write", "Shared", "ReleaseUpdates.cs", "class P { object DownloadAndLaunchAsync(string path) => new FileStream(path,FileMode.Create,FileAccess.Write,FileShare.None); }"),
+            ("C3 file write", "Shared", "LogRetention.cs", "class P { void ExportToAsync(string file) => File.Delete(file); }"),
+            ("C3 file write", "Shared", "LogRetention.cs", "class P { void Prune(string file) { void Inner() => File.Delete(file); Inner(); } }"),
+            (null, "Shared", "LogRetention.cs", retention),
+            ("C3 file write", "Shared", "LogRetention.cs", retention.Replace("File.Delete(folder);", "Prune(folder); static void Prune(string file) => File.Delete(file);")),
             ("C3 file write", "Host", "Host.cs", "class P { void Other(string path) => Directory.CreateDirectory(path); }"),
             ("C3", "LocalFeed", "DeleteFile.cs", "class P { void M() => System.IO.File.Delete(string.Empty); }"),
             ("C3 file write", "DriveMount", "DriveNode.cs", "class P { object M(string path) => System.IO.File.Open(path, System.IO.FileMode.Create); }"),
@@ -115,12 +122,12 @@ internal static class LayoutProbes
             ("C4", "LocalFeed", "BaseWrite.cs", "class P { void M(SyncShark.Core.Store.IBaseStore db) => db.RecordAsync(string.Empty,[],default); }"),
             ("C5", "RemoteFeed", "Due.cs", "class P { void M(SyncShark.Core.Store.IObservedStore db) => db.ForgetLocalCursorAsync(string.Empty,default); }"),
             ("C5 observer -> OpenRepairAsync", "LocalFeed", "LocalWalk.cs", "using SyncShark.Core.Contracts; class P { void WalkFolders(SyncShark.Core.Store.IObservedStore store) => store.OpenRepairAsync(string.Empty,false,PathNames.Key(string.Empty),default); }"),
-            ("C5 observer -> OpenRepairAsync", "LocalFeed", "VolumeFeed.cs", "using SyncShark.Core.Contracts; class P { void Other(SyncShark.Core.Store.IObservedStore store) => store.OpenRepairAsync(string.Empty,false,PathNames.Key(string.Empty),default); }"),
-            ("C5 observer -> OpenRepairAsync", "LocalFeed", "VolumeFeed.cs", "class P { void WalkFolders(SyncShark.Core.Store.IObservedStore store) => store.OpenRepairAsync(string.Empty,false,null,default); }"),
-            ("C5 observer -> OpenRepairAsync", "LocalFeed", "VolumeFeed.cs", "using SyncShark.Core.Contracts; class P { void WalkFolders(SyncShark.Core.Store.IObservedStore store) => store.OpenRepairAsync(string.Empty,true,PathNames.Key(string.Empty),default); }"),
-            ("C6 LocalFeed -> IRepairSession.AddRemoteAsync", "LocalFeed", "VolumeFeed.cs", "class P { void WalkFolders(SyncShark.Core.Store.IRepairSession listing) => listing.AddRemoteAsync([],default); }"),
-            ("C6 LocalFeed -> IRepairSession.AddDeletedNamesAsync", "LocalFeed", "VolumeFeed.cs", "class P { void WalkFolders(SyncShark.Core.Store.IRepairSession listing) => listing.AddDeletedNamesAsync([],default); }"),
-            ("C6 LocalFeed -> IRepairSession.MergeAsync", "LocalFeed", "VolumeFeed.cs", "class P { void WalkFolders(SyncShark.Core.Store.IRepairSession listing) => listing.MergeAsync(true,true,default); }"),
+            ("C5 observer -> OpenRepairAsync", "LocalFeed", "PageObserver.cs", "using SyncShark.Core.Contracts; class P { void Other(SyncShark.Core.Store.IObservedStore store) => store.OpenRepairAsync(string.Empty,false,PathNames.Key(string.Empty),default); }"),
+            ("C5 observer -> OpenRepairAsync", "LocalFeed", "PageObserver.cs", "class P { void WalkFolders(SyncShark.Core.Store.IObservedStore store) => store.OpenRepairAsync(string.Empty,false,null,default); }"),
+            ("C5 observer -> OpenRepairAsync", "LocalFeed", "PageObserver.cs", "using SyncShark.Core.Contracts; class P { void WalkFolders(SyncShark.Core.Store.IObservedStore store) => store.OpenRepairAsync(string.Empty,true,PathNames.Key(string.Empty),default); }"),
+            ("C6 LocalFeed -> IRepairSession.AddRemoteAsync", "LocalFeed", "PageObserver.cs", "class P { void WalkFolders(SyncShark.Core.Store.IRepairSession listing) => listing.AddRemoteAsync([],default); }"),
+            ("C6 LocalFeed -> IRepairSession.AddDeletedNamesAsync", "LocalFeed", "PageObserver.cs", "class P { void WalkFolders(SyncShark.Core.Store.IRepairSession listing) => listing.AddDeletedNamesAsync([],default); }"),
+            ("C6 LocalFeed -> IRepairSession.MergeAsync", "LocalFeed", "PageObserver.cs", "class P { void WalkFolders(SyncShark.Core.Store.IRepairSession listing) => listing.MergeAsync(true,true,default); }"),
             ("C6 reader -> ForObserver", "Host", "Commands.cs", "class P { object M(SyncShark.Core.Contracts.IRemoteReader reader) => reader.ForObserver(); }"),
             ("C6 Shared -> LocalStat.Read", "Shared", "LogFiles.cs", "class P { object? M() => SyncShark.Core.LocalFeed.LocalStat.Read(string.Empty); }"),
             ("C6", "Decide", "FeedType.cs", "class P { object M() => typeof(SyncShark.Core.LocalFeed.VolumeFeed); }")];
@@ -128,7 +135,12 @@ internal static class LayoutProbes
         ModuleEdges.Probe(faults);
         foreach (var (rule, module, file, code) in cases)
         {
-            var path = file == "ReleaseUpdates.cs" ? Path.Combine(CoreLayoutChecks.Arguments.Root, "core", "SyncShark.Cli", "Shared", "Update", file) : file;
+            var path = file switch
+            {
+                "ReleaseUpdates.cs" => Path.Combine(CoreLayoutChecks.Arguments.Root, "core", "SyncShark.Cli", "Shared", "Update", file),
+                "LogRetention.cs" => Path.Combine(CoreLayoutChecks.Arguments.Root, "core", "SyncShark.Cli", "Shared", file),
+                _ => file
+            };
             var tree = CSharpSyntaxTree.ParseText(code, path: path); var model = compilation.AddSyntaxTrees(tree).GetSemanticModel(tree);
             if (model.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)) faults.Add($"Invalid {rule} fixture: {code}");
             var found = LayoutRules.Violations(model, module, file);

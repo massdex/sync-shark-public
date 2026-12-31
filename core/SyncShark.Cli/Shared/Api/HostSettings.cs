@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using SyncShark.Core.Contracts;
 
 namespace SyncShark.Cli.Shared.Api;
@@ -10,4 +11,7 @@ public sealed record HostSettings(bool? FixWindowsNames = null,
     bool? MobileData = null,
     bool? PinFilesHeader = null,
     bool? MagicCapsule = null,
-    string? DeviceName = null);
+    string? DeviceName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IgnoreRule[]? Ignores = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IgnoreRule[]? OriginalIgnores = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RecycleBinMaxGigabytes = null);

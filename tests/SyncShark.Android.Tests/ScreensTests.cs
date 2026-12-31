@@ -109,7 +109,7 @@ internal static class ScreensTests
     private static ListView Items(Notices sheet) => sheet.overlay.FindViewById<ListView>(Resource.Id.notice_items)!;
     private static string Feedback(Notices sheet) => sheet.overlay.FindViewById<TextView>(Resource.Id.notice_feedback)!.Text!;
     private static View Bulk(Notices sheet) => sheet.overlay.FindViewById(Resource.Id.notice_bulk)!;
-    private static string CountLabel(Main main,int count) => string.Format(main.GetString(Resource.String.bulk_actions),count);
+    private static string CountLabel(Main main,int count) => string.Format(main.GetString(Resource.String.bulk_menu),count);
     internal static IEnumerable<View> Visible() => WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).Where(v=>v.IsShown);
     internal static Button[] SheetActionButtons() => Visible().OfType<Button>().Where(b=>((View)b.Parent!).Id==Resource.Id.sheet_actions).ToArray();
     /// <summary>What stands in place of the rows when there is none.</summary>
@@ -208,7 +208,7 @@ internal static class ScreensTests
     private static void Prompt(Instrumentation runner,Main main,Notices sheet,ClientKey action,int count)
     {
         ShellNavigationTests.Pick(runner,()=>Bulk(sheet),SetLabel(action,count));
-        var asked=action!=ClientKey.NoticeIgnore ? CountLabel(main,count) : count==1 ? Notices.T(ClientKey.IgnoreOneQuestionHint) : ClientText.Format(ClientKey.IgnoreQuestionHint,count);
+        var asked=action!=ClientKey.NoticeIgnore ? string.Format(main.GetString(Resource.String.bulk_actions),count) : count==1 ? Notices.T(ClientKey.IgnoreOneQuestionHint) : ClientText.Format(ClientKey.IgnoreQuestionHint,count);
         runner.RunOnMainSync(()=>Check.Require(Visible().OfType<TextView>().Any(v=>v.Id==global::Android.Resource.Id.Message && v.Text==asked),"A3 prompt count"));
     }
 
@@ -769,35 +769,60 @@ internal static class ScreensTests
         if(failures.Count!=0)throw new AggregateException(failures);
     }
 
-    /// <summary>A yes to Reset does nothing once the pair has recovered, from its notice and from its editor; while the pair is stopped it is sent.</summary>
+    /// <summary>A yes to Reset does nothing once the pair has recovered, from its notice and from its editor; while the pair is stopped it is sent. For a pair that had recovered before the press only its notice sends nothing. A yes that is dropped is one line in the log, and an unknown status drops none.</summary>
     private static async Task LateReset(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
     {
-        var sent=UpdateCheckTests.Results("PairAcceptRoots"); var root=host.Definition(id).LocalRoot;
+        // The host logs each request that reaches it by its key, the app a yes that it drops by the method.
+        var sent=UpdateCheckTests.Results("PairAcceptRoots"); var dropped=UpdateCheckTests.Results(ScreenHost.Method(CommandKeys.PairsRoot)); var root=host.Definition(id).LocalRoot;
         async Task Error(ScreenActivity ui,string? code) {
             await StageLimit.Run("the store takes the pair's error", token => host.Store.Pairs.SetPairErrorAsync(id,code,token));
             runner.RunOnMainSync(SyncService.Status.Refresh);
             await UiWait.Rendered(runner,ui,()=>ui.Pairs.Any(p=>p.Definition.Id==id && p.Definition.LastError==code),"pair error "+code);
         }
+        Task Asked(ScreenActivity ui)=>UiWait.Rendered(runner,ui,()=>Visible().OfType<TextView>().Any(v=>v.Id==global::Android.Resource.Id.Message && v.Text?.Contains(PairQuestions.PhonePlace(ui,root))==true),"Reset question");
+        async Task End(ScreenActivity ui,Func<Task> ask,Func<bool> idle,string pair,bool drop,Func<Task>? meanwhile=null) {
+            int before=sent().Length,told=dropped().Length;
+            await ask(); await Asked(ui);
+            if(meanwhile!=null) await meanwhile();
+            runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button1));
+            await UiWait.Rendered(runner,ui,idle,"end of Reset");
+            Check.Require(sent().Length==before+(drop ? 0 : 1),ui.GetType().Name+": "+pair+(drop ? " was reset" : " was not reset once"));
+            var lines=string.Join(", ",dropped().Skip(told)); Check.Require(lines==(drop ? ApiResult.Stale+"|"+id : ""),ui.GetType().Name+": "+pair+": wrong lines about a dropped yes: "+lines);
+        }
         async Task Answers(ScreenActivity ui,Func<Task> ask,Func<bool> idle) {
             foreach(var recovered in new[]{true,false}) {
-                await Error(ui,nameof(TextKey.FailRootChanged)); int before=sent().Length;
-                await ask();
-                await UiWait.Rendered(runner,ui,()=>Visible().OfType<TextView>().Any(v=>v.Id==global::Android.Resource.Id.Message && v.Text?.Contains(PairQuestions.PhonePlace(ui,root))==true),"Reset question");
-                if(recovered) await Error(ui,null);
-                runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button1));
-                await UiWait.Rendered(runner,ui,idle,"end of Reset");
-                Check.Require(sent().Length==before+(recovered ? 0 : 1),ui.GetType().Name+(recovered ? ": a recovered pair was reset" : ": a stopped pair was not reset once"));
+                await Error(ui,nameof(TextKey.FailRootChanged));
+                await End(ui,ask,idle,recovered ? "a recovered pair" : "a stopped pair",recovered,recovered ? ()=>Error(ui,null) : null);
             }
         }
         await Error(main,nameof(TextKey.FailRootChanged));
         sheet.pair=main.Pairs.Single(p=>p.Definition.Id==id);
         await OnScreen(runner,sheet.Show,"Reset from the notice");
         await UiWait.Rendered(runner,main,()=>sheet.RowsReady && Items(sheet).Count==1 && Items(sheet).ChildCount==1,"notice of the stopped pair");
-        await Answers(main,async()=>{
+        async Task Press() {
             // The sheet reads its rows again for each change of the pair.
             await UiWait.Rendered(runner,main,()=>sheet.RowsReady && !sheet.working && Items(sheet).Count==1 && Items(sheet).ChildCount==1,"notice of the stopped pair");
             ShellNavigationTests.Pick(runner,()=>Items(sheet).GetChildAt(0)!.FindViewById(Resource.Id.activity_menu),ClientText.Get(ClientKey.ConfirmResetRootsTitle));
-        },()=>!sheet.working);
+        }
+        await Answers(main,Press,()=>!sheet.working);
+        // Accept the healthy status of the accepted Reset before the pair stops again: without it the sheet sees no change and keeps its empty list.
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Any(p=>p.Definition.Id==id && p.Definition.LastError==null),"healthy pair after its Reset");
+        await Error(main,nameof(TextKey.FailRootChanged));
+        await End(main,Press,()=>!sheet.working,"a stopped pair without a status",false,()=>{ runner.RunOnMainSync(()=>{ SyncService.Status.Stop(); ShellNavigationTests.Take(main,null); }); return Task.CompletedTask; });
+        foreach(var fromNotice in new[]{true,false}) {
+            await Error(main,null); await UiWait.Rendered(runner,main,()=>sheet.RowsReady && !sheet.working,"notices of the recovered pair");
+            Task other=Task.CompletedTask;
+            await End(main,()=>{ runner.RunOnMainSync(()=>{
+                var pair=main.Pairs.Single(p=>p.Definition.Id==id);
+                if(!fromNotice) { other=Afresh(pair.Definition); return; }
+                // The row of a read that the recovery overtook: the notice is still there, its pair is not stopped any more.
+                var row=new NoticeRows.Target(pair,new ItemInfo(null,nameof(TextKey.FailRootChanged))); var actions=new Screens.NoticeActions(main,sheet);
+                actions.Start([row],false,actions.Offered(row).Single(a=>a.Label==ClientKey.ConfirmResetRoots));
+            }); return Task.CompletedTask; },()=>!sheet.working && other.IsCompleted,fromNotice ? "a pair that had recovered before the press" : "a healthy pair, on purpose,",fromNotice);
+            await other;
+        }
+        // As the menu of the pair does it.
+        async Task Afresh(PairDef pair)=>await Pair.AcceptExisting(main,pair,await Pair.Accounts(main),false,FirstSyncChoice.DefaultDiffers,FirstSyncChoice.DefaultOneSide);
         runner.RunOnMainSync(sheet.overlay.Dismiss);
         await Error(main,nameof(TextKey.FailRootChanged));
         var editor=await UiWait.Opened<PairActivity>(runner,()=>PairActivity.Open(main,id));
@@ -998,6 +1023,8 @@ internal static class ScreensTests
         var row=new NoticeRows.Target(main.Pairs[0],new(path,code,Actions:[NoticeOffer.Rename,NoticeOffer.KeepDropboxOnly,NoticeOffer.Ignore]));
         EditText? Box()=>Visible().OfType<EditText>().LastOrDefault(v=>v.Id==Resource.Id.picker_child_name);
         string? Wrong()=>Box() is {} box ? UiWait.Tree(box.RootView!).OfType<Google.Android.Material.TextField.TextInputLayout>().Single().Error?.ToString() : null;
+        var results=UpdateCheckTests.Results(nameof(ClientKey.Rename),action:true);
+        var failures=UpdateCheckTests.Results(nameof(Screens.NoticeActions),action:true);
         void Type(string name)=>runner.RunOnMainSync(()=>{ Box()!.Text=name; ClickDialog(global::Android.Resource.Id.Button1); });
         try {
             await OnScreen(runner,sheet.Show,"notices for the refused name");
@@ -1009,16 +1036,30 @@ internal static class ScreensTests
                     if(input is not ItemRename asked) return real.Request(method,input,progress);
                     if(!asked.Preview) { sent.Add(asked); return Task.FromResult(new ApiResult(ApiResult.Ok,NoticeActionResult.Of([NoticeActionResult.Done]))); }
                     var line=asked.Rows.Single(); var name=line.NewName ?? refused;
+                    if(line.Path=="unavailable/item") throw new IOException("preview");
+                    if(name=="failed-name") throw new IOException(path);
+                    if(name=="cancelled-name") throw new OperationCanceledException(name);
                     return Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RenameLine>([new(line.Path,line.Notice,refused,target,name,RelativePaths.AndroidRefuses(name) ? NoticeActionResult.Word(RenameOutcome.Unusable) : null)],null)));
                 }));
-                actions.Start([row],false,NoticeAction.Rename);
+                actions.Start([row with {Item=row.Item with {Path="unavailable/item"}}],false,NoticeAction.Rename);
             });
+            await UiWait.Rendered(runner,main,()=>!sheet.working && sheet.RowsReady && Box()==null && Feedback(sheet).Length!=0,"initial rename preview failed");
+            Check.Require(failures().SequenceEqual(["IOException||IOException: preview"]) && results().Length==0,"Initial preview failure must be reported only by the notice sheet");
+            runner.RunOnMainSync(()=>actions.Start([row],false,NoticeAction.Rename));
             await UiWait.Rendered(runner,main,()=>!sheet.working && Box()?.Text==refused && Question()==ClientText.Format(ClientKey.RenameExplain,refused,"phone","Android"),"the box with the refused name");
+            runner.RunOnMainSync(()=>Box()!.Text="not/valid");
+            Check.Require(results().Length==0,"Opening or typing logged a rename");
+            Type("not/valid");
+            Type("not/valid");
             Type(new string('b',RelativePaths.AndroidNameBytes+1));
             await UiWait.Rendered(runner,main,()=>Wrong()=="Android cannot use this name either.","a name that is still too long is told in the box");
             Check.Require(sent.Count==0,"A name that is too long was sent");
+            Type("failed-name");
+            Type("cancelled-name");
             Type(good);
             await UiWait.Rendered(runner,main,()=>Box()==null && !sheet.working && sheet.RowsReady && Feedback(sheet)==ClientText.Format(ClientKey.RenameDoneCount,1),"the end of the rename");
+            Check.Require(failures().Length==1 && results().SequenceEqual([ApiResult.Invalid+"||",ApiResult.Invalid+"||",ApiResult.Refused+"||",ApiResult.Failed+"||",ApiResult.Cancelled+"||"]),
+                "Each rejected, failed or cancelled submission alone must log one path-free result");
             Check.Require(sent is [{ Preview:false } only] && only.Pair==row.Pair.Definition.Id && only.Rows.SequenceEqual([new RenameLine(path,code,refused,target,good)]),"Another rename was sent: "+string.Join(", ",sent.SelectMany(s=>s.Rows)));
         } finally { runner.RunOnMainSync(()=>{ Reach(main,real); if(Box()!=null)ClickDialog(global::Android.Resource.Id.Button2); sheet.overlay?.Dismiss(); }); }
     }
@@ -1099,7 +1140,7 @@ internal static class ScreensTests
         Check.Require(Show(rename) is {Headline:"Renaming 1 item",Source:Side.Remote,Destination:null} &&
             Show(rename with {WritePath="another/target"}).Headline=="Moving 1 item","rename or move");
         Check.Require(Show(upload with {ProcessedChanges=0}).Percent==0 && Show(upload with {ProcessedChanges=2}).Percent==100 &&
-            Show(upload with {PlannedChanges=null}).Percent==75 && Show(rename with {PlannedChanges=0}) is {ProgressText:not null,ProgressName:null},"progress bounds");
+            Show(upload with {PlannedChanges=null}) is {Percent:0,ProgressName:null} && Show(rename with {PlannedChanges=0}) is {ProgressText:not null,ProgressName:null},"progress bounds");
         var waiting=Show(new(PairActivityKind.WaitForRetry,RetryAtUtc:now));
         Check.Require(waiting.ProgressText==null,"no progress while waiting");
         Check.Require(ClientText.OpenNotices(PairStateMapper.NoticeCount([pair,pair with {Notices=null}]))==null,"no partial count");
@@ -1282,6 +1323,10 @@ internal static class ScreensTests
                 (nameof(HomeHistoryReaderTests.DamagedLogIsReadOnce), () => HomeHistoryReaderTests.DamagedLogIsReadOnce(runner, main, fixture)),
                 (nameof(HistoryMemoryTests.RemovedPairResetsChoice), () => HistoryMemoryTests.RemovedPairResetsChoice(runner, main, fixture)),
                 (nameof(HistoryMemoryTests.GoneBookmarkOpensAgain), () => HistoryMemoryTests.GoneBookmarkOpensAgain(runner, main, fixture)),
+                (nameof(HistoryMemoryTests.WaitingScrollTakesTheNewPlace), () => HistoryMemoryTests.WaitingScrollTakesTheNewPlace(runner, main, fixture)),
+                (nameof(HistoryMemoryTests.PlaceReturnsOnce), () => HistoryMemoryTests.PlaceReturnsOnce(runner, main, fixture)),
+                (nameof(HistoryMemoryTests.LostHostReturns), () => HistoryMemoryTests.LostHostReturns(runner, main, fixture)),
+                (nameof(HistoryMemoryTests.WarningEndsWithItsFailure), () => HistoryMemoryTests.WarningEndsWithItsFailure(runner, main, fixture)),
                 (nameof(HistoryFeedTests.Rows), () => HistoryFeedTests.Rows(runner, main)),
                 (nameof(HistoryFeedTests.Days), () => Step(() => HistoryFeedTests.Days(main))),
                 (nameof(KeptVersion), () => Step(() => KeptVersion(main))),
@@ -1310,7 +1355,9 @@ internal static class ScreensTests
                 (nameof(FolderSettingsTests.Editor), () => FolderSettingsTests.Editor(runner, main, fixture)),
                 (nameof(ShellNavigationTests), () => ShellNavigationTests.Run(runner, main, fixture)),
                 (string.Join(", ", nameof(PairCardTests), nameof(HealthScreenTests), nameof(AllPairsActivity)), () => Cards(runner, main, intent, fixture)),
-                (nameof(FilesPageTests), () => FilesPageTests.Run(runner)));
+                (nameof(FilesPageTests), () => FilesPageTests.Run(runner)),
+                (nameof(ShownDeviceTests), () => ShownDeviceTests.Run(runner)),
+                (nameof(ShownPagesTests), () => ShownPagesTests.Run(runner)));
         }
         finally { runner.RunOnMainSync(() => main?.Finish()); }
     }

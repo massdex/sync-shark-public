@@ -16,7 +16,7 @@ using FileVersion = (string Rev, string Hash, long Size);
 
 namespace SyncShark.Core.Tests.Host;
 
-/// <summary>Another program moves an online-only file to where it does not sync: it arrives with its contents, or it stays where it was.</summary>
+/// <summary>Moves within sync keep their status; files leaving sync arrive with their contents or stay where they were.</summary>
 internal static class OnlineOnlyMoveChecks
 {
     private static readonly byte[] Body = [1, 2, 3];
@@ -31,6 +31,22 @@ internal static class OnlineOnlyMoveChecks
             new(nameof(Leaves), Leaves), new(nameof(Refused), Refused), new(nameof(Passes), Passes), new(nameof(Unknown), Unknown),
             new(nameof(Edited), Edited), new(nameof(Cancelled), Cancelled), new(nameof(SavedRules), SavedRules), new(nameof(OtherAccount), OtherAccount),
             new(nameof(Closing), Closing), new(nameof(Synced), Synced),
+            new("PC move", () => TickAfterMove("a", "right/a")),
+            new("Dropbox move", () => TickAfterMove("a", "right/a", remote: true)),
+            new("PC rename", () => TickAfterMove("a", "left/b")),
+            new("Dropbox rename", () => TickAfterMove("a", "left/b", remote: true)),
+            new("PC capitals", () => TickAfterMove("a", "left/A")),
+            new("Full file move", () => TickAfterMove("full", "right/full", full: true)),
+            new("Folder move", () => TickAfterMove("folder", "right/folder", folder: true)),
+            new("Label of another revision", () => Sign(v => v with { Rev = "older" }, true)),
+            new("Label of another hash", () => Sign(v => v with { Hash = new string('a', 64) }, false)),
+            new("Label of another size", () => Sign(v => v with { Size = v.Size + 1 }, false)),
+            new("Changed since the look", () => Sign(v => v, false, changed: true)),
+            new("Old content after Dropbox delete", () => OldContent(edited: false)),
+            new("Old content after Dropbox edit", () => OldContent(edited: true)),
+            new("Old content after Dropbox move and delete", () => OldContent(edited: false, moved: true)),
+            new("Old content after Dropbox move and edit", () => OldContent(edited: true, moved: true)),
+            new("Old content after Dropbox edit of a half-downloaded file", () => OldContent(edited: true, half: true)),
             new(nameof(ClosedFile), ClosedFile), new(nameof(ClosedTree), ClosedTree), new(nameof(LiveTree), LiveTree), new(nameof(FailedFill), FailedFill),
             new("Deleted parent", () => DeletedParent("box/a")), new("Deleted parent offline", () => DeletedParent("box/a", offline: true)),
             new("Deleted grandparents", () => DeletedParent("box/sub/a")), new("Deleted parent after live folder move", () => DeletedParent("box/sub/a", live: true)),
@@ -260,6 +276,148 @@ internal static class OnlineOnlyMoveChecks
         }
         finally { await RepairChecks.Stopped(Task.WhenAll(running, pump), stop); }
         await f.RequireAnswers();
+    }
+
+    private static async Task TickAfterMove(string leaf, string to, bool remote = false, bool full = false, bool folder = false)
+    {
+        var from = "left/" + leaf;
+        await using var f = await Fixture.Arrived(false, "right/", folder ? from + "/" : full ? "left/" : from);
+        if (full)
+        {
+            File.WriteAllBytes(f.At(from), Body);
+            await f.Running(until => until("the full file was uploaded", () => f.Row(from)?.Base != null && f.Quiet));
+        }
+        var saved = f.Row(from)!.Base!;
+        using var handle = LocalNative.Open(f.At(from), LocalNative.ReadAttributes, FileShare.ReadWrite | FileShare.Delete);
+        var original = CloudFiles.CfGetPlaceholderInfo(handle, out var before);
+        Check.Require(before && f.IsCold(from) == (!full && !folder), $"{from}: wrong initial tick or residency");
+        bool? moved = null;
+        void ReadTick()
+        {
+            CloudFiles.CfGetPlaceholderInfo(handle, out var tick);
+            moved = tick;
+        }
+        if (remote)
+        {
+            // The move is logged before the loop records it and considers the new name.
+            f.AfterLocalMove = ReadTick;
+            f.Cloud.User.Move(f.Remote(from), f.Remote(to));
+        }
+        else
+        {
+            await f.Move(from, to, Passed);
+            ReadTick();
+        }
+        await f.Running(until => until($"{to} settled", () => f.Row(to) is { Base: not null, LocalName: var local, RemoteName: var cloud } &&
+            local == PathNames.Name(to) && cloud == local && f.Quiet));
+        var current = CloudFiles.CfGetPlaceholderInfo(handle, out var settled);
+        Console.WriteLine($"{(remote ? "Dropbox" : "PC")} {from} to {to}: tick {before} -> {moved} -> {settled}, downloads {f.Downloads}");
+        var cloudFile = f.Cloud.Snapshot(f.Pair.RemoteRoot).Entries.Single(e => e.Path == f.Remote(to)).Facts!;
+        Check.Require(folder || cloudFile.Rev != saved.RemoteRev, $"{to}: the move gave no new revision");
+        // An online-only file keeps its label; a full file gets one with the revision that Dropbox has now.
+        var label = full ? original with { Version = (cloudFile.Rev!, cloudFile.Hash!, cloudFile.Size) } : original;
+        Check.Require(moved != null && f.Row(to)!.Base == saved with { RemoteRev = cloudFile.Rev } && f.Id(to) == saved.LocalFileId && f.InDropbox(to) && !f.InDropbox(from) &&
+            current == label && f.IsCold(to) == (!full && !folder) && f.Downloads == 0, $"{to}: move, version or residency changed");
+        // Capitals alone can finish without a subsequent agreement to restore a cleared tick.
+        Check.Require(settled || PathNames.CaseOnly(from, to), $"{to} is synced but still marked pending");
+    }
+
+    // Asked for an online-only file without a sign: only the contents that were just recorded, in a file unchanged since the look, get it.
+    private static async Task Sign(Func<FileVersion, FileVersion> labelled, bool expected, bool changed = false)
+    {
+        await using var f = await Fixture.Open();
+        f.Cold("a", Body, labelled);
+        using var handle = LocalNative.Open(f.At("a"), LocalNative.ReadAttributes | LocalNative.ChangePermissions, FileShare.ReadWrite | FileShare.Delete);
+        CloudFiles.CfSetInSyncState(handle, false);
+        var seen = LocalStat.Read(f.At("a"))!;
+        if (changed) File.SetLastWriteTimeUtc(f.At("a"), DateTime.UnixEpoch);
+        var recorded = f.Cloud.Snapshot(f.Pair.RemoteRoot).Entries.Single(e => e.Path == f.Remote("a")).Facts!;
+        await f.Db.Observed.ApplyLocalAsync(f.Pair.Id, [new("a", seen)], null, default);
+        await f.Db.Observed.ApplyRemoteAsync(f.Pair.Id, [new("a", recorded)], null, default);
+        var row = f.Row("a")!;
+        var before = CloudFiles.CfGetPlaceholderInfo(handle, out var start);
+        var appLog = new ConcurrentQueue<string>();
+        await f.Act(Op.Record, row, appLog);
+        var after = CloudFiles.CfGetPlaceholderInfo(handle, out var sign);
+        Check.Require(!start && before == after && f.IsCold("a") && f.Downloads == 0 && NoFailure(appLog), "The sign failed, or the label or the contents changed: " + string.Join(" | ", appLog));
+        Check.Require(sign == expected, $"The sign is {sign}");
+        Check.Require(f.Row("a") is { Base: { } agreed, LastError: null, Tries: 0 } &&
+            agreed == new BaseFacts(false, seen.FileId, seen.Size, seen.MtimeTicks, recorded.Id, recorded.Rev, recorded.Hash, recorded.Size, recorded.Modified),
+            "The stored result of the step is not the agreement");
+        // A standing sign is not set again, shown by the second identical step.
+        var written = LocalNative.Changed(handle);
+        if (expected) await f.Act(Op.Record, row, appLog);
+        var again = CloudFiles.CfGetPlaceholderInfo(handle, out var standing);
+        Check.Require(LocalNative.Changed(handle) == written, "A standing sign was set again");
+        Check.Require(again == before && standing == expected && f.IsCold("a") && f.Downloads == 0 && NoFailure(appLog), "The second identical step changed the sign, the label, the contents or the log");
+    }
+
+    private static bool NoFailure(IEnumerable<string> log) => log.All(line => RunEvent.Parse(line).Outcome is not (nameof(RecordKind.Failed) or nameof(RecordKind.Refused)));
+
+    // An online-only file with a standing sign and a matching label is deleted or edited in Dropbox; the app carries that to the PC without downloading the old content.
+    private static async Task OldContent(bool edited, bool moved = false, bool half = false)
+    {
+        // Windows does not fetch a file of one byte when it is opened, so its contents are longer.
+        await using var f = await Fixture.Arrived(false, "right/", "left/a");
+        var name = moved ? "right/a" : half ? "half" : "left/a";
+        var part = half ? Environment.SystemPageSize : 0;
+        if (half)
+        {
+            var bytes = new byte[2 * part];
+            f.Cloud.User.Create(f.Remote(name), bytes);
+            await f.Running(until => until("the larger file arrived online-only", () => f.Row(name)?.Base != null && f.Quiet));
+            f.Root.Disconnect();
+            var stopping = CloudFiles.CfConnectSyncRoot(f.Pair.LocalRoot, (request, _, _, at, length) =>
+            {
+                if (at == 0) CloudFiles.CfExecute(request, at, part, bytes);
+                CloudFiles.CfExecute(request, part, at + length - part, null);
+            }, _ => { }, f.Log);
+            try { File.ReadAllBytes(f.At(name)); }
+            catch (IOException) { } // Its rest was refused; what lies on the disk is looked at below.
+            finally { CloudFiles.CfDisconnectSyncRoot(stopping); }
+        }
+        if (moved)
+        {
+            f.Cloud.User.Move(f.Remote("left/a"), f.Remote(name));
+            await f.Running(until => until("the Dropbox move settled", () => f.Row(name)?.Base != null && f.Quiet));
+        }
+        var saved = f.Row(name)!.Base!;
+        using (var handle = LocalNative.Open(f.At(name), LocalNative.ReadAttributes, FileShare.ReadWrite | FileShare.Delete))
+        {
+            var label = CloudFiles.CfGetPlaceholderInfo(handle, out var signed);
+            Check.Require(signed && label.Version is { } v && v.Hash == saved.RemoteHash && v.Size == saved.RemoteSize && (v.Rev != saved.RemoteRev) == moved && label.OnDiskBytes == part && f.IsCold(name),
+                $"{name}: no standing sign with the matching label");
+        }
+        var before = f.Downloads;
+        f.EngineLog.Clear();
+        f.AppLog.Clear();
+        var newBody = Encoding.UTF8.GetBytes("edited in Dropbox");
+        if (edited) f.Cloud.User.Edit(f.Remote(name), newBody); else f.Cloud.User.Delete(f.Remote(name));
+        await f.Running(until => until(edited ? "the edit reached the PC" : "the delete reached the PC", () => edited
+            ? f.Row(name)?.Base?.RemoteRev is { } rev && rev != saved.RemoteRev && f.Quiet
+            : f.Row(name) is null or { Local: null } && !File.Exists(f.At(name)) && f.Quiet));
+        Check.Require(f.Downloads == before, $"The old content was downloaded {f.Downloads - before} time(s)");
+        // A look from just before the change can be saved after it; a refused Upload of this path after the carrying step is let through.
+        var log = f.EngineLog.Concat(f.AppLog).Select(RunEvent.Parse).ToList();
+        var carried = log.FindIndex(line => line.What == (edited ? nameof(Op.PlaceOnline) : nameof(Op.DeleteLocal)) && line.Path == name && line.Outcome is not (nameof(RecordKind.Failed) or nameof(RecordKind.Refused)));
+        bool Bad(RunEvent line) => line.Outcome is nameof(RecordKind.Failed) or nameof(RecordKind.Refused);
+        bool LetThrough(RunEvent line) => line.What == nameof(Op.Upload) && line.Path == name && line.Outcome == nameof(RecordKind.Refused);
+        bool beforeOk = carried >= 0 && !log.Take(carried).Any(Bad);
+        bool afterOk = carried >= 0 && !log.Skip(carried + 1).Any(line => Bad(line) && !LetThrough(line));
+        Check.Require(beforeOk && afterOk, "A step was refused or failed: " + string.Join(" | ", f.EngineLog.Concat(f.AppLog)));
+        Console.WriteLine($"Old content {(edited ? "edit" : "delete")} {name}: refused Upload after the carrying step {log.Skip(carried + 1).Count(LetThrough)}");
+        var kept = f.Cloud.Snapshot(f.Pair.RemoteRoot).Entries.SingleOrDefault(e => PathNames.Same(e.Path, f.Remote(name)))?.Facts;
+        if (edited)
+        {
+            using var handle = LocalNative.Open(f.At(name), LocalNative.ReadAttributes, FileShare.ReadWrite | FileShare.Delete);
+            var baseFacts = f.Row(name)!.Base!;
+            Check.Require(f.IsCold(name) && CloudFiles.CfGetPlaceholderInfo(handle, out var marked) is { Version: { } now } && marked &&
+                now.Rev == baseFacts.RemoteRev && now.Hash == baseFacts.RemoteHash && now.Size == baseFacts.RemoteSize, "The edit did not reach the PC");
+            Check.Require(kept != null && kept.Rev == baseFacts.RemoteRev && kept.Hash == baseFacts.RemoteHash, "The edit's revision is not in Dropbox");
+            using var content = (MemoryStream)f.Cloud.OpenRevision(kept!.Rev!);
+            Check.Require(content.ToArray().SequenceEqual(newBody), "Dropbox does not hold the edit's contents");
+        }
+        else Check.Require(kept == null, "The deleted name stands in Dropbox again");
     }
 
     // Moved while the app was closed: the next start downloads the file at its new place, and only then Dropbox's copy goes.
@@ -545,8 +703,14 @@ internal static class OnlineOnlyMoveChecks
         private VolumeFeed idle = null!;
         private LogFiles app = null!;
         private readonly List<(string From, string To, string What)> expected = [];
-        private readonly ConcurrentQueue<string> engineLog = new();
-        private Fixture() => Log = new(engineLog.Enqueue);
+        internal readonly ConcurrentQueue<string> EngineLog = new(), AppLog = new();
+        internal Action? AfterLocalMove;
+        private Fixture() => Log = new(line =>
+        {
+            EngineLog.Enqueue(line);
+            if (AfterLocalMove != null && line.Split(LogLine.FieldSeparator) is [LogLine.EffectKind, nameof(Op.MoveLocal), ..])
+                AfterLocalMove();
+        });
         internal PairLoop Loop { get => Root.Entry; set => Root.Entry = value; }
         /// <summary>The downloads that were asked for, also those that failed.</summary>
         internal long Downloads => Reader.Calls[nameof(IRemoteReader.DownloadAsync)];
@@ -572,9 +736,13 @@ internal static class OnlineOnlyMoveChecks
             f.app = LogFiles.OpenApp(f.Pc.At("logs"));
             return f;
         }
-        internal PairLoop NewLoop(VolumeFeed volume) => new(Pair, Db, volume, FreeSpace == null ? Pc.Files : new LocalWrites { RecoveryRoot = Pc.OwnBin,
-            DownloadNotes = ResourceNames.DownloadNotes(Pc.At(ResourceNames.DatabaseFile)), FreeSpace = FreeSpace }, _ => new((Reader, writer)), SettingsParser.Load(), Log, clock,
-            () => Root.State(true), Root.SetBound);
+        private ILocalFiles Files => FreeSpace == null ? Pc.Files : new LocalWrites { RecoveryRoot = Pc.OwnBin, DownloadNotes = ResourceNames.DownloadNotes(Pc.At(ResourceNames.DatabaseFile)), FreeSpace = FreeSpace };
+        internal PairLoop NewLoop(VolumeFeed volume) => new(Pair, Db, volume, Files, _ => new((Reader, writer)), SettingsParser.Load(), Log, clock, () => Root.State(true), Root.SetBound,
+            appLog: new RepairChecks.Log(AppLog.Enqueue));
+        /// <summary>Runs one settled step through the actor that the loop uses; the app log receives its failures.</summary>
+        internal Task Act(Op op, ItemRow row, ConcurrentQueue<string>? appLog = null) =>
+            new Actor(Pair, () => new PathScope(Pair, DriveType.Fixed), Db.Observed, Db.Base, Files, Reader, writer, SettingsParser.Load(), Log, clock,
+                () => { }, appLog == null ? null : new RepairChecks.Log(appLog.Enqueue)).RunAsync([new(op, row)], true, default, ownedRoot: true);
         /// <summary>A pair that is in sync with these online-only files on a clock of its own; a name that ends in a slash is an empty folder.
         /// Linked: the folder above the pair's folder is a link.</summary>
         internal static async Task<Fixture> Arrived(bool linked, params string[] names)
@@ -729,7 +897,7 @@ internal static class OnlineOnlyMoveChecks
             string Told(IEnumerable<(string From, string To, string What)> all) => string.Join(Environment.NewLine,
                 all.GroupBy(line => (line.From, line.To), line => line.What).Select(move => $"{move.Key.From} to {move.Key.To}: {string.Join(", ", move)}").Order(StringComparer.Ordinal));
             var (wanted, found) = (Told(expected), Told(seen));
-            var errors = engineLog.Where(line => line.Split(LogLine.FieldSeparator) is [_, "Rename", ..]).ToArray();
+            var errors = EngineLog.Where(line => line.Split(LogLine.FieldSeparator) is [_, "Rename", ..]).ToArray();
             Check.Require(wanted == found && errors.Length == 0, $"The logs do not hold one question and one answer for each move. Expected:{Environment.NewLine}{wanted}{Environment.NewLine}Found:{Environment.NewLine}{found}{Environment.NewLine}Errors in the engine's log: {string.Join(", ", errors)}");
             return [.. lines.Select(line => (line[2], line[3]))];
         }

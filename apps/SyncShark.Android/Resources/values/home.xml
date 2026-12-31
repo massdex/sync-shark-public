@@ -6,10 +6,12 @@
   <item type="id" name="retry_pairs"/>
   <!-- The size of the fin on the desktop's Home. -->
   <dimen name="home_fin_size">42dp</dimen>
-  <!-- From the approved drawings: the bar, the space between the parts of a choice, and three pairs in view. -->
+  <!-- From the approved drawings: the bar, the space between the parts of a choice, and three pairs in view, also while they are busy. -->
   <dimen name="home_bar">4dp</dimen>
   <dimen name="home_picker_gap">5dp</dimen>
   <integer name="home_pairs_in_view">3</integer>
+  <!-- A busy pair's name can have a third of its row, so that its action has a second line before the name is cut to less. -->
+  <integer name="home_name_width_divisor">3</integer>
   <!-- A text below a sign starts where the text beside the sign starts: shell_icon_size and shell_gap. -->
   <dimen name="home_indent">32dp</dimen>
   <integer name="home_preview_height_divisor">3</integer>

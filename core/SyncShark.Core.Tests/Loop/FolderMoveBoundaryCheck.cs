@@ -89,10 +89,11 @@ internal static class FolderMoveBoundaryCheck
             cloud.User.Create(pair.RemoteRoot + "/witness", bytes);
             while (db.Pairs.Find(pair.Id, PathNames.Key("witness"))?.Base == null) { ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running; await Task.Yield(); }
             var path = pair.RemoteRoot + "/new/child";
-            Check.Require((await cloud.ReadOneAsync(path, ct)).Facts == original, "Child changed during destination walk");
+            var moved = (await cloud.ReadOneAsync(path, ct)).Facts!;
+            Check.Require(moved.Rev != original.Rev && moved == original with { Rev = moved.Rev }, "Child changed during destination walk");
             gate.Release.TrySetResult(); await volume.ReachedAsync(pair.Id, volume.Head()).WaitAsync(ct); await Settle();
             TreeCompare.Multiset([nameof(Op.MoveLocal), nameof(Op.Download)], effects, "Folder move effects");
-            Check.Require((await cloud.ReadOneAsync(path, ct)).Facts == original, "Folder move replaced child identity or revision");
+            Check.Require((await cloud.ReadOneAsync(path, ct)).Facts == moved, "Folder move replaced child identity or revision");
             TreeEntry[] expected = [new("new", null), new("new/child", bytes), new("witness",bytes)];
             TreeCompare.Equal(expected, PcUser.Local(root), "PC after move");
             TreeCompare.Equal(expected, TreeCompare.Remote(cloud, pair.RemoteRoot).Tree, "Dropbox after move");

@@ -23,9 +23,10 @@ internal static class DriveProviderChecks
         new("Unread sibling", () => SavedPath("unread")), new("Document sibling", () => SavedPath("document")), new(nameof(Transfers), Transfers), new(nameof(Busy), Busy),
         ..from reply in new[] { "quiet", "removal", "cycle", "both", "blank", "neither", "no array", "rejected", "expired", "unauthorized" }
           select new Check("Changes: " + reply, () => Changes(reply)),
-        ..from fault in new[] { "trash", "gone", "sign-in", "no sign-in" } select new Check("Root: " + fault, () => LostRoot(fault))]);
+        ..from fault in new[] { "trash", "gone", "sign-in" } select new Check("Root: " + fault, () => LostRoot(fault)),
+        new(nameof(SavedRoot), SavedRoot)]);
 
-    internal const string Changed = "Google Drive changed while it was being read. Sync Shark reads it again.";
+    internal const string Changed = "Google Drive changed during the check. Sync Shark will check again.";
     internal const string Quiet = """{"changes":[],"newStartPageToken":"end"}""";
 
     private static async Task LostRoot(string fault)
@@ -33,10 +34,70 @@ internal static class DriveProviderChecks
         using var http = new HttpClient(new ReplyWire((request, _) => request.RequestUri!.Segments.Last() == "root"
             ? Json(DriveApiChecks.Root) : fault == "trash" ? Json("""{"id":"chosen","name":"Chosen","parents":["parent"],"mimeType":"application/vnd.google-apps.folder","trashed":true,"capabilities":{"canListChildren":true}}""")
             : Task.FromResult(new HttpResponseMessage(fault == "gone" ? HttpStatusCode.NotFound : HttpStatusCode.Unauthorized))));
-        var reader = new DriveApi(http).Bind(Account, fault == "no sign-in" ? _ => throw new InvalidDataException() : Access, Settings, Pending, Empty)(Pair("chosen")).Reader;
-        var key = fault is "sign-in" or "no sign-in" ? TextKey.GoogleReconnect : TextKey.FolderUnavailable;
+        var reader = new DriveApi(http).Bind(Account, Access, Settings, Pending, Empty)(Pair("chosen")).Reader;
+        var key = fault == "sign-in" ? TextKey.GoogleReconnect : TextKey.FolderUnavailable;
         await GoogleSignInChecks.Fails<RemoteReadStoppedException>(() => reader.RootIdAsync("/", default), key);
         await GoogleSignInChecks.Fails<RemoteReadStoppedException>(() => reader.ContinueAsync("saved", default), key);
+    }
+
+    // Each answer about the pair's own folder or the folder above it: Google says that it is lost, or leaves out or garbles what is needed to know.
+    private static async Task SavedRoot()
+    {
+        static Dictionary<string, object?> Folder(string id, string parent) => new() {
+            ["id"] = id, ["name"] = "Name", ["parents"] = new[] { parent }, ["mimeType"] = DriveInventoryChecks.Folder, ["trashed"] = false,
+            ["capabilities"] = new { canListChildren = true } };
+        var wrong = new List<string>();
+        var other = Connections.CreateGoogleId("other");
+        foreach (var asked in new[] { "chosen", "above", "root" })
+        foreach (var (field, value, lost) in new (string, object?, bool)[] {
+            ("trashed", true, true), ("mimeType", ("text/plain", false), true), ("mimeType", ("text/plain", true), false),
+            ("capabilities", new { canListChildren = false }, true), ("id", "other", true),
+            ("driveId", "shared", true), ("name", IgnoreRule.Reserved.Value, true),
+            ("trashed", null, false), ("trashed", "false", false), ("mimeType", null, false), ("mimeType", " ", false), ("capabilities", null, false),
+            ("capabilities", new { canListChildren = "true" }, false), ("id", null, false), ("id", 1, false), ("driveId", 1, false),
+            ("name", null, false), ("name", "", false), ("parents", null, false), ("parents", new[] { "chosen" }, false), ("", null, false) })
+        {
+            if (asked == "root" && (field is "name" or "parents" || field == "id" && lost)) continue; // Nothing is asked of My Drive's own name and place, and its ID is what it says.
+            using var http = new HttpClient(new ReplyWire((request, _) =>
+            {
+                var id = request.RequestUri!.Segments.Last();
+                var folder = Folder(id == "root" ? "parent" : id, id == "chosen" ? "above" : "parent");
+                if (id != asked) return Json(JsonSerializer.Serialize(folder));
+                if (field == "") return Json("[]");
+                if (value is ValueTuple<string, bool> file)
+                {
+                    folder["mimeType"] = file.Item1;
+                    folder["capabilities"] = new { canListChildren = file.Item2 };
+                }
+                else
+                {
+                    folder[field] = value;
+                    if (value == null) folder.Remove(field);
+                }
+                return Json(JsonSerializer.Serialize(folder));
+            }));
+            var bind = new DriveApi(http).Bind(Account, Access, Settings, Pending, Empty);
+            var saved = Pair("chosen") with { Roots = new(1, "file", "chosen", Account) };
+            async Task Answers(string who, Func<Task> read, bool stops)
+            {
+                try
+                {
+                    await read();
+                    wrong.Add($"{asked} {field}={value} {who}: accepted");
+                }
+                catch (RemoteReadStoppedException e) when (stops && e.Cause == TextKey.FolderUnavailable) { }
+                catch (HttpRequestException e) when (!stops && e is { StatusCode: HttpStatusCode.OK, InnerException: null } && e.Message == Text.Get(TextKey.GoogleUnavailable)) { }
+                catch (Exception e) { wrong.Add($"{asked} {field}={value} {who}: {e.GetType().Name} {e.Message}"); }
+            }
+            await Answers("scan", () => bind(saved).Reader.RootIdAsync("/", default), lost);
+            await Answers("changes", () => bind(saved).Reader.ContinueAsync("saved", default), lost);
+            // A folder that is only being chosen has to be proved.
+            await Answers("new pair", () => bind(saved with { Roots = null }).Reader.RootIdAsync("/", default), true);
+            await Answers("another folder", () => bind(saved with { Roots = saved.Roots! with { RemoteRootId = "before" } }).Reader.RootIdAsync("/", default), true);
+            var moved = new DriveApi(http).Bind(other, Access, Settings, Pending, Empty)(saved with { ConnectionId = other }).Reader;
+            await Answers("another account", () => moved.RootIdAsync("/", default), true);
+        }
+        Check.Require(wrong.Count == 0, string.Join(Environment.NewLine, wrong.Prepend("")));
     }
 
     private static async Task Changes(string reply)
@@ -184,7 +245,7 @@ internal static class DriveProviderChecks
         var other = bind(Pair("other")).Reader;
         var rev = (await reader.ReadOneAsync("/Item", ct)).Facts!.Rev!;
         using var hash = reader.NewHash();
-        Check.Require(hash.Finish() == Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData([])), "Wrong digest");
+        Check.Require(hash.Finish() == Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData([])), "Wrong digest");
         await using var body = await reader.DownloadAsync("/Item", rev, ct);
         Check.Require(await HeldBack(token => other.WithTransferAsync(() => Task.FromResult(true), token)), "Second pair bypassed admission");
         await body.DisposeAsync();

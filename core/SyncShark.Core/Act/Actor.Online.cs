@@ -15,36 +15,58 @@ public sealed partial class Actor
     /// <summary>Restore missing managed names from the last completed local observation before Repair.</summary>
     public async Task RestoreAsync(CancellationToken ct)
     {
-        List<Recorded> refused=[];
+        List<Recorded> results=[];
+        // The rows all come from the commit before the first one was read, so none comes twice or is left out because a portion was saved meanwhile.
         await foreach(var row in store.RestoreRowsAsync(pair.Id,ct))
         {
+            if(results.Count>=settings.StoreBatchRows) await Save();
             var path=On(row,Side.Local);
+            LocalFacts? now=null;
             try
             {
-                if(LocalStat.Read(pair,path).Facts!=null) continue;
-                // No file can be put back under a name Windows refuses. Without its record it is a file only in Dropbox, which gets the notice of
-                // such a name; with the record, its absence would count as a deletion on the PC.
-                if(!CanName(path))
+                now=LocalStat.Read(pair,path).Facts;
+                // What the rules leave out stays away, and no file can be put back under a name Windows refuses. Without its record it is a file only
+                // in Dropbox, which gets the notice of such a name; with the record, its absence would count as a deletion on the PC.
+                if(now==null && (scope().Excludes(path,null,false) || !CanName(path)))
                 {
-                    refused.Add(Status(new(Op.PlaceOnline,row),RecordKind.Unbase,row.LastError));
+                    results.Add(Status(new(Op.PlaceOnline,row),RecordKind.Unbase,row.LastError));
                     continue;
                 }
-                using var target=new HeldTarget(pair,path,true);
-                if(target.Lookup(LocalStat.Read)!=null) continue;
-                if(row.Base is not {IsFolder:false,RemoteRev:{} rev,RemoteHash:{} hash,RemoteSize:>=0,LocalMtimeTicks:{} ticks} b) throw new ChangedUnderneathException(path);
-                Create(target,(rev,hash,b.RemoteSize.Value),new DateTimeOffset(ticks,TimeSpan.Zero));
+                now??=PutBack(row,path);
+                // A new name that Dropbox does not have yet comes with the record of its old name. With the number of the file put back that record still
+                // tells of the move, not of a deletion. When another file or version came to the new name, even just now, the old one is a file only in Dropbox.
+                if(row.Remote==null || now.FileId==row.Base!.LocalFileId || PathNames.Key(path) is var key && key==row.Key) continue;
+                results.Add(LocalFacts.IsPointer(now) && row.Base is {RemoteId:{} id,RemoteSize:{} size} b && Label(path,now)==(b.RemoteRev,b.RemoteHash,size)
+                    ? new(row with {Remote=null},RecordKind.Synced,now,new(false,id,b.RemoteRev,b.RemoteHash,size,b.RemoteModified ?? 0),null,row.LastError,0)
+                    : Status(new(Op.PlaceOnline,row),RecordKind.Unbase,row.LastError));
+                // The new name gets the number in the same save: with its old one the two would not be matched when the link is lost again before the listing.
+                if(results[^1].Kind==RecordKind.Synced && await observed.SubtreeAsync(pair.Id,key,ct).FirstOrDefaultAsync(ct) is {Base:null} at) results.Add(new(at,RecordKind.Unbase,now,at.Remote,null,at.LastError,0));
             }
-            // It cannot be looked at, or the folder it goes into cannot be opened: the same, and the others go on. One that is still there gets its
-            // record again from its equal version. The pair's own folder and a full disk still end the session.
+            // It cannot be looked at, its version included, or the folder it goes into cannot be opened: the same, and the others go on. One that is still there
+            // gets its record again from its equal version. The pair's own folder, a full disk and an unknown error at placing a file still end the session.
             catch(Exception e) when(LocalErrors.IsFileFailure(e) && !InsufficientSpaceException.IsDiskFull(e) || e is ChangedUnderneathException changed && changed.Path!=pair.LocalRoot)
             {
                 appLog.Result(nameof(RestoreAsync),nameof(RecordKind.Failed),path,pair.Id,e);
-                refused.Add(Status(new(Op.PlaceOnline,row),RecordKind.Unbase,row.LastError));
-                continue;
+                results.Add(Status(new(Op.PlaceOnline,row),RecordKind.Unbase,row.LastError));
             }
-            appLog.Result(nameof(RestoreAsync),nameof(Outcome.Done),path,pair.Id);
         }
-        if(refused.Count!=0) await store.RecordAsync(pair.Id,refused,ct);
+        if(results.Count!=0) await Save();
+        async Task Save()
+        {
+            await store.RecordAsync(pair.Id,results,ct);
+            string[] gone=[..results.Where(r=>r is {Kind:RecordKind.Unbase,Read.Base:not null}).Select(r=>r.Read.Key)];
+            if(gone.Length!=0) await store.ForgetAsync(pair.Id,gone,ct); // Under a rule nothing was recorded, and the rules can have changed since.
+            results.Clear();
+        }
+    }
+    private LocalFacts PutBack(ItemRow row,string path)
+    {
+        using var target=new HeldTarget(pair,path,true);
+        if(target.Lookup(LocalStat.Read) is {} met) return met;
+        if(row.Base is not {IsFolder:false,RemoteRev:{} rev,RemoteHash:{} hash,RemoteSize:>=0,LocalMtimeTicks:{} ticks} b) throw new ChangedUnderneathException(path);
+        Create(target,(rev,hash,b.RemoteSize.Value),new DateTimeOffset(ticks,TimeSpan.Zero));
+        appLog.Result(nameof(RestoreAsync),nameof(Outcome.Done),path,pair.Id);
+        return LocalStat.Read(target.Full) ?? throw new ChangedUnderneathException(path);
     }
     private static void Create(HeldTarget target,FileVersion version,DateTimeOffset modified) =>
         CloudFiles.CfCreatePlaceholders(Path.GetDirectoryName(target.Full)!,Path.GetFileName(target.Full),version,modified);
@@ -229,7 +251,7 @@ public sealed partial class Actor
             return Done(s,LocalStat.Read(t.Full) ?? throw new ChangedUnderneathException(path),row.Remote);
         }
         if(!LocalFacts.IsPointer(row.Local)) throw new ChangedUnderneathException(path);
-        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadData|LocalNative.WriteData,FileShare.Read),t.Full,row.Local);
+        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadAttributes|LocalNative.WriteData,FileShare.Read),t.Full,row.Local);
         if(CloudFiles.CfGetPlaceholderInfo(h).Version==null) throw new ChangedUnderneathException(path);
         CloudFiles.CfUpdatePlaceholder(h,v,modified,true);
         return Done(s,LocalNative.Facts(h),row.Remote);
@@ -275,8 +297,8 @@ public sealed partial class Actor
     private FileVersion Label(string path,LocalFacts? expected)
     {
         using var t=new HeldTarget(pair,path);
-        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadAttributes,FileShare.Read),t.Full,expected);
-        return CloudFiles.CfGetPlaceholderInfo(h).Version ?? throw new ChangedUnderneathException(t.Full);
+        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadAttributes,FileShare.Read),t.Full,expected,out var version);
+        return version ?? throw new ChangedUnderneathException(t.Full);
     }
 
     // Fills an online-only file with the version it names and checks the bytes; null when another version is wanted.

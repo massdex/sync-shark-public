@@ -66,7 +66,7 @@ internal sealed class CaseRename(EngineSettings settings, ILog? appLog)
             var key = PathNames.Key(stored);
             var row = await store.SubtreeAsync(pair.Id, key, ct).FirstOrDefaultAsync(ct).ConfigureAwait(false);
             if (row?.Key == key && row is { LocalName: { } local, RemoteName: { } final } && local != final && HopName(final) == name
-                && ObservationRecorder.IsGone(pair, folder + final) == true) return final;
+                && LocalInventory.IsGone(pair, folder + final) == true) return final;
         }
         return null;
     }

@@ -122,12 +122,12 @@ internal static class FolderTickChecks
     // Every item keeps the tick it showed. A dash says only that the items in a folder differ from it; when all listed ones agree, it is gone after the Save.
     private static bool Ends(string shown, string saved) => shown.Zip(saved).All(tick => tick.First == '-' || tick.First == tick.Second);
 
-    /// <summary>Every screen that clicks can reach from these rules is the state of the pair after its Save.</summary>
+    /// <summary>Every screen that clicks can reach from these rules is the state of the pair after its Save, or is refused, whatever was clicked first.</summary>
     private static async Task EveryScreen()
     {
         foreach (var rules in new Exclusion[][] { [], [new("A", Kept.Local)], [new("A", Kept.Both), new("A/B", Kept.Both)], [new("A/B", Kept.Remote)], [new("A", Kept.Local), new("A/B", Kept.Both)] })
         {
-            var pair = Pair(rules); var seen = new HashSet<string>(); var saves = 0;
+            var pair = Pair(rules); var seen = new HashSet<string>(); var saves = 0; var answers = new Dictionary<(string Screen, bool CaughtUp), bool>();
             var open = new Queue<Dictionary<string, string>>([[]]);
             while (open.TryDequeue(out var staged))
             {
@@ -139,7 +139,10 @@ internal static class FolderTickChecks
                 foreach (var caughtUp in new[] { false, true })
                 {
                     var draft = Draft(pair); draft.RestoreStaged(staged); var shown = Screen(draft);
-                    if (await Saved(pair, draft, caughtUp) is not { } saved) continue;
+                    var saved = await Saved(pair, draft, caughtUp);
+                    if (!answers.TryAdd((shown, caughtUp), saved != null))
+                        Check.Require(answers[(shown, caughtUp)] == (saved != null), $"{Said(rules.Select(r => KeyValuePair.Create(r.Path, r.Kept.ToString())))} with {Said(staged)} shows {shown} and is {(saved == null ? "refused" : "saved")}, but not after other clicks");
+                    if (saved == null) continue;
                     saves++;
                     Check.Require(Ends(shown, Screen(Draft(saved))), $"{Said(rules.Select(r => KeyValuePair.Create(r.Path, r.Kept.ToString())))} with {Said(staged)} shows {shown} and ends as {Screen(Draft(saved))}");
                 }

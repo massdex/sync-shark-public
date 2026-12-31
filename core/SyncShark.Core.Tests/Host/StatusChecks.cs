@@ -18,7 +18,7 @@ internal static class StatusChecks
             writer.WriteLine(now.ToString("O") + LogLine.FieldSeparator + LogLine.Of(nameof(RunEventKind.Stage), nameof(TextKey.StageRepair), "", "local=1; remote=1", LogLine.EndedOutcome));
             writer.WriteLine(now.AddDays(1).ToString("O") + LogLine.FieldSeparator + LogLine.Of(nameof(RunEventKind.Stage), nameof(TextKey.StageRepair), "", "local=1; remote=0", LogLine.EndedOutcome));
         }
-        var history = await files.History(logs,p.Id,f.Host.Settings.LogReadBufferBytes,default);
+        var history = await RunReader.History(files,logs,p.Id,f.Host.Settings.LogReadBufferBytes,default);
         Check.Require(history.Latest?.StartTime == now.AddMinutes(-1) && history.Latest.EndTime == now, "History must preserve both Repair marker times");
         var restarted = new SyncShark.Host.Host(_ => throw new InvalidOperationException(), Convergence.PcUser.Device(), HostContractChecks.Fixture.Observe) { PublishTopology = _ => { } };
         restarted.Attach(f.Host.Store, null, f.PathToStore, logs, () => {});
