@@ -1,9 +1,13 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using SyncShark.Android.Screens;
 using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared;
+using SyncShark.Core.Loop;
 using SyncShark.Core.Store;
+using SyncShark.Host.Presentation;
+using static SyncShark.Android.Tests.ObserverMoveTests;
 
 namespace SyncShark.Android.Tests;
 
@@ -11,6 +15,13 @@ namespace SyncShark.Android.Tests;
 internal static class ObserverLossTests
 {
     private const string Id = "pair", Leaf = "item";
+
+    // A folder with one file, which holds the folder's name.
+    private static void MakeFolder(TestHost world, string folder)
+    {
+        Directory.CreateDirectory(At(world, folder));
+        File.WriteAllText(At(world, folder + "/" + Leaf), folder);
+    }
 
     // The system's limit of watches is reached while the pair runs: only the folder made after that is left out.
     internal static async Task RefusedFolder(TestHost world)
@@ -22,8 +33,7 @@ internal static class ObserverLossTests
         var walks = world.RepairCount(LogLine.InProgressOutcome);
         using (new WatchLimit(world, left: 0))
         {
-            Directory.CreateDirectory(At(world, late));
-            File.WriteAllText(At(world, late + "/" + Leaf), late);
+            MakeFolder(world, late);
             await Refused(world, late);
             File.WriteAllText(At(world, kept + "/" + Leaf), kept);
             await Until("a change beside the refused folder arrives", async () => await InDropbox(world, kept + "/" + Leaf) != null);
@@ -42,6 +52,50 @@ internal static class ObserverLossTests
             await foreach (var _ in observer.WalkAsync(pair, new(pair, DriveType.Fixed), null, default)) { }
         Check.Require(lines.Order(StringComparer.Ordinal).SequenceEqual(new[] { kept, late }.Select(folder =>
             LogLine.Of("Issue", "Watch", folder, Id, nameof(RecordKind.Failed), new Win32Exception(WatchLimit.NoSpace)))), "The log does not say once for each refused folder why: " + string.Join(" / ", lines));
+    }
+
+    // At the limit of watches the app's own capitals-only rename needs no further one: the watched folder keeps the watch it has.
+    internal static async Task CapitalsWithoutWatchLeft(TestHost world)
+    {
+        const string old = "photos", final = "Photos";
+        await world.Open(); await world.Add(Id);
+        Directory.CreateDirectory(At(world, old + "/sub"));
+        var pair = world.Definition(Id);
+        await using var observer = new ChangeObserver(world.Store.Observed, SettingsParser.Load(), world.Disk.Files);
+        string? loss = null;
+        observer.ObservationLost += (_, reason, _) => loss = reason;
+        await StageLimit.Run("the folder is walked", async ct => { await foreach (var _ in observer.WalkAsync(pair, new(pair, DriveType.Fixed), null, ct)) { } });
+        using var limit = new WatchLimit(world, left: 0);
+        RenameCapitals(world.Disk.Files, pair, old, final);
+        RequireSpelling(observer, At(world, final), () => loss);
+    }
+
+    // Two folders are not read: only the notice of the one without a watch says that no watch is left. Retry reads it once there is one.
+    internal static async Task RefusedSaysWhy(TestHost world)
+    {
+        const string closed = "closed", late = "late";
+        await world.Open(); await world.Add(Id);
+        Directory.CreateDirectory(At(world, closed));
+        var rights = File.GetUnixFileMode(At(world, closed));
+        async Task<bool> Says(string folder, TextKey words) => ScreenHost.Value<Page<ItemInfo>>(await world.Call(ScreenHost.Method(nameof(ItemList)), new NoticeFilter().Page(Id, false, null, null)))
+            .Items.SingleOrDefault(item => item.Path == folder) is { Code: nameof(TextKey.FailLocalUnreadable), Actions: { } actions } notice && notice.Text == Text.Get(words) && actions.Contains(NoticeOffer.Retry);
+        try
+        {
+            File.SetUnixFileMode(At(world, closed), UnixFileMode.None);
+            await world.Start();
+            await Refused(world, closed);
+            var walks = world.RepairCount(LogLine.InProgressOutcome);
+            using (new WatchLimit(world, left: 0))
+            {
+                MakeFolder(world, late);
+                await Until("the folder says that no watch is left", () => Says(late, TextKey.FolderNotWatched));
+                Check.Require(await Says(closed, TextKey.FailLocalUnreadable), "A folder that cannot be listed lost its words");
+                Check.Require(world.RepairCount(LogLine.InProgressOutcome) == walks, "The refusal walked the pair");
+            }
+            await world.Call("item.retry", new ItemPath(Id, late, nameof(TextKey.FailLocalUnreadable)));
+            await Until("the folder is read", async () => await InDropbox(world, late + "/" + Leaf) != null && world.Store.Pairs.VisibleNotice(Id, late) == null);
+        }
+        finally { File.SetUnixFileMode(At(world, closed), rights); }
     }
 
     // A synced folder has no watch at its new name: the old name is not deleted, and it is one move once the folder can be watched.
@@ -153,7 +207,7 @@ internal static class ObserverLossTests
         observer.ObservationLost += (_, _, _) => lost = true;
         using var limit = new WatchLimit(world, left: 0);
         try { await foreach (var _ in observer.WalkAsync(pair, new(pair, DriveType.Fixed), null, default)) { } }
-        catch (IOException) when (lost) { return; }
+        catch (ChangedUnderneathException e) when (lost && LocalErrors.RootStop(e) == TextKey.RootLocalNoWatchLeft) { return; }
         throw new InvalidDataException("The pair went on without a watch of its own folder");
     }
 
@@ -162,19 +216,29 @@ internal static class ObserverLossTests
     {
         await world.Open(); await world.Add(Id);
         File.WriteAllText(At(world, Leaf), Leaf);
-        var reason = LogLine.FieldSeparator + LogLine.Of("Wait", nameof(TextKey.ReadLocalFailed), "",
-            "This phone cannot watch any more folders, so this folder pair is not syncing. Leave out folders in this or another pair. Sync Shark tries again by itself.", nameof(Outcome.Transient));
+        var message = Text.Get(TextKey.RootLocalNoWatchLeft);
+        var reason = LogLine.FieldSeparator + LogLine.Of("Wait", nameof(PairLoop), world.Parent, message, nameof(Outcome.Transient));
+        async Task<PairInfo> Status() => ScreenHost.Value<PairInfo>(await world.Call("pair.get", new PairId(Id)));
         int Waits() => Directory.EnumerateFiles(world.Disk.State, ResourceNames.LogPattern).SelectMany(File.ReadLines).Count(line => line.EndsWith(reason, StringComparison.Ordinal));
         using (new WatchLimit(world, left: 0))
         {
             await world.Start();
             await Until("a second try says why the pair waits", () => Task.FromResult(Waits() >= 2));
             Check.Require(await InDropbox(world, Leaf) == null, "The pair synced without a watch of its own folder");
-            Check.Require(world.Definition(Id).LastError == null && await world.Store.Notices.NoticeCountsAsync(Id, false, default) is { } notices && notices.Values.Sum() == 0,
-                "A wait that ends by itself left a notice");
+            var waiting = await Status();
+            var page = ScreenHost.Value<Page<ItemInfo>>(await world.Call(ScreenHost.Method(nameof(ItemList)), new NoticeFilter().Page(Id, false, null, null)));
+            Check.Require(waiting is { Notices: 1, Definition.LastError: nameof(TextKey.RootLocalNoWatchLeft) } &&
+                page.Items.Single() is { Path: null, Code: nameof(TextKey.RootLocalNoWatchLeft) } notice && notice.Text == message &&
+                waiting.ProblemText == message && PairStateMapper.Map([waiting]) == TrayState.NeedsAttention,
+                "The watch refusal did not give the pair one notice and ask for attention");
         }
+        await StageLimit.Until("the watch notice clears automatically", () => world.Definition(Id).LastError == null);
         await world.Settle();
         Check.Require(await InDropbox(world, Leaf) != null, "The pair did not sync once there were watches again");
+        Check.Require(Waits() == world.RepairCount(LogLine.InProgressOutcome) - 1, "Expected one wait for each refused walk before the successful one");
+        var resumed = await Status();
+        Check.Require(resumed is { Notices: 0, ObservationAttached: true } && PairStateMapper.Map([resumed]) == TrayState.Watching,
+            "The watched pair still needs attention");
     }
 
     // Detaching closes the queue under a running walk.
@@ -218,8 +282,7 @@ internal static class ObserverLossTests
         await world.Open(); await world.Add(Id);
         var pair = world.Definition(Id);
         var store = world.Store.Observed;
-        Directory.CreateDirectory(At(world, before));
-        File.WriteAllText(At(world, before + "/" + Leaf), before);
+        MakeFolder(world, before);
         LocalSeen Seen(string path) => new(path, world.Disk.Files.Read(pair, path));
         ItemRow? Row(string path) => world.Store.Pairs.Find(Id, PathNames.Key(path));
         var folder = Seen(before);
@@ -227,7 +290,7 @@ internal static class ObserverLossTests
         string refused = new('x', 256), known = new('y', 256);
         await store.ApplyLocalAsync(Id, [folder, Seen(before + "/" + Leaf), new(known, folder.Facts! with { FileId = folder.Facts.FileId + 1 })], null, default);
         Task Record(params (string, bool)[] paths) => ObservationRecorder.ApplyAsync(store, SettingsParser.Load().StoreBatchRows, pair,
-            new(pair, DriveType.Fixed), paths, new(1, 1), world.Disk.Files, path => throw new InvalidDataException("Listed " + path), default);
+            new(pair, DriveType.Fixed), Reports(paths), new(1, 1), world.Disk.Files, path => throw new InvalidDataException("Listed " + path), default);
 
         await Record((known, false));
         Check.Require(Row(known)?.Local is { IsFolder: true, Size: < 0 } local && local.FileId == folder.Facts.FileId + 1, "A failed lookup forgot which folder it was");
@@ -257,12 +320,53 @@ internal static class ObserverLossTests
         File.WriteAllText(At(world, above), above);
         var pair = world.Definition(Id);
         Task Record(string path) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair,
-            new(pair, DriveType.Fixed), [(path, false)], new(1, 1), world.Disk.Files, _ => true, ct));
+            new(pair, DriveType.Fixed), Reports([(path, false)]), new(1, 1), world.Disk.Files, _ => true, ct));
 
         await Record(child);
         Check.Require(Stored(child) is { IsFolder: true, Size: < 0 } unread && unread.FileId == known.Facts!.FileId, "A name that cannot be proved was not kept as the unread folder it was: " + Stored(child));
         await Record(above);
         Check.Require(Stored(above) is { IsFolder: false, Size: >= 0 } && Stored(child) == null, "The folder stayed below the file that took the place above it");
+    }
+
+    // A folder that the store does not know loses its rights, and then no name beside it can be looked up. Its report still says that it is a folder, so
+    // only a rule for folders hides it. A file that took the name of a new folder is a file. A folder that took the name of a deleted file is a folder, also
+    // when that file was still open and its late close is reported under the name.
+    internal static async Task UnknownWithoutRights(TestHost world, IgnoreRule.KindName? rule)
+    {
+        const string closed = "closed", item = closed + "/item", replaced = closed + "/replaced", late = closed + "/late";
+        await world.Open(); await world.Add(Id);
+        if (rule is { } kind)
+            await StageLimit.Run("the store takes the rule", ct => world.Store.Pairs.SetRulesAsync(Id, rules => rules with { Ignores = [new(kind, PathNames.Name(item))] }, ct));
+        Directory.CreateDirectory(At(world, item));
+        LocalFacts? Stored(string path) => world.Store.Pairs.Find(Id, PathNames.Key(path))?.Local;
+        var pair = world.Definition(Id);
+        var scope = new PathScope(pair, DriveType.Fixed);
+        UnixFileMode rights = File.GetUnixFileMode(At(world, closed)), inner = File.GetUnixFileMode(At(world, item));
+        try
+        {
+            using var open = new FileStream(At(world, late), FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            await using var observer = new ChangeObserver(world.Store.Observed, SettingsParser.Load(), world.Disk.Files);
+            var start = observer.Head();
+            // The rows of the walk are not stored.
+            await StageLimit.Run("the folder is walked", async ct => { await foreach (var _ in observer.WalkAsync(pair, scope, null, ct)) { } });
+            File.SetUnixFileMode(At(world, item), UnixFileMode.None);
+            Directory.CreateDirectory(At(world, replaced));
+            Directory.Delete(At(world, replaced));
+            File.WriteAllText(At(world, replaced), replaced);
+            File.Delete(At(world, late));
+            Directory.CreateDirectory(At(world, late));
+            open.Dispose();
+            // path_resolution(7): without search permission no name in the folder can be looked up.
+            File.SetUnixFileMode(At(world, closed), UnixFileMode.UserRead);
+            string? lost = null;
+            await StageLimit.Run("the observation is attached", ct => observer.AttachAsync(pair, () => scope, start, () => { }, (cause, _) => lost = cause, ct));
+            Check.Require(lost == null, "Lost the observation: " + lost);
+            Check.Require(Stored(replaced) is { IsFolder: false, Size: < 0 }, "The file at the name of a folder was not stored as an unread file: " + Stored(replaced));
+            Check.Require(Stored(late) is { IsFolder: true, Size: < 0 }, "The late close of a deleted file named the kind of the folder at its name: " + Stored(late));
+            if (rule == IgnoreRule.KindName.FolderName) Check.Require(Stored(item) == null, "A rule for a folder name did not hide the folder: " + Stored(item));
+            else Check.Require(Stored(item) is { IsFolder: true, Size: < 0 }, "The folder was not stored as an unread folder: " + Stored(item));
+        }
+        finally { File.SetUnixFileMode(At(world, closed), rights); File.SetUnixFileMode(At(world, item), inner); }
     }
 
     // A folder without permission is never watched: each try to list it, by a walk or after a change, logs the system's reason once.
@@ -369,13 +473,13 @@ internal static class ObserverLossTests
     // that has two versions then keeps both until the user names one in its notice.
     internal static async Task UnwatchedRange(TestHost world, string differs, string oneSide)
     {
-        const string again = "again", gone = again + "/gone", edited = again + "/edited", phone = again + "/phone", cloud = again + "/cloud", edit = "edited on the phone";
+        const string again = "again", gone = again + "/gone", edited = again + "/edited", phone = again + "/phone", cloud = again + "/cloud", deleted = again + "/deleted", edit = "edited on the phone";
         await world.Open(); await world.Add(Id);
         Directory.CreateDirectory(At(world, again));
-        foreach (var file in new[] { gone, edited }) File.WriteAllText(At(world, file), file);
+        foreach (var file in new[] { gone, edited, deleted }) File.WriteAllText(At(world, file), file);
         var watched = await StartedWatches(world);
-        RemoteFacts? first = await InDropbox(world, gone), second = await InDropbox(world, edited);
-        Check.Require(first != null && second != null, "The fixture's files were not synced");
+        RemoteFacts? first = await InDropbox(world, gone), second = await InDropbox(world, edited), third = await InDropbox(world, deleted);
+        Check.Require(first != null && second != null && third != null, "The fixture's files were not synced");
         await world.Save(Id, again, FolderStateChange.NotSynced);
         await world.Settle();
         await world.Stop(); // The folder has a watch until the pair starts again.
@@ -388,14 +492,16 @@ internal static class ObserverLossTests
         void Expect(bool met, string fault) { if (!met) faults.Add(fault); }
         await world.Open();
         world.Accounts[Id].User.Create(PathNames.RootedDropboxPath(world.Definition(Id).RemoteRoot, cloud), [1]);
+        world.Accounts[Id].User.Delete(PathNames.RootedDropboxPath(world.Definition(Id).RemoteRoot, deleted));
         using (new WatchLimit(world, left: 1)) // The pair's own folder.
         {
             await world.Start(); await world.Settle();
+            Expect(File.Exists(At(world, deleted)) && await InDropbox(world, deleted) == null, "The deletion in Dropbox reached the phone while the folder was not synced");
             await world.Call("pair.setExclusion", new SetExclusion(Id, [new(again, FolderStateChange.Synced, differs, oneSide)]));
             await Refused(world, again);
             await DeletionsRan(world); // The scan has ended too: the pair does one after the other.
             Expect(await InDropbox(world, gone) == first && await InDropbox(world, edited) == second && await InDropbox(world, cloud) != null && await InDropbox(world, phone) == null &&
-                !File.Exists(At(world, gone)) && !File.Exists(At(world, cloud)) && File.Exists(At(world, phone)) && File.ReadAllText(At(world, edited)) == edit,
+                await InDropbox(world, deleted) == null && File.Exists(At(world, deleted)) && !File.Exists(At(world, gone)) && !File.Exists(At(world, cloud)) && File.Exists(At(world, phone)) && File.ReadAllText(At(world, edited)) == edit,
                 "Something in the folder was synced or deleted before it could be read");
         }
         Touch(world, again);
@@ -408,14 +514,17 @@ internal static class ObserverLossTests
             Expect(chosen.Status == ApiResult.Ok, "The version in Dropbox could not be chosen: " + chosen.Status);
             await world.Settle();
         }
-        bool phoneWins = differs == OptionKeys.PcValue, match = oneSide == FolderStateChange.Match, inDropboxStays = !match || !phoneWins;
-        // The files of one side: with Match exactly only those of the side that wins stay, and with Respect deletes the deletion on the phone counts.
-        foreach (var (path, stays) in new[] { (gone, inDropboxStays && oneSide != FolderStateChange.Respect), (cloud, inDropboxStays), (phone, !match || phoneWins) })
+        bool phoneWins = differs == OptionKeys.PcValue, match = oneSide == FolderStateChange.Match, inDropboxStays = !match || !phoneWins, onPhoneStays = !match || phoneWins, deletedStays = onPhoneStays && oneSide != FolderStateChange.Respect;
+        // The files of one side: with Match exactly only those of the side that wins stay, and with Respect deletes both deletions count.
+        foreach (var (path, stays) in new[] { (gone, inDropboxStays && oneSide != FolderStateChange.Respect), (cloud, inDropboxStays), (phone, onPhoneStays), (deleted, deletedStays) })
         {
             bool onPhone = File.Exists(At(world, path)), inDropbox = await InDropbox(world, path) != null;
             Expect(onPhone == stays && inDropbox == stays, $"{path} should {(stays ? "be on both sides" : "be gone")}: on the phone={onPhone}, in Dropbox={inDropbox}");
         }
         Expect(!File.Exists(At(world, phone)) || File.ReadAllText(At(world, phone)) == phone && (await InDropbox(world, phone))?.Size == phone.Length, "Another file stands at the name of the phone's new one");
+        Expect((deletedStays ? new[] { At(world, deleted) } : Directory.GetDirectories(world.Disk.State, ResourceNames.RootBinFolder).SelectMany(bin => Directory.GetFiles(bin, PathNames.Name(deleted), SearchOption.AllDirectories)).ToArray()) is [var kept] && File.Exists(kept) &&
+            File.ReadAllBytes(kept).SequenceEqual(System.Text.Encoding.UTF8.GetBytes(deleted)) && (!deletedStays || (await InDropbox(world, deleted))?.Hash == third?.Hash),
+            "The file deleted in Dropbox has other bytes, or is not in the phone's bin");
         var winner = phoneWins ? edit : edited;
         Expect(File.ReadAllText(At(world, edited)) == winner && (await InDropbox(world, edited))?.Size == winner.Length, "The other version of the edited file won");
         Expect(world.Definition(Id).Rules.FirstSyncs.Count == 0 && world.Store.Pairs.VisibleNotice(Id, again) == null, "The folder did not finish, or kept its notice, once it could be read");
@@ -547,7 +656,7 @@ internal static class ObserverLossTests
         void RequireUnread(string when) =>
             Check.Require(Stored(folder) is { IsFolder: true, Size: < 0 } unread && unread.FileId == now.FileId, "The folder was not unread with its new number " + when);
         // One row in each batch, so the listing has rows before its end.
-        Task Record(Func<string, bool> watch) => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), [(folder, arrival)], new(1, 1), world.Disk.Files, watch, default);
+        Task Record(Func<string, bool> watch) => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), Reports([(folder, arrival)]), new(1, 1), world.Disk.Files, watch, default);
         await store.ApplyLocalAsync(Id, [new(folder, before), new(old, new(false, long.MaxValue - 1, 1, 1))], null, default);
         await store.ApplyLocalAsync(Id, [new(folder, LocalFacts.Unread(true, listedId: before.FileId))], null, default);
 

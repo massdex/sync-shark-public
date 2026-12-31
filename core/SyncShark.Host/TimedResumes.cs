@@ -39,7 +39,7 @@ internal sealed class TimedResumes(Host host)
             } catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception e) when (e is not OutOfMemoryException) {
                 if (e is InsufficientSpaceException && waits.TryUpdate(pair.Id, (wait, true), (wait, false))) host.Changes.Changed();
-                new Host.DiagnosticLog().Line(RunLog.FailureTag(e));
+                new DiagnosticLog().Line(RunLog.FailureTag(e));
                 retries.Failed();
             }
         }

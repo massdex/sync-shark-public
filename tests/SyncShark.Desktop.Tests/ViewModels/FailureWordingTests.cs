@@ -33,7 +33,7 @@ public sealed class FailureWordingTests
         browser.Search = "Documents";
         await Fails(() => browser.SubmitSearch.ExecuteAsync());
         Assert.Equal(shown, browser.ErrorMessage);
-        page.Draft = "FileName:pending.txt";
+        page.Draft = IgnoreRule.Parse("FileName:pending.txt");
         await Fails(() => page.Save.ExecuteAsync());
         Assert.Equal(shown, page.ErrorMessage);
     }

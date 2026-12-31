@@ -1,13 +1,16 @@
+using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Tests.TestDoubles;
 using SyncShark.Host;
+using SyncShark.Host.Presentation;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text.Json;
 
 namespace SyncShark.Core.Tests.Host;
 
 /// <summary>A confirmed empty removes every entry listed at its start; what arrives while it waits or walks,
-/// and an entry it cannot remove, stay known and restorable.</summary>
+/// and an entry it cannot remove, stay known and restorable. The size limit at a start takes the oldest entries. The size that the host tells follows all of that without a count.</summary>
 internal sealed class BinEmptyingCheck : IAsyncDisposable
 {
     private readonly Convergence.PcUser pc = new();
@@ -17,6 +20,11 @@ internal sealed class BinEmptyingCheck : IAsyncDisposable
     private readonly HostContractChecks.Fixture fixture;
     private readonly TaskCompletionSource listing = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Func<Task> betweenBins = () => Task.CompletedTask;
+    private Func<CancellationToken,Task> counted = _ => Task.CompletedTask;
+    private volatile int counts;
+    private readonly List<long> limits = [];
+    private long limit = long.MaxValue;
+    private Func<CancellationToken,Task> limiting = _ => Task.CompletedTask;
     private readonly Dictionary<string,(int Bin,RemoteFacts Source,(string Entry,string Path) Copy)> kept = [];
 
     private BinEmptyingCheck()
@@ -24,7 +32,7 @@ internal sealed class BinEmptyingCheck : IAsyncDisposable
         pair = LocalFeed.LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("pair")).FullName);
         bins = [pc.At("first"), pc.At("second")];
         files = [.. bins.Select(bin => new SyncShark.Core.Act.LocalWrites { RecoveryRoot = bin })];
-        fixture = new(wrapLocal: _ => new PortableNames { EmptyBin = EmptyBoth });
+        fixture = new(wrapLocal: _ => new BothBins(this) { EmptyBin = EmptyBoth });
     }
 
     public async ValueTask DisposeAsync() { await fixture.DisposeAsync(); pc.Dispose(); }
@@ -34,11 +42,17 @@ internal sealed class BinEmptyingCheck : IAsyncDisposable
         await Arrivals();
         await HeldEntry();
         await UnpluggedBin();
+        await SizeFollows();
+        await OneCount();
+        await SizeFalls();
+        await LostRecords();
+        await LimitAtStart();
     }
 
-    private static async Task<BinEmptyingCheck> Start()
+    private static async Task<BinEmptyingCheck> Start(Func<CancellationToken,Task>? counted = null)
     {
         var check = new BinEmptyingCheck();
+        if (counted != null) check.counted = counted;
         await using (await Db.OpenAsync(check.fixture.PathToStore,default)) { }
         await check.fixture.Start();
         return check;
@@ -49,11 +63,12 @@ internal sealed class BinEmptyingCheck : IAsyncDisposable
         await using var check = await Start();
         await check.Keep(0,"held");
         var (_,_,copy) = check.kept["held"];
-        string status;
+        ApiResult reply;
         using (File.Open(Path.Combine(check.bins[0],copy.Entry,copy.Path),FileMode.Open,FileAccess.Read,FileShare.Read))
-            status = (await new HostApi(check.fixture.Host,check.fixture.Commands).Call("bin.empty",new EmptyBin(false))).Status;
+            reply = await check.Call(new(false));
         var wrong = await check.Wrong("held");
-        Check.Require(status == ApiResult.Unknown && wrong.Count == 0,"An entry that could not be removed was reported as gone: " + status + ", " + string.Join(", ",wrong));
+        Check.Require(reply.Status == ApiResult.Failed && reply.ShownReason() == ClientText.Get(ClientKey.SyncSharkDidNotComplete) && wrong.Count == 0,
+            "An entry that could not be removed was not told as such: " + reply + ", " + string.Join(", ",wrong));
     }
 
     private static async Task UnpluggedBin()
@@ -63,7 +78,7 @@ internal sealed class BinEmptyingCheck : IAsyncDisposable
         await check.Keep(1,"unplugged");
         var (bin,away) = (check.bins[1],check.bins[1] + "-away");
         check.betweenBins = () => { Directory.Move(bin,away); return Task.CompletedTask; };
-        await new HostApi(check.fixture.Host,check.fixture.Commands).Call("bin.empty",new EmptyBin(false));
+        await check.Call(new(false));
         Directory.Move(away,bin);
         var wrong = await check.Wrong("unplugged");
         wrong.AddRange(await check.Wrong("listed first"));
@@ -90,7 +105,7 @@ internal sealed class BinEmptyingCheck : IAsyncDisposable
         SetRefused(refused,true);
         var gate = fixture.Host.Gate;
         await Check.Within("the host's gate was free",ct => gate.WaitAsync(ct));
-        var confirmed = new HostApi(fixture.Host,fixture.Commands).Call("bin.empty",new EmptyBin(false));
+        var confirmed = Call(new(false));
         try {
             try { await HostWaits.Comes("the bins were listed before the gate",listing.Task,confirmed); }
             finally { SetRefused(refused,false); }
@@ -100,6 +115,156 @@ internal sealed class BinEmptyingCheck : IAsyncDisposable
         } finally { gate.Release(); await HostWaits.Comes("the confirmed emptying ended",confirmed); }
         var status = (await confirmed).Status;
         return status == ApiResult.Ok ? [] : [status];
+    }
+
+    // What goes in, is deleted there or is restored moves the number, never below zero, and nothing is counted for it.
+    private static async Task SizeFollows()
+    {
+        await using var check = await Start();
+        await check.Holds(0,"an empty bin");
+        await check.Keep(0,"deleted");
+        await check.Keep(1,"restored");
+        await check.Holds("deleted".Length + "restored".Length,"two files that went in");
+        await check.files[0].EmptyBin!([],new HashSet<string> { check.kept["deleted"].Copy.Entry },default);
+        await check.Holds("restored".Length,"a file deleted in the bin");
+        var wrong = await check.Wrong("restored");
+        await check.Holds(0,"a restored file");
+        Directory.CreateDirectory(check.pc.At("pair/folder/inner"));
+        File.WriteAllText(check.pc.At("pair/folder/one"),"one");
+        File.WriteAllText(check.pc.At("pair/folder/inner/three"),"three");
+        var folder = (await check.files[0].Recycle(check.pair,"folder",check.files[0].Read(check.pair,"folder")!,default))!.Value;
+        await Check.Within("a whole folder was added",async ct =>
+        {
+            while (await check.Size() != "one".Length + "three".Length)
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Yield();
+            }
+        });
+        File.AppendAllText(Path.Combine(check.bins[0],folder.Entry,"folder","one"),"grown by hand");
+        await check.files[0].EmptyBin!([],new HashSet<string> { folder.Entry },default);
+        await check.Holds(0,"more bytes gone than were known");
+        await check.Keep(0,"later");
+        await check.Holds("later".Length,"a file after that");
+        Check.Require(wrong.Count == 0 && check.counts == 1,$"The number took {check.counts} counts, or a restore failed: " + string.Join(", ",wrong));
+    }
+
+    // The first count is waited for; later ones leave the old number standing. Whoever asks while one runs gets that one, with what went in meanwhile.
+    private static async Task OneCount()
+    {
+        var (walked,release) = (new SemaphoreSlim(0),new SemaphoreSlim(0));
+        await using var check = await HostWaits.Comes("the host started while the bins were counted",Task.Run(() => Start(async ct =>
+        {
+            walked.Release();
+            await release.WaitAsync(ct);
+        })));
+        await Check.Within("the host counted at its start",ct => walked.WaitAsync(ct));
+        var first = check.Size();
+        await check.Keep(0,"meanwhile");
+        Check.Require(!first.IsCompleted,"A size was told before the first count ended");
+        release.Release();
+        Check.Require(await first == "meanwhile".Length,"The first count lost what went in during it");
+        var api = new HostApi(check.fixture.Host,check.fixture.Commands);
+        var frame = ApiWire.CallFrame("bin.empty",new EmptyBin(true,true),api.instance);
+        var again = new[] { api.Call(frame,default), api.Call(frame,default) }; // A frame is dispatched on this thread: both ask before the count is let go.
+        await Check.Within("a new count ran",ct => walked.WaitAsync(ct));
+        await check.Keep(0,"during");
+        await check.Holds("meanwhile".Length + "during".Length,"a number asked for during a new count");
+        release.Release();
+        var answers = await Task.WhenAll(again);
+        Check.Require(answers.All(answer => answer.Value is long size && size == "meanwhile".Length + "during".Length) && check.counts == 2,
+            $"Two askers got {string.Join(" and ",answers.Select(answer => answer.Value))} from {check.counts - 1} counts");
+        Check.Require((await check.Call(new(false,true))).Status == ApiResult.Invalid && check.kept.Count == 2 && await check.Size() != 0,"An emptying took a wish for a count");
+        Check.Require(JsonSerializer.Serialize(new EmptyBin(true),ApiWire.Json) == "{\"preview\":true}","A preview without a new count changed its form");
+    }
+
+    // Emptying counts nothing before it, the number falls while it works, and one count follows it.
+    private static async Task SizeFalls()
+    {
+        await using var check = await Start();
+        await check.Holds(0,"an empty bin");
+        await check.Keep(0,"listed first");
+        await check.Keep(1,"listed second");
+        await check.Holds("listed first".Length + "listed second".Length,"a full bin");
+        (long? Size,int Counts) halfway = default;
+        check.betweenBins = async () => halfway = (await check.Size(),check.counts);
+        var reply = await check.Call(new(false));
+        Check.Require(reply.IsOk() && halfway == ("listed second".Length,1),$"Halfway through an emptying: {halfway}, {reply}");
+        await HostWaits.Until("a count followed the emptying",() => check.counts == 2);
+        await check.Holds(0,"an emptied bin");
+    }
+
+    // The files are gone whatever the store says of them, so only the log tells that it could not be written.
+    private static async Task LostRecords()
+    {
+        await using var check = await Start();
+        await check.Holds(0,"an empty bin");
+        await check.Keep(0,"listed alone");
+        using var app = LogFiles.OpenApp(check.fixture.Folder.FullName);
+        using var store = check.fixture.Host.Store!.Connect();
+        using var rename = store.Connection.CreateCommand();
+        rename.CommandText = "ALTER TABLE recovery RENAME TO unavailable_recovery";
+        rename.ExecuteNonQuery();
+        var reply = await check.Call(new(false));
+        var lines = RunLogChecks.ProcessLines(check.fixture.Folder.FullName);
+        Check.Require(reply.IsOk() && lines.Count(line => line.Contains(nameof(Db.PruneRecoveryAsync),StringComparison.Ordinal)) == 1,
+            $"Only the store write failed: {reply}, " + string.Join(" | ",lines));
+        await check.Holds(0,"a bin emptied without its records");
+    }
+
+    // The oldest goes with its record and its bytes. Neither the start nor a stop waits for the look, the look waits for no count, and a count follows it.
+    private static async Task LimitAtStart()
+    {
+        await using var check = await Start();
+        await check.Keep(1,"listed oldest");
+        await check.Keep(1,"middle");
+        await check.Keep(1,"newest");
+        foreach (var (name,age) in new[] { ("listed oldest",3), ("middle",2), ("newest",1) })
+            Directory.SetLastWriteTimeUtc(Path.Combine(check.bins[check.kept[name].Bin],check.kept[name].Copy.Entry),DateTime.UtcNow.AddHours(-age));
+        var (looking,release) = (new SemaphoreSlim(0),new SemaphoreSlim(0));
+        await check.fixture.Stop();
+        check.limits.Clear();
+        check.limit = "middle".Length + "newest".Length;
+        check.limiting = async ct =>
+        {
+            looking.Release();
+            await release.WaitAsync(ct);
+        };
+        await check.fixture.Restart();
+        await Check.Within("the look began",ct => looking.WaitAsync(ct));
+        Check.Require((await check.SetLimit(0)).IsOk(),"The host was not ready while it looked");
+        await check.fixture.Restart(); // Its stop ends the look that is held.
+        Check.Require(check.limits.SequenceEqual([100_000_000_000]) && check.kept.Keys.All(check.InBin),"Without a limit the bins were read, or a look that was stopped deleted something");
+        Check.Require((await check.SetLimit(3)).IsOk(),"Setup: the limit was not saved");
+        await check.Size();
+        var before = check.counts;
+        var counting = new SemaphoreSlim(0);
+        check.counted = ct => counting.WaitAsync(ct);
+        release.Release();
+        await check.fixture.Restart();
+        await HostWaits.Until("the oldest entry and its record were gone while the bins were counted",() => !check.InBin("listed oldest") && !check.Known("listed oldest"));
+        counting.Release(2);
+        await HostWaits.Until("a count followed the look",() => check.counts == before + 2);
+        await HostWaits.Until("the size followed the limit",() => check.Size().GetAwaiter().GetResult() == "middle".Length + "newest".Length);
+        var wrong = new List<string>();
+        foreach (var name in check.kept.Keys) wrong.AddRange(await check.Wrong(name));
+        Check.Require(check.limits.SequenceEqual([100_000_000_000, 3_000_000_000]) && wrong.Count == 0,"Wrong after the limit: " + string.Join(", ",wrong));
+    }
+
+    private Task<ApiResult> SetLimit(int gigabytes) => new HostApi(fixture.Host,fixture.Commands).Call("host.setSettings",new HostSettings(RecycleBinMaxGigabytes: gigabytes));
+
+    private bool InBin(string name) => File.Exists(Path.Combine(bins[kept[name].Bin],kept[name].Copy.Entry,kept[name].Copy.Path));
+
+    private bool Known(string name) => fixture.Host.Store!.Observed.RecoveryAsync(name,kept[name].Source.Hash!,"",default).GetAwaiter().GetResult() != null;
+
+    private Task<ApiResult> Call(EmptyBin request) => new HostApi(fixture.Host,fixture.Commands).Call("bin.empty",request);
+
+    private async Task<long?> Size() => ApiExchange.Optional<long?>(await Call(new(true)));
+
+    private async Task Holds(long bytes,string after)
+    {
+        var size = await Size();
+        Check.Require(size == bytes,$"After {after} the size was {size}, not {bytes}");
     }
 
     private void SetRefused(string entry, bool refused)
@@ -131,6 +296,40 @@ internal sealed class BinEmptyingCheck : IAsyncDisposable
         var restored = await files[bin].TryRestore(pair,name,source,null,copy,fixture.Cloud.NewHash,() => Task.FromResult(true),default);
         if ((restored != null) != stays) wrong.Add("restore: " + name);
         return wrong;
+    }
+
+    // Both bins as those of one device that counts on the thread it is called on. A count tells itself and can be held once it has walked them.
+    private sealed class BothBins(BinEmptyingCheck check) : PortableNames(check.files[0]), ILocalFiles
+    {
+        Action<long>? ILocalFiles.BinMoved
+        {
+            set
+            {
+                foreach (var bin in check.files) bin.BinMoved = value;
+            }
+        }
+
+        async Task<IReadOnlySet<string>> ILocalFiles.TrimBinAsync(IEnumerable<string> roots,TimeProvider clock,int days,CancellationToken ct)
+        {
+            var first = await check.files[0].TrimBinAsync(roots,clock,days,ct);
+            return first.Union(await check.files[1].TrimBinAsync(roots,clock,days,ct)).ToHashSet();
+        }
+
+        // The bytes that the host asks for are noted; the pass runs over the second bin with a limit that short files reach.
+        async Task<IReadOnlySet<string>> ILocalFiles.LimitBinAsync(IEnumerable<string> roots,long bytes,CancellationToken ct)
+        {
+            check.limits.Add(bytes);
+            await check.limiting(ct);
+            return await check.files[1].LimitBinAsync(roots,check.limit,ct);
+        }
+
+        Task<long> ILocalFiles.BinSizeAsync(IEnumerable<string> roots,CancellationToken ct)
+        {
+            var bytes = check.files.Sum(bin => bin.BinSizeAsync(roots,ct).GetAwaiter().GetResult());
+            check.counts++;
+            check.counted(ct).GetAwaiter().GetResult();
+            return Task.FromResult(bytes);
+        }
     }
 
     // Puts a version into a bin with its store record, as sync does; a given entry is a folder that was created earlier and is filled now.

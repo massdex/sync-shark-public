@@ -46,18 +46,21 @@ public sealed record KillAfterRecycle(string Pair, string Path) : CaseStep(Pair,
 /// <summary>The child is deleted in Dropbox just before the next move there takes effect.</summary>
 public sealed record BeforeRemoteMove(string Pair, string Child) : CaseStep(Pair, false);
 /// <summary>Stops and starts the app, at a fault's member when one is given.</summary>
-public sealed record Restart(string Pair, RestartKind Kind, Fakes.Fault? AtMember = null, bool Settle = false) : CaseStep(Pair, Settle);
+public sealed record Restart(string Pair, RestartKind Kind, Fakes.Fault? AtMember = null, bool Settle = false,
+    Stimulus? InterruptedRename = null, Stimulus? WhileClosed = null, bool Paused = false, bool Walk = false, bool OnePage = false,
+    bool FeedBehind = false, bool RefusedName = false) : CaseStep(Pair, Settle);
 
 /// <summary>One effect of a sync. As <see cref="ExpectedPair.Effects"/> it is a move or a rename.</summary>
 public sealed record ExpectedEffect(Side Side, Op Operation, string Path, string? Target = null);
 /// <summary>A notice that must stand at the end.</summary>
 public sealed record ExpectedNotice(string? Path, TextKey Cause);
 /// <summary>The end of one pair. Effects are all the moves and renames that the engine makes and logs as done in the row, compared in every row; an empty list means none.
-/// A file that comes back from the bin is a local move from its place there. A move whose answer was lost is not logged and not listed.</summary>
+/// A file that comes back from the bin is a local move from its place there. A move whose answer was lost is not logged and not listed.
+/// With EveryEffect the list holds all effects, not only the moves and renames.</summary>
 public sealed record ExpectedPair(string Pair, EndState State, IReadOnlyList<TreeEntry> PcTree,
     IReadOnlyList<TreeEntry> RemoteTree, IReadOnlyList<ExpectedEffect> Effects,
     IReadOnlyList<ExpectedNotice> Notices, IReadOnlyList<string> RepairOnly, TextKey? PairError = null,
-    IReadOnlyList<string>? BasedWithoutNeedHash = null);
+    IReadOnlyList<string>? BasedWithoutNeedHash = null, bool EveryEffect = false);
 /// <summary>Offsets are relative to the configured cutoff at trim time, not hard-coded retention days.</summary>
 public sealed record BinEntry(TreeEntry Entry, TimeSpan CreationOffsetFromCutoff);
 /// <summary>Trims the recovery bin and names the entries that must stay.</summary>

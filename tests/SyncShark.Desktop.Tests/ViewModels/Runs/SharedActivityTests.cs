@@ -32,7 +32,7 @@ public sealed class SharedActivityTests
     [InlineData(RunHistory.Repair, RunHistory.Running, "Running", TrayState.Working)]
     [InlineData(RunHistory.AutoSync, RunHistory.Unexpected, "Ended unexpectedly", TrayState.NeedsAttention)]
     [InlineData(RunHistory.Repair, RunHistory.Completed, "2 uploaded", TrayState.Watching)]
-    [InlineData(RunHistory.AutoSync, RunHistory.Paused, "Stopped by Pause: 2 uploaded", TrayState.Paused)]
+    [InlineData(RunHistory.AutoSync, RunHistory.Paused, "Stopped when sync was paused: 2 uploaded", TrayState.Paused)]
     public void A_run_row_says_only_what_is_known(string kind, string outcome, string expected, TrayState mark)
     {
         var run = new RunHistory(kind, global::SyncShark.Core.Contracts.LogLine.Automatic, DateTimeOffset.UnixEpoch, outcome, Uploads: 2);
@@ -42,8 +42,8 @@ public sealed class SharedActivityTests
 
     /// <summary>A failed item names its recorded reason, whatever follows it in the line, and has the sign of its file; other lines name none.</summary>
     [Theory]
-    [InlineData("FailDropboxNoPermission", "No Dropbox permission", "Dropbox did not allow changes to a.txt.")]
-    [InlineData("FailLocalUnreadable", "Not read on this phone", "Could not read this item on this PC.")]
+    [InlineData("FailDropboxNoPermission", "Dropbox denied the change", "Dropbox did not allow changes to a.txt.")]
+    [InlineData("FailLocalUnreadable", "Unreadable on this phone", "Could not read this item on this PC.")]
     [InlineData("FailNameForbidden\tother/name", "Invalid name", null)]
     [InlineData("DownloadIncomplete; IOException: lost", "Download incomplete", "The download of folder/a.txt was incomplete.")]
     [InlineData("denied", null, null)]

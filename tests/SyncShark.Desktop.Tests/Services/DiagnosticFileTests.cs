@@ -21,16 +21,16 @@ public sealed class DiagnosticFileTests
             var next = LogFiles.NewAppLog(root.FullName);
             await DiagnosticFile.Append(next, "newest detail", settings, default);
 
-            var export = Path.Combine(root.FullName, LogFiles.ExportName);
+            var export = Path.Combine(root.FullName, LogRetention.ExportName);
             var logs = ResourceNames.LogDirectory(root.FullName);
-            await LogFiles.ExportAsync(logs, export, settings.LogReadBufferBytes, default);
+            await LogRetention.ExportAsync(logs, export, settings.LogReadBufferBytes, default);
             var text = await File.ReadAllTextAsync(export);
             Assert.Contains("first detail", text, StringComparison.Ordinal);
             Assert.Contains("newest detail", text, StringComparison.Ordinal);
             Assert.DoesNotContain("too much", text, StringComparison.Ordinal);
 
             File.SetLastWriteTimeUtc(full, DateTime.UnixEpoch);
-            new LogFiles().Prune(logs, TimeSpan.FromDays(settings.LogRetentionDays), DateTimeOffset.UtcNow, error => throw error);
+            LogRetention.Prune(logs, TimeSpan.FromDays(settings.LogRetentionDays), DateTimeOffset.UtcNow, error => throw error);
             Assert.Equal(next, Assert.Single(Directory.GetFiles(logs)));
         }
         finally { root.Delete(true); }

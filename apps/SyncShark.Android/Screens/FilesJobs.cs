@@ -80,7 +80,7 @@ internal static class FilesJobs
             catch(Java.Lang.RuntimeException error) {
                 LogFiles.Result(nameof(ClientKey.Copy),error.GetType().Name);
                 var text=Application.Context.GetString(Resource.String.request_not_completed);
-                if(entry.Shown is {} shown) shown(text); else entry.Unsaid=text;
+                if(entry.Shown is {} shown) shown(text); else entry.Unsaid=string.Format(Application.Context.GetString(Resource.String.pair_action),ClientText.Get(label),text);
                 return new(ApiResult.Failed,Reason:text);
             }
         }

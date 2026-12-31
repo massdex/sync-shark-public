@@ -19,7 +19,7 @@ internal static class UnusableRenameCheck
         // Windows must render the earlier released bytes exactly; the phone's words are checked on the device.
         Check.Require(Text.Get(TextKey.FailNameForbidden) == "Windows cannot use this name. Rename it to sync it." &&
             Text.Get(TextKey.FailNameForbiddenRenamed, (TextArg.Path, "a/x:.txt")) ==
-                "Renamed in Dropbox to a/x:.txt, a name Windows cannot use. The PC copy keeps its old name until the name is fixed in Dropbox.", "A name-refusal text changed its device words");
+                "The new Dropbox name, a/x:.txt, isn't valid on Windows. The PC copy keeps its old name until you fix the name in Dropbox.", "A name-refusal text changed its device words");
         await Case(folder: false, ":", "?");
         await Case(folder: true, ":", "?");
         await Case(folder: false, "\t", "\n");

@@ -119,7 +119,7 @@ internal sealed class ActivityIndexCases
         await File.AppendAllTextAsync(path, cases.Rows("selected-later", 2));
         await cases.SameEverywhere("log grew past the index");
         await cases.Build();
-        var older = ActivityReader.ScrollRequest(page.Next, ActivityRead.Older, 1, []);
+        var older = ActivityClient.ScrollRequest(page.Next, ActivityRead.Older, 1, []);
         await cases.Same(older, "older page across growth");
 
         async Task Rebuilt(string state)

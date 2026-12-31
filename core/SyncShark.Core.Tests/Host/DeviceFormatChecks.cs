@@ -30,6 +30,7 @@ internal static class DeviceFormatChecks
         new(nameof(LargeTotal), LargeTotal),
         new(nameof(OtherVersions), OtherVersions),
         new(nameof(ReportOnTheWire), () => { ReportOnTheWire(); return Task.CompletedTask; }),
+        new(nameof(SameReport), () => { SameReport(); return Task.CompletedTask; }),
         new(nameof(ScopedLogs), ScopedLogs),
         new(nameof(ReportWords), () => { ReportWords(); return Task.CompletedTask; }),
         new(nameof(RecordPairs), () => { RecordPairs(); return Task.CompletedTask; }),
@@ -227,6 +228,29 @@ internal static class DeviceFormatChecks
             "A request for another device's logs lost its account or device");
     }
 
+    // Each member changed alone makes another report, and a copy that came over the wire makes none. How far the reading is, its history and its problem are no part of it.
+    private static void SameReport()
+    {
+        var told = new DeviceActivity(new(Account, Own, "Device A", new Dictionary<string, string> { ["a"] = "Pair A", ["b"] = "Pair B" }, "PC", "bin"), Start, Rows, Start);
+        var copy = JsonSerializer.Deserialize<DeviceActivity>(JsonSerializer.Serialize(told, ApiWire.Json), ApiWire.Json)!;
+        DeviceActivity Named(params (string Id, string Name)[] pairs) => told with { Device = told.Device with { Pairs = pairs.ToDictionary(p => p.Id, p => p.Name) } };
+        DeviceActivity First(DevicePair row) => told with { Report = [row, Rows[1]] };
+        DeviceActivity Listed(params DeviceNotice[] notices) => First(Rows[0] with { Preview = notices });
+        foreach (var (what, news) in new (string, DeviceActivity)[] {
+            ("account", told with { Device = told.Device with { Account = "other" } }), ("ID", told with { Device = told.Device with { Id = Other } }), ("name", told with { Device = told.Device with { Name = "Device B" } }),
+            ("word", told with { Device = told.Device with { Word = null } }), ("bin", told with { Device = told.Device with { Bin = null } }),
+            ("name of a pair", Named(("a", "Pair A"), ("b", "Pair C"))), ("ID of a pair", Named(("a", "Pair A"), ("c", "Pair B"))), ("pair less", Named(("a", "Pair A"))), ("order of the pairs", Named(("b", "Pair B"), ("a", "Pair A"))),
+            ("missing report", told with { Report = null }), ("empty report", told with { Report = [] }), ("row less", told with { Report = [Rows[0]] }), ("order of the rows", told with { Report = [Rows[1], Rows[0]] }),
+            ("row's ID", First(Rows[0] with { Id = "c" })), ("row's folder", First(Rows[0] with { Local = "E:\\" })), ("row's Dropbox folder", First(Rows[0] with { Remote = "Folder" })),
+            ("pause", First(Rows[0] with { Paused = true })), ("attention", First(Rows[0] with { Attention = false })), ("total", First(Rows[0] with { Total = 4 })),
+            ("path of a notice", Listed(new DeviceNotice("a", "FailLocalNoSpace"))), ("reason of a notice", Listed(new DeviceNotice(null, "FailLocalInUse"))), ("notice less", Listed()), ("notice more", Listed(Rows[0].Preview[0], Rows[0].Preview[0])),
+            ("missing time", told with { ChangedAt = null }), ("time", told with { ChangedAt = Start.AddTicks(1) }), ("offset of the time", told with { ChangedAt = Start.ToOffset(Start.Offset + TimeSpan.FromHours(1)) }) })
+            Check.Require(!OtherDevices.SameReport(news, copy) && !OtherDevices.SameReport(copy, news), "Not seen as another report: " + what);
+        foreach (var news in new[] { told, told with { Latest = null }, told with { Reading = true }, told with { RetryAtUtc = Start }, told with { History = 1 }, told with { Busy = true }, told with { Device = told.Device with { Problem = TextKey.RequestFailed } } })
+            Check.Require(OtherDevices.SameReport(news, copy) && OtherDevices.SameReport(copy, news), "Seen as another report: " + news);
+        Check.Require(OtherDevices.SameReport(null, null) && !OtherDevices.SameReport(null, told) && !OtherDevices.SameReport(told, null), "A message and none are alike");
+    }
+
     // The same pair and log exist here and nothing came from the other device: its answer never shows this device's rows.
     private static async Task ScopedLogs()
     {
@@ -245,7 +269,7 @@ internal static class DeviceFormatChecks
     }
 
     private static void ReportWords() =>
-        Check.Require(ClientText.Format(ClientKey.DeviceReport, "today") == "View only · Report changed today" && ClientText.Get(ClientKey.DeviceNoReport) == "Not reported" &&
+        Check.Require(ClientText.Format(ClientKey.DeviceReport, "today") == "View only. Report last updated today" && ClientText.Get(ClientKey.DeviceNoReport) == "No report yet" &&
             ClientText.Format(ClientKey.DevicePreview, 5, 12) == "First 5 of 12", "The words about a report changed");
 
     private static void RecordPairs()

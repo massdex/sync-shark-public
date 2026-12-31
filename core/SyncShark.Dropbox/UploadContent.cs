@@ -10,7 +10,9 @@ namespace SyncShark.Dropbox;
 /// together.</summary>
 internal static class UploadContent
 {
-    private sealed record Stage(object Cursor, object Commit, string Digest);
+    internal sealed record Stage(object Cursor, object Commit, string Digest);
+    // Joining costs two requests beside the save, so it saves requests from three files on.
+    private const int FewestJoined = 3;
     private static object Commit(UploadItem item, DropboxApi api) => new
     {
         path = item.RemotePath,
@@ -37,12 +39,21 @@ internal static class UploadContent
         foreach (var indexes in Enumerable.Range(0, items.Count)
             .Chunk(Routes.MaxEntries(UploadSessionFinishBatch)))
         {
+            // One read takes such a file whole.
+            SortedSet<int> small = [.. indexes.Where(i => items[i] is
+                { Together: true, Source.Size: > 0 } item
+                && item.Source.Size <= api.Settings.StreamCopyBufferBytes)];
+            if (small.Count < FewestJoined)
+                small.Clear();
+            var joined = JoinedUpload.Send(api, items, small, results, ct);
+            async Task<Stage?> Joined(int i) => (await joined).GetValueOrDefault(i);
             var files = indexes.Select(i =>
             {
                 var broken = new TaskCompletionSource(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 return (Index: i, Broken: broken.Task,
-                    Staged: StageItem(api, items, i, results, broken, ct));
+                    Staged: small.Contains(i) ? Joined(i)
+                        : StageItem(api, items, i, results, broken, ct));
             }).ToArray();
             await Task.WhenAll(files.Select(f => Task.WhenAny(f.Staged, f.Broken)));
             // Files that wait to send a part again do not hold up the others: each has its own
@@ -83,26 +94,40 @@ internal static class UploadContent
         var item = items[i];
         long? total = item.Source.Size > 0 ? item.Source.Size : null;
         return new(PairActivityKind.Upload, Side.Local, Side.Remote, item.LocalRelativePath,
-            item.RemoteRelativePath, items.Count, i + 1, total == null ? null : 0, total)
+            item.RemoteRelativePath, null, i + 1, total == null ? null : 0, total)
         {
             Reason = Text.Get(item.IfRev == null ? TextKey.ReasonAddRemote
                 : TextKey.ReasonUpdateRemote)
         };
     }
+    /// <summary>Checks one source and starts its row; the answer says why it cannot be sent.</summary>
+    internal static WriteResult? Begin(UploadItem item)
+    {
+        if (item.Source.Size < 0 || item.Source.IsFolder || !item.Content.CanRead ||
+            (item.Content.CanSeek && (item.Content.Position != 0
+                || item.Content.Length != item.Source.Size)))
+            return Unread;
+        item.File?.Start(Op.Upload, item.RemoteRelativePath!, total: item.Source.Size);
+        return null;
+    }
+    /// <summary>What the save needs of a file whose bytes are all in this session.</summary>
+    internal static Stage Staged(DropboxApi api, UploadItem item, string session, string digest) =>
+        new(new
+        {
+            session_id = session,
+            offset = item.Source.Size
+        }, Commit(item, api), digest);
     private static async Task<Stage?> StageItem(DropboxApi api, IReadOnlyList<UploadItem> items,
         int i, WriteResult[] results, TaskCompletionSource broken, CancellationToken ct)
     {
         try
         {
             var item = items[i];
-            if (item.Source.Size < 0 || item.Source.IsFolder || !item.Content.CanRead ||
-                (item.Content.CanSeek && (item.Content.Position != 0
-                    || item.Content.Length != item.Source.Size)))
+            if (Begin(item) is { } unread)
             {
-                results[i] = Unread;
-                return (Stage?)null;
+                results[i] = unread;
+                return null;
             }
-            item.File?.Start(Op.Upload, item.RemoteRelativePath!, total: item.Source.Size);
             using var activity = PairActivitySlot.Show(Sending(items, i));
             using var hash = new ContentHash();
             var (session, failure) = await SendParts(api, item, hash, activity, broken, ct);
@@ -112,11 +137,7 @@ internal static class UploadContent
                 return null;
             }
             api.Limiter.Transfers.Finished(true);
-            return new Stage(new
-            {
-                session_id = session,
-                offset = item.Source.Size
-            }, Commit(item, api), hash.Finish());
+            return Staged(api, item, session!, hash.Finish());
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -168,7 +189,7 @@ internal static class UploadContent
                 {
                     broken.TrySetResult();
                     await api.Limiter.WaitForRetryAsync(failures, error.Wait, ct,
-                        limited: error.Wait != null, itemPath: path);
+                        limited: error.Wait != null, itemPath: path, sends: true);
                 }
                 offset = has;
                 if (offset < size)

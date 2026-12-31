@@ -5,6 +5,7 @@ using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
 using SyncShark.Core.Tests.Harness;
 using SyncShark.Core.Tests.TestDoubles;
+using SyncShark.Dropbox;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -619,6 +620,73 @@ internal static class PairLoopChecks
         await check(clock, pc, pair, cloud, db);
     }
 
+    private static readonly string Answer = Text.Get(TextKey.ProviderFailure, (TextArg.Name, "files/list_folder"), (TextArg.Count, "500"), (TextArg.Message, "internal_error"));
+
+    // Home shows the reason of the wait: a sentence of ours, or the general one in the place of a technical text, which the log keeps.
+    private static Task WaitSays(Action fail, string? sentence) => WithClock(async (clock, _, pair, cloud, db) =>
+    {
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var log = new RepairChecks.Log(lines.Enqueue);
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { });
+        Exception? thrown = null;
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ =>
+        {
+            try { fail(); }
+            catch (Exception e)
+            {
+                thrown = e;
+                throw;
+            }
+            return new((cloud, cloud));
+        }, SettingsParser.Load(), log, clock);
+        using var stop = new CancellationTokenSource(Check.HangLimit);
+        var running = loop.RunAsync(stop.Token);
+        try
+        {
+            await RepairChecks.Until("the session waits for its next try", Task.CompletedTask, running, stop.Token, () => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+            Check.Require(loop.Activity?.WaitReason == (sentence ?? Text.Get(TextKey.RequestFailed)), "Home shows: " + loop.Activity?.WaitReason);
+            Check.Require(lines.Any(line => line.Contains(LogLine.EscapeField(thrown!.Message), StringComparison.Ordinal)), "The log lost: " + thrown?.Message);
+        }
+        finally { await RepairChecks.Stopped(running, stop); }
+    });
+
+    private sealed class WatchedReader(FakeDropbox account, Action atEnd) : Reader(account)
+    {
+        public override async Task<Stream> DownloadAsync(string path, string rev, CancellationToken ct)
+        {
+            await using var body = await base.DownloadAsync(path, rev, ct);
+            using var copy = new MemoryStream();
+            await body.CopyToAsync(copy, ct);
+            return new Body(copy.ToArray(), atEnd);
+        }
+
+        private sealed class Body(byte[] bytes, Action atEnd) : MemoryStream(bytes)
+        {
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+            {
+                if (Position == Length) atEnd();
+                return base.ReadAsync(buffer, ct);
+            }
+        }
+    }
+
+    // A download gives Home the bytes it has written, as an upload does.
+    private static Task DownloadTellsItsBytes() => WithClock(async (clock, _, pair, cloud, db) =>
+    {
+        cloud.User.Create(pair.RemoteRoot + "/new", [1, 2, 3]);
+        var log = RepairLog(out var _);
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { Walks = 1, WalksEveryStart = false };
+        PairLoop? loop = null;
+        PairActivityInfo? seen = null;
+        var reader = new WatchedReader(cloud, () => seen ??= loop!.Activity);
+        loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((reader, cloud)), SettingsParser.Load(), log, clock);
+        using var stop = new CancellationTokenSource(Check.HangLimit);
+        var running = loop.RunAsync(stop.Token);
+        try { await Comes(loop, clock, stop, running, "the file arrived", () => db.Pairs.Find(pair.Id, PathNames.Key("new"))?.Base != null); }
+        finally { await RepairChecks.Stopped(running, stop); }
+        Check.Require(seen is { Kind: PairActivityKind.Download, BytesDone: 3, BytesTotal: 3 }, "A download did not tell its bytes: " + seen);
+    });
+
     private static Task ActivityAtOpening() => WithClock(async (clock, _, pair, cloud, db) =>
     {
         var denied = new IOException("phone log", PhoneStorage.NoSpace);
@@ -1118,6 +1186,76 @@ internal static class PairLoopChecks
         finally { await RepairChecks.Stopped(running, stop); }
         Check.Require(Uploaded("local") && File.ReadAllBytes(Path.Combine(root, "remote")).SequenceEqual(new byte[] { 2 }), "Start without a journal did not walk and settle both sides");
     }
+    // During a first sync a start walks the PC alone, and a file is there that only Dropbox had before. One that is the same counts as synced, so an edit of it
+    // goes up, also one with an older date. One that is different is left to the choice of the first sync.
+    private static Task FoundByWalkOfPcAlone(FirstRunPolicy differs, bool same) => WithClock(async (clock, pc, pair, cloud, db) =>
+    {
+        byte[] listed = [1, 2], edited = [3, 3, 3];
+        var remote = cloud.User.Create(pair.RemoteRoot + "/item", listed);
+        var modified = DateTimeOffset.FromUnixTimeSeconds(remote.Modified).UtcDateTime;
+        var path = pc.At("pair/item");
+        void Save(byte[] content, DateTime time)
+        {
+            File.WriteAllBytes(path, content);
+            File.SetLastWriteTimeUtc(path, time);
+        }
+        var log = new RepairChecks.Log();
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { })
+        {
+            Walks = 1,
+            // Before the first turn after the walk.
+            Attaching = async (_, ct) =>
+            {
+                if (!same) return;
+                Save(edited, modified.AddDays(-1));
+                await db.Observed.ApplyLocalAsync(pair.Id, [new("item", LocalStat.Read(path))], null, ct);
+            }
+        };
+        await db.Pairs.SetRulesAsync(pair.Id, r => r with { FirstSyncs = [new("", differs, OneSidePolicy.KeepEverything, Scanned: true)] }, default);
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [new("item", remote)], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        if (same) Save(listed, modified);
+        else Save(edited, modified.AddDays(-1));
+        var reader = new Reader(cloud);
+        var loop = new PairLoop(pair, db, volume, pc.Files, _ => new((reader, cloud)), SettingsParser.Load(), log, clock);
+        using var stop = new CancellationTokenSource();
+        var running = loop.RunAsync(stop.Token);
+        try { await Settle(loop, clock, stop, running, "the first sync ended", () => db.Pairs.Find(pair.Id)!.Rules.FirstSyncs.Count == 0); }
+        finally { await RepairChecks.Stopped(running, stop); }
+        Check.Require(volume.WholeWalks == 1 && reader.Calls[nameof(reader.ListAsync)] == 0, "The start did not walk the PC alone");
+        var facts = (await cloud.ReadOneAsync(pair.RemoteRoot + "/item", default)).Facts!;
+        using var sent = new MemoryStream();
+        await using (var body = await cloud.DownloadAsync(pair.RemoteRoot + "/item", facts.Rev!, default)) await body.CopyToAsync(sent);
+        var winner = same ? edited : listed;
+        string[] binned = same ? [] : [SyncShark.Cases.Tests.Convergence.VersionLedger.Id(edited)];
+        Check.Require(File.ReadAllBytes(path).SequenceEqual(winner) && sent.ToArray().SequenceEqual(winner) && pc.RecoveredVersions().SequenceEqual(binned),
+            $"PC [{string.Join(",", File.ReadAllBytes(path))}], Dropbox [{string.Join(",", sent.ToArray())}], bin {pc.RecoveredVersions().Count()}");
+    });
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void RefuseRead() => throw new UnauthorizedAccessException("private path");
+    // The app's log keeps the kind of the first cause and the method it came from, once for the session that failed and without any error's text. A stop adds nothing.
+    private static Task FailedSessionIsExplained() => WithClock(async (clock, _, pair, cloud, db) =>
+    {
+        var told = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var log = new RepairChecks.Log();
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false };
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        var opened = 0;
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ =>
+        {
+            if (++opened != 1) return new((cloud, cloud));
+            try { RefuseRead(); }
+            catch (UnauthorizedAccessException e) { throw new IOException("the read failed", e); }
+            throw new InvalidOperationException();
+        }, SettingsParser.Load(), log, clock, appLog: new RepairChecks.Log(told.Enqueue));
+        using var stop = new CancellationTokenSource();
+        var running = loop.RunAsync(stop.Token);
+        try { await Settle(loop, clock, stop, running, "the next session was idle", () => opened == 2); }
+        finally { await RepairChecks.Stopped(running, stop); }
+        Check.Require(told.SequenceEqual([LogLine.Of("Issue", "SessionFailed", "", $"{pair.Id} {nameof(PairLoopChecks)} {nameof(RefuseRead)}", nameof(UnauthorizedAccessException))]),
+            "The app's log of a failed session: " + string.Join(" | ", told));
+    });
     // A completed parent page cannot authorise either Match exactly winner while the child's listing is incomplete.
     private static async Task InterruptedTickedFolder(FirstRunPolicy winner)
     {
@@ -1144,8 +1282,878 @@ internal static class PairLoopChecks
             $"A partial scan changed records, position or files with {winner}");
     }
 
+    private enum SecondRename { Done, Refused, Paused, Cancelled }
+
+    // New capitals take two renames in Dropbox. The group holds the feed's lock once around both, and however they end the feed then asks and stores again.
+    private static async Task CapitalsHoldTheFeed(int folders, SecondRename second)
+    {
+        const string seen = "seen";
+        var rename = folders == 1 ? DropboxProtocol.Move : DropboxProtocol.MoveBatch;
+        var clock = new FakeTimeProvider();
+        using var pc = new Convergence.PcUser(clock);
+        var (pair, _) = await RepairChecks.Bound(pc, clock);
+        await using var db = await RepairChecks.Stored(pc, pair, clock);
+        using var storing = new SemaphoreSlim(1);
+        using var changes = new SemaphoreSlim(0);
+        using var turn = new CancellationTokenSource();
+        using var stop = new CancellationTokenSource();
+        var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var open = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Task? next = null;
+        DropboxProvider account = null!;
+        static Dictionary<string, object> Folder(string path) => new() { [".tag"] = "folder", ["id"] = "id:" + PathNames.Name(path), ["path_display"] = path };
+        static Task<HttpResponseMessage> Json(object reply) => Tests.Dropbox.DropboxProviderChecks.Json(System.Text.Json.JsonSerializer.Serialize(reply));
+        using var http = new HttpClient(new Tests.Dropbox.DropboxProviderChecks.ReplyWire(async (request, ct) =>
+        {
+            var route = Routes.NameOf(request.RequestUri)!;
+            if (route == DropboxProtocol.ListFolderLongpoll)
+            {
+                await changes.WaitAsync(ct);
+                return await Json(new { changes = true });
+            }
+            calls.Enqueue(route);
+            if (route == DropboxProtocol.ListFolderContinue) return await Json(new { entries = calls.Count == 1 ? [] : new[] { Folder("/Parent/" + seen) }, cursor = "read", has_more = false });
+            if (route == DropboxProtocol.GetMetadata) return Tests.Dropbox.DispatcherChecks.SlowDown(DropboxProtocol.TooManyRequests);
+            if (storing.CurrentCount != 0 || next?.IsCompleted == true) open.Enqueue(route);
+            if (next == null)
+            {
+                next = storing.WaitAsync(stop.Token); // Whoever comes next gets the lock only when the group has given it back.
+                changes.Release();
+                if (second is SecondRename.Paused or SecondRename.Cancelled)
+                {
+                    try { await account.ReadOneAsync("/Parent/other", ct); }
+                    catch (RefusedReadException) { } // Dropbox asks for a pause here.
+                }
+                if (second == SecondRename.Cancelled) clock.CreateTimer(_ => turn.Cancel(), null, Tests.Dropbox.DispatcherChecks.Named / 2, Timeout.InfiniteTimeSpan);
+            }
+            else if (second == SecondRename.Refused) return new(System.Net.HttpStatusCode.Conflict) { Content = new StringContent("""{"error_summary":"to/conflict/folder/..","error":{".tag":"to","to":{".tag":"conflict","conflict":{".tag":"folder"}}}}""") };
+            using var body = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            string To(System.Text.Json.JsonElement move) => move.GetProperty("to_path").GetString()!;
+            return folders == 1 ? await Json(new { metadata = Folder(To(body.RootElement)) }) : await Json(new Dictionary<string, object> { [".tag"] = "complete",
+                ["entries"] = body.RootElement.GetProperty("entries").EnumerateArray().Select(move => new Dictionary<string, object> { [".tag"] = "success", ["success"] = Folder(To(move)) }).ToArray() });
+        }));
+        account = Tests.Dropbox.DropboxProviderChecks.Provider(Tests.Dropbox.DropboxProviderChecks.BoundApi(http, clock));
+        LocalSeen[] Named(string prefix) => [.. Enumerable.Range(0, folders).Select(i => new LocalSeen(prefix + i, new(true, i + 1, 0, 0)))];
+        ItemRow[] Rows() => [.. Named("a").Select(s => db.Pairs.Find(pair.Id, PathNames.Key(s.Path))!)];
+        await db.Observed.ApplyLocalAsync(pair.Id, Named("a"), null, default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [.. Named("a").Select(s => new RemoteSeen(s.Path, new(true, "id:" + s.Path, null, null, 0, 0)))], null, default);
+        await db.Base.RecordAsync(pair.Id, [.. Rows().Select(r => new Recorded(r, RecordKind.Synced, r.Local, r.Remote, null, null, 0))], default);
+        await db.Observed.ApplyLocalAsync(pair.Id, Named("A"), null, default);
+        var actor = new Actor(pair, () => new(pair), db.Observed, db.Base, Convergence.PcUser.Device(), account, account, SettingsParser.Load(), new RepairChecks.Log(), clock, () => { }, storing: storing);
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var feed = new RemoteFeed.RemoteFeed(pair, account, db.Observed, storing).RunAsync("start", () => read.TrySetResult(), stop.Token);
+        // Fires each timer as it comes: only the scripted pause and the cancellation set one.
+        Task Until(string awaited, Func<bool> done) => RepairChecks.Until(awaited, Task.Delay(Timeout.Infinite, stop.Token), feed, stop.Token, () => done() || clock.AdvanceToNextTimer() && done());
+        try
+        {
+            await Host.HostWaits.Comes("the feed's first read", read.Task, feed);
+            await Until("the feed gave the lock back", () => storing.CurrentCount == 1);
+            var running = actor.RunAsync([.. Rows().Select(r => new Step(Op.RenameCaseRemote, r, r.LocalName))], true, turn.Token);
+            await Until("the turn ended", () => running.IsCompleted);
+            try { await running; }
+            catch (OperationCanceledException) when (second == SecondRename.Cancelled) { }
+            await Until("the lock was given back", () => next?.IsCompletedSuccessfully == true);
+            Check.Require(db.Pairs.Find(pair.Id, PathNames.Key(seen)) == null, "The feed stored before the group had ended");
+            storing.Release();
+            await Until("the feed stored again", () => db.Pairs.Find(pair.Id, PathNames.Key(seen)) != null && storing.CurrentCount == 1);
+        }
+        finally { await RepairChecks.Stopped(feed, stop); }
+        string[] sent = second switch { SecondRename.Cancelled => [rename, DropboxProtocol.GetMetadata], SecondRename.Paused => [rename, DropboxProtocol.GetMetadata, rename], _ => [rename, rename] };
+        Check.Require(calls.SequenceEqual([DropboxProtocol.ListFolderContinue, .. sent, DropboxProtocol.ListFolderContinue]) && open.IsEmpty, $"Asked: {string.Join(", ", calls)}; without the lock: {string.Join(", ", open)}");
+        var renamed = second is SecondRename.Done or SecondRename.Paused;
+        Check.Require(Rows().All(r => r.RemoteName == (renamed ? r.LocalName : r.LocalName!.ToLowerInvariant())), "The group did not end as Dropbox answered");
+    }
+
+    // New capitals wait for the feed, which is just reading an edit of the same file: the edit comes down all the same.
+    private static async Task EditReadWhileCapitalsWait()
+    {
+        await using var f = await SyncedPair.Synced("a");
+        using var storing = new SemaphoreSlim(1);
+        using var stop = new CancellationTokenSource();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new Reader(f.cloud, async (cursor, ct) =>
+        {
+            asked.TrySetResult();
+            await answer.Task.WaitAsync(ct);
+            return await f.cloud.ContinueAsync(cursor, ct);
+        });
+        File.Move(f.At("a"), f.At("A"));
+        await f.Observe(f.Seen("A"));
+        var decided = f.Row("a")!;
+        var start = f.cloud.Snapshot(f.pair.RemoteRoot).Cursor;
+        var edit = f.cloud.User.Edit("/Parent/a", [2, 3]);
+        RemoteFacts? stored = null;
+        f.cloud.BeforeMove = _ => stored = f.Row("a")!.Remote;
+        var actor = new Actor(f.pair, () => new(f.pair), f.db.Observed, f.db.Base, f.Files, f.cloud, f.cloud, SettingsParser.Load(), new RepairChecks.Log(), TimeProvider.System, () => { }, storing: storing);
+        var feed = new RemoteFeed.RemoteFeed(f.pair, reader, f.db.Observed, storing).RunAsync(start, () => { }, stop.Token);
+        try
+        {
+            await asked.Task.WaitAsync(Check.HangLimit);
+            var turn = actor.RunAsync([new(Op.RenameCaseRemote, decided, "A")], true, stop.Token);
+            answer.SetResult();
+            await turn.WaitAsync(Check.HangLimit);
+        }
+        finally { await RepairChecks.Stopped(feed, stop); }
+        Check.Require(stored == edit, "The capitals did not wait until the edit was stored");
+        await f.Turns();
+        await RequireBoth(f, "A", [2, 3], null);
+    }
+
+    // A synced file is moved on the PC and is edited in Dropbox before Dropbox carries the move out.
+    private static async Task<SyncedPair> EditedOnTheWay(DateTimeOffset modified)
+    {
+        var f = await SyncedPair.Synced("old");
+        f.Files = f.pc.Files;
+        File.Move(f.At("old"), f.At("moved"));
+        f.cloud.BeforeMove = from =>
+        {
+            f.cloud.BeforeMove = null;
+            f.cloud.User.Edit(from, [3, 3, 3], modified.ToUnixTimeSeconds());
+        };
+        return f;
+    }
+
+    // A file moved and edited on the PC is edited in Dropbox before Dropbox carries the move out: the ordinary conflict, in which the newest version wins.
+    private static async Task BothEditedOnTheWay(bool pcNewer)
+    {
+        var (earlier, later) = (DateTimeOffset.UtcNow.AddHours(-2), DateTimeOffset.UtcNow.AddHours(-1));
+        await using var f = await EditedOnTheWay(pcNewer ? earlier : later);
+        File.WriteAllBytes(f.At("moved"), [2, 2]);
+        File.SetLastWriteTimeUtc(f.At("moved"), (pcNewer ? later : earlier).UtcDateTime);
+        await f.Observe(new("old", null), f.Seen("moved"));
+        await f.Turns();
+        Check.Require(f.sent.Contains("MoveRemote moved"), "Sent " + string.Join(", ", f.sent));
+        await RequireBoth(f, "moved", pcNewer ? [2, 2] : [3, 3, 3], pcNewer ? nameof(TextKey.InfoNewestPcWon) : nameof(TextKey.InfoNewestRemoteWon));
+        Check.Require(f.Row("old") == null && await f.InDropbox("old") == null && !File.Exists(f.At("old")), "The old name is still there");
+        Check.Require(pcNewer || f.pc.RecoveredVersions().Contains(SyncShark.Cases.Tests.Convergence.VersionLedger.Id([2, 2])), "The version of the PC that lost is not in the bin");
+    }
+
+    // Of the two entries of a move, told of the old name and of the new one, the feed has stored so many before the move itself is recorded: the record leaves them alone, and the feed tells the others after it. The edit that went along is older than the file on the PC.
+    private static async Task EditToldBeforeTheRecord(int entries)
+    {
+        await using var f = await EditedOnTheWay(DateTimeOffset.UtcNow.AddHours(-1));
+        await f.Observe(new("old", null), f.Seen("moved"));
+        var told = 0;
+        RemoteSeen[] page = [];
+        // The actor logs the move when Dropbox has answered, and records it after that.
+        var log = new RepairChecks.Log(line =>
+        {
+            if (!line.Contains(nameof(Op.MoveRemote), StringComparison.Ordinal)) return;
+            told++;
+            page = [new("old", null), new("moved", f.InDropbox("moved").GetAwaiter().GetResult())];
+            f.db.Observed.ApplyRemoteAsync(f.pair.Id, page[..entries], null, default).GetAwaiter().GetResult();
+        });
+        var actor = new Actor(f.pair, () => new(f.pair), f.db.Observed, f.db.Base, f.Files, f.cloud, f.cloud, SettingsParser.Load(), log, TimeProvider.System, () => { });
+        await actor.RunAsync([new(Op.MoveRemote, f.Row("old")!, "moved", Other: f.Row("moved"))], true, default);
+        Check.Require(told == 1, $"The move was logged {told} times");
+        foreach (var entry in page[..entries])
+            Check.Require(f.Row(entry.Path)?.Remote == entry.Facts, $"The record overwrote what the feed had stored: {f.Row(entry.Path)}");
+        await f.db.Observed.ApplyRemoteAsync(f.pair.Id, page[entries..], null, default);
+        await f.Turns();
+        await RequireBoth(f, "moved", [3, 3, 3], null);
+        Check.Require(f.Row("old") == null && !File.Exists(f.At("old")), "The old name is still there");
+    }
+
+    private static async Task RequireBoth(SyncedPair f, string path, byte[] content, string? notice)
+    {
+        var there = f.cloud.Snapshot(f.pair.RemoteRoot).Entries.Single(e => PathNames.Same(PathNames.Name(e.Path), path));
+        using var remote = new MemoryStream();
+        await using (var body = f.cloud.OpenRevision(there.Facts!.Rev!)) await body.CopyToAsync(remote);
+        var row = f.Row(path)!;
+        Check.Require(File.ReadAllBytes(f.At(path)).SequenceEqual(content), $"The PC holds {string.Join(",", File.ReadAllBytes(f.At(path)))}: {row}");
+        Check.Require(remote.ToArray().SequenceEqual(content), $"Dropbox holds {string.Join(",", remote.ToArray())}: {row}");
+        Check.Require(PathNames.Name(there.Path) == path && new FileInfo(f.At(path)).Directory!.GetFiles().Select(file => file.Name).Contains(path), "The names differ: " + there.Path);
+        Check.Require((row.LastError == null ? null : SavedNotice.Read(row.LastError).Reason) == notice, "The notice is " + row.LastError);
+    }
+
+    // A turn that changes no capitals does everything while somebody else holds the lock.
+    private static async Task OtherChangesLeaveTheFeedAlone()
+    {
+        await using var f = await SyncedPair.Synced("old", "gone", "named", "same");
+        Directory.CreateDirectory(f.At("folder"));
+        File.WriteAllBytes(f.At("file"), [2]);
+        File.Move(f.At("old"), f.At("moved"));
+        File.Delete(f.At("gone"));
+        await f.Observe([new("old", null), new("gone", null), .. new[] { "folder", "file", "moved" }.Select(f.Seen)]);
+        using var held = new SemaphoreSlim(0);
+        var actor = new Actor(f.pair, () => new(f.pair), f.db.Observed, f.db.Base, f.Files, f.cloud, f.cloud, SettingsParser.Load(), new RepairChecks.Log(), TimeProvider.System, () => { }, storing: held);
+        await Check.Within("a turn without new capitals ended", async ct =>
+        {
+            await actor.RunAsync([new(Op.CreateRemoteFolder, f.Row("folder")!), new(Op.Upload, f.Row("file")!), new(Op.MoveRemote, f.Row("old")!, "moved", Other: f.Row("moved")), new(Op.DeleteRemote, f.Row("gone")!)], true, ct);
+            Check.Require(await actor.RenameAsync([new(Op.RenameRemote, f.Row("named")!, "renamed")], ct) is [RenameOutcome.Done], "The rename by name was not done");
+        });
+        var there = f.cloud.Snapshot(f.pair.RemoteRoot).Entries.Select(e => PathNames.Name(e.Path)).Where(name => name != "Parent").Order(StringComparer.Ordinal);
+        Check.Require(there.SequenceEqual(["file", "folder", "moved", "renamed", "same"]), "Dropbox holds " + string.Join(", ", there));
+    }
+
+    private static PairLoop WatchProgress(PairDef pair, Db db, ILocalObserver volume, FakeDropbox cloud, IRemoteWriter writer,
+        ILog log, TimeProvider clock, out System.Collections.Concurrent.ConcurrentQueue<PairActivityInfo> seen) =>
+        Watched(pair, db, volume, new ExclusionLoopChecks.GatedReader(cloud) { FeedHold = new() }, writer, log, clock, step => step.ProcessedChanges != null, out seen);
+
+    // A loop that keeps each activity it wakes Home with, as far as the check asks for it.
+    private static PairLoop Watched(PairDef pair, Db db, ILocalObserver volume, IRemoteReader reader, IRemoteWriter writer,
+        ILog log, TimeProvider clock, Func<PairActivityInfo, bool> keep, out System.Collections.Concurrent.ConcurrentQueue<PairActivityInfo> seen, ILocalFiles? files = null)
+    {
+        var steps = seen = new();
+        PairLoop? loop = null;
+        loop = new PairLoop(pair, db, volume, files ?? Convergence.PcUser.Device(), _ => new((reader, writer)), SettingsParser.Load(), log, clock)
+        {
+            ActivityChanged = () =>
+            {
+                if (loop!.Activity is { } step && keep(step)) steps.Enqueue(step);
+            }
+        };
+        return loop;
+    }
+
+    private static void CheckProgress(IEnumerable<PairActivityInfo> steps, int done, int total)
+    {
+        var numbers = steps.Select(a => a.ProcessedChanges).ToArray();
+        Check.Require(numbers.Length != 0 && numbers.SequenceEqual(numbers.Order()) && numbers[^1] == done && steps.Last().PlannedChanges == total,
+            "Progress restarted or ended short: " + string.Join(", ", steps.Select(a => $"{a.Kind} {a.ProcessedChanges}/{a.PlannedChanges}")));
+    }
+
+    private static bool WaitingCount(string sql) => sql.StartsWith("SELECT count(*) FROM item WHERE pair_id=", StringComparison.OrdinalIgnoreCase);
+
+    // A held upload leaves the store and card visible while the independent read finishes.
+    private static Task WaveProgress(bool changed = false, bool unread = false, bool fail = false, bool exclude = false) => WithClock(async (clock, pc, pair, cloud, db) =>
+    {
+        var log = new RepairChecks.Log();
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false };
+        LocalSeen Save(string name)
+        {
+            File.AppendAllText(Path.Combine(pair.LocalRoot, name), name);
+            return LocalStat.Read(pair, name);
+        }
+        await db.Observed.ApplyLocalAsync(pair.Id, [Save("a"), Save("b"), Save("c"), Save("d"), Save("e"), Save("outside")], volume.Head(), default);
+        clock.AdvanceSave();
+        await db.Pairs.SetRulesAsync(pair.Id, rules => rules with { Ignores = [new(IgnoreRule.KindName.FileName, "outside")] }, default);
+        if (exclude)
+        {
+            Directory.CreateDirectory(pc.At("pair/folder"));
+            await db.Observed.ApplyLocalAsync(pair.Id, [LocalStat.Read(pair, "folder"), Save("folder/x"), Save("folder/y")], null, default);
+        }
+        if (unread)
+        {
+            await db.Observed.ApplyLocalAsync(pair.Id, [new("folder", LocalFacts.Unread(true)), new("folder/file", new LocalFacts(false, 0, 1, 1))], null, default);
+            var row = db.Pairs.Find(pair.Id, PathNames.Key("folder"))!;
+            await db.Base.RecordAsync(pair.Id, [new(row, RecordKind.Failed, row.Local, null, null, nameof(TextKey.FailLocalUnreadable), long.MaxValue)], default);
+        }
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        var writer = OneTurnEndCheck.FirstUpload.Of(cloud, out var first);
+        var last = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (changed) writer = BusyPairEndCheck.Told.Of(writer, (method, args, real) =>
+            method == nameof(IRemoteWriter.UploadAsync) && args[0] is IReadOnlyList<UploadItem> items && items.Any(i => i.RemotePath.EndsWith("/f", StringComparison.Ordinal))
+                ? BusyPairEndCheck.Told.After<IReadOnlyList<WriteResult>>(last.Task, real, (CancellationToken)args[1]!) : real());
+        if (fail) writer = BusyPairEndCheck.Told.Of(writer, (method, args, real) =>
+            method == nameof(IRemoteWriter.UploadAsync) && args[0] is IReadOnlyList<UploadItem> { Count: 1 }
+                ? Task.FromResult<IReadOnlyList<WriteResult>>([new(Outcome.Permanent, null, nameof(TextKey.FailRemoteUnreadable), null)]) : real());
+        var loop = WatchProgress(pair, db, volume, cloud, writer, log, clock, out var seen);
+        using var stop = new CancellationTokenSource();
+        var counts = 0;
+        await SqlTrace.TraceOpened(sql =>
+        {
+            if (WaitingCount(sql)) Interlocked.Increment(ref counts);
+        }, RunWave);
+        Console.WriteLine($"Wave: exclude={exclude}, changed={changed}, unread={unread}, fail={fail}, counts={counts}");
+        Check.Require(counts == (changed || exclude ? 2 : 1), $"Unexpected number of waiting counts: {counts}");
+
+        async Task RunWave()
+        {
+            var running = loop.RunAsync(stop.Token);
+            try
+            {
+                await Host.HostWaits.Comes("the first upload started", first.Entered.Task, running);
+                var total = exclude ? 8 : unread ? 6 : 5;
+                await Check.Within("the pair total, not one portion", ct => RepairChecks.Until(Task.CompletedTask, running, ct)(() => loop.Activity?.PlannedChanges == total),
+                    state: () => loop.Activity!.ToString());
+                if (exclude)
+                {
+                    clock.AdvanceSave();
+                    await db.Pairs.SetRulesAsync(pair.Id, rules => rules with { Exclusions = [new("folder")] }, default);
+                    loop.RulesSaved(db.Pairs.Find(pair.Id)!.Rules);
+                }
+                if (changed) await db.Observed.ApplyLocalAsync(pair.Id, [Save("e"), Save("f"), Save("g")], null, default);
+                first.Release.SetResult();
+                if (changed)
+                {
+                    await RepairChecks.Until("the total grew beyond the third portion", Task.CompletedTask, running, stop.Token, () => loop.Activity?.PlannedChanges == 7);
+                    last.SetResult();
+                }
+                await RepairChecks.Until("the uploads ended", Task.CompletedTask, running, stop.Token, () => loop.Status.Phase == PairPhase.Idle);
+                if (fail) Check.Require(loop.Activity?.Kind == PairActivityKind.WaitForRetry && cloud.Snapshot(pair.RemoteRoot).Entries.Length == 4 && db.Pairs.Find(pair.Id, PathNames.Key("e"))?.Tries == 1,
+                    "The refused batch was not left for a retry");
+                CheckProgress(seen, changed ? 7 : 5, exclude ? 5 : changed ? 7 : total);
+                if (exclude)
+                {
+                    Check.Require(cloud.Snapshot(pair.RemoteRoot).Entries.Length == 5, "The excluded folder was uploaded");
+                    return;
+                }
+                Check.Require(seen.Any(a => a is { Kind: PairActivityKind.Compare, ProcessedChanges: 2 } && a.PlannedChanges == total)
+                    && seen.SkipWhile(a => a.PlannedChanges != total).All(a => a.PlannedChanges == total || changed && a.PlannedChanges is 6 or 7),
+                    "The count of pending changes was lost or counted a queued name twice");
+            }
+            finally { await RepairChecks.Stopped(running, stop); }
+        }
+    }, clock => new(clock) { UploadBatchMaximum = 2 });
+
+    [System.Runtime.InteropServices.DllImport("e_sqlite3")]
+    private static extern int sqlite3_is_interrupted(nint db);
+
+    private enum CountCase { Failure, Stop, Idle, Scan, Late }
+
+    // Hold the first count inside SQLite. Only its own connection can tell whether cancellation reached the running statement.
+    private static Task InterruptedCount(CountCase boundary) => WithClock(async (clock, pc, pair, cloud, db) =>
+    {
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var log = new RepairChecks.Log(line =>
+        {
+            if (line.StartsWith("Issue\tCountChanges\t", StringComparison.Ordinal)) failed.TrySetResult();
+        });
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false, Walks = 1 };
+        var reader = new ExclusionLoopChecks.GatedReader(cloud) { FeedHold = new(), ReadGate = ("/Parent/folder", new()) };
+        // A held deletion advances nothing: the next turn counts again because nobody has counted it yet.
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var caught = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observer = BusyPairEndCheck.Told.Of<ILocalObserver>(volume, (method, _, real) =>
+        {
+            if (method == nameof(ILocalObserver.CaughtUp) && boundary == CountCase.Failure) return caught.Task.IsCompleted;
+            if (method != nameof(ILocalObserver.ReachedAsync)) return real();
+            held.TrySetResult();
+            return caught.Task;
+        });
+        if (boundary == CountCase.Failure)
+        {
+            var remote = cloud.User.Create("/Parent/0", [1]);
+            await db.Observed.ApplyRemoteAsync(pair.Id, [new("0", remote)], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+            var row = db.Pairs.Find(pair.Id, "0")!;
+            await db.Base.RecordAsync(pair.Id, [new(row, RecordKind.Synced, new(false, 1, 1, 1), remote, null, null, 0)], default);
+            await db.Observed.ApplyLocalAsync(pair.Id, [new("0", null)], null, default);
+            PressedRetryCheck.PassMonth(clock);
+        }
+        string[] names = ["a", "b", "c"];
+        foreach (var name in names) File.WriteAllText(pc.At("pair/" + name), name);
+        await db.Observed.ApplyLocalAsync(pair.Id, [.. names.Select(name => LocalStat.Read(pair, name))], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        var writer = OneTurnEndCheck.FirstUpload.Of(cloud, out var first);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        writer = BusyPairEndCheck.Told.Of(writer, (method, args, real) =>
+        {
+            var hold = boundary == CountCase.Failure ? method == nameof(IRemoteWriter.DeleteAsync)
+                : method == nameof(IRemoteWriter.UploadAsync) && first.Release.Task.IsCompleted && boundary != CountCase.Idle;
+            if (!hold) return real();
+            second.TrySetResult();
+            return BusyPairEndCheck.Told.After<IReadOnlyList<WriteResult>>(resume.Task, real, (CancellationToken)args[1]!);
+        });
+        var loop = new PairLoop(pair, db, observer, Convergence.PcUser.Device(), _ => new((reader, writer)), SettingsParser.Load(), log, clock);
+        using var stop = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        using var onCount = new ThreadLocal<bool>();
+        var counts = 0;
+        var interrupted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SqlTrace.Progress interrupt = handle =>
+        {
+            if (!onCount.Value) return 0;
+            onCount.Value = false;
+            entered.TrySetResult();
+            if (!release.Wait(Check.HangLimit)) return 1;
+            interrupted.TrySetResult(sqlite3_is_interrupted(handle) != 0);
+            return boundary == CountCase.Failure ? 1 : 0;
+        };
+        await SqlTrace.TraceOpened(sql => onCount.Value = WaitingCount(sql) && Interlocked.Increment(ref counts) == 1,
+            RunHeld, handle => SqlTrace.sqlite3_progress_handler(handle, 1, interrupt, handle));
+        GC.KeepAlive(interrupt);
+        Check.Require(await interrupted.Task.WaitAsync(Check.HangLimit) == (boundary is CountCase.Idle or CountCase.Scan or CountCase.Stop),
+            $"Wrong interrupt at {boundary}");
+        if (boundary == CountCase.Stop) Check.Require(loop.Activity is { PlannedChanges: null, ProcessedChanges: 0 }, "A cancelled count showed a total");
+        Check.Require(counts == (boundary is CountCase.Failure or CountCase.Scan ? 2 : 1), $"{boundary}: {counts} counts");
+
+        async Task RunHeld()
+        {
+            var running = Task.Run(() => loop.RunAsync(stop.Token));
+            Task Wait(string what, Task task) => Host.HostWaits.Comes(what, task, running);
+            try
+            {
+                await Wait("the independent count began", entered.Task);
+                if (boundary == CountCase.Failure)
+                {
+                    await Wait("the deletion waited for the journal", held.Task);
+                    release.Set();
+                    await Wait("the failed count was logged", failed.Task);
+                    Check.Require(loop.Activity is { PlannedChanges: null, ProcessedChanges: 0 }, "Failure showed a total");
+                    caught.SetResult();
+                    await Wait("the deletion was released by the journal", second.Task);
+                    await RepairChecks.Until("the new count replaced the failed one", Task.CompletedTask, running, stop.Token, () => loop.Activity?.PlannedChanges == 4);
+                    return;
+                }
+                await Wait("upload ran beside the held count", first.Entered.Task);
+                if (boundary == CountCase.Stop)
+                {
+                    stop.Cancel();
+                    return;
+                }
+                if (boundary == CountCase.Scan)
+                {
+                    cloud.User.CreateFolder("/Parent/folder");
+                    clock.AdvanceSave();
+                    await db.Pairs.SetRulesAsync(pair.Id, rules => rules with { FirstSyncs = [new("folder", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything)] }, default);
+                    loop.RulesSaved(db.Pairs.Find(pair.Id)!.Rules);
+                }
+                first.Release.SetResult();
+                if (boundary == CountCase.Idle)
+                {
+                    await RepairChecks.Until("the pair rested beside the count", Task.CompletedTask, running, stop.Token, () => loop.Status.Phase == PairPhase.Idle);
+                    release.Set();
+                    await Wait("the count checked its interrupt before stop", interrupted.Task);
+                    return;
+                }
+                if (boundary == CountCase.Scan)
+                {
+                    await Wait("the range started beside the count", reader.ReadEntered.Task);
+                    Check.Require(loop.Activity is { Kind: PairActivityKind.CheckRemote or PairActivityKind.ReadBoth, RepairFolder: "folder" }, "A scan after a batch is not seen as a scan: " + loop.Activity);
+                    release.Set();
+                    Check.Require(await interrupted.Task.WaitAsync(Check.HangLimit), "Scan did not interrupt the active statement");
+                    reader.ReadGate!.Value.Gate.SetResult();
+                }
+                await Wait("the next portion began", second.Task);
+                release.Set();
+                await RepairChecks.Until("the wave got a full count", Task.CompletedTask, running, stop.Token,
+                    () => loop.Activity?.PlannedChanges == (boundary == CountCase.Scan ? 4 : 3)); // The scanned folder is one change more.
+                if (boundary == CountCase.Scan) Check.Require(loop.Activity?.ProcessedChanges == 1, "The scan started the count again");
+            }
+            finally
+            {
+                release.Set();
+                await RepairChecks.Stopped(running, stop);
+            }
+        }
+    }, clock => new(clock) { UploadBatchMaximum = 1 });
+
+    private static async Task MoveProgress(int portion)
+    {
+        await using var f = await SyncedPair.Synced("old0", "old1");
+        var changes = new List<LocalSeen>();
+        foreach (var index in new[] { 0, 1 })
+        {
+            var from = "old" + index;
+            var to = "new" + index;
+            File.Move(f.At(from), f.At(to));
+            changes.Add(new(from, null));
+            changes.Add(f.Seen(to));
+        }
+        var seen = await RunProgress(f, changes, portion, changes.Count);
+        Check.Require(seen.Any(a => a.Kind == PairActivityKind.Move), "No move reached the card");
+        CheckProgress(seen, changes.Count, changes.Count);
+    }
+
+    private static async Task FolderProgress(Side side, int portion, bool delete = false, bool replace = false)
+    {
+        string[] files = ["old/a", "old/b", "old/c"];
+        await using var f = await SyncedPair.Synced(delete ? [.. files, "other"] : files);
+        var changes = new List<LocalSeen>();
+        if (delete)
+        {
+            Directory.Move(f.At("old"), f.pc.At("outside"));
+            File.Move(f.At("other"), f.pc.At("removed"));
+            if (replace) File.WriteAllText(f.At("old"), "file");
+            changes.Add(replace ? f.Seen("old") : new("old", null));
+            changes.Add(new("other", null));
+        }
+        else if (side == Side.Local)
+        {
+            Directory.Move(f.At("old"), f.At("new"));
+            changes.Add(new("old", null));
+            changes.Add(f.Seen("new"));
+            changes.AddRange(files.Select(path => f.Seen(PathNames.Child("new", PathNames.Name(path)))));
+        }
+        else
+        {
+            f.cloud.User.Move("/Parent/old", "/Parent/new");
+            await f.ObserveDropbox();
+        }
+        var done = delete ? changes.Count + (replace ? 1 : 0) : files.Length + (side == Side.Local ? 1 : 2);
+        var seen = await RunProgress(f, changes, portion, done);
+        var kind = delete ? PairActivityKind.Delete : PairActivityKind.Move;
+        Console.WriteLine($"Folder {kind} on {side}, portion {portion}: {seen[^1].ProcessedChanges}/{seen[^1].PlannedChanges}");
+        Check.Require(seen.Any(a => a.Kind == kind && a.IsFolder == true), "No folder change reached the card");
+        if (!delete && side == Side.Local)
+        {
+            // Mirroring the PC move restarts observation: progress belongs to each session separately.
+            var moved = Array.FindIndex(seen, a => a.ProcessedChanges == 1);
+            var restart = Array.FindIndex(seen, moved + 1, a => a.ProcessedChanges == 0);
+            Check.Require(moved >= 0 && restart > moved, "The folder move did not start another session");
+            Check.Require(seen[restart - 1].ProcessedChanges == 1, "The folder move did not finish as a single change");
+            // Before the move the old and the new name of the folder and of each file wait.
+            Check.Require(seen[restart - 1].PlannedChanges == 2 * done, "The first session showed another total than it counted: " + seen[restart - 1]);
+            seen = seen[restart..];
+        }
+        CheckProgress(seen, done, done);
+    }
+
+    // The account's clock is asked between an item's announcement and its decision, and the unread file is looked at once every item is decided.
+    private static async Task ComparisonNamesTheSide(string? expected, bool local = false, bool remote = false, bool folder = false, bool missing = false)
+    {
+        string[] items = ["a", "b"];
+        await using var f = await SyncedPair.Synced([.. items, "z"]);
+        var changes = new List<LocalSeen> { new("z", LocalFacts.Unread(false, TextKey.SkipUnreadable)) };
+        foreach (var item in items)
+        {
+            if (folder || missing) File.Move(f.At(item), f.pc.At("moved " + item));
+            if (folder) Directory.CreateDirectory(f.At(item));
+            if (local && !folder) File.WriteAllText(f.At(item), "edited");
+            if (remote) f.cloud.User.Edit("/Parent/" + item, [2, 3]);
+            if (missing) changes.Add(new(item, null));
+            else if (local) changes.Add(f.Seen(item));
+        }
+        if (remote) await f.ObserveDropbox();
+        var log = new RepairChecks.Log();
+        await using var volume = new VolumeFeed(f.pair.LocalRoot, f.db.Observed, log);
+        await f.db.Observed.ApplyLocalAsync(f.pair.Id, changes, OneTurnEndCheck.ReadToTheEnd.Start, default);
+        await f.db.Observed.ApplyRemoteAsync(f.pair.Id, [], f.cloud.Snapshot(f.pair.RemoteRoot).Cursor, default);
+        PairLoop? loop = null;
+        var compared = new TaskCompletionSource<PairActivityInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = BusyPairEndCheck.Told.Of<IRemoteReader>(f.cloud, (method, _, real) =>
+        {
+            if (method == "get_" + nameof(IRemoteReader.Clock) && loop?.Activity?.Kind == PairActivityKind.Compare)
+                SpinWait.SpinUntil(() => loop.Activity?.PlannedChanges != null, Check.HangLimit); // The count wakes Home once more, for the next item.
+            return real();
+        });
+        var files = BusyPairEndCheck.Told.Of<ILocalFiles>(Convergence.PcUser.Device(), (method, args, real) =>
+        {
+            if (method == nameof(ILocalFiles.Read) && args[1] is "z" && loop?.Activity is { Kind: PairActivityKind.Compare } seen) compared.TrySetResult(seen);
+            return real();
+        });
+        loop = new PairLoop(f.pair, f.db, OneTurnEndCheck.ReadToTheEnd.Of(volume), files, _ => new((reader, f.cloud)), SettingsParser.Load(), log, TimeProvider.System) { ActivityChanged = () => { } }; // A name is kept only for a watcher.
+        using var stop = new CancellationTokenSource();
+        var running = Task.Run(() => loop.RunAsync(stop.Token));
+        try
+        {
+            var seen = await Host.HostWaits.Comes("the changes were compared", compared.Task, running);
+            Check.Require(seen.ReadPath is "a" or "b" && seen.Reason == expected, $"Expected {expected ?? "no difference"} for a or b: {seen}, {seen.Reason}");
+        }
+        finally { await RepairChecks.Stopped(running, stop); }
+    }
+
+    // The first scan of a pair, and one that a pair at rest is asked for, belong to no wave.
+    private static Task ScanAtRestHasNoNumbers() => WithClock(async (clock, pc, pair, cloud, db) =>
+    {
+        var log = new RepairChecks.Log();
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false, Walks = 1 };
+        File.WriteAllText(pc.At("pair/a"), "a");
+        var loop = Watched(pair, db, volume, cloud, cloud, log, clock, a => a.RepairFolder != null, out var scans);
+        using var stop = new CancellationTokenSource();
+        var running = loop.RunAsync(stop.Token);
+        try
+        {
+            await Settle(loop, clock, stop, running, "the first scan and its upload ended", () => cloud.Snapshot(pair.RemoteRoot).Entries.Length == 1);
+            cloud.User.CreateFolder("/Parent/folder");
+            clock.AdvanceSave();
+            await db.Pairs.SetRulesAsync(pair.Id, rules => rules with { FirstSyncs = [new("folder", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything)] }, default);
+            loop.RulesSaved(db.Pairs.Find(pair.Id)!.Rules);
+            await Settle(loop, clock, stop, running, "the folder was scanned at rest", () => Directory.Exists(pc.At("pair/folder")));
+        }
+        finally { await RepairChecks.Stopped(running, stop); }
+        Check.Require(scans.Where(a => a.Kind == PairActivityKind.Compare).Select(a => a.RepairFolder).Distinct().Count() == 2, "A scan did not come to its comparison: " + string.Join(" | ", scans));
+        Check.Require(scans.All(a => a is { PlannedChanges: null, ProcessedChanges: null }), "A scan outside a wave shows old numbers: " + string.Join(" | ", scans));
+    });
+
+    private sealed class CheckedReader(FakeDropbox account) : Reader(account), IRemoteReader
+    {
+        internal Func<Task>? Validate { get; init; }
+        internal bool Cut { get; set; }
+        Func<string?, CancellationToken, Task>? IRemoteReader.ValidateListing => Validate == null ? null : (_, _) => Validate();
+        public override Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true)
+        {
+            if (!Cut) return base.ContinueAsync(cursor, ct, retry);
+            Cut = false;
+            throw new IOException("cut");
+        }
+    }
+
+    private static (long?, long?, bool?, bool?, DateTimeOffset?, bool?) Facts(PairActivityInfo? a) =>
+        (a?.RepairLocalRows, a?.RepairRemoteRows, a?.RepairLocalComplete, a?.RepairRemoteComplete, a?.RepairStartedAtUtc, a?.RepairFirstSync);
+
+    // A listing that stops for the test before each of its pages.
+    private sealed class Pages
+    {
+        private readonly System.Threading.Channels.Channel<TaskCompletionSource<RemotePage>> asked =
+            System.Threading.Channels.Channel.CreateUnbounded<TaskCompletionSource<RemotePage>>();
+
+        internal async IAsyncEnumerable<RemotePage> Listing(string path, bool deleted, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            RemotePage page;
+            do
+            {
+                var next = new TaskCompletionSource<RemotePage>(TaskCreationOptions.RunContinuationsAsynchronously);
+                await asked.Writer.WriteAsync(next, ct);
+                page = await next.Task.WaitAsync(ct);
+                yield return page;
+            }
+            while (page.HasMore);
+        }
+
+        internal Task<TaskCompletionSource<RemotePage>> Asked(Task running) =>
+            Host.HostWaits.Comes("the listing asked for a page", asked.Reader.ReadAsync().AsTask(), running);
+    }
+
+    // The first attempt fails after one page; the second reads three, of which one holds deleted names only. The upload after it is held.
+    private static Task RepairTellsBothSides(bool folder, bool validated) => WithClock(async (clock, pc, pair, cloud, db) =>
+    {
+        var range = folder ? "folder" : "";
+        await db.Pairs.SetRulesAsync(pair.Id, rules => rules with { FirstSyncs = [new(range, FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything)] }, default);
+        var log = new RepairChecks.Log();
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false, Walks = 1 };
+        var remoteRoot = folder ? "/Parent/folder" : "/Parent";
+        if (folder)
+        {
+            Directory.CreateDirectory(pc.At("pair/folder"));
+            cloud.User.CreateFolder(remoteRoot);
+            await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+            await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        }
+        File.WriteAllText(pc.At(folder ? "pair/folder/local" : "pair/local"), "local");
+        var one = new RemoteSeen(remoteRoot + "/one", cloud.User.Create(remoteRoot + "/one", [1]));
+        var two = new RemoteSeen(remoteRoot + "/two", cloud.User.Create(remoteRoot + "/two", [2]));
+        var end = cloud.Snapshot(pair.RemoteRoot).Cursor;
+        PairLoop? loop = null;
+        (long?, long?, bool?, bool?, DateTimeOffset?, bool?)? checking = null;
+        var pages = new Pages();
+        var reader = new CheckedReader(cloud)
+        {
+            Listing = pages.Listing,
+            Cut = !folder, // The first call after the whole pair was read: that session ends before the copying.
+            Validate = !validated ? null : () =>
+            {
+                checking = Facts(loop!.Activity);
+                return Task.CompletedTask;
+            }
+        };
+        var writer = OneTurnEndCheck.FirstUpload.Of(cloud, out var upload);
+        loop = Watched(pair, db, volume, reader, writer, log, clock, _ => true, out var seen);
+        using var stop = new CancellationTokenSource();
+        var began = clock.GetUtcNow();
+        var running = Task.Run(() => loop.RunAsync(stop.Token));
+        long own = folder ? 1 : 0; // The folder itself is one of the names on each side.
+        Task Shows(string what, params object?[] expected) => Check.Within(what, async ct =>
+        {
+            while (!new[] { Facts(loop.Activity) }.Any(f => new object?[] { f.Item1, f.Item2, f.Item3, f.Item4, f.Item5, f.Item6 }.SequenceEqual(expected)))
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Yield();
+            }
+        }, state: () => Facts(loop.Activity).ToString());
+        try
+        {
+            var page = await pages.Asked(running);
+            await Shows("this device ended first", own + 1, own, true, false, began, true);
+            await RepairChecks.Until("the end of one side woke Home", Task.CompletedTask, running, stop.Token, () => seen.Any(a => a.RepairLocalComplete == true && a.RepairRemoteComplete == false));
+            page.SetResult(new([one], "first", true));
+            page = await pages.Asked(running);
+            await Shows("one name was found", own + 1, own + 1, true, false, began, true);
+            page.SetException(new IOException("cut"));
+            await RepairChecks.Until("the failed attempt waits", Task.CompletedTask, running, stop.Token, () => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+            await Shows("nothing of the failed attempt stayed but its start", null, null, null, null, began, null);
+            Check.Require(seen.All(a => a.RepairRemoteComplete != true), "The failed side was told as complete");
+            await RepairChecks.Until("the failed attempt had its time", Task.CompletedTask, running, stop.Token, clock.AdvanceToNextTimer);
+            page = await pages.Asked(running);
+            await Shows("the next attempt kept the start of the first", own + 1, own, true, false, began, true);
+            clock.AdvanceSave();
+            page.SetResult(new([one, two], "first", true));
+            page = await pages.Asked(running);
+            await Shows("two names were found", own + 1, own + 2, true, false, began, true);
+            Check.Require(loop.Activity?.DropboxPage == 2, "Not page 2: " + loop.Activity);
+            page.SetResult(new([new(remoteRoot + "/gone", null), new(remoteRoot + "/left", null)], "second", true));
+            page = await pages.Asked(running);
+            await Shows("deleted names were not counted", own + 1, own + 2, true, false, began, true);
+            Check.Require(loop.Activity?.DropboxPage == 3, "A page of deleted names did not move the page: " + loop.Activity);
+            page.SetResult(new([], end, false));
+            await Comes(loop, clock, stop, running, "the copying began", () => upload.Entered.Task.IsCompleted);
+            Check.Require(!reader.Cut, "No session ended before the copying");
+            await Shows("only the time stood through the copying", null, null, null, null, began, null);
+            Check.Require(seen.Any(a => a.Kind == PairActivityKind.Compare && Facts(a) == (own + 1, own + 2, true, true, began, true)), "The comparison lost the counts or a sign");
+            Check.Require(!validated || checking == (own + 1, own + 2, true, false, began, true), "The service was complete before its check: " + checking);
+            upload.Release.SetResult();
+            await RepairChecks.Until("the pair rests", Task.CompletedTask, running, stop.Token, () => loop.Activity?.Kind == PairActivityKind.Idle);
+            Check.Require(Facts(loop.Activity) == default, "The time stayed at rest: " + loop.Activity);
+        }
+        finally
+        {
+            upload.Release.TrySetResult();
+            await RepairChecks.Stopped(running, stop);
+        }
+    });
+
+    private static Task RepairOfOneSide() => WithClock(async (clock, pc, pair, cloud, db) =>
+    {
+        File.WriteAllText(pc.At("pair/local"), "local");
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        var log = new RepairChecks.Log();
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { Walks = 1 };
+        var began = clock.GetUtcNow();
+        var loop = Watched(pair, db, volume, cloud, cloud, log, clock, a => a.RepairFolder != null, out var seen);
+        using var stop = new CancellationTokenSource();
+        var running = loop.RunAsync(stop.Token);
+        try { await Settle(loop, clock, stop, running, "the walk and its upload ended", () => cloud.Snapshot(pair.RemoteRoot).Entries.Length == 1); }
+        finally { await RepairChecks.Stopped(running, stop); }
+        Check.Require(seen.All(a => a is { RepairRemoteRows: null, RepairRemoteComplete: null, RepairFirstSync: false } && a.RepairStartedAtUtc == began)
+            && seen.Any(a => a is { Kind: PairActivityKind.Compare, RepairLocalRows: 1, RepairLocalComplete: true }), "A side that is not read is told: " + string.Join(" | ", seen));
+    });
+
+    // A first sync of two folders keeps the first start for the second scan; after the pair rests a new scan has its own moment.
+    private static Task FirstSyncOfTwoFolders() => WithClock(async (clock, pc, pair, cloud, db) =>
+    {
+        await db.Pairs.SetRulesAsync(pair.Id, rules => rules with { FirstSyncs = [new("one", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything), new("two", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything)] }, default);
+        foreach (var name in new[] { "one", "two" }) Directory.CreateDirectory(pc.At("pair/" + name));
+        foreach (var name in new[] { "one", "two" }) cloud.User.CreateFolder("/Parent/" + name);
+        var log = new RepairChecks.Log();
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, range => { if (range == PathNames.Key("one")) clock.AdvanceSave(); }) { WalksEveryStart = false, Walks = 1 };
+        var first = clock.GetUtcNow();
+        var loop = Watched(pair, db, volume, cloud, cloud, log, clock, a => a.RepairStartedAtUtc != null, out var seen);
+        using var stop = new CancellationTokenSource();
+        var running = Task.Run(() => loop.RunAsync(stop.Token));
+        try
+        {
+            await Settle(loop, clock, stop, running, "the first sync of both folders ended", () => db.Pairs.Find(pair.Id)!.Rules.FirstSyncs.All(r => r.Scanned));
+            Check.Require(clock.GetUtcNow() != first && seen.First(a => a.RepairFolder == "one").RepairStartedAtUtc == first, "The first folder scan did not begin at the first start: " + string.Join(" | ", seen));
+            Check.Require(seen.First(a => a.RepairFolder == "two").RepairStartedAtUtc == first, "The second folder scan took its own time instead of the first start: " + string.Join(" | ", seen));
+            clock.AdvanceSave();
+            loop.RequestRepair();
+            await Settle(loop, clock, stop, running, "the scan after the rest ended", () => seen.Any(a => a.RepairFolder == pair.LocalRoot && a.RepairStartedAtUtc == clock.GetUtcNow()));
+            Check.Require(seen.Last(a => a.RepairFolder == pair.LocalRoot).RepairStartedAtUtc == clock.GetUtcNow(), "A scan after the pair rested did not begin with its own moment: " + string.Join(" | ", seen));
+        }
+        finally { await RepairChecks.Stopped(running, stop); }
+    });
+
+    // The local side ends before the first page, so that the wakes come in one order. Each pair tells only its own numbers.
+    private static async Task WakesOfARepair(int pageCount, int expected)
+    {
+        async Task<(int Wakes, long? Rows)> Scan(int size)
+        {
+            using var pc = new Convergence.PcUser();
+            var (pair, cloud) = await RepairChecks.Bound(pc);
+            await using var db = await RepairChecks.Stored(pc, pair);
+            var log = new RepairChecks.Log();
+            await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log);
+            var facts = cloud.User.Create("/Parent/seen", [1]);
+            var wakes = 0;
+            long? rows = null;
+            var started = false;
+            PairActivitySlot? slot = null;
+            slot = PairActivitySlot.Current.Value = new(() =>
+            {
+                wakes++;
+                started |= slot!.LocalReadToken != 0;
+                if (slot!.Read() is { Kind: PairActivityKind.Compare, RepairRemoteRows: { } found }) rows = found;
+            });
+            async IAsyncEnumerable<RemotePage> Listing(string path, bool deleted, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+            {
+                await Check.Within("this device was read", async limit =>
+                {
+                    while (!Volatile.Read(ref started) || slot.LocalReadToken != 0)
+                    {
+                        limit.ThrowIfCancellationRequested();
+                        await Task.Yield();
+                    }
+                }, ct);
+                for (var page = 0; page < pageCount; page++)
+                    yield return new([.. Enumerable.Range(0, size).Select(i => new RemoteSeen($"/Parent/{page}-{i}", facts with { Id = $"{page}-{i}" }))], "page", page + 1 < pageCount);
+            }
+            await Repair.RunAsync(pair, volume, db.Observed, new Reader(cloud) { Listing = Listing }, false, null, log, default);
+            return (wakes, rows);
+        }
+        var results = await Task.WhenAll(Task.Run(() => Scan(2)), Task.Run(() => Scan(3)));
+        Console.WriteLine($"Wakes of a Repair with {pageCount} pages: {results[0].Wakes}, {results[1].Wakes}");
+        Check.Require(results.All(r => r.Wakes == expected), $"Expected {expected} wakes: {results[0].Wakes}, {results[1].Wakes}");
+        Check.Require(results.Select(r => r.Rows).SequenceEqual([2L * pageCount, 3L * pageCount]), $"Two Repairs at once mixed their numbers: {results[0].Rows}, {results[1].Rows}");
+    }
+
+    private static async Task<PairActivityInfo[]> RunProgress(SyncedPair f, List<LocalSeen> changes, int portion, int done)
+    {
+        var log = new RepairChecks.Log();
+        PairLoop? loop = null;
+        await using var volume = new VolumeFeed(f.pair.LocalRoot, f.db.Observed, log);
+        await f.db.Observed.ApplyLocalAsync(f.pair.Id, changes, OneTurnEndCheck.ReadToTheEnd.Start, default);
+        await f.db.Observed.ApplyRemoteAsync(f.pair.Id, [], f.cloud.Snapshot(f.pair.RemoteRoot).Cursor, default);
+        string? ranOut = null;
+        void WaitTotal(string call, bool clock)
+        {
+            if (ranOut is not null) return;
+            var ready = SpinWait.SpinUntil(() => loop?.Status.Phase != PairPhase.Acting || loop?.Activity is { PlannedChanges: not null } a && (!clock || (a.ProcessedChanges ?? 0) == 0 || a.PlannedChanges == done), Check.HangLimit);
+            if (!ready) ranOut ??= $"{call} ran out: total {loop?.Activity?.PlannedChanges}, awaited {(clock ? done.ToString() : "any")}";
+        }
+        object? Held(string method, string call, bool clock, Func<object?> real)
+        {
+            if (method == call) WaitTotal(call, clock);
+            return real();
+        }
+        var reader = BusyPairEndCheck.Told.Of<IRemoteReader>(new ExclusionLoopChecks.GatedReader(f.cloud) { FeedHold = new() }, (method, _, real) => Held(method, "get_" + nameof(IRemoteReader.Clock), true, real));
+        var writer = BusyPairEndCheck.Told.Of<IRemoteWriter>(f.cloud, (method, _, real) => method == "get_" + nameof(IRemoteWriter.UploadBatchMaximum) ? portion : Held(method, nameof(IRemoteWriter.MoveAsync), false, real));
+        var files = BusyPairEndCheck.Told.Of<ILocalFiles>(Convergence.PcUser.Device(), (method, _, real) => Held(method, nameof(ILocalFiles.Move), false, real));
+        loop = Watched(f.pair, f.db, OneTurnEndCheck.ReadToTheEnd.Of(volume), reader, writer, log, TimeProvider.System, step => step.ProcessedChanges != null, out var seen, files);
+        using var stop = new CancellationTokenSource();
+        var running = loop.RunAsync(stop.Token);
+        try
+        {
+            await RepairChecks.Until("the changes settled", Task.CompletedTask, running, stop.Token, () => loop.Status.Phase == PairPhase.Idle);
+            Check.Require(ranOut == null, "A counted total never arrived: " + ranOut);
+            return seen.ToArray();
+        }
+        catch (TimeoutException error)
+        {
+            await RepairChecks.Stopped(running, stop);
+            if (ranOut is null) throw;
+            throw new InvalidDataException("A counted total never arrived: " + ranOut, error);
+        }
+        finally { await RepairChecks.Stopped(running, stop); }
+    }
+
     public static async Task Run()
     {
+        await Check.All(new("Five changes", () => WaveProgress()),
+            new("Two new files and a resaved file", () => WaveProgress(changed: true)),
+            new("A child under an unread folder", () => WaveProgress(unread: true)),
+            new("A failed file still counts", () => WaveProgress(fail: true)),
+            new("A failed count is retried", () => InterruptedCount(CountCase.Failure)),
+            new("Stopping interrupts the count", () => InterruptedCount(CountCase.Stop)),
+            new("Idle interrupts the count", () => InterruptedCount(CountCase.Idle)),
+            new("A scan interrupts the count", () => InterruptedCount(CountCase.Scan)),
+            new("A late count runs alone", () => InterruptedCount(CountCase.Late)),
+            new("A wait in the words of .NET", () => WaitSays(() => Convert.FromBase64String("!"), null)),
+            new("A wait in a bare word", () => WaitSays(() => throw new IOException("refused"), null)),
+            new("A wait with an answer of Dropbox", () => WaitSays(() => throw new RefusedReadException(Answer, null, null, new(Outcome.Transient, null, null, null)), null)),
+            new("A wait with an answer of Dropbox inside", () => WaitSays(() => throw new ItemFailedException("folder", TextKey.DownloadIncomplete, new IOException(Answer)), null)),
+            new("A wait in our own words", () => WaitSays(() => throw new IOException(Text.Get(TextKey.RootLocalNoWatchLeft)), Text.Get(TextKey.RootLocalNoWatchLeft))),
+            new("A wait in our own words with a name", () => WaitSays(() => throw new ItemFailedException("folder", TextKey.DownloadHashMismatch, null), Text.Get(TextKey.DownloadHashMismatch, (TextArg.Path, "folder")))),
+            new(nameof(DownloadTellsItsBytes), DownloadTellsItsBytes),
+            new("Folder renamed on PC in one portion", () => FolderProgress(Side.Local, 8)),
+            new("Folder renamed on PC over two portions", () => FolderProgress(Side.Local, 2)),
+            new("Folder renamed in Dropbox", () => FolderProgress(Side.Remote, 8)),
+            new("Folder deleted beside other work", () => FolderProgress(Side.Local, 1, delete: true)),
+            new("Folder replaced by a file beside other work", () => FolderProgress(Side.Local, 1, delete: true, replace: true)),
+            new("Edited here", () => ComparisonNamesTheSide("Edited on This PC", local: true)),
+            new("Edited in Dropbox", () => ComparisonNamesTheSide("Edited on Dropbox", remote: true)),
+            new("Edited on both sides", () => ComparisonNamesTheSide("Edited on This PC and Dropbox", local: true, remote: true)),
+            new("A file that became a folder", () => ComparisonNamesTheSide("Changed on this PC", local: true, folder: true)),
+            new("Half a move", () => ComparisonNamesTheSide(null, missing: true)),
+            new("A scan outside a wave", ScanAtRestHasNoNumbers),
+            new("A first sync of the pair tells both sides", () => RepairTellsBothSides(folder: false, validated: false)),
+            new("A first sync of a folder tells both sides", () => RepairTellsBothSides(folder: true, validated: false)),
+            new("A service that is checked at its end", () => RepairTellsBothSides(folder: false, validated: true)),
+            new("A Repair of one side", RepairOfOneSide),
+            new("A first sync of two folders keeps the first start", FirstSyncOfTwoFolders),
+            new("Wakes over two pages", () => WakesOfARepair(2, 10)),
+            new("Wakes over six pages", () => WakesOfARepair(6, 18)),
+            new("Folder left out during uploads", () => WaveProgress(exclude: true)),
+            new("Moves in one portion", () => MoveProgress(4)),
+            new("Moves over two portions", () => MoveProgress(1)));
+        await Check.All([
+            ..from differs in new[] { FirstRunPolicy.DropboxWins, FirstRunPolicy.NewestWins } from same in new[] { true, false }
+              select new Check($"Found by a walk of the PC alone, {differs}, the same: {same}", () => FoundByWalkOfPcAlone(differs, same)),
+            new(nameof(FailedSessionIsExplained), FailedSessionIsExplained)]);
         foreach (var winner in new[] { FirstRunPolicy.LocalWins, FirstRunPolicy.DropboxWins }) await InterruptedTickedFolder(winner);
         await RootNoticeChecks.Run();
         await GuardedPairError();
@@ -1186,6 +2194,13 @@ internal static class PairLoopChecks
         await Replacement();
         await ReplacementHold();
         await FolderMoveBoundaryCheck.Run();
+        await Check.All([
+            ..from end in Enum.GetValues<SecondRename>() select new Check($"New capitals, the second rename is {end}", () => CapitalsHoldTheFeed(1, end)),
+            ..from folders in new[] { 10, 500 } select new Check($"New capitals of {folders} folders", () => CapitalsHoldTheFeed(folders, SecondRename.Done)),
+            new(nameof(EditReadWhileCapitalsWait), EditReadWhileCapitalsWait),
+            ..from entries in new[] { 0, 1, 2 } select new Check($"{nameof(EditToldBeforeTheRecord)}: {entries}", () => EditToldBeforeTheRecord(entries)),
+            ..from pcNewer in new[] { true, false } select new Check($"{nameof(BothEditedOnTheWay)}, the PC is newer: {pcNewer}", () => BothEditedOnTheWay(pcNewer)),
+            new(nameof(OtherChangesLeaveTheFeedAlone), OtherChangesLeaveTheFeedAlone)]);
         // Approved single-size incremental workload. Clean rows need no backing files: no inventory is requested.
         const int population = 960_000;
         var temp = Directory.CreateTempSubdirectory();

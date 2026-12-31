@@ -8,10 +8,10 @@ using SyncShark.Host.Presentation;
 namespace SyncShark.Android.Screens;
 
 /// <summary>Owns the editor's tab strip, scrolling form and its cards.</summary>
-internal sealed class PairEditorView(ScreenActivity ui)
+internal sealed class PairEditorView(ScreenActivity ui,LinearLayout? fields = null)
 {
     // Show sets both from the layout before anything is put on the page.
-    internal LinearLayout Fields { get; private set; } = null!;
+    internal LinearLayout Fields { get; private set; } = fields!;
     internal ScrollView Scroll { get; private set; } = null!;
     internal int Section { get; set; }
 

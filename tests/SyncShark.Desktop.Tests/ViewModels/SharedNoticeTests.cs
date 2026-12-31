@@ -131,13 +131,13 @@ public sealed class SharedNoticeTests
     {
         FolderStateOutcome Row(string path, string outcome) => new(path, "", "", false, FolderStateChange.DropboxOnly, outcome, null, null, FolderStateOutcome.NotKnown, [], []);
         FolderStateOutcome[] items = [Row("a", FolderStateOutcome.None), Row("b", NoticeActionResult.OnPc), Row("c", NoticeActionResult.Changed)];
-        Assert.Equal(string.Join(Environment.NewLine, "1 items: Kept in Dropbox only, not copied to this phone", "1 items: This item is also on this phone. Change it in the Dropbox tree.",
-            "1 items: Changed since the preview. Nothing was done."), NoticePreview.Lines(items, "NoticeKeptDropboxOnly", "phone"));
+        Assert.Equal(string.Join(Environment.NewLine, "1: Keep only in Dropbox. Don't copy to this phone.", "1: This item is also on this phone. Change its sync setting in the pair's Dropbox folder list.",
+            "1: Changed since the preview. Nothing was done."), NoticePreview.Lines(items, "NoticeKeptDropboxOnly", "phone"));
         var admitted = NoticePreview.Admitted(items, "phone");
         var confirm = FolderChangeBatch.Batch("p", admitted.Select(o => (o.Path, FolderStateChange.DropboxOnly, (string?)null, (string?)null)), "r", FolderChangeBatch.Outcomes(admitted));
         Assert.Equal(("a", "r", FolderStateOutcome.None, false), (Assert.Single(confirm.Rows).Path, confirm.Rows[0].Notice, confirm.Rows[0].Outcome, confirm.Preview));
         var failed = new NoticeActionResult(new Dictionary<string, long> { [NoticeActionResult.Done] = 1, [NoticeActionResult.OnPc] = 1 }, NoticeActionResult.OnPc);
-        Assert.Equal("1 of 2 actions failed. This item is also on this phone. Change it in the Dropbox tree.", NoticePreview.Result(failed, rename: false, "phone"));
+        Assert.Equal("Incomplete or unconfirmed: 1 of 2. This item is also on this phone. Change its sync setting in the pair's Dropbox folder list.", NoticePreview.Result(failed, rename: false, "phone"));
         Assert.True(NoticePreview.TooLarge(new ApiResult(ApiResult.Ok), new Page<RenameLine>([], "next")));
     }
 
@@ -147,7 +147,7 @@ public sealed class SharedNoticeTests
         Assert.Equal("Moving to Bin Failed (2)", NoticeFilter.ReasonLabel(new(null, nameof(TextKey.RecycleFailed), Count: 2), "phone"));
         Assert.Equal("Sync Again…", ClientText.Get(NoticeAction.SyncAgain.Label));
         Assert.Equal("Deletion synced to phone (in bin)", RunEventText.ActionText(new(global::SyncShark.Cli.Shared.RunEventKind.Effect, "DeleteLocal", "a", "", "Local"), "phone", "bin"));
-        Assert.Equal("Retrying phone change scan", RunEventText.ActionText(new(global::SyncShark.Cli.Shared.RunEventKind.Wait, "Apply", "", "", "Transient"), "phone", "bin"));
+        Assert.Equal("Checking for changes on this phone was interrupted", RunEventText.ActionText(new(global::SyncShark.Cli.Shared.RunEventKind.Wait, "Apply", "", "", "Transient"), "phone", "bin"));
         Assert.EndsWith("then copies it to this phone. Other devices see the new name.", RenameCheck.Explanation([new RenameLine("a:", "r", "a_")], "phone"));
     }
 

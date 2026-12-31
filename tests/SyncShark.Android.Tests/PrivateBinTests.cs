@@ -17,6 +17,8 @@ internal static class PrivateBinTests
         full.Oldest.LastWriteTimeUtc = DateTime.UnixEpoch;
         var files = full.Files;
         full.RequireFull();
+        var told = await StageLimit.Run("the size of the full bin", token => files.Bin.SizeAsync(token));
+        files.BinMoved = bytes => told += bytes;
         var expected = files.Read(pair, name)!;
         using (var refused = new MemoryStream(replacement))
         using (var digest = new ContentHash())
@@ -36,6 +38,7 @@ internal static class PrivateBinTests
         await StageLimit.Run("the file is placed", token => files.Place(pair, name, LocalSafetyTests.Remote(replacement), expected, body, hash, () => Task.FromResult(true), token));
         Check.Require(File.ReadAllBytes(Path.Combine(pair.LocalRoot, name)).SequenceEqual(replacement) && !Directory.Exists(full.Oldest.FullName) && Directory.Exists(newer.FullName) &&
             File.ReadAllBytes(Directory.GetFiles(full.Bin, name, SearchOption.AllDirectories).Single()).SequenceEqual(old), "The bin did not make room for the replaced version from its oldest entry alone");
+        Check.Require(told == old.Length && await StageLimit.Run("the size after making room", token => files.Bin.SizeAsync(token)) == told, "The bin did not tell what went for room and what came");
     }
 
     // Nothing in the bin is given up for a download that would not fit anyway.
@@ -166,8 +169,9 @@ internal static class PrivateBinTests
 
         var copy = await Keep();
         // What stands in the way goes into the same bin next, a folder too, so the version that was read must have let go of it.
+        // A clearing without a list removes nothing, but it needs the bin to itself.
         var free = false;
-        var used = await Use(copy, disk.Files.Read(pair, name)!, () => free = disk.Files.Bin.SizeAsync(ct).IsCompleted) ?? throw new InvalidDataException("The kept version was not given back");
+        var used = await Use(copy, disk.Files.Read(pair, name)!, () => free = disk.Files.Bin.ClearAsync(null, null, ct).IsCompleted) ?? throw new InvalidDataException("The kept version was not given back");
         Check.Require(free, "The bin was still held when the present file was to go into it");
         Check.Require(Holds(present, mine) && File.GetLastWriteTimeUtc(present) == written && used.Facts == disk.Files.Read(pair, name), "The kept version came back with other bytes or another time");
         Check.Require(replaced && used.Kept is { } entry && entry != copy.Entry && Holds(At(entry), theirs), "The returned entry does not hold the file that stood there");
@@ -319,6 +323,177 @@ internal static class PrivateBinTests
         catch (ChangedUnderneathException) { }
         Check.Require(Directory.GetDirectories(Path.Combine(disk.State, ResourceNames.RootBinFolder)).Length == 0, "A failed keep left an empty bin entry");
         await StageLimit.Run(nameof(CheckLateArrival), token => CheckLateArrival(disk, pair, name, token));
+        await StageLimit.Run(nameof(CheckToldSizes), token => CheckToldSizes(disk, pair, token));
+        await StageLimit.Run(nameof(CheckLimit), token => CheckLimit(disk, token));
+        await StageLimit.Run(nameof(CheckCountPastGone), token => CheckCountPastGone(disk, token));
+        await StageLimit.Run(nameof(CheckStoppedCount), token => CheckStoppedCount(disk, token));
+    }
+
+    private static async Task CheckLimit(TestStorage disk, CancellationToken ct)
+    {
+        var bin = disk.Files.Bin;
+        await bin.ClearAsync(DateTime.MaxValue, null, ct);
+        ILocalFiles files = disk.Files;
+        var removed = new List<long>();
+        files.BinMoved = bytes => removed.Add(-bytes);
+        DirectoryInfo Add(int age, int size)
+        {
+            var entry = Directory.CreateDirectory(Path.Combine(disk.State, ResourceNames.RootBinFolder, ResourceNames.NewId()));
+            File.WriteAllBytes(Path.Combine(entry.FullName, "file"), new byte[size]);
+            entry.LastWriteTimeUtc = written.AddDays(-age);
+            return entry;
+        }
+        var middle = Add(2, 2);
+        var newest = Add(1, 4);
+        var oldest = Add(3, 1);
+        Check.Require((await files.LimitBinAsync([], 0, ct)).Count == 0 && await bin.SizeAsync(ct) == 7, "No limit took an entry");
+        Task<IReadOnlySet<string>> pending;
+        using (var read = (await bin.OpenAsync((oldest.Name, "file"), true, ct))?.Body ?? throw new InvalidDataException("The oldest did not open"))
+        {
+            pending = bin.LimitAsync(4, ct);
+            Check.Require(!pending.IsCompleted && Directory.Exists(oldest.FullName), "The limit did not wait for a version being read");
+        }
+        Check.Require((await pending).SetEquals([oldest.Name, middle.Name]) && removed.SequenceEqual([1L, 2L]), "The oldest did not go first at the limit");
+        var tied = Add(1, 3);
+        var older = Add(2, 2);
+        Check.Require((await files.LimitBinAsync([], 1, ct)).SetEquals([older.Name]) && Directory.Exists(newest.FullName) && Directory.Exists(tied.FullName),
+            "A newest entry larger than the limit went, or an older one stayed");
+        files.BinMoved = null;
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc")] private static extern int rename(byte[] from, byte[] to);
+
+    // A name that is no UTF-8 is listed, but nothing stands at the path it reads as. For a count that is a file that went after it was listed.
+    private static async Task CheckCountPastGone(TestStorage disk, CancellationToken ct)
+    {
+        const byte notUtf8 = 0xFF;
+        var bin = disk.Files.Bin;
+        await bin.ClearAsync(DateTime.MaxValue, null, ct);
+        static byte[] Native(string path, params byte[] end) => [.. System.Text.Encoding.UTF8.GetBytes(path), .. end, 0];
+        static string Listed(string entry) => Path.Combine(entry, "listed");
+        static bool Rename(byte[] from, byte[] to) => rename(from, to) == 0;
+        var gone = new List<string>();
+        try
+        {
+            // The order of a listing is not known. With two such entries, a whole one always comes after a file that is gone.
+            for (var i = 0; i < 2; i++)
+            {
+                var entry = Directory.CreateDirectory(Path.Combine(disk.State, ResourceNames.RootBinFolder, ResourceNames.NewId())).FullName;
+                File.WriteAllBytes(Listed(entry), new byte[1]);
+                Check.Require(Rename(Native(Listed(entry)), Native(entry + "/", notUtf8)), "The volume refused the name, so this proves nothing");
+                gone.Add(entry);
+                Check.Require(Directory.GetFiles(entry) is [var file] && !File.Exists(file), "The listed file stands at its path, so this proves nothing");
+                File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(entry, "lower")).FullName, "last"), new byte[3]);
+            }
+            Check.Require(await bin.SizeAsync(ct) == 6, "The count did not go on past a file that was gone");
+        }
+        finally
+        {
+            // Under the other name the fixture could not be deleted.
+            Check.Require(gone.Count(entry => Rename(Native(entry + "/", notUtf8), Native(Listed(entry)))) == gone.Count, "A file did not get its name back, so the bin of this test cannot be deleted");
+        }
+    }
+
+    // Goes on to the first file, whatever a count gives for the folders before it.
+    private static void ToFirstFile(IEnumerator<long> walk)
+    {
+        do Check.Require(walk.MoveNext(), "The count found no file");
+        while (walk.Current == 0);
+    }
+
+    // A stop ends a count at once: before it begins, also when there is nothing to count, and among folders without a file.
+    private static async Task CheckStoppedCount(TestStorage disk, CancellationToken ct)
+    {
+        var bin = disk.Files.Bin;
+        var root = Path.Combine(disk.State, ResourceNames.RootBinFolder);
+        async Task Stopped(Func<Task> count, string outcome)
+        {
+            try { await count(); }
+            catch (OperationCanceledException) { return; }
+            throw new InvalidDataException(outcome);
+        }
+        // The count stands at its first file when all files go, so only empty folders are left: beside one another, or with one more in each.
+        foreach (var nested in new[] { false, true })
+        {
+            await bin.ClearAsync(DateTime.MaxValue, null, ct);
+            for (var i = 0; i < 8; i++)
+            {
+                var entry = Directory.CreateDirectory(Path.Combine(root, ResourceNames.NewId()));
+                if (nested) entry.CreateSubdirectory("empty");
+                File.WriteAllBytes(Path.Combine(entry.FullName, "file"), new byte[1]);
+            }
+            using var stop = new CancellationTokenSource();
+            using var walk = PrivateBin.Sizes(root, stop.Token).GetEnumerator();
+            ToFirstFile(walk);
+            foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) File.Delete(file);
+            stop.Cancel();
+            await Stopped(() => Task.FromResult(walk.MoveNext()), $"A stopped count went on among empty folders: nested={nested}");
+        }
+        var stopped = new CancellationToken(true);
+        await bin.ClearAsync(DateTime.MaxValue, null, ct);
+        await Stopped(() => bin.SizeAsync(stopped), "A stopped count of an empty bin ended as a count");
+        Directory.Delete(root);
+        await Stopped(() => bin.SizeAsync(stopped), "A stopped count of a missing bin ended as a count");
+    }
+
+    // What the bin tells adds up to what a count finds. A count holds nothing up: here files come and go while it is in the middle of its walk.
+    private static async Task CheckToldSizes(TestStorage disk, PairDef pair, CancellationToken ct)
+    {
+        const string beside = "beside";
+        const long besideSize = 64;
+        var bin = disk.Files.Bin;
+        var told = await bin.SizeAsync(ct);
+        Check.Require(told != 0, "The bin holds nothing to trim, so this proves nothing");
+        Action? arriving = null;
+        disk.Files.BinMoved = bytes => { told += bytes; arriving?.Invoke(); };
+        string At(params string[] names) => Path.Combine([pair.LocalRoot, .. names]);
+        async Task<(string Entry, string Path)> Keep(string name) => (await disk.Files.Recycle(pair, name, disk.Files.Read(pair, name)!, ct))!.Value;
+        async Task Holds(long bytes, string outcome) => Check.Require(told == bytes && await bin.SizeAsync(ct) == bytes, outcome);
+
+        await bin.ClearAsync(DateTime.MaxValue, null, ct);
+        await Holds(0, "A trim did not tell what it removed");
+
+        // Each file has its own power of two, so a sum names its files.
+        var entries = new List<(string Entry, long Bytes)>();
+        for (var size = 1; size < besideSize; size *= 4)
+        {
+            var folder = $"whole {size}";
+            Directory.CreateDirectory(At(folder));
+            File.WriteAllBytes(At(folder, "one"), new byte[size]);
+            File.WriteAllBytes(At(folder, "two"), new byte[size * 2]);
+            entries.Add(((await Keep(folder)).Entry, size * 3));
+        }
+        await Holds(entries.Sum(e => e.Bytes), "Whole folders did not tell each of their files once");
+
+        long counted;
+        (string Entry, long Bytes) stays;
+        using (var walk = PrivateBin.Sizes(Path.Combine(disk.State, ResourceNames.RootBinFolder), ct).GetEnumerator())
+        {
+            ToFirstFile(walk);
+            counted = walk.Current;
+            // The entry that the walk is in goes, with its other file, and one that the walk has not reached.
+            stays = entries.First(e => (e.Bytes & counted) == 0);
+            var gone = entries.Where(e => e != stays).Select(e => e.Entry).ToHashSet();
+            File.WriteAllBytes(At(beside), new byte[besideSize]);
+            await Keep(beside);
+            Check.Require((await bin.ClearAsync(null, gone, ct)).SetEquals(gone), "The entries did not go during the count");
+            var first = counted;
+            while (walk.MoveNext()) counted += walk.Current;
+            Check.Require((counted & ~besideSize) == first + stays.Bytes, "The count did not go on past what had gone");
+        }
+        await Holds(stays.Bytes + besideSize, "An emptying or a file that came during a count was not told once");
+
+        // The original changes when its copy stands, so it cannot go, and the copy stays too.
+        File.WriteAllBytes(At(beside), new byte[besideSize]);
+        arriving = () => File.WriteAllBytes(At(beside), new byte[1]);
+        try { await Keep(beside); throw new InvalidDataException("Removed an original that had changed"); }
+        catch (ChangedUnderneathException) { }
+        arriving = null;
+        Check.Require(File.Exists(At(beside)), "The changed original did not stay");
+        await Holds(stays.Bytes + 2 * besideSize, "A copy whose original stayed was not told once");
+
+        using var reading = (await bin.OpenAsync((stays.Entry, "whole " + stays.Bytes / 3 + "/one"), true, ct))?.Body ?? throw new InvalidDataException("The copy did not open");
+        await Holds(stays.Bytes + 2 * besideSize, "A count beside an open version found another size");
     }
 
     // The removal of an empty folder waits for the bin, and a file comes into the folder meanwhile. A bin that then goes into the folder takes the file.

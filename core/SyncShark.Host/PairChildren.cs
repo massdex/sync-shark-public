@@ -7,7 +7,7 @@ namespace SyncShark.Host;
 internal static class PairChildren
 {
     internal static async Task<ApiResult> ListChildren(Func<PairDef,CancellationToken,Task<IRemoteReader>> rootReader, string side, string path, PairDef pair, FolderChildPage pageBuffer,
-        Func<string, bool, ValueTask> add, CancellationToken ct, bool retry = true, ILocalFiles? files = null)
+        Func<string, bool, ValueTask> add, CancellationToken ct, bool retry = true, ILocalFiles? files = null, bool shared = false)
     {
         bool listing = false;
         try {
@@ -20,7 +20,10 @@ internal static class PairChildren
                 listing = false;
                 foreach (var child in page.Entries) {
                     if (!PathNames.Same(PathNames.Parent(child.Path), folder) || child.Facts == null) return new(ApiResult.Partial, pageBuffer.Rows);
-                    await add(PathNames.Name(child.Path), child.Facts.IsFolder);
+                    var name = PathNames.Name(child.Path);
+                    // Several Drive items of one name have no path of their own to choose. The name they share is given only on request, and never the spelling the store keeps them under.
+                    if (pair.Provider == PairDef.GoogleDrive && (RelativePaths.IsRespelled(name) || !shared && RelativePaths.IsRespelled(child.Facts.Id))) continue;
+                    await add(name, child.Facts.IsFolder);
                 }
                 await pageBuffer.Flush();
                 if (!page.HasMore) return new(ApiResult.Ok, pageBuffer.Rows);

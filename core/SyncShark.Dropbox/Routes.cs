@@ -91,6 +91,10 @@ public static class Routes
     /// <summary>The number of files the provider permits in one relocation.</summary>
     public static int RelocationFiles => Embedded.Value.RelocationFiles;
 
+    /// <summary>The most files whose contents travel in one request: a full group in three requests,
+    /// each with an argument header below 64 KiB, the usual limit of network libraries.</summary>
+    public static int UploadPackFiles => Embedded.Value.UploadPackFiles;
+
     /// <summary>The HTTP version the sign-in loopback callback accepts and answers with.</summary>
     public static string LoopbackHttpVersion => Embedded.Value.LoopbackHttpVersion;
 
@@ -241,6 +245,7 @@ public static class Routes
         return new Catalog(root.GetProperty("specCommit").GetString()!, byName, nameByEndpoint,
             limits.GetProperty("contentRequestMiB").GetInt64() * BytesPerMiB,
             limits.GetProperty("relocationFiles").GetInt32(),
+            limits.GetProperty("uploadPackFiles").GetInt32(),
             loopback.GetProperty("httpVersion").GetString()
                 ?? throw new InvalidDataException(ResourceNames.Routes),
             head.Replace(OkStatusPlaceholder,
@@ -255,6 +260,6 @@ public static class Routes
 
     private sealed record Catalog(string SpecCommit, IReadOnlyDictionary<string, RouteInfo> ByName,
         IReadOnlyDictionary<Uri, string> NameByEndpoint, long ContentRequestBytes,
-            int RelocationFiles,
+            int RelocationFiles, int UploadPackFiles,
         string LoopbackHttpVersion, string LoopbackResponseHead);
 }

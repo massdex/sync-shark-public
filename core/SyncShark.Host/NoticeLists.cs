@@ -64,7 +64,7 @@ internal sealed class NoticeLists(Host host, string instance)
         ItemInfo Row(Notice n,bool twin) {
             if (n.Error == nameof(TextKey.MutedItem)) return new(n.Path,n.Error,Render.Reason(n,pair),Actions:[NoticeOffer.Restore]);
             var version = !hidden && RecycleRefusal.BoundHash(pair,n.Item,n.Argument) != null ? n.Argument : null;
-            var actions = n.Path == null ? [] : NoticeActions.For(n.Error,hidden,version,NoticeKeys.ReplacedLocal(n.Error) && n.Argument != null,item:true,twin);
+            var actions = n.Path == null ? [] : NoticeActions.For(pair,n.Error,hidden,version,NoticeKeys.ReplacedLocal(n.Error) && n.Argument != null,item:true);
             var detail = n.Error == nameof(TextKey.DownloadIncomplete) ? n.Argument : null;
             return new(n.Path,n.Error,Render.Reason(pair,n.Error,n.Path,detail == null ? n.Argument : null,twin),n.Tries,n.NextTryMs,
                 !hidden && !string.IsNullOrEmpty(n.Path) ? [..actions,NoticeOffer.Mute] : actions,version,Detail:detail,IsFolder:n.IsFolder);
@@ -88,7 +88,7 @@ internal sealed class NoticeLists(Host host, string instance)
             if (own != null) counts[own]++;
             foreach (var (key,count) in counts.OrderBy(x => x.Key,StringComparer.Ordinal))
                 if (input.After == null || string.CompareOrdinal(key,input.After) > 0)
-                    yield return (key,new(null,key,byPart && key == names ? Text.Get(TextKey.DriveNameShared) : Render.Reason(pair,refused.Contains(key) ? names : key),Actions:alone && key == own ? null : NoticeActions.For(refused.Contains(key) ? names : key,hidden,null,shared:byPart && key == names),Count:count));
+                    yield return (key,new(null,key,byPart && key == names ? Text.Get(TextKey.DriveNameShared) : Render.Reason(pair,refused.Contains(key) ? names : key),Actions:alone && key == own ? null : NoticeActions.For(pair,refused.Contains(key) ? names : key,hidden,null),Count:count));
             yield break;
         }
         if (own != null && input.Group == own && input.After == null)
@@ -96,18 +96,18 @@ internal sealed class NoticeLists(Host host, string instance)
                 if (n.Path == null) yield return ("",Row(n,false));
                 break;
             }
-        await foreach (var (n,twin) in NoticeRows(input,hidden,ct)) yield return (n.Path == null ? "" : PathNames.Key(n.Path),Row(n,twin));
+        await foreach (var (n,twin) in NoticeRows(pair,input,hidden,ct)) yield return (n.Path == null ? "" : PathNames.Key(n.Path),Row(n,twin));
     }
     private static IReadOnlySet<string> Parts(Notice n) => RenameChecks.RefusedPath(n.Error,n.Argument,n.Path!) is {} refused && WindowsNames.WindowsTarget(refused) is var (target,_)
         ? WindowsNames.WindowsParts(PathNames.Name(target)) : new HashSet<string>();
-    private async IAsyncEnumerable<(Notice Row, bool Twin)> NoticeRows(ItemList input, bool hidden, [EnumeratorCancellation] CancellationToken ct, string? action = null) {
+    private async IAsyncEnumerable<(Notice Row, bool Twin)> NoticeRows(PairDef pair,ItemList input, bool hidden, [EnumeratorCancellation] CancellationToken ct, string? action = null) {
         // A character summary contains the names reason's rows whose refused target includes that part.
         var part = input.GroupBy == ItemList.ByCharacter && input.Group is {} group && WindowsNames.IsWindowsPart(group) ? group : null;
         var reason = part == null ? input.Group : nameof(TextKey.FailNameForbidden);
         // Of that reason itself it contains only the items that share one name.
         var shared = part == null && input.GroupBy == ItemList.ByCharacter && reason == nameof(TextKey.FailNameForbidden);
         if (action != null && (string.IsNullOrWhiteSpace(reason) || input.GroupBy != (part == null && !shared ? ItemList.ByReason : ItemList.ByCharacter) ||
-            NoticeActions.Derived(reason) || !NoticeActions.For(reason,hidden,null,shared:shared).Contains(action))) throw new ArgumentException(nameof(input.Group));
+            NoticeActions.Derived(reason) || !NoticeActions.For(pair,reason,hidden,null).Contains(action))) throw new ArgumentException(nameof(input.Group));
         await foreach (var n in host.Store!.Notices.NoticesAsync(input.Pair,ct,hidden,input.After,reason,input.Search)) {
             var twin = Render.SharedName(n.Error,n.Path,n.Argument);
             if (twin ? part == null : part != null ? Parts(n).Contains(part) : !shared) yield return (n,twin);
@@ -130,7 +130,7 @@ internal sealed class NoticeLists(Host host, string instance)
                 input.After is {} after && PathNames.Fold(PathNames.NormalizeInventoryPath(after)) != after) return new(ApiResult.Invalid);
             var pair = await host.Pair(input.Pair,ct);
             string? next = null;
-            await foreach (var (row,_) in NoticeRows(input,hidden,ct,action)) {
+            await foreach (var (row,_) in NoticeRows(pair,input,hidden,ct,action)) {
                 if (string.IsNullOrEmpty(row.Path)) continue;
                 if (rows.Count == host.Settings.StoragePageSize) {
                     next = PathNames.Key(rows[^1].Path!);

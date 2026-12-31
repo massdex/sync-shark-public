@@ -19,6 +19,39 @@ public class NoticeWorkspaceTests
         Assert.Equal(before+1,host.Sends); Assert.Null(vm.ErrorMessage); Assert.Empty(host.Pairs.Single().Definition.Rules.Exclusions);
     }
 
+    /// <summary>Reset on the notice of a stopped Google Drive pair does not offer Respect Deletes, which the host would not keep.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Reset_offers_respect_deletes_only_with_Dropbox(bool drive)
+    {
+        var owner = Views.PairsPageTests.ServicePair(drive);
+        var vm = new NoticesViewModel(new ReleasedCommandHost([owner]), dialogs, new RecordingExternalActions());
+        dialogs.ConfirmResult = false;
+        await vm.ResetRoots.ExecuteAsync(new NoticeTarget("a", "Pair A", new(null, nameof(global::SyncShark.Core.Contracts.TextKey.FailRootChanged)), false));
+        var offered = Assert.Single(dialogs.Confirmations).Choices!.OneSideOptions.Select(option => option.Value);
+        Assert.Equal(!drive, offered.Contains(FolderStateChange.Respect));
+    }
+
+    /// <summary>A notice identifies the same Drive folder and account as the editor, even outside the trial.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task The_notice_names_the_saved_Drive_folder_and_account(bool reset)
+    {
+        var owner = Views.PairsPageTests.ServicePair(true);
+        var host = new Views.PairsPageTests.NamedAccountHost(new([owner]));
+        var external = new RecordingExternalActions();
+        var accounts = new ConnectionsViewModel(host, external);
+        var notices = new NoticesViewModel(host, dialogs, external, accounts: accounts);
+        var editor = new PairsViewModel(host, dialogs, external, accounts);
+        await accounts.LoadAccounts();
+        dialogs.ConfirmResult = false;
+        var target = new NoticeTarget("a", "Pair A", new(null, nameof(global::SyncShark.Core.Contracts.TextKey.FailRootChanged)), false);
+        await (reset ? notices.ResetRoots : notices.KeepRoots).ExecuteAsync(target);
+        var question = Assert.Single(dialogs.Confirmations);
+        await (reset ? editor.ResetRoots : editor.KeepRoots).ExecuteAsync();
+        Assert.Equal(dialogs.Confirmations.Last().Message, question.Message);
+        Assert.Contains("Google Drive (folder-id)", question.Message);
+        Assert.Contains("Account A (account)", question.Message);
+    }
+
     /// <summary>The row names the file and keeps where and why below it.</summary>
     [Fact]
     public void Notice_row_shows_leaf_and_keeps_the_path_and_reason()
@@ -121,7 +154,7 @@ public class NoticeWorkspaceTests
         n.Detail = n.ToRow(pair,host.Items(pair.Definition.Id)[1].Item,false); Assert.False(n.UseThisVersion.CanExecute(null)); Assert.False(n.UseThisVersion.CanExecute(n.Choices));
         n.Detail = n.ToRow(pair,host.Items(pair.Definition.Id)[0].Item,false); await n.UseThisVersion.ExecuteAsync();
         Assert.Equal(new ItemPath(pair.Definition.Id,"file",won),Assert.Single(sent.Sent)); Assert.Equal(HostMethods.ItemUseThisVersion,Assert.Single(sent.Methods)); Assert.Empty(dialogs.Confirmations); Assert.Null(n.ErrorMessage);
-        Assert.StartsWith("This PC's version is used again. The Dropbox version is in the private recovery bin, unless it was online-only.",n.ActionText);
+        Assert.StartsWith("Restored this PC's version. The Dropbox version is in the private recovery bin, unless it was online-only.",n.ActionText);
         host.Items(pair.Definition.Id).Clear(); await n.UseThisVersion.ExecuteAsync();
         Assert.Null(n.ActionText); Assert.EndsWith("Sync Shark did not complete the change.",n.ErrorMessage);
         Assert.Equal("Nothing was changed: this PC's version is no longer in the private recovery bin.",HostOutcomeText.Display(new(ApiResult.Refused,Refusal:global::SyncShark.Core.Contracts.TextKey.KeptVersionGone)));
@@ -147,7 +180,7 @@ public class NoticeWorkspaceTests
     public async Task Lost_delete_is_sent_once_and_not_replayed_on_refresh()
     {
         var host = new ReleasedCommandHost(new[] {pair}); var sent = new PairsViewModelTests.RecordingHost(host); host.Items(pair.Definition.Id).Add(TestHost.Notice("refusal","file","v1")); var n = new NoticesViewModel(sent,dialogs, new RecordingExternalActions()); n.ShowVisible(pair); n.Detail = n.ToRow(pair,host.Items(pair.Definition.Id)[0].Item,false);
-        host.LoseNextReply=true; n.Delete.Execute(null); Assert.Empty(host.Items(pair.Definition.Id)); Assert.Contains("Result unknown",n.ErrorMessage);
+        host.LoseNextReply=true; n.Delete.Execute(null); Assert.Empty(host.Items(pair.Definition.Id)); Assert.Contains("Couldn't confirm the result",n.ErrorMessage);
         Assert.True(Assert.Single(dialogs.Confirmations).IsDestructive); Assert.Equal(new DeleteRefusedVersion(pair.Definition.Id,"file","v1"),Assert.Single(sent.Sent));
         n.Refresh(); await n.Load;
         Assert.Null(n.ReadError); Assert.Contains(sent.Sent,input=>input is ItemList);

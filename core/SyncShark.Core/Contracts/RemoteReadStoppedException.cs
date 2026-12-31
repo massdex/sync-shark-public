@@ -5,6 +5,7 @@ public class RemoteReadStoppedException(TextKey cause, string message) : Excepti
 {
     /// <summary>The text key that tells the user what to restore.</summary>
     public TextKey Cause { get; } = cause;
-    /// <summary>Whether the account moved to another space, which no item can be asked about, so it is the pair's failure and never one item's.</summary>
-    public static bool IsAccountMoved(Exception e) => e is RemoteReadStoppedException { Cause: TextKey.AccountMoved };
+    /// <summary>Whether no item can be asked about any more, because the account moved to another space or its sign-in was lost: it is the pair's failure and never one item's.</summary>
+    public static bool StopsPair(Exception e) =>
+        e is RemoteReadStoppedException { Cause: TextKey.AccountMoved or TextKey.GoogleReconnect or TextKey.GoogleConnectAgain };
 }

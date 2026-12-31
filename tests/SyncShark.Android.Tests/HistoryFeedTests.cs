@@ -29,7 +29,7 @@ internal static class HistoryFeedTests
             var result = await api.Call(method, input, default, _ => Task.CompletedTask);
             var page = ApiExchange.Required<ActivityPage>(result);
             Check.Require(page.Rows.Select(row => row.Line.Event.Path).SequenceEqual(expected), input.Action.ToString());
-            Check.Require(ActivityReader.AcceptScroll(input, page.Next, above), "Healthy activity window rejected");
+            Check.Require(ActivityClient.AcceptScroll(input, page.Next, above), "Healthy activity window rejected");
             return page;
         }
         var first = await ReadWindow(open, names[..^1]);
@@ -38,12 +38,12 @@ internal static class HistoryFeedTests
             Event=first.Rows[0].Line.Event with {Outcome=LogLine.InProgressOutcome}}};
         var mixed=ActivityReader.Display([projected],first.Rows,first.Rows.Length,false);
         Check.Require(mixed[0].Line.IsWorking && mixed[1]==first.Rows[0] && mixed[0].Line.DisplayKey!=mixed[1].Line.DisplayKey,"Working key hid an equal-sequence effect");
-        var seam=ActivityReader.ScrollRequest(first.Next,ActivityRead.Older,1,above,mixed);
+        var seam=ActivityClient.ScrollRequest(first.Next,ActivityRead.Older,1,above,mixed);
         Check.Require(seam.Action==ActivityRead.Progress && seam.Before==projected.Line.Sequence && seam.Anchor==null && above.Count==0,"Working movement consumed history");
-        var down = ActivityReader.ScrollRequest(first.Next, ActivityRead.Older, first.Rows.Length - 1, above);
+        var down = ActivityClient.ScrollRequest(first.Next, ActivityRead.Older, first.Rows.Length - 1, above);
         var last = await ReadWindow(down, names[1..]);
         Check.Require(!last.OlderAvailable && above.Single() == first.Next.Anchor![0], "short final move");
-        var up = ActivityReader.ScrollRequest(last.Next, ActivityRead.Newer, last.Rows.Length, above);
+        var up = ActivityClient.ScrollRequest(last.Next, ActivityRead.Newer, last.Rows.Length, above);
         using var stop = new CancellationTokenSource();
         stop.Cancel();
         try {
@@ -55,10 +55,11 @@ internal static class HistoryFeedTests
         Check.Require(restored.Next.Anchor!.SequenceEqual(last.Next.Anchor!), "restore moved a physical key");
         var returned = await ReadWindow(up, names[..^1]);
         Check.Require(above.Count == 0 && returned.Next.Anchor!.SequenceEqual(first.Next.Anchor!), "scroll up lost physical order");
-        await ReadWindow(ActivityReader.ScrollRequest(returned.Next, ActivityRead.Older, 1, above), names[1..]);
+        await ReadWindow(ActivityClient.ScrollRequest(returned.Next, ActivityRead.Older, 1, above), names[1..]);
     }
 
-    /// <summary>The shared list binds a reused row in place, and keeps the next surviving row still when the first one on screen goes.</summary>
+    /// <summary>The shared list binds a reused row in place, and keeps the next surviving row still when the first one on screen goes. New bytes of a running file
+    /// are shown in its row, and the list is not filled again, which would end a scroll.</summary>
     internal static async Task Rows(Instrumentation runner,Main main)
     {
         const int above=3;
@@ -67,11 +68,11 @@ internal static class HistoryFeedTests
         var items=Enumerable.Range(1,ScreenHost.PageSize).Select(Row).ToArray();
         // Any request but the opening one keeps the place of a list that was scrolled.
         var later=new ActivityRequest(ActivityRead.Newer,new(DateTime.Today,DateTime.Today.AddDays(1),ActivityFilter.FileChanges,"",[],[]));
-        FrameLayout host=null!; ListView list=null!; ActivityRows rows=null!;
+        FrameLayout host=null!; ListView list=null!; CountedRows rows=null!;
         runner.RunOnMainSync(()=>{
             host=main.FindViewById<FrameLayout>(global::Android.Resource.Id.Content)!;
             list=new ListView(main);
-            rows=new ActivityRows(main,null!,_=>{});
+            rows=new CountedRows(main);
             rows.Update(list,items);
             var view=(ViewGroup)rows.GetView(0,null!,list);
             int moved=0;
@@ -96,6 +97,23 @@ internal static class HistoryFeedTests
                 var next=list.GetChildAt(above-list.FirstVisiblePosition)!;
                 Check.Require(next.FindViewById<TextView>(Resource.Id.row_title)!.Text==above+2+".txt" && next.Top==top,"The surviving row moved");
             });
+            const long size=1000;
+            HistoryRow Running(long done)=>items[0] with {Line=new RunLine(ScreenHost.PageSize+1,"pair","log",null,
+                new RunEvent(RunEventKind.Effect,nameof(Op.Upload),"running.txt","",LogLine.InProgressOutcome) {Size=size}) {BytesDone=done}};
+            HistoryRow[] history=items;
+            runner.RunOnMainSync(()=>rows.Update(list,[Running(0),..history],later));
+            await Drawn(()=>rows.Count==history.Length+1);
+            runner.RunOnMainSync(()=>list.SetSelectionFromTop(0,-list.GetChildAt(0)!.Height/2));
+            await Drawn(()=>list.FirstVisiblePosition==0 && list.GetChildAt(0)!.Top<0);
+            runner.RunOnMainSync(()=>{
+                top=list.GetChildAt(0)!.Top;
+                int filled=rows.Filled;
+                rows.Update(list,[Running(size/2),..history],later);
+                var bar=list.GetChildAt(0)!.FindViewById<ProgressBar>(Resource.Id.row_progress)!;
+                Check.Require(rows.Filled==filled && bar.Progress==bar.Max/2,$"New bytes filled the list {rows.Filled-filled} times and show {bar.Progress} of {bar.Max}");
+            });
+            await Drawn(()=>true);
+            runner.RunOnMainSync(()=>Check.Require(list.FirstVisiblePosition==0 && list.GetChildAt(0)!.Top==top,"New bytes moved the list"));
         } finally { runner.RunOnMainSync(()=>host.RemoveView(list)); }
 
         Task Drawn(Func<bool> ready)=>UiWait.Rendered(runner,main,()=>!list.IsLayoutRequested && ready(),nameof(Rows));
@@ -148,7 +166,8 @@ internal static class HistoryFeedTests
     }
     private sealed class CountedRows(Main main) : ActivityRows(main,null!,_=>{})
     {
-        internal int Keys;
+        internal int Keys, Filled;
+        public override void NotifyDataSetChanged() { Filled++; base.NotifyDataSetChanged(); }
         protected override (bool,string?,string?,long) Key(HistoryRow r) { Keys++; return base.Key(r); }
     }
 

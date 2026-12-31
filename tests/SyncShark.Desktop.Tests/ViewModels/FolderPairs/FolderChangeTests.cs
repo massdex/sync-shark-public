@@ -55,7 +55,7 @@ public sealed class FolderChangeTests
         if(start==expected) { Assert.Null(row); return; }
         Assert.NotNull(row); Assert.Equal(expected,row.Outcome.Value); Assert.Equal(start==Both.Value && expected==Synced.Value,row.ShowChoices);
         if(expected==Synced.Value && start!=Both.Value) Assert.Equal(start==Pc.Value?"Copy from this PC to Dropbox.":"Copy from Dropbox to this PC.",row.Explanation);
-        if(expected==Dropbox.Value) Assert.Equal("Sync Shark moves the copy of Photos on this PC to its bin. The folder stays in Dropbox.",row.Explanation);
+        if(expected==Dropbox.Value) Assert.Equal("The copy of Photos on this PC goes to Sync Shark's bin. The folder stays in Dropbox.",row.Explanation);
         if(start==Both.Value && expected==Pc.Value) Assert.StartsWith("Sync Shark removes the copy of Photos from Dropbox. The folder stays on this PC.",row.Explanation);
         Assert.Equal(start==Synced.Value?0:1,host.Pairs.Single().Definition.Rules.Exclusions.Count);
     }
@@ -179,7 +179,7 @@ public sealed class FolderChangeTests
     public async Task Empty_after_edit_only_clears_confirmed_folder_ticks(bool accept) {
         var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a"); var host=new RecordingHost(new([pair]));
         FolderSave? box=null; var dialogs=new RecordingDialogService {EditFolders=form=>{ box=form; form.Rows.Single().Selection=Synced; return accept; }};
-        var page=Page(host,dialogs); await Click(page,"local","Photos"); page.RuleInput="FileName:c"; await page.Save.ExecuteAsync();
+        var page=Page(host,dialogs); await Click(page,"local","Photos"); Views.IgnoreEditorTests.Type(page, new(IgnoreRule.KindName.FileName, "c")); await page.Save.ExecuteAsync();
         Assert.NotNull(box); Assert.Empty(box.Rows); Assert.True(box.Ready); Assert.True(Assert.Single(host.Sent.OfType<SetExclusion>()).Preview);
         Assert.Equal(accept,page.Tick(pair.Definition,"Photos","local")); if(accept) Assert.Single(host.Sent.OfType<PairUpdate>()); else Assert.Empty(host.Sent.OfType<PairUpdate>());
     }
@@ -247,17 +247,23 @@ public sealed class FolderChangeTests
         row.ApplyPreview(new("Photos","both","both",false,"synced",FolderStateOutcome.SyncAgain,12,1000,FolderStateOutcome.LastKnown,["synced","pc","dropbox","both"],[]));
         Assert.Equal("",row.Counts); Assert.True(row.ShowChoices);
         var choices=row.Choices; Assert.Equal(FolderStateChange.Respect,choices.OneSide.Value);
-        // A folder that syncs again speaks of files deleted meanwhile; a pair's first sync says what is copied.
-        Assert.EndsWith(" If you deleted a file on one side since sync stopped here, its unchanged other copy goes too.",choices.OneSideEffect);
+        // A folder that syncs again speaks of files deleted meanwhile and ends with the one warning; a pair's first sync says what is copied and no warning.
+        const string Warning = " Leave this folder alone until this finishes. Anything you add, change, rename or delete before then can be undone or end up in a bin.";
+        Assert.EndsWith(" If you deleted a file on one side while sync was off, its unchanged copy on the other side will also be deleted." + Warning,choices.OneSideEffect);
         Assert.Contains(" Files copy across unless ",new SyncChoices().OneSideEffect);
+        Assert.DoesNotContain("Leave this folder alone",new SyncChoices().OneSideEffect);
         // The engine refuses Newest wins with Match exactly; its reason replaces the effect while the choice is made, and the choice stays.
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.DropboxWins);
-        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); choices.OneSide=match; Assert.Equal("Files only in Dropbox copy to this PC. Files only on this PC go to Sync Shark’s bin. Files you add before this finishes can go to the recovery bin.",choices.OneSideEffect);
+        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match);
+        choices.OneSide=match;
+        Assert.Equal("Files only in Dropbox copy to this PC. Files only on this PC go to Sync Shark’s bin. Leave this folder alone until this finishes. Anything you add, change, rename or delete before then can be undone or end up in a bin.",choices.OneSideEffect);
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.NewestWins); Assert.Equal(match,choices.OneSide);
         Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.MatchNeedsWinner),choices.OneSideEffect);
-        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins); Assert.Equal("Files only on this PC copy to Dropbox. Files only in Dropbox are removed from Dropbox. Files you add before this finishes can go to the recovery bin.",choices.OneSideEffect);
+        Assert.DoesNotContain("Leave this folder alone",choices.OneSideEffect);
+        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins);
+        Assert.Equal("Files only on this PC copy to Dropbox. Files only in Dropbox are removed from Dropbox. Leave this folder alone until this finishes. Anything you add, change, rename or delete before then can be undone or end up in a bin.",choices.OneSideEffect);
         row.Outcome=Dropbox; row.ApplyPreview(new("Photos","synced","synced",false,"dropbox",FolderStateOutcome.RemovePc,2,1000,FolderStateOutcome.Current,["synced","pc","dropbox","both"],["Photos/Child"]));
-        Assert.False(row.ShowChoices); Assert.Equal("Sync Shark moves the copy of Photos on this PC to its bin. The folder stays in Dropbox.",row.Explanation); Assert.DoesNotContain("Last known",row.Counts); Assert.Contains("Photos/Child",row.Nested);
+        Assert.False(row.ShowChoices); Assert.Equal("The copy of Photos on this PC goes to Sync Shark's bin. The folder stays in Dropbox.",row.Explanation); Assert.DoesNotContain("Last known",row.Counts); Assert.Contains("Photos/Child",row.Nested);
     }
     [Theory, InlineData(FolderStateChange.PcOnly,FolderStateOutcome.RemoveDropbox), InlineData(FolderStateChange.DropboxOnly,FolderStateOutcome.RemovePc)]
     public void Known_counts_label_files_to_remove_in_either_direction(string state,string outcome) {
@@ -316,6 +322,27 @@ public sealed class FolderChangeTests
         var vm=new NoticesViewModel(host,new RecordingDialogService{EditFolders=_=>true},new RecordingExternalActions());
         await vm.SyncAgain.ExecuteAsync(vm.ToRow(pair,notice,false).Target);
         Assert.Equal([true,false],saves.Select(s=>s.Preview)); Assert.All(saves,s=>Assert.Equal(roots,s.ExpectedRoots));
+    }
+    /// <summary>Sync Again from a notice uses the notice's own pair, so its question shows Google Drive's words also while the page's filter shows a Dropbox pair.</summary>
+    [Fact]
+    public async Task Sync_again_from_a_notice_shows_the_words_of_its_pair_while_the_filter_shows_another() {
+        var drive=TestHost.Pair("d","Drive",@"C:\Drive","/Drive","drive-account");
+        drive=drive with {Definition=drive.Definition with {Provider=global::SyncShark.Core.Contracts.PairDef.GoogleDrive,RemoteRoot="/",RemoteRootId="folder-id"}};
+        var filter=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account");
+        var host=new ReleasedCommandHost([filter,drive]);
+        await host.Call("pair.setExclusion",new SetExclusion("d",[new("Photos","pc")]));
+        var notice=new ItemInfo("Photos",Code:nameof(global::SyncShark.Core.Contracts.TextKey.InfoAppearedInDropbox),Actions:["syncAgain"]);
+        host.Items("d").Add((notice,false));
+        FolderChangeRow? row=null;
+        var dialogs=new RecordingDialogService { EditFolders=form => {
+            row=Assert.Single(form.Rows);
+            return false;
+        } };
+        var vm=new NoticesViewModel(host,dialogs,new RecordingExternalActions());
+        vm.ShowVisible(filter);
+        await vm.SyncAgain.ExecuteAsync(vm.ToRow(drive,notice,false).Target);
+        Assert.Equal("Files on this PC are not sent to Google Drive.",row!.Explanation);
+        Assert.Equal("Files only in Google Drive copy to this PC. Files only on this PC stay here and are not sent to Google Drive."+Environment.NewLine+"The newer version wins. If the times don't tell us which is newer, Google Drive wins.",row.Nested);
     }
     [Theory, InlineData(true), InlineData(false)]
     public async Task Special_notice_actions_target_the_exact_folder(bool sync) {

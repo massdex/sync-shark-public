@@ -20,6 +20,7 @@ public sealed partial class Host
     internal readonly HostProviders Providers;
     internal readonly HostDrives Drives;
     internal readonly RunReader RunReader;
+    internal readonly BinSize Bin;
     /// <summary>Sends this device's activity to its accounts; null on a platform that does not send yet.</summary>
     internal ActivitySender? Sender { get; set; }
     internal ActivityIndex? Index { get; private set; }
@@ -33,6 +34,8 @@ public sealed partial class Host
         Providers = new(providerFor);
         Drives = new(this);
         RunReader = new(this, files);
+        Bin = new(ct => Task.Run(() => local.BinSizeAsync(BinRoots, ct), ct)); // A device may count on the thread that asks.
+        local.BinMoved = Bin.Move;
         Changes = new(this);
         resumes = new(this);
         Bindings = new(this, Entry, () => !started);
@@ -45,17 +48,6 @@ public sealed partial class Host
         : this(providerFor, new LocalWrites(LogFiles.App), (root, store) => new VolumeFeed(root, store, new DiagnosticLog(),settings),settings) { }
 #endif
     private sealed record Member(RunLog Log, CancellationTokenSource Stop, PairLoop Loop, Task Running);
-    internal sealed class DiagnosticLog(Host? host = null, string? id = null) : ILog
-    {
-        // Providers are shared by account; the run log belongs to the calling pair.
-        internal static readonly AsyncLocal<ILog?> PairLog = new();
-        private ILog? Run => PairLog.Value ?? host?.CurrentLog(id!);
-        public Exception? LastFailure => Run?.LastFailure;
-        public void Line(string text) {
-            if ((Run ?? LogFiles.App) is {} log) log.Line(text);
-            else Console.Error.WriteLine(text);
-        }
-    }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Member> members = new();
     private readonly Dictionary<string, ILocalObserver> feeds = new(PathNames.Comparer);
     private readonly LogFiles files = new();
@@ -67,6 +59,8 @@ public sealed partial class Host
     internal string StartupState => stopped ? HostInfo.Stopping : Refusal != null ? ApiResult.Refused : started ? HostInfo.Ready : HostInfo.Starting;
     internal readonly TimedResumes resumes;
     private volatile bool started, stopped;
+    private readonly CancellationTokenSource stopping = new();
+    private Task limiting = Task.CompletedTask;
     internal readonly SemaphoreSlim Gate = new(1);
     internal EngineSettings Settings { get; }
     internal Db? Store { get; private set; }
@@ -126,6 +120,7 @@ public sealed partial class Host
     {
         if (!await StartRunners(release: false, ct)) return;
         Index?.Start(Logs,topology);
+        _ = Bin.Read(recount: false);
 #if WINDOWS
         await Drives.RestoreDrives(ct);
 #endif
@@ -170,7 +165,7 @@ public sealed partial class Host
 
     private async Task StartLocked(IReadOnlyList<PairDef> pairs, CancellationToken ct)
     {
-        files.Prune(Logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow(),
+        LogRetention.Prune(Logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow(),
             e => new DiagnosticLog().Line(RunLog.FailureTag(e)), LogFiles.App);
         SetTopology(pairs);
         foreach (var pair in pairs) {
@@ -182,12 +177,48 @@ public sealed partial class Host
         await AttendSender();
         Changes.Changed();
         LogFiles.Result(nameof(StartAsync), HostInfo.Ready);
+        await EndRemovedLinks(ct);
         try
         {
             var entries = await local.TrimBinAsync(BinRoots, Settings.Clock, AppSettings!.TrimDays(Settings), ct);
             if (Store != null) await Store.PruneRecoveryAsync(entries.Contains, ct);
         }
         catch (Exception error) when (error is ItemFailedException or InsufficientSpaceException || LocalErrors.IsFileFailure(error)) { LogFiles.Result(nameof(ILocalFiles.TrimBinAsync), error.Message); }
+        if (AppSettings!.BinLimit(Settings) is {} limit) limiting = LimitBin(limit);
+    }
+    // Nothing waits for this but a stop, which ends it: it can read much of the bins.
+    private async Task LimitBin(long bytes)
+    {
+        try
+        {
+            var gone = await local.LimitBinAsync(BinRoots, bytes, stopping.Token);
+            if (gone.Count == 0) return;
+            // Only these records go: a pair that works meanwhile adds others.
+            if (Store != null) await Store.PruneRecoveryAsync(entry => !gone.Contains(entry), stopping.Token);
+            // A count that ran beside the deletions can take them off twice, so a new one follows it.
+            await Task.WhenAny(Bin.Read(recount: false));
+            _ = Bin.Read(recount: true);
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        catch (Exception e) when (e is not OutOfMemoryException) { LogFiles.Result(nameof(ILocalFiles.LimitBinAsync), RunLog.FailureTag(e)); }
+    }
+    // A removal that was stopped leaves its folder linked in Windows. Only its own row tells that a link was ours, and none is ended at, in or around a saved pair's folder. What fails is told in the log alone and waits for the next start.
+    private async Task EndRemovedLinks(CancellationToken ct)
+    {
+        await Logged("", async () => {
+            foreach (var removed in Store?.Pairs.RemovedLinks() ?? [])
+                await Logged(removed.Id, async () => {
+                    if (PairRoots.BoundIfAvailable(removed)) {
+                        if (!MayRegister(removed, SyncRoot.Paths([.. topology, removed]))) return;
+                        new SyncRoot(removed, new DiagnosticLog()).Unregister();
+                    }
+                    await Store!.Pairs.RemovedLinkEndedAsync(removed.Id, ct);
+                });
+        });
+    }
+    private static async Task Logged(string pair, Func<Task> work) {
+        try { await work(); }
+        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { LogFiles.Result(nameof(EndRemovedLinks), RunLog.FailureTag(e), detail: pair); }
     }
     internal Action<IReadOnlyList<PairDef>> PublishTopology { private get; init; } =
 #if WINDOWS
@@ -204,8 +235,11 @@ public sealed partial class Host
 
     internal Func<string,Dictionary<string,string>,bool> EligibleRoot { private get; init; } = SyncRoot.Eligible;
 
+    // A Google Drive pair has no online-only files, so its folder is never registered; it still counts as a folder that another pair can overlap.
+    private bool MayRegister(PairDef pair, Dictionary<string,string> paths) => pair.Provider != PairDef.GoogleDrive && EligibleRoot(pair.Id, paths);
+
     private PairLoop Entry(PairDef pair) => HostPairFactory.Entry(this, pair, feeds, observe, Bindings.GetOrCreate,
-        () => EligibleRoot(pair.Id, SyncRoot.Paths(topology)), () => Changes.Publish(true,false));
+        () => MayRegister(pair, SyncRoot.Paths(topology)), () => Changes.Publish(true,false));
     internal static async Task<(RootIds Roots, DriveType? Type)> ReadRootsAsync(ILocalFiles files, string path, string remoteRoot, IRemoteReader reader, CancellationToken ct)
     {
         var (volume, file, type) = files.RootIdentity(path);
@@ -272,7 +306,7 @@ public sealed partial class Host
         try { return local.LocalPath(path); }
         catch (ArgumentException) { return null; }
     }
-    internal async Task<IRemoteReader> RootReader(PairDef pair,CancellationToken ct) => (await Providers.ProviderAsync(pair.ConnectionId,ct)).Reader;
+    internal async Task<IRemoteReader> RootReader(PairDef pair,CancellationToken ct) => (await Providers.ProviderAsync(pair,ct)).Reader;
     internal async Task<(RootIds Roots, DriveType? Type)> ReadRoots(PairDef pair,CancellationToken ct) =>
         await ReadRootsAsync(local,pair.LocalRoot,pair.RemoteRoot,await RootReader(pair,ct),ct);
     internal async Task Root(PairDef pair, FirstSyncRange? first, (RootIds Roots, DriveType? Type) sample, CancellationToken ct, bool download = false)
@@ -289,8 +323,8 @@ public sealed partial class Host
         if (!remove) after.Add(target);
         var prior = SyncRoot.Paths(before);
         var next = SyncRoot.Paths(after);
-        var stopped = before.Where(p => p.Id == target.Id || EligibleRoot(p.Id, prior) != EligibleRoot(p.Id, next)).ToArray();
-        return (after, stopped, () => stopped.Where(p => (p.Id == target.Id && reset || !EligibleRoot(p.Id, next)) &&
+        var stopped = before.Where(p => p.Id == target.Id || MayRegister(p, prior) != MayRegister(p, next)).ToArray();
+        return (after, stopped, () => stopped.Where(p => (p.Id == target.Id && reset || !MayRegister(p, next)) &&
             (remove ? PairRoots.BoundIfAvailable(p) : SyncRoot.Binding(p) == true)));
     }
 #if WINDOWS
@@ -340,7 +374,8 @@ public sealed partial class Host
         try {
             await Task.WhenAll(affected.Select(p => Cancel(p.Id)));
             var owned = bound().Select(p => (p.Id, p.LocalRoot, Root: Bindings.For(p))).ToArray();
-            if (remove && requireChoice && owned.Any(p => p.Id == target.Id)) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyRemoveChoices));
+            bool removesOwnedLink = remove && owned.Any(p => p.Id == target.Id);
+            if (requireChoice && removesOwnedLink) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyRemoveChoices));
             foreach (var (id, folder, root) in owned) {
                 if (now && id == target.Id) continue;
                 root.Connect();
@@ -359,6 +394,7 @@ public sealed partial class Host
             committed = true;
             SetTopology(after);
             foreach (var (_, _, root) in owned) root.Unregister();
+            if (removesOwnedLink) await Logged(target.Id, () => Store!.Pairs.RemovedLinkEndedAsync(target.Id, CancellationToken.None));
             if (remove || reset) Bindings.Remove(target.Id);
             // An unpaused pair always has a loop: Launch skips a paused one, and a moved pair may have had none (its account was disconnected).
             if (!remove) restart.Add(target.Id);
@@ -373,13 +409,17 @@ public sealed partial class Host
         if ((await Store!.Pairs.RetryAsync(id, rel, ct)).Found) Loop(id)?.Signal();
     }
     /// <summary>The user pressed Retry: makes the rows due that <paramref name="write"/> names, then has the pair's loop scan those that are unread. Where a
-    /// Repair would be refused so is this, and nothing is written.</summary>
+    /// Repair would be refused so is this, and nothing is written. A Google Drive pair is scanned whole instead, before any of these rows is acted on.</summary>
     internal async Task<ApiResult?> PressRetry(PairDef pair, Func<Task<IReadOnlyList<(bool Found, ItemRow? Unread)>>> write, CancellationToken ct)
     {
         PairLoop? running = null;
-        if (await RunFor(pair, (_, loop) => running = loop, ct) is {} refused) return refused;
+        var whole = pair.Provider == PairDef.GoogleDrive;
+        if (await RunFor(pair, (_, loop) => {
+            running = loop;
+            if (whole) loop.RequestRepair(); // Before the rows are due: a turn that reads them sees this too.
+        }, ct) is {} refused) return refused;
         var rows = await write();
-        if (rows.Any(row => row.Found)) running!.Retry(rows.Select(row => row.Unread).OfType<ItemRow>());
+        if (rows.Any(row => row.Found)) running!.Retry(whole ? [] : rows.Select(row => row.Unread).OfType<ItemRow>());
         return null;
     }
     /// <summary>Gives the pair's loop for what the user asked for by hand, starting a pair that has stopped with a problem. The answer is why it was refused: the pair
@@ -408,6 +448,8 @@ public sealed partial class Host
             Changes.Changed();
             indexing=Index?.Stop();
             resumes.CancelAll();
+            await stopping.CancelAsync();
+            await Bin.Stop();
             try {
                 try { await AttendSender(); }
                 finally { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, ShutdownReason))); }
@@ -418,6 +460,7 @@ public sealed partial class Host
                     await Task.WhenAll(feeds.Values.Select(f => f.DisposeAsync().AsTask()));
                 }
                 finally {
+                    await limiting; // It writes to the store.
                     if (Store != null) await Store.DisposeAsync();
                     Store = null;
                 }

@@ -258,6 +258,7 @@ internal static class ScannedRangeCheck
             }
             if (method.Name == nameof(IRemoteReader.ContinueAsync) && told.Task.IsCompleted) reads = true;
             var result = method.Invoke(Cloud, BindingFlags.DoNotWrapExceptions, null, args, null);
+            if (ReferenceEquals(result, Cloud)) return this; // Asked for the reader of one scan, the account names itself: the scan would then list past this check.
             return result is IAsyncEnumerable<RemotePage> listing && method.Name == nameof(IRemoteReader.ListAsync) ? Then(listing) : result;
         }
         private async IAsyncEnumerable<RemotePage> Then(IAsyncEnumerable<RemotePage> listing)

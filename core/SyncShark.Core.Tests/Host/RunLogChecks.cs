@@ -13,6 +13,7 @@ internal static class RunLogChecks
         return reader.ReadToEnd().Split(Environment.NewLine,StringSplitOptions.RemoveEmptyEntries);
     }
     public static Task Run() => Check.All(
+        new(nameof(FolderSaves), FolderSaves),
         new(nameof(ProcessLog), () => InFolder(ProcessLog)),
         new(nameof(Watch), () => InFolder(Watch)),
         new(nameof(RepairWhileDenied), RepairWhileDenied),
@@ -31,7 +32,7 @@ internal static class RunLogChecks
         var buffer = SettingsParser.Load().LogBufferCharacters;
         var sink = SyncShark.Host.Host.OpenAppLog(root,buffer);
         using ((IDisposable)sink) {
-            sink.Result("start","ok"); new SyncShark.Host.Host.DiagnosticLog().Line(LogLine.Of("Issue","provider","","","ok"));
+            sink.Result("start","ok"); new SyncShark.Host.DiagnosticLog().Line(LogLine.Of("Issue","provider","","","ok"));
             Check.Require(ReferenceEquals(sink,SyncShark.Host.Host.OpenAppLog(root,buffer)),"Service recreation replaced the process log");
             var only = Directory.GetFiles(ResourceNames.LogDirectory(root)).Single();
             Check.Require(ProcessLines(root).Length == 2 && Guid.TryParseExact(Path.GetFileNameWithoutExtension(only),"N",out _),"App and no-pair provider did not share one process log");
@@ -45,6 +46,54 @@ internal static class RunLogChecks
         using (var next = LogFiles.OpenApp(root,buffer)) LogFiles.Result("start","ok");
         Check.Require(Directory.GetFiles(ResourceNames.LogDirectory(root)).Length==2,"New process reused a closed log");
         return Task.CompletedTask;
+    }
+
+    private static async Task FolderSaves()
+    {
+        foreach (var id in LogFilesChecks.PairIds)
+            await FolderSave(id);
+    }
+
+    private static async Task FolderSave(string id)
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start();
+        var pair = await f.AddPaused("Pair A", id: id);
+        var api = new HostApi(f.Host, f.Commands);
+        using var log = LogFiles.OpenApp(f.Folder.FullName);
+        Task<ApiResult> Save(SetExclusion change) => api.Call("pair.setExclusion", change);
+        var folder = new FolderStateChange("Drafts", FolderStateChange.NotSynced);
+        var change = new AcceptRoots(pair.Id, "first-sync", Local: pair.LocalRoot, Rows: [folder]);
+        var confirmed = await api.Call("pair.acceptRoots", change);
+        Check.Require(confirmed is { Status: ApiResult.Refused, Reason: ApiResult.Stale }, "Expected a stale folder change");
+        var beforePreview = ProcessLines(f.Folder.FullName);
+        var preview = await api.Call("pair.acceptRoots", change with { Preview = true });
+        Check.Require(preview is { Status: ApiResult.Refused, Reason: ApiResult.Stale }, "Expected a stale folder preview");
+        var one = new SetExclusion(pair.Id, [folder]);
+        var three = one with { Rows = [folder, folder with { Path = @"Other\Child" }, folder with { Path = "../outside" }],
+            ExpectedRoots = pair.Roots! with { RemoteRootId = "id:before" } };
+        Check.Require((await Save(three with { Preview = true })).Status == ApiResult.Refused, "Preview accepted different roots");
+        Check.Require((await Save(three)).Refusal == TextKey.PairChangedDuringRequest, "Expected changed roots");
+        var stale = await Save(one with { Rows = [folder with { Outcome = FolderStateOutcome.None }] });
+        Check.Require(stale is { Status: ApiResult.Refused, Reason: ApiResult.Stale }, "Expected a stale outcome");
+        await f.Host.Store!.Pairs.SetRulesAsync(pair.Id, r => r with { Removals = [new("Busy", Side.Remote)] }, default);
+        var sentence = Text.Get(TextKey.FolderStillRemoving, (TextArg.Path, "Busy"));
+        var busy = await Save(one with { Rows = [folder with { Path = "Busy/Child" }] });
+        Check.Require(busy.Status == ApiResult.Refused && busy.Reason == sentence, "Expected the removal sentence");
+        Check.Require((await Save(one)).IsOk(), "Could not save the folder");
+        var lines = ProcessLines(f.Folder.FullName).Select(line => line[(line.IndexOf('\t') + 1)..]).ToArray();
+        Check.Require(beforePreview.Length == 1 && lines.SequenceEqual([
+            "Issue\tPairAcceptRoots\t\tfirst-sync stale\trefused",
+            "Issue\tPairSetExclusion\t\tConfirm; count=3; PairChangedDuringRequest\trefused",
+            $"Issue\tPairSetExclusion\tDrafts\t{pair.Id}\tNotChanged",
+            $"Issue\tPairSetExclusion\tOther/Child\t{pair.Id}\tNotChanged",
+            $"Issue\tPairSetExclusion\t\t{pair.Id}\tNotChanged",
+            "Issue\tPairSetExclusion\t\tConfirm; count=1; stale\trefused",
+            $"Issue\tPairSetExclusion\tDrafts\t{pair.Id}\tNotChanged",
+            $"Issue\tPairSetExclusion\t\tConfirm; count=1; {sentence}\trefused",
+            $"Issue\tPairSetExclusion\tBusy/Child\t{pair.Id}\tNotChanged",
+            $"Issue\tboth\tDrafts\t{pair.Id}\tstopSync",
+            "Issue\tPairSetExclusion\t\tConfirm\tok"]), $"Folder Save log {id}: " + string.Join(" | ", lines));
     }
 
     private sealed class ProbeWriter(Func<bool> allowProbe) : StringWriter
@@ -150,7 +199,7 @@ internal static class RunLogChecks
             log.Line(LogLine.Of(nameof(RunEventKind.Stage),nameof(TextKey.StageRepair),"",LogLine.Stopped,LogLine.EndedOutcome));
             live = log.Snapshot.Last;
         }
-        var stored = (await files.History(folder, "pair", settings.LogReadBufferBytes, default)).Latest;
+        var stored = (await RunReader.History(files, folder, "pair", settings.LogReadBufferBytes, default)).Latest;
         var pair = new PairDef("pair", "Pair A", "local", "/Pair", "fixture", "account", new([], []), null, null);
         foreach (var span in new[] { live, stored })
         {

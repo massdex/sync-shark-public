@@ -17,7 +17,7 @@ public sealed partial class Actor
             if (Excluded(s)) return Status(s, RecordKind.Refused); // Left out while it waited.
             while (!spaceExhausted.IsCancellationRequested)
             {
-                using var restoring = Show(new(PairActivityKind.Move, WriteSide:Side.Local, WritePath:path, FileSize:remote.Size));
+                using var restoring = Show(new(PairActivityKind.Move, WriteSide:Side.Local, WritePath:path, FileSize:remote.Size) { Reason = Text.Get(TextKey.ReasonRestore) });
                 if (await files.TryRestore(pair, path, remote, s.Row.Local, copy, reader.NewHash, replacing, ct) is {} restored)
                     return Naming(restored.Kept, Settle(s, ownedRoot, path, restored.Facts, remote)) with { Recovery = copy };
                 if (await observed.RecoveryAsync(remote.Id, remote.Hash!, copy.Entry, ct) is not {} next) break;

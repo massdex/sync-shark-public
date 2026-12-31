@@ -10,6 +10,9 @@ internal sealed class ActivityPages : IDisposable
     private readonly IStructuredHost commands;
     private readonly IActivityView view;
     private readonly int take;
+    private readonly Func<((long Pieces, TextKey? Missing) History, IReadOnlyList<PairOption>? Names)> current;
+    private ((long Pieces, TextKey? Missing) History, IReadOnlyList<PairOption>? Names) readAt;
+    internal bool Behind => visible && !Reading && AtNewest && Opened is { Device: not null, DetailLog: null } && readAt != current();
     private readonly FreshnessGate gate;
     private List<HistoryKey> above = [];
     private ActivityPage? page;
@@ -21,9 +24,10 @@ internal sealed class ActivityPages : IDisposable
     private long? before;
     private bool moreWork, visible = true;
 
-    internal ActivityPages(IUiDispatcher dispatcher, IStructuredHost commands, IActivityView view, int take)
+    internal ActivityPages(IUiDispatcher dispatcher, IStructuredHost commands, IActivityView view, int take, Func<((long, TextKey?), IReadOnlyList<PairOption>?)> current)
     {
         this.commands = commands; this.view = view; this.take = take;
+        this.current = current;
         gate = new(dispatcher);
     }
 
@@ -44,7 +48,11 @@ internal sealed class ActivityPages : IDisposable
     {
         if (visible == value) return;
         visible = value;
-        if (visible) { if (!Reading) Follow(); return; }
+        if (visible) {
+            if (Behind) _ = Load(keepRows: true);
+            else if (!Reading) Follow();
+            return;
+        }
         sampling?.Cancel();
         if (page != null) Stop();
     }
@@ -52,14 +60,15 @@ internal sealed class ActivityPages : IDisposable
     /// <summary>Reads the view's selection from its newest row; <paramref name="keepRows"/> keeps the shown rows until the reply.</summary>
     internal Task<bool> Load(bool keepRows = false)
     {
-        Stop();
+        var request = view.Selection;
+        if (Opened?.Device != request?.Device || Opened?.Account != request?.Account) State = ActivityState.Shown;
+        EndReads();
         above = [];
         page = null;
         retry = null;
         PreviousDay = null;
         before = null;
         moreWork = false;
-        var request = view.Selection;
         if (!keepRows || request == null) Display = [];
         if (request != null) return ReadPage(request);
         State = ActivityState.Shown;
@@ -68,7 +77,7 @@ internal sealed class ActivityPages : IDisposable
     }
 
     /// <summary>Repeats the failed read, or reads the failed logs of the window again.</summary>
-    internal Task Retry() => ActivityReader.RetryRequest(page, retry) is { } request ? ReadPage(request) : Load();
+    internal Task Retry() => ActivityClient.RetryRequest(page, retry) is { } request ? ReadPage(request) : Load();
 
     /// <summary>Brings an unchanged selection up to date after a status read; <paramref name="logs"/> says a current log or pair name changed.</summary>
     internal Task Refresh(bool logs)
@@ -82,12 +91,12 @@ internal sealed class ActivityPages : IDisposable
     internal Task<bool> Scroll(ActivityRead direction, int demand)
     {
         if (!visible || Reading || page == null || demand <= 0 ||
-            !ActivityReader.CanScroll(page, Display, moreWork, before, above.Count, direction == ActivityRead.Older))
+            !ActivityClient.CanScroll(page, Display, moreWork, before, above.Count, direction == ActivityRead.Older))
             return Task.FromResult(false);
         // Downloaded logs have no local waits. Read the current top, including new logs, instead of restoring its old keys.
         if (page.Next.Device != null && direction == ActivityRead.Newer && demand >= above.Count)
             return Load(keepRows: true);
-        var request = ActivityReader.ScrollRequest(page.Next, direction, demand, above, Display, before);
+        var request = ActivityClient.ScrollRequest(page.Next, direction, demand, above, Display, before);
         return request.Action == ActivityRead.Progress ? Progress(request) : ReadPage(request);
     }
 
@@ -110,7 +119,7 @@ internal sealed class ActivityPages : IDisposable
     public void Dispose() => Stop();
 
     private Task<bool> Progress(ActivityRequest? move = null) => ActivityProgress.FollowProgress(ref sampling, gate.Token,
-        () => (visible && above.Count == 0 ? page?.Next : null, view.Pairs, take, view.Viewport.First, view.Viewport.Count, Display, before, moreWork), commands.Call,
+        () => (visible && above.Count == 0 ? page?.Next : null, view.Pairs, take, view.Viewport.First, view.Viewport.Count, State == ActivityState.Unreadable && ActivityClient.RetryRequest(page, retry) == null ? null : Display, before, moreWork), commands.Call,
         (work, boundary, more) => {
             bool moved = before != boundary, same = more == moreWork && State != ActivityState.Unreadable &&
                 Display.TakeWhile(r => r.Line.IsWorking).Select(r => r.Line.DisplayKey).SequenceEqual(work.Select(r => r.Line.DisplayKey));
@@ -141,7 +150,8 @@ internal sealed class ActivityPages : IDisposable
         var read = pending = new TaskCompletionSource();
         if (request.Action == ActivityRead.Open) {
             retry = request;
-            State = ActivityState.Reading;
+            readAt = current();
+            if (State != ActivityState.Unreadable || request.Device == null) State = ActivityState.Reading;
         }
         view.Changed();
         Task Earlier(System.Text.Json.JsonElement day) => gate.FinishReadAsync(generation, () => {
@@ -157,7 +167,7 @@ internal sealed class ActivityPages : IDisposable
                 if (pending != read) return;
                 pending = null;
                 if (scope.IsCancellationRequested) { view.Changed(); return; }
-                if (ActivityReader.Reopened(request, result) is { } again) {
+                if (ActivityClient.Reopened(request, result) is { } again) {
                     above = [];
                     page = null;
                     Display = [];
@@ -165,7 +175,8 @@ internal sealed class ActivityPages : IDisposable
                     return;
                 }
                 accepted = Accept(request, received, result);
-                Follow();
+                if (Behind) reopened = Load(keepRows: true);
+                else Follow();
             });
         } finally { read.SetResult(); }
         await reopened;
@@ -190,7 +201,7 @@ internal sealed class ActivityPages : IDisposable
 
     private bool Accept(ActivityRequest sent, ActivityPage? received, ApiResult? result)
     {
-        if (!ActivityReader.AcceptRead(sent, received, result?.Reason, above, ref page, ref retry)) {
+        if (!ActivityClient.AcceptRead(sent, received, result?.Reason, above, ref page, ref retry)) {
             if (sent.Growth != null) Show(page!);
             else Unreadable();
             return false;
@@ -212,7 +223,7 @@ internal sealed class ActivityPages : IDisposable
     {
         Display = ActivityReader.Display(work ?? Display, active.Rows, take, moreWork);
         PreviousDay = active.Next.PreviousDay;
-        State = ActivityReader.RetryRequest(active, retry) != null ? ActivityState.Unreadable
+        State = ActivityClient.RetryRequest(active, retry) != null ? ActivityState.Unreadable
             : Display.Length == 0 ? ActivityState.NoMatch : ActivityState.Shown;
         view.Changed();
     }
@@ -251,7 +262,7 @@ internal sealed class ActivityPages : IDisposable
             try {
                 while (Position(pair, log) == null) await Grow(pair, log, null, ct);
                 if (Position(pair, log) is { Closed: false, Fault: null })
-                    await ActivityReader.FollowLog(pair, log, (watch, token) => LogReader.Wait(commands, watch, token), () => Position(pair, log)!.Forward,
+                    await ActivityClient.FollowLog(pair, log, (watch, token) => LogReader.Wait(commands, watch, token), () => Position(pair, log)!.Forward,
                         (end, closed) => ReadThrough(pair, log, end, closed, ct), _ => failed = true, ct);
             } catch (Exception error) when (!ct.IsCancellationRequested) {
                 LogFiles.Report(nameof(ActivityPages), error);
@@ -259,7 +270,7 @@ internal sealed class ActivityPages : IDisposable
             }
             if (failed) {
                 await Settled(ct);
-                ActivityReader.MarkFailed(ref page!, ref retry, pair, log);
+                ActivityClient.MarkFailed(ref page!, ref retry, pair, log);
                 Show(page);
             }
         } catch (Exception) when (ct.IsCancellationRequested) {
@@ -275,7 +286,7 @@ internal sealed class ActivityPages : IDisposable
         if (Position(pair, log) is { Fault: null } place && end > place.Forward) await Grow(pair, log, end, ct);
         if (closed) {
             await Settled(ct);
-            ActivityReader.MarkClosed(ref page!, pair, log, end);
+            ActivityClient.MarkClosed(ref page!, pair, log, end);
         }
         return Position(pair, log) is { Closed: false, Fault: null };
     }
@@ -296,5 +307,5 @@ internal sealed class ActivityPages : IDisposable
         ct.ThrowIfCancellationRequested();
     }
 
-    private HistoryPosition? Position(string pair, string log) => ActivityReader.Position(page!, pair, log);
+    private HistoryPosition? Position(string pair, string log) => ActivityClient.Position(page!, pair, log);
 }

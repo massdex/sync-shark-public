@@ -73,8 +73,14 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
         private void OpenMenu()
         {
             var target=pair; var id=target.Definition.Id; bool paused=target.Definition.Rules.Paused;
-            var popup=ChoiceMenu.Sheet(ui,target.Definition.Name);
+            var popup=ChoiceMenu.Sheet(ui,target.Definition.Name); var still=ui.StillShown();
             void Add(string label,string? sign,Action act,bool enabled=true)=>ChoiceMenu.Add(popup,label,sign,act,enabled:enabled);
+            void History()=>Add(ui.GetString(Resource.String.show_history),GlyphPaths.Activity,()=>{ if(still()) ui.PairHistory(id); });
+            if(ui.Away!=null) { // Everything else acts on this phone, where a pair can have the same ID.
+                History();
+                popup.Show();
+                return;
+            }
             Add(ui.GetString(Resource.String.pair_edit_action),GlyphPaths.Edit,()=>PairActivity.Open(ui,id));
             if(target.CanCancelRepair) Add(ClientText.Get(ClientKey.CancelRepair),GlyphPaths.Close,()=>ui.Command(target,true));
             else Add(ClientText.Get(ClientKey.RepairNow),GlyphPaths.For(TrayState.Working),()=>ui.Command(target,true),!paused && PairStateMapper.CanStartRepair(target));
@@ -83,7 +89,7 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
                 Add(ClientText.Get(ClientKey.PauseSync),GlyphPaths.Pause,()=>ui.Command(target,false,chooseDuration:false));
                 Add(ui.GetString(Resource.String.home_pause),GlyphPaths.Clock,()=>ui.Command(target,false));
             }
-            Add(ui.GetString(Resource.String.show_history),GlyphPaths.Activity,()=>ui.PairHistory(id));
+            History();
             var link=DropboxFolderLink.Build(target.Definition.RemoteRoot);
             ChoiceMenu.AddCopy(popup,ui,ClientText.Format(ClientKey.CopyLocalPath,DeviceWords.Device),target.Definition.LocalRoot);
             ChoiceMenu.AddLink(popup,ui,ClientKey.OpenRemoteFolder,link);
@@ -101,12 +107,13 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
         {
             pair = value;
             name.Text = pair.Definition.Name;
-            status.Text = PairStateMapper.Word(pair);
+            status.Text = ui.Word(pair);
             fin.SetImageDrawable(ActivityIcon.Mark(ui,PairStateMapper.Map([pair]),ui.Appearance.Badges,Resource.Dimension.shell_icon_size));
+            toggle.Visibility=ui.Away==null?ViewStates.Visible:ViewStates.Gone;
             toggle.Checked=!pair.Definition.Rules.Paused;
             toggle.Enabled=!PairDraft.IsUnsaved(pair.Definition);
             toggle.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ClientText.Get(toggle.Checked?ClientKey.PauseSync:ClientKey.ResumeSync));
-            Folder(local,ui.GetString(Resource.String.this_phone),Place(pair.Definition.LocalRoot,shared,ui.GetString(Resource.String.picker_storage)));
+            Folder(local,ui.Away?.Device?.Name ?? ui.GetString(Resource.String.this_phone),Place(pair.Definition.LocalRoot,shared,ui.GetString(Resource.String.picker_storage)));
             // A long line is cut in its middle and keeps its end: the account, and in front of a short account name also the last folder.
             var place=Place(pair.Definition.RemoteRoot,string.Empty,ClientText.Get(ClientKey.Dropbox));
             Folder(remote,ClientText.Get(ClientKey.Dropbox),account==null?place:place+ui.GetString(Resource.String.row_separator)+account);

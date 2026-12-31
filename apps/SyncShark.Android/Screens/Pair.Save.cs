@@ -17,16 +17,20 @@ internal sealed partial class Pair
     private async Task SaveAndClose() { if (await Save() && Alive) ui.Finish(); }
     internal async Task<bool> Save()
     {
-        try { await StageTicks(); return await PairDraft.Save(Fresh, Moving, () => RootsSave(true), () => RootsSave(false), SaveFolders, SaveName, SaveIgnores); }
+        IgnoreRule[]? rules;
+        try { rules = Fresh || editor.Edited ? editor.Staged() : null; }
+        catch (InvalidDataException e) { ShowError(1,e.Message,ignore:true); return false; }
+        try {
+            if (rules != null && !await editor.Confirm(rules,saved.Name)) return false;
+            await StageTicks();
+            return await PairDraft.Save(Fresh,Moving,()=>RootsSave(true,rules),()=>RootsSave(false,null),SaveFolders,SaveName,()=>SaveIgnores(rules));
+        }
         catch (InvalidDataException e) { ui.Message(e.Message); return false; }
     }
-    private async Task<bool> RootsSave(bool create)
+    private async Task<bool> RootsSave(bool create,IgnoreRule[]? rules)
     {
         if (PairDraft.MissingFolder(draft,DeviceWords.Device) is {} missing) { ShowError(0,missing); return false; }
         if (create && Invalid is {} invalid) { ShowError(0,invalid,invalidName:string.IsNullOrWhiteSpace(name)); return false; }
-        IgnoreRule[] rules;
-        try { rules=PairDraft.Ignores(ignores, typedRule); }
-        catch (InvalidDataException e) { ShowError(1,e.Message,ignore:true); return false; }
         if (!create && !PairDraft.AccountEditable(saved,Edited)) { ShowError(0,PairDraft.AccountTip(saved,false)); return false; }
         async Task<object?> Send(FolderStateChange[] rows,bool preview) {
             var a = FirstSyncChoice.DiffersValue(differs); var b = oneSide;
@@ -51,8 +55,8 @@ internal sealed partial class Pair
         }
         if (value == null || !Alive) return false;
         var now = ScreenHost.Value<PairDef>(value);
-        name = saved.Name; ignores = baseline; typedRule = ""; (differs,oneSide) = (FirstSyncChoice.DefaultDiffers,FirstSyncChoice.DefaultOneSide); // All of it is in the answer, and the choices are used up.
-        Take(now,PairDraft.IgnoreText(now.Rules.Ignores)); return true;
+        name = saved.Name; editor.Discard(); (differs,oneSide) = (FirstSyncChoice.DefaultDiffers,FirstSyncChoice.DefaultOneSide); // All of it is in the answer, and the choices are used up.
+        Take(now); return true;
     }
     private Task<int> AskRoots(bool create,FolderStateOutcome[] rows)
     {
@@ -79,8 +83,10 @@ internal sealed partial class Pair
         var title=ClientText.Get(keep?ClientKey.ConfirmKeepRootsTitle:ClientKey.ConfirmResetRootsTitle);
         var words=(title,title);
         if(await PairQuestions.Roots(ui,pair,null,accounts,words,words,[],differs,oneSide,keep?null:(winner,single)=>{ (differs,oneSide)=(winner,single); chosen?.Invoke(winner,single); })!=PairQuestions.Accepted)return null;
-        // Its folder came back while the question was open: the pair carries on, and a yes to Reset is too late.
-        if(!keep && pair.LastError!=null && ui.Pairs.Any(p=>p.Definition.Id==pair.Id && p.Definition.LastError==null))return null;
+        // The pair was stopped and its folder came back: the pair carries on, and a yes to Reset is too late.
+        if(!keep && pair.LastError!=null && ui.Pairs.Any(p=>p.Definition.Id==pair.Id && p.Definition.LastError==null)) {
+            LogFiles.Result(ScreenHost.Method(CommandKeys.PairsRoot),ApiResult.Stale,detail:pair.Id); return null;
+        }
         if(!keep)CheckChoices(differs,oneSide);
         var input=keep?new AcceptRoots(pair.Id,OptionKeys.KeepValue,ExpectedRoots:pair.Roots)
             :new AcceptRoots(pair.Id,OptionKeys.FirstSyncValue,FirstSyncChoice.DiffersValue(differs),oneSide,ExpectedRoots:pair.Roots);
@@ -99,20 +105,17 @@ internal sealed partial class Pair
         if (reply.Refusal is not (TextKey.InvalidIgnoreValue or TextKey.UnsupportedIgnoreKind)) throw new WarningException(ScreenHost.Failure(reply));
         ShowError(1,ScreenHost.Failure(reply),ignore:true); return false;
     }
-    private async Task<bool> SaveIgnores()
+    private async Task<bool> SaveIgnores(IgnoreRule[]? rules)
     {
-        if (ignores == baseline && string.IsNullOrWhiteSpace(typedRule)) return true;
-        var submitted=(saved.Id,baseline,ignores,typedRule);
-        PairUpdate? edit;
-        try { edit=PairDraft.IgnoreEdit(saved.Id,baseline,PairDraft.Ignores(ignores,typedRule)); }
-        catch (InvalidDataException e) { ShowError(1,e.Message,ignore:true); return false; }
-        if (edit != null) {
+        if (rules == null) return true;
+        var submitted=(saved.Id,editor.Snapshot);
+        if (PairDraft.IgnoreEdit(saved.Id,editor.Baseline,rules) is {} edit) {
             var reply=await ui.Host.Request(ScreenHost.Method(nameof(PairUpdate)),edit);
-            if (!Alive || submitted!=(saved.Id,baseline,ignores,typedRule) || !IgnoreReply(reply)) return false;
-            baseline=PairDraft.IgnoreText(ScreenHost.Value<PairDef>(reply.Value).Rules.Ignores);
+            if (!Alive || submitted!=(saved.Id,editor.Snapshot) || !IgnoreReply(reply)) return false;
+            editor.Baseline=ScreenHost.Value<PairDef>(reply.Value).Rules.Ignores;
         }
-        ignores=baseline; typedRule="";
-        if (ignoreField != null) { ignoreField.Text=typedRule; RuleRows(); }
+        editor.Discard();
+        if (editor.Field != null) { editor.Field.Text=""; editor.RuleRows(); }
         return true;
     }
     internal void Remove() => Start(async () => {
@@ -122,7 +125,7 @@ internal sealed partial class Pair
             if (resolve == PairQuestions.Cancelled || resolve == PairQuestions.Accepted && !await Save()) return;
             if (resolve == PairQuestions.Alternate) {
                 DropFolders(); ShowStates(); InvalidateFolders();
-                name = saved.Name; ignores = baseline; typedRule = "";
+                name = saved.Name; editor.Discard();
             }
             if (Alive) Render(); // The page stays when the removal is cancelled.
         }
@@ -139,6 +142,6 @@ internal sealed partial class Pair
             reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsRemove),new RemovePair(pair.Id,choice == PairQuestions.Accepted ? OptionKeys.DownloadValue : OptionKeys.NowValue));
         }
         if (reply.IsOk()) return true;
-        ScreenHost.CheckSave(reply); ui.Message(ScreenHost.Failure(reply)); return false;
+        ScreenHost.CheckSave(reply); ui.Tell(ScreenHost.Failure(reply)); return false;
     }
 }

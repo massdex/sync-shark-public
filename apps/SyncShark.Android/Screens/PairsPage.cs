@@ -18,11 +18,12 @@ internal sealed class PairsPage(Main ui)
     private ListView list = null!;
     private PairRows rows = null!;
     private View loading = null!, empty = null!;
+    private FrameLayout note = null!; // What is to be said about another device.
     private TextView word = null!;
     private Button retry = null!, repairAll = null!;
     private Bundle? restore;
     private string[] asked = []; // The accounts of the pairs when their names were last looked at.
-    private IReadOnlyDictionary<string, string>? accounts;
+    internal IReadOnlyDictionary<string, string>? accounts;
 
     internal void Open(Bundle? state)
     {
@@ -33,8 +34,9 @@ internal sealed class PairsPage(Main ui)
         retry.Id = Resource.Id.retry_pairs;
         repairAll = ui.Button(ClientText.Get(ClientKey.SyncAllNow), () => ui.Run(RepairAll));
         ui.Page.AddView(loading);
+        ui.Page.AddView(note = new FrameLayout(ui));
         var gutter = ui.Resources!.GetDimensionPixelSize(Resource.Dimension.shell_gutter);
-        foreach (var view in new[] { retry, repairAll, loading }) ((LinearLayout.LayoutParams)view.LayoutParameters!).SetMargins(gutter, gutter, gutter, gutter);
+        foreach (var view in new[] { retry, repairAll, loading, note }) ((LinearLayout.LayoutParams)view.LayoutParameters!).SetMargins(gutter, gutter, gutter, gutter);
         empty = EmptyState.Show(ui.Page, ClientText.Get(ClientKey.EmptyPairs), action: ClientText.Get(ClientKey.AddPair), act: () => PairActivity.Open(ui));
         list = new ListView(ui) { ItemsCanFocus = true, Divider = null };
         list.SetClipToPadding(false);
@@ -45,14 +47,22 @@ internal sealed class PairsPage(Main ui)
     internal void Update()
     {
         AskAccounts();
-        rows.Update(ui.Pairs.OrderBy(p => p.Definition.Name, StringComparer.CurrentCultureIgnoreCase).ToArray(), accounts);
+        bool here = ui.Away == null;
+        var pairs = ui.Viewed;
+        rows.Update((pairs ?? []).OrderBy(p => p.Definition.Name, StringComparer.CurrentCultureIgnoreCase).ToArray(), here ? accounts : null);
         if (ui.Snapshot.Items == null) word.Text = SyncService.StorageReason ?? ClientText.Get(ClientKey.LoadingRows);
         Show(loading, ui.Snapshot.Items == null && !ui.Snapshot.Failed);
         Show(retry, ui.Snapshot.Failed);
-        Show(empty, ui.Snapshot.Items?.Count == 0);
-        Show(list, rows.Count > 0); Show(repairAll, rows.Count > 0);
-        if (restore == null || ui.Snapshot.Items == null) return;
-        RestorePosition(restore); restore = null;
+        ui.Note(note);
+        Show(note, note.ChildCount != 0);
+        Show(empty, pairs?.Count == 0);
+        Show(empty.FindViewById(Resource.Id.empty_action)!, here);
+        Show(list, rows.Count > 0); Show(repairAll, here && rows.Count > 0);
+        if (restore != null && pairs != null) {
+            RestorePosition(restore);
+            restore = null;
+        }
+        ui.Follow(DateTime.Today);
     }
     /// <summary>Asks once for a Repair of each pair that is not paused and tells only what did not succeed, as the Pairs page of Windows does.</summary>
     private async Task RepairAll()
@@ -64,8 +74,8 @@ internal sealed class PairsPage(Main ui)
             var failed = replies.Where(r => !r.Reply.IsOk()).ToArray();
             LogFiles.Summary(nameof(ClientKey.SyncAllNow), replies.Length - failed.Length, failed.Length);
             if (ui.IsFinishing || ui.IsDestroyed) return;
-            ui.Message(string.Join(System.Environment.NewLine, failed.Select(r => string.Format(ui.GetString(Resource.String.pair_action), r.Name,
-                r.Reply.Status == ApiResult.Cancelled ? ClientText.Get(ClientKey.RunOutcomeStopped) : ScreenHost.Failure(r.Reply)))));
+            ui.Tell(string.Join(System.Environment.NewLine, failed.Select(r => string.Format(ui.GetString(Resource.String.pair_action), r.Name,
+                r.Reply.Status == ApiResult.Cancelled ? ClientText.Get(ClientKey.RunOutcomeStopped) : ScreenHost.Failure(r.Reply)))), failed.Length != 0);
         } finally { repairAll.Enabled = true; }
     }
     /// <summary>Reads the names of the accounts once while the page is open and its pairs have two or more, and again only when these accounts change. Until a name is here, and when it cannot be read, the path stands alone.</summary>

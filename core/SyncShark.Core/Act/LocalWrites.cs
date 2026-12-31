@@ -43,19 +43,24 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
 
     /// <inheritdoc/>
     public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct) =>
-        Task.Run(() => RecycleBin.Visit(pairRoots, RecoveryRoot, AppSettings.TrimCutoff(clock, days), false, ct, appLog).Entries, ct);
+        Task.Run(() => RecycleBin.Visit(pairRoots, RecoveryRoot, AppSettings.TrimCutoff(clock, days), false, ct, appLog, BinMoved).Entries, ct);
+    /// <inheritdoc/>
+    public Task<IReadOnlySet<string>> LimitBinAsync(IEnumerable<string> pairRoots, long bytes, CancellationToken ct) =>
+        Task.Run(() => RecycleBin.Limit(pairRoots, RecoveryRoot, bytes, ct, appLog, BinMoved), ct);
     /// <inheritdoc/>
     public Func<IEnumerable<string>, IReadOnlySet<string>?, CancellationToken, Task<IReadOnlySet<string>>> EmptyBin => (roots, listed, ct) =>
-        Task.Run(() => listed == null ? RecycleBin.List(roots, RecoveryRoot, ct, appLog) : RecycleBin.Visit(roots, RecoveryRoot, null, false, ct, appLog, listed).Entries, ct);
+        Task.Run(() => listed == null ? RecycleBin.List(roots, RecoveryRoot, ct, appLog) : RecycleBin.Visit(roots, RecoveryRoot, null, false, ct, appLog, BinMoved, listed).Entries, ct);
     /// <inheritdoc/>
     public Task<long> BinSizeAsync(IEnumerable<string> pairRoots, CancellationToken ct) =>
-        Task.Run(() => RecycleBin.Visit(pairRoots, RecoveryRoot, null, true, ct, appLog).Bytes, ct);
+        Task.Run(() => RecycleBin.Visit(pairRoots, RecoveryRoot, null, true, ct, appLog, null).Bytes, ct);
+    /// <inheritdoc/>
+    public Action<long>? BinMoved { private get; set; }
 
     /// <inheritdoc/>
     public bool MakeRoom(PairDef pair, long bytes, CancellationToken ct)
     {
         using var stage = new HeldTarget(pair, Path.GetFileName(StageNames.For(pair)));
-        return RecycleBin.MakeRoom(stage, RecoveryRoot, bytes, FreeSpace, ct, appLog);
+        return RecycleBin.MakeRoom(stage, RecoveryRoot, bytes, FreeSpace, ct, appLog, BinMoved);
     }
 
     /// <inheritdoc/>
@@ -105,13 +110,13 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
     async Task<(string Entry, string Path)?> ILocalFiles.Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash)
     {
         using var target = new HeldTarget(pair, PathNames.Composed(path));
-        return await RecycleBin.RecycleAsync(target, expected, ct, newHash, RecoveryRoot);
+        return await RecycleBin.RecycleAsync(target, expected, ct, newHash, RecoveryRoot, appLog, BinMoved);
     }
 
     async Task ILocalFiles.RecycleEmptied(PairDef pair, string path, LocalFacts expected, CancellationToken ct)
     {
         using var target = new HeldTarget(pair, PathNames.Composed(path));
-        if (await RecycleBin.RecycleAsync(target, expected, ct, null, RecoveryRoot, emptied: true) == null) throw new ChangedUnderneathException(target.Full);
+        if (await RecycleBin.RecycleAsync(target, expected, ct, null, RecoveryRoot, appLog, BinMoved, emptied: true) == null) throw new ChangedUnderneathException(target.Full);
     }
 
     internal static void Check(HeldTarget target, LocalFacts? expected)
@@ -192,11 +197,12 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
     internal static SafeFileHandle Hold(string path, uint access, LocalFacts? expected, FileShare share = FileShare.Read) =>
         Hold(NativeWrites.Open(path, access, share), path, expected);
 
-    internal static SafeFileHandle Hold(SafeFileHandle held, string path, LocalFacts? expected)
+    internal static SafeFileHandle Hold(SafeFileHandle held, string path, LocalFacts? expected) => Hold(held, path, expected, out _);
+    internal static SafeFileHandle Hold(SafeFileHandle held, string path, LocalFacts? expected, out (string Rev, string Hash, long Size)? version)
     {
         try
         {
-            var facts = LocalNative.Facts(held);
+            var facts = LocalNative.Facts(held, LocalNative.Info(held), out _, out version, false);
             if (facts.Size < 0 || facts != expected) throw new ChangedUnderneathException(path);
             return held;
         }
@@ -226,7 +232,7 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
             spelling = IdentityPaths.FinalPath(initial.Parent);
             // The replaced version moves to the bin on the same volume, so only the new one needs room.
             Check(initial, expected);
-            if (!RecycleBin.MakeRoom(initial, RecoveryRoot, source.Size, FreeSpace, ct, appLog, expected, newHash))
+            if (!RecycleBin.MakeRoom(initial, RecoveryRoot, source.Size, FreeSpace, ct, appLog, BinMoved, expected, newHash))
                 throw new ItemFailedException(path, TextKey.FailLocalNoSpace, null);
             stage = new DownloadStage(StageNames.For(pair), FileAccess.Write);
         }
@@ -252,8 +258,11 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         }
         if (file == null) return null;
         using (file)
-            return await Install(pair,path,source,expected,replacing,ct,newHash,before,spelling,file.SafeFileHandle,
-                (parent, name) => NativeWrites.Rename(file.SafeFileHandle, parent, name));
+        {
+            var restored = await Install(pair,path,source,expected,replacing,ct,newHash,before,spelling,file.SafeFileHandle, (parent, name) => NativeWrites.Rename(file.SafeFileHandle, parent, name));
+            BinMoved?.Invoke(-restored.Facts.Size);
+            return restored;
+        }
     }
 
     private async Task<(LocalFacts Facts, string? Kept)> Install(PairDef pair, string path, RemoteFacts? source, LocalFacts? expected,
@@ -274,7 +283,7 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         (string Entry, string Path)? kept = null;
         if (expected is { IsFolder:false })
         {
-            kept = await RecycleBin.RecycleAsync(target, expected, ct, newHash, RecoveryRoot);
+            kept = await RecycleBin.RecycleAsync(target, expected, ct, newHash, RecoveryRoot, appLog, BinMoved);
             appLog.Result(nameof(ILocalFiles.Recycle), nameof(Outcome.Done), path, pair.Id);
         }
         else if (expected == null) Check(target, null);

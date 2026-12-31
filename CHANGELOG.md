@@ -12,6 +12,107 @@ numbers do not always descend: a few versions were tagged after later numbers
 had already shipped, and their position here follows when their code actually
 landed.
 
+## Unreleased
+
+### Recovery bin
+
+- Set a maximum size for the Recovery Bin in Settings, or leave it blank for no limit. It is 100 GB unless you change it.
+- When Sync Shark starts, it removes the oldest items until the bin is at about its maximum size. It can stay over that size, for example when the next item is large. If your bin is larger than 100 GB, the first start after the update already removes the oldest items.
+- In Settings, Recovery Bin shows how long it keeps files, its location and its size without a click. You can open the folder from there.
+
+### Google Drive
+
+- You can pair a folder on this PC with a Google Drive folder. Choose it in Pairs or pass its folder ID on the command line. A settings backup can restore the pair if its Google Drive account is connected.
+- Google Drive pairs are read-only in Google Drive: Sync Shark does not upload, rename or delete anything there. The app warns you before it adds the pair.
+- When a previously synced file is deleted in Google Drive, its unchanged PC copy goes to the Recovery Bin. An edited PC copy stays on the PC.
+- Google documents, shortcuts and files without a supported checksum do not sync. Items with the same name in one Google Drive folder wait until they have different names.
+- If a Google Drive notice asks which version to use, it offers the Google Drive version, not the PC version. If you choose it, the PC version goes to the Recovery Bin. Removing a folder from the pair leaves Google Drive unchanged.
+- For a Google Drive pair, Retry checks the whole pair before syncing the waiting items.
+
+### Syncing
+
+- If the pair’s PC folder becomes unavailable during a removal, Sync Shark stops that pass so the removal can continue when the folder is available again. A file it cannot safely remove stays in place.
+- If Dropbox refuses a new folder name, waiting files in that folder show why. The notice for that Dropbox refusal names the rejected destination.
+- If a folder rename changes only capital letters, new files below it wait until the rename finishes. A Dropbox edit made during a file rename is no longer treated as if the PC already had it.
+- After an interrupted first sync, a PC file already found identical to its Dropbox copy is marked synced. A later PC edit is then treated as a change.
+- If Sync Again missed a file, Sync Shark checks its contents before treating it as unchanged, even if its size and date match.
+- If you set a folder to Not synced while a download or restore is getting ready to replace a file, Sync Shark checks again before replacing it. When a saved Dropbox version is chosen, an interruption while replacing the PC copy no longer makes Sync Shark treat that step as a deletion to send to Dropbox.
+- A moved online-only file can show as synced again without downloading its contents, when they are still the same.
+- If Dropbox treats two different names as the same, Sync Shark can show the refused name instead of leaving the change waiting.
+- If Pause, Resume or Add Pair was saved successfully despite a reported database error, Sync Shark no longer says it failed.
+- If a folder’s first sync is still running with Match exactly and this PC’s version winning, Use This PC’s Version asks you to try again after first sync finishes.
+- When both sides already agree on a name’s capital letters, Sync Shark uses that spelling as the starting point for the next rename.
+- Sync Shark can still show that a pair ran out of disk space or lost its account connection when the sync session ends.
+- The connection screen shows why Sync Shark is stopping and no longer shows an old start failure after Sync Shark answers again. Starting again also clears the previous attempt’s answer.
+
+### Speed
+
+- When at least three eligible files are ready for upload, Sync Shark can send their contents together to Dropbox. This applies to nonempty files up to 80 KiB on their first try.
+
+### Home
+
+- During First Sync or Repair, Home shows which step is running, the count read on each side being checked, and elapsed time. Home puts the current action, file and side together on its activity card, with the reason or byte progress when available. During First Sync or Repair, Home keeps the scan progress visible while a Dropbox read is waiting to retry. Home can keep showing overall sync progress across batches and Dropbox waits.
+- Home explains when it is removing a folder because you unticked it or restoring a file from the Recovery Bin.
+- In All Pairs, Home can show that a paused pair needs disk space, or that a pair with notices is paused until a stated time.
+
+### Pairs and folder choices
+
+- Changing a folder or account in the pair editor resets the first-sync choices. Filling in a side you had left blank keeps the choice you already made. Discard clears the draft choices.
+- Pairs now shows and refreshes the sync status on each local pair card. A late reply to an earlier folder change no longer replaces the folder you are now editing.
+- If a removal is already running inside a folder, Sync Shark won’t save a change that would keep the whole folder on the opposite side. The folder choices stay unchanged.
+- If Sync Shark stopped before unlinking a removed pair with online-only files, the next start can finish removing its Windows link so the folder can be paired again.
+- If you open a local pair from the tray or open its history from Explorer, Sync Shark asks about unsaved edits before switching back from another device.
+
+### Ignore rules
+
+- Use Settings > Ignore Rules to edit rules for all pairs. Each pair shows its own rules and the ones from Settings. Removing a rule asks for confirmation: files can sync again, and a deletion can remove an unchanged copy on the other side.
+- The settings backup preview shows the ignore rules it will restore, or the rules it will add to restored pairs. Restoring settings keeps this PC’s name.
+
+### Files
+
+- In Files, New Folder is beside Upload Files and Upload Folder.
+- Before deleting a folder in Files, Sync Shark checks that it still exists at the confirmed Dropbox path. Deleting a file requires its Dropbox version, including on the command line.
+
+### Activity and notices
+
+- Activity clears the read warning when it can read the page again, even if there are no rows to show.
+- While viewing another device, Sync Shark shows when Dropbox has made it wait and when it will retry, if known. The pages refresh when more of that device’s history becomes available.
+
+### Messages and command line
+
+- Messages in the app, Setup and the command line are clearer.
+- New commands include accounts list, settings ignores and settings bin-limit. ignores list marks inherited rules; ignores set edits only the pair’s own rules. For a Google Drive folder, pairs add and pairs account accept --parent-id.
+
+### Setup
+
+- Update Now starts Setup after the download is verified. If you have unsaved edits, Sync Shark asks about them before starting Setup.
+- Windows uninstall now asks before removing Sync Shark. If you select “Also remove my app data from this PC”, it also removes your pairs, settings, history and logs, disconnects accounts and permanently deletes files from the Recovery Bin. Your synced files stay on this PC.
+
+### Android
+
+- Home updates the number of files transferring as it reads their progress, including when small uploads finish reading before a large one.
+- Edit ignore rules for all pairs in Settings. Each pair shows the rules it inherits and its own rules. Save asks before a removal lets files sync again.
+- Home, Pairs and Activity have a device button at the top. Choose another device there, and these pages show that device, and so does Notices when you open it there. Files and Settings do not change.
+- A Windows PC with Sync Shark 0.4.115 or later is in the list once it has shared its activity through the same Dropbox account. Its pairs and notices need 0.4.116; before that you see only its activity. Android phones are not in the list yet.
+- You can only look at another device, not change anything on it.
+- When you choose a device, it is asked for its latest activity. Refresh behind the device button asks again.
+- While another device is read for the first time, the page says that it is loading or that Dropbox is making it wait.
+- The device button has a dot while another device is shown. Press and hold it to see the device's name and, if known, when its report last changed and its latest downloaded activity.
+- Notices of another device shows only the ones that device sent, sometimes none, and says how many there are in all.
+- A file or folder that you move or rename on the phone while Sync Shark is still reading other changes is no longer taken for a deletion.
+- A folder that Sync Shark is not allowed to read is no longer taken for a file, so an ignore rule for file names no longer hides it.
+- In Files, Delete is offered for a file only when its version in Dropbox is known.
+- Starting a new first sync from a notice is skipped if the phone already shows that the pair has recovered.
+- During a first sync or a Repair, Home shows how far the phone and Dropbox have been read, when the two are compared, and the time that has passed.
+- With All Pairs chosen, Home shows for each busy pair what it is doing.
+- When Sync Shark only looks through the phone for changes, Home says "Checking phone changes" instead of "Repair".
+- If Activity cannot read the files that are syncing, its warning no longer goes at the next update of the page.
+- In Settings, Bin on This Phone is now Recovery Bin: one group with the days that files are kept, where they are, and the size.
+- The size of the bin is shown without a tap. Tap it to count again.
+- With large text, a path of only one name starts at its first word.
+- Messages in Health Check, App Updates and other places are clearer.
+- App Updates shows speed and time left only while the download runs.
+
 ## Android 0.1.12
 
 - Action menus in the lists of pairs, notices, Activity entries and accounts open from the bottom, and long labels wrap.

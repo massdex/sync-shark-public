@@ -40,7 +40,7 @@ public sealed class PairSaveTests
         // F holds B on both sides and a folder that only the PC has, which the tick on the Dropbox side cannot take away.
         host.Listing=read=>{ listed=told; return new(ApiResult.Ok,read.Side==global::SyncShark.Cli.Shared.OptionKeys.LocalValue ? new FolderChild[]{new("B",true),new("pc",true)} : [new("B",true)]); };
         root.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(root.Included)) told++; };
-        await Click(page,SetExclusion.Remote,"F"); await Click(page,SetExclusion.Remote,"F/B"); page.RuleInput="FileName:c"; Assert.True(page.Edited);
+        await Click(page,SetExclusion.Remote,"F"); await Click(page,SetExclusion.Remote,"F/B"); Views.IgnoreEditorTests.Type(page, new(IgnoreRule.KindName.FileName, "c")); Assert.True(page.Edited);
         await page.Save.ExecuteAsync();
         Assert.False(page.HasError); Assert.DoesNotContain(host.Sent,sent=>sent is SetExclusion); Assert.NotEmpty(Assert.Single(host.Pairs).Definition.Rules.Ignores);
         Assert.False(page.Edited); Assert.True(told>listed); Assert.True(page.Tick(page.Selected!.Definition,"F",SetExclusion.Remote));
@@ -69,9 +69,9 @@ public sealed class PairSaveTests
     public async Task Choosing_a_folder_beside_other_edits_says_why_it_is_refused() {
         var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account"); var reason=ClientText.Get(ClientKey.SaveOrDiscardFirst);
         var page=Page(new ReleasedCommandHost([pair]),new RecordingDialogService {FolderToPick=@"C:\Other"});
-        page.Draft="FileName:pending"; await page.BrowseLocal.ExecuteAsync(); Assert.Equal(reason,page.ErrorMessage);
+        page.Draft=IgnoreRule.Parse("FileName:pending"); await page.BrowseLocal.ExecuteAsync(); Assert.Equal(reason,page.ErrorMessage);
         await page.Discard.ExecuteAsync(); Assert.False(page.HasError);
-        page.Draft="FileName:pending"; await page.Folders.ExplorerToggle(SetExclusion.Remote,"/Other",false,()=>false); Assert.Equal(reason,page.ErrorMessage);
+        page.Draft=IgnoreRule.Parse("FileName:pending"); await page.Folders.ExplorerToggle(SetExclusion.Remote,"/Other",false,()=>false); Assert.Equal(reason,page.ErrorMessage);
         Assert.Equal(pair.Definition,page.Selected!.Definition); Assert.True(page.EditsAllowed);
     }
 

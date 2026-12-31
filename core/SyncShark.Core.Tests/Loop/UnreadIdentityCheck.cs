@@ -10,7 +10,7 @@ internal static class UnreadIdentityCheck
     private const string File = "A/f";
 
     public static Task Run() => Check.All([.. new Func<Task>[] { ReadableAgain, NeverSynced, ReplacedWhileUnread, MadeWhileUnread, ReplacementListed, ReplacedBelowUnread, ReplacedBelowUnreadReported, ExclusionFollows, UnnumberedFolder, ExclusionLeavesUnread,
-        ExclusionNeedsArrival, ExclusionStays, NewItemUnderOldName, TickStays, SkippedThenDeleted, UnreadableThenDeleted, UnreadIsNoNewName }.Select(check => new Check(check.Method.Name, check))]);
+        ExclusionNeedsArrival, ExclusionStays, NewItemUnderOldName, TickStays, SkippedThenDeleted, UnreadableThenDeleted, UnreadIsNoNewName, MissedReadOnce }.Select(check => new Check(check.Method.Name, check))]);
 
     // Access to a synced folder is denied and allowed again, and nothing in it changed.
     private static async Task ReadableAgain()
@@ -264,6 +264,44 @@ internal static class UnreadIdentityCheck
         await f.Observe(new("other", null), new("link", null));
         await f.Turns();
         await f.RequireSent(["DeleteRemote old", "DeleteRemote gone"], "new");
+    }
+
+    // A folder cannot be listed while the folder above it syncs again, and a file in it gets other content with its old size and time. Each file that the
+    // scan missed is read once: the edited one waits for a choice, the other one is unchanged. A file that the scan saw is not read.
+    private static async Task MissedReadOnce()
+    {
+        const string folder = "A/sub", same = folder + "/same", edited = folder + "/edited";
+        await using var f = await SyncedPair.Synced(File, same, edited);
+        var read = new List<string>();
+        f.Files = new ReadsTold(f.Files, read.Add);
+        var range = await MovedIntoRangeCheck.SyncAgain(f, "A", OneSidePolicy.RespectDeletes);
+        var old = f.Seen(edited);
+        var time = System.IO.File.GetLastWriteTimeUtc(f.At(edited));
+        System.IO.File.WriteAllBytes(f.At(edited), [2]);
+        System.IO.File.SetLastWriteTimeUtc(f.At(edited), time);
+        Check.Require(f.Seen(edited) == old, "The edit shows in the facts of the file");
+        await f.Denied(folder, (uint)System.Security.AccessControl.FileSystemRights.ListDirectory, () => MovedIntoRangeCheck.Listed(f, range));
+        Check.Require(f.Row(File)!.Base is { Missed: false } && f.Row(same)!.Base is { Missed: true } && f.Row(edited)!.Base is { Missed: true }, "Not exactly the files of the unread folder were missed");
+        await f.Observe(f.Seen(folder), f.Seen(same), old);
+        await f.Turns();
+        Check.Require(f.Row(edited) is { Base.Missed: true, LastError: nameof(TextKey.FailChooseVersion) }, "The edit does not wait for a choice: " + f.Row(edited)?.LastError);
+        Check.Require(f.Row(same) is { Base.Missed: false, LastError: null }, "The unchanged file kept its mark or has a notice: " + f.Row(same)?.LastError);
+        f.cloud.User.Edit("/Parent/" + same, [1]);
+        f.cloud.User.Edit("/Parent/" + File, [1]);
+        await f.ObserveDropbox();
+        await f.Turns();
+        TreeCompare.Multiset([same, edited], read, "Read: " + string.Join(", ", read));
+        await f.RequireSent([], File, same, edited);
+    }
+
+    /// <summary>Tells each file whose content is read.</summary>
+    private sealed class ReadsTold(ILocalFiles files, Action<string> reading) : TestDoubles.PortableNames(files)
+    {
+        public override LocalReadStream Source(PairDef pair, string path, LocalFacts? expected)
+        {
+            reading(path);
+            return base.Source(pair, path, expected);
+        }
     }
 
     private static async Task<SyncedPair> LeftOutUnsynced()

@@ -51,6 +51,20 @@ internal sealed class TestHost(Context context, string? key = null) : IAsyncDisp
         await Save(id, folder, FolderStateChange.NotSynced);
         return Definition(id);
     }
+    /// <summary>Lets no write of the store begin until the work has ended: the store does one at a time, and this one, which changes nothing, is held.</summary>
+    internal async Task HoldWrites(Func<Task> work)
+    {
+        var begun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var free = new ManualResetEventSlim();
+        IEnumerable<string> Nobody(CancellationToken token) { begun.SetResult(); free.Wait(token); yield break; }
+        var write = StageLimit.Run("held write let go", token => Task.Run(() => Store.Pairs.SetPausedAsync(Nobody(token), true, token)));
+        try
+        {
+            await StageLimit.Run("write held", token => begun.Task.WaitAsync(token));
+            await work();
+        }
+        finally { free.Set(); await write; }
+    }
     internal Task Start() => StageLimit.Run("the host starts", token => host!.StartAsync(token));
     internal async Task Stop()
     {

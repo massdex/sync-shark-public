@@ -1,8 +1,11 @@
 using System.Reflection;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Presentation;
+using Massdex.SyncShark.Desktop.Tests.Presentation;
 using Massdex.SyncShark.Desktop.Tests.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Files;
 using Massdex.SyncShark.Desktop.Views.Files;
@@ -254,4 +257,189 @@ public sealed class FilesPageTests(WpfTestApp wpf)
         });
         vm.SetVisible(false);
     });
+
+    /// <summary>The menu of a file, a folder and a deleted item opens with all its entries and their signs, from the button and from the menu key.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public void Every_kind_of_row_opens_its_menu_with_a_sign_on_each_entry(string theme) => wpf.Run(theme, app =>
+    {
+        var source = new FilesReadTests.Source
+        {
+            Children = [new("Photos", true, Id: "id:1"), new("Notes.txt", false, Id: "id:2", Rev: "1", Preview: true), new("Old plan.txt", false, Id: "id:3", Deleted: true)],
+        };
+        var actions = new RecordingExternalActions();
+        var vm = new FilesViewModel(source, new ConnectionsViewModel(source, actions), actions, () => { }, () => { });
+        vm.Scope("account");
+        vm.ShowDeleted = true;
+        vm.SetVisible(true);
+        var view = new FilesView { DataContext = vm, Background = (Brush)app.FindResource("Canvas"), Foreground = (Brush)app.FindResource("Ink") };
+        WithView(view, _ =>
+        {
+            FolderChangesRenderTests.PictureFile(view, "Files", theme);
+            Assert.Equal(3, vm.Rows.Count);
+            foreach (var row in vm.Rows)
+            {
+                var more = Buttons(view).OfType<OverflowMenuButton>().Single(button => button.DataContext == row);
+                // The click runs here first, so what it throws reaches this test and not the dispatcher.
+                more.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                OverflowMenuButtonTests.Invoke(more);
+                CheckMenu(more.ContextMenu, row.Item.Deleted == true ? "Deleted" : row.Kind);
+                var list = (ListBox)view.FindName("List");
+                list.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(list), Environment.TickCount, Key.Apps) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                CheckMenu(Assert.Single(OpenMenus()), null);
+            }
+        });
+        vm.SetVisible(false);
+
+        void CheckMenu(ContextMenu menu, string? picture)
+        {
+            Assert.True(menu.IsOpen);
+            menu.UpdateLayout();
+            if (picture != null) FolderChangesRenderTests.PictureFile(menu, "FilesMenu-" + picture, theme);
+            var entries = menu.Items.Cast<WorkspaceMenuItem>().ToArray();
+            Assert.NotEmpty(entries);
+            Assert.Equal(vm.RowActions.Select(action => action.Label), entries.Select(entry => entry.Header));
+            Assert.All(entries, entry => Assert.NotNull(((CommandGlyph)entry.Icon).Content));
+            menu.IsOpen = false;
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+    });
+
+    /// <summary>Submission closes before the host answers. The answer changes the name, never the open state.</summary>
+    [Theory, InlineData(true, true), InlineData(false, false), InlineData(true, false), InlineData(false, true)]
+    public void Folder_submission_closes_before_the_answer(bool enter, bool refused) => wpf.Run(_ =>
+        WithFolderEditor((view, source, sign, popup, box) =>
+        {
+            var answer = new TaskCompletionSource<ApiResult>();
+            var sent = new List<CreateFolder>();
+            source.Create = folder =>
+            {
+                sent.Add(folder);
+                return answer.Task;
+            };
+            var submit = Assert.Single(Buttons(popup.Child));
+            Assert.False(submit.IsEnabled);
+            box.Text = "Photos";
+            Assert.True(submit.IsEnabled);
+            if (enter) Press(box, Key.Enter);
+            else OverflowMenuButtonTests.Invoke(submit);
+            Assert.Equal(new CreateFolder("account", "Parent", "Photos"), Assert.Single(sent));
+            Assert.False(popup.IsOpen);
+            Assert.True(sign.IsFocused);
+            if (!refused) OverflowMenuButtonTests.Invoke(sign);
+            answer.SetResult(refused ? new(ApiResult.Failed, Reason: "Name taken") : new(ApiResult.Ok));
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            view.UpdateLayout();
+            Assert.Equal(!refused, popup.IsOpen);
+            if (refused)
+            {
+                Assert.Contains(FindVisualChildren<TextBlock>(view), t => t.IsVisible && t.Text == "Name taken");
+                OverflowMenuButtonTests.Invoke(sign);
+            }
+            Assert.True(box.IsVisible);
+            Assert.Equal(refused ? "Photos" : "", box.Text);
+            Assert.Single(sent);
+        }));
+
+    /// <summary>Only a new destination or leaving Files retires the editor, not changing the listing.</summary>
+    [Theory, InlineData("accounts"), InlineData("folder"), InlineData("hidden"), InlineData("unloaded"), InlineData("search")]
+    public void Folder_editor_belongs_to_the_open_location(string change) => wpf.Run(_ =>
+        WithFolderEditor((view, _, sign, popup, box) =>
+        {
+            var vm = (FilesViewModel)view.DataContext;
+            box.Text = "Draft";
+            vm.ShowDeleted = true;
+            Assert.True(popup.IsOpen);
+            Assert.Equal("Draft", box.Text);
+            var window = Window.GetWindow(view);
+            var list = (ListBox)view.FindName("List");
+            FocusManager.SetFocusedElement(window, list);
+            switch (change)
+            {
+                case "accounts":
+                    vm.Go.Execute(vm.AccountsRoot);
+                    break;
+                case "folder":
+                    vm.Go.Execute(new Location("account", "Other"));
+                    break;
+                case "hidden":
+                    vm.SetVisible(false);
+                    break;
+                case "unloaded":
+                    window.Content = null;
+                    break;
+                case "search":
+                    vm.Search = "Photos";
+                    vm.SubmitSearch.Execute(null);
+                    break;
+            }
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.False(popup.IsOpen);
+            Assert.False(sign.IsFocused);
+            if (change is "accounts" or "search") Assert.False(sign.IsVisible);
+        }));
+
+    /// <summary>Escape returns focus to the sign, where the page receives Refresh.</summary>
+    [Fact]
+    public void Folder_editor_returns_shortcuts_to_files() => wpf.Run(_ =>
+        WithFolderEditor((view, source, sign, popup, box) =>
+        {
+            Press(box, Key.Escape);
+            Assert.False(popup.IsOpen);
+            var focused = FocusManager.GetFocusedElement(Window.GetWindow(view));
+            Assert.Same(sign, focused);
+            var before = source.Reads.Count;
+            Press((UIElement)focused, Key.F5);
+            Assert.Single(source.Reads.Skip(before), read => read.Input is FolderChildren { Path: "Parent" });
+        }));
+
+    private static void Press(UIElement target, Key key)
+    {
+        var input = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target), Environment.TickCount, key)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        target.RaiseEvent(input);
+        if (!input.Handled)
+        {
+            input.RoutedEvent = Keyboard.KeyDownEvent;
+            target.RaiseEvent(input);
+        }
+        Assert.True(input.Handled);
+    }
+
+    private static void WithFolderEditor(Action<FilesView, FilesReadTests.Source, Button, Popup, TextBox> test)
+    {
+        var source = new FilesReadTests.Source { Children = [new("Sample", true)] };
+        var actions = new RecordingExternalActions();
+        var vm = new FilesViewModel(source, new ConnectionsViewModel(source, actions), actions, () => { }, () => { });
+        vm.Visit(new("account", "Parent"));
+        vm.SetVisible(true);
+        var view = new FilesView { DataContext = vm };
+        try
+        {
+            WithView(view, _ =>
+            {
+                var header = (FrameworkElement)view.FindName("Header");
+                var buttons = Buttons(header).Where(b => b.IsVisible).ToArray();
+                var sign = Assert.Single(buttons, b => Equals(b.ToolTip, ClientText.Get(ClientKey.NewFolderAction)));
+                var upload = Array.FindIndex(buttons, b => b.Command == vm.UploadPicker);
+                Assert.True(upload >= 0);
+                Assert.Same(vm.UploadFolder, buttons[upload + 1].Command);
+                Assert.Same(sign, buttons[upload + 2]);
+                Assert.Equal(["uploadFile", "uploadFolder", "newFolder"], buttons.Skip(upload).Take(3)
+                    .Select(b => Assert.IsType<CommandGlyph>(b.Content).IconName));
+                Assert.Equal(sign.ToolTip, System.Windows.Automation.AutomationProperties.GetName(sign));
+                Assert.DoesNotContain(Buttons(view), b => b.Command == vm.NewFolder);
+                OverflowMenuButtonTests.Invoke(sign);
+                var popup = Assert.Single(FindVisualChildren<Popup>(view), p => p.IsOpen);
+                Assert.Same(sign, popup.PlacementTarget);
+                Assert.False(popup.StaysOpen);
+                var box = Assert.Single(FindVisualChildren<TextBox>(popup.Child));
+                Assert.True(box.IsFocused);
+                test(view, source, sign, popup, box);
+            });
+        }
+        finally { vm.SetVisible(false); }
+    }
+
+    private static IEnumerable<ContextMenu> OpenMenus() => PresentationSource.CurrentSources.Cast<PresentationSource>()
+        .Where(source => source.RootVisual != null).SelectMany(source => FindVisualChildren<ContextMenu>(source.RootVisual)).Where(menu => menu.IsOpen);
 }

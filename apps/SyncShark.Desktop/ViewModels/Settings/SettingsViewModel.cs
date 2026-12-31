@@ -5,23 +5,26 @@ using Massdex.SyncShark.Desktop.Host;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 
-/// <summary>Exposes Desktop preferences and the host's settings for Windows names, the device name, theme, status icons and recycle bin retention.</summary>
+/// <summary>Exposes Desktop preferences and the host's settings for Windows names, the rules for all pairs, the device name, theme, status icons and the recovery bin's retention and largest size.</summary>
 public sealed class SettingsViewModel : ViewModelBase
 {
     private readonly ThemeService themes;
     private readonly global::SyncShark.Core.Contracts.EngineSettings defaults;
-    private int binDays;
+    private int binDays, binLimit;
+    private readonly IgnoreEditor rules;
     private readonly AsyncRelayCommand saveDeviceName;
     private string? deviceName, unsavedDeviceName, submittedDeviceName;
 
     /// <summary>Connect the preference editors to their saved values.</summary>
-    public SettingsViewModel(ThemeService themes, IExternalActions external, IStructuredHost? host = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null, global::SyncShark.Core.Contracts.EngineSettings? settings = null) : this(themes, external, WindowsStartup.RunKey, host, accounts: accounts, dialogs: dialogs, settings: settings) { }
+    internal SettingsViewModel(ThemeService themes, IExternalActions external, IStructuredHost? host = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null, global::SyncShark.Core.Contracts.EngineSettings? settings = null, ReleaseUpdates? updates = null, Func<Task<bool>>? resolveDrafts = null) : this(themes, external, WindowsStartup.RunKey, host, updates: updates, accounts: accounts, dialogs: dialogs, settings: settings, resolveDrafts: resolveDrafts) { }
 
-    internal SettingsViewModel(ThemeService themes, IExternalActions external, string runKey, IStructuredHost? host = null, ReleaseUpdates? updates = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null, global::SyncShark.Core.Contracts.EngineSettings? settings = null, AdministratorApproval? approval = null)
+    // One job in over 40 lines: it creates the page's parts and connects each setting to the place where it is saved; taken apart, the shared save calls and start values would only be passed around.
+    internal SettingsViewModel(ThemeService themes, IExternalActions external, string runKey, IStructuredHost? host = null, ReleaseUpdates? updates = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null, global::SyncShark.Core.Contracts.EngineSettings? settings = null, AdministratorApproval? approval = null, Func<Task<bool>>? resolveDrafts = null)
     {
         this.themes = themes;
         defaults = settings ?? global::SyncShark.Core.Contracts.SettingsParser.Load();
         binDays = defaults.RecycleBinTrimDays;
+        binLimit = defaults.RecycleBinMaxGigabytes;
         Task<ApiResult> Save(HostSettings change) => host?.Call(HostMethods.HostSetSettings, change)
             ?? throw new InvalidOperationException(ClientText.Get(ClientKey.ConnectionNotRunningTitle));
         async Task<string?> Saved(HostSettings change, Action apply)
@@ -31,8 +34,10 @@ public sealed class SettingsViewModel : ViewModelBase
             apply();
             return null;
         }
+        rules = new(dialogs!, Save);
+        rules.SaveList!.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(RulesEditable));
         Drives = new(host, accounts, dialogs);
-        Bin = new(host, dialogs);
+        Bin = new(host, dialogs, external);
         Backup = new(host, dialogs);
         Approval = new(approval ?? AdministratorApproval.Installed);
         FixWindowsNames = new(() => fixWindowsNames, async value => {
@@ -52,9 +57,13 @@ public sealed class SettingsViewModel : ViewModelBase
             if (value < 1) throw new ArgumentException(ClientText.Get(ClientKey.BinDaysInvalid));
             return Saved(new(RecycleBinTrimDays: value), () => { binDays = value; OnPropertyChanged(nameof(BinHint)); });
         });
+        BinLimit = new(() => binLimit == 0 ? string.Empty : $"{binLimit}", value => {
+            var limit = string.IsNullOrWhiteSpace(value) ? 0 : CliSyntax.WholeNumber(value.Trim()) ?? throw new ArgumentException(ClientText.Get(ClientKey.BinLimitInvalid));
+            return Saved(new(RecycleBinMaxGigabytes: limit), () => binLimit = limit);
+        });
         saveDeviceName = Command(() => SaveDeviceName(Saved));
         ExportDiagnostics = Command(ExportLogs);
-        Updates = new(updates ?? ReleaseUpdates.Default);
+        Updates = new(updates ?? ReleaseUpdates.Default) { ResolveDrafts = resolveDrafts };
         OpenInstalledApps = Command<string>(link => { external.OpenLink(link); ClearError(); });
     }
 
@@ -86,8 +95,8 @@ public sealed class SettingsViewModel : ViewModelBase
     {
         DiagnosticsText = null; OnPropertyChanged(nameof(DiagnosticsText));
         try {
-            var path = await Task.Run(() => LogFiles.ExportToAsync(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                ReleaseUpdates.KnownFolder(LogFiles.Downloads),defaults.LogReadBufferBytes,CancellationToken.None));
+            var path = await Task.Run(() => LogRetention.ExportToAsync(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                ReleaseUpdates.KnownFolder(LogRetention.Downloads),defaults.LogReadBufferBytes,CancellationToken.None));
             LogFiles.Result(nameof(ExportDiagnostics),ApiResult.Success.Status);
             DiagnosticsText = ClientText.Format(ClientKey.DiagnosticsSaved,path);
         } catch (Exception error) when (error is not OutOfMemoryException) {
@@ -96,7 +105,15 @@ public sealed class SettingsViewModel : ViewModelBase
         OnPropertyChanged(nameof(DiagnosticsText));
     }
 
-    /// <summary>The recovery bin's size and its Empty action.</summary>
+    /// <summary>The ignore rules for all pairs; null until the host has sent its list.</summary>
+    public IgnoreEditor? Rules { get; private set; }
+    /// <summary>False while a Save of the rules for all pairs is on its way: the list is read-only, so no edit made meanwhile is lost.</summary>
+    public bool RulesEditable => rules.SaveList is not { IsExecuting: true };
+    /// <summary>The Settings tab shown: General at first, then the tab chosen last; Ignore Rules is right after General.</summary>
+    public int SelectedTab { get; set; }
+    /// <summary>Whether the host has sent the list that gives the Ignore Rules tab its place.</summary>
+    public bool HasRules => Rules is not null;
+    /// <summary>The recovery bin's size, folder and Empty action.</summary>
     public RecoveryBin Bin { get; }
     /// <summary>Saving and restoring a copy of the pairs and settings.</summary>
     public SettingsCopy Backup { get; }
@@ -108,8 +125,10 @@ public sealed class SettingsViewModel : ViewModelBase
     public AsyncRelayCommand CheckForUpdates => Updates.Check;
     /// <summary>Days to retain removed and replaced files at startup.</summary>
     public SettingPreference<int> BinDays { get; }
-    /// <summary>Where to copy files out before startup expires them.</summary>
-    public string BinHint => ClientText.Format(ClientKey.BinLocation, binDays);
+    /// <summary>The largest size of the recovery bin in gigabytes as it is typed; empty means no limit.</summary>
+    public SettingPreference<string> BinLimit { get; }
+    /// <summary>How long the recovery bin keeps files, and where it is.</summary>
+    public string BinHint => ClientText.Format(ClientKey.BinLocation, binDays, RecoveryBin.Folder);
 
     /// <summary>The typed name takes precedence over host status until it is saved.</summary>
     public string? DeviceName
@@ -143,9 +162,15 @@ public sealed class SettingsViewModel : ViewModelBase
         if (themes.IconStyle != icons) { themes.SelectIcons(icons); IconStyle.Reload(); }
         themes.OldFiles.Import(settings, Choice, IconStyle);
         if (SetProperty(ref binDays, settings.TrimDays(defaults), nameof(BinHint))) BinDays.Reload();
+        if (SetProperty(ref binLimit, settings.BinGigabytes(defaults), nameof(BinLimit))) BinLimit.Reload();
         SetProperty(ref deviceName, status.Host.DeviceName, nameof(DeviceName));
+        if (!rules.ListEdited) rules.LoadRules(settings.Ignores);
+        Rules = rules;
+        OnPropertyChanged(nameof(Rules));
+        OnPropertyChanged(nameof(HasRules));
         if (fixWindowsNames != settings.FixWindowsNames) CanTryAgain = false;
         fixWindowsNames = settings.FixWindowsNames; FixWindowsNames.Reload();
+        Bin.Follow();
     }
     /// <summary>The version and source revision stamped into this running Desktop build.</summary>
     public string? Version { get; } = ReleaseUpdates.InstalledVersion;

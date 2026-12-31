@@ -69,7 +69,7 @@ internal static class IgnoreRuleDeltaChecks
                 db.Pairs.RepairOwed(id)==owed,"Wrong editor response, stored rules or folded request");
         }
         await f.Call(0,"ignores","set","--pair",id,"--rules","FileName:a;FileName:c");
-        var edit=PairDraft.IgnoreEdit(id,IgnoreRule.Format(a),[a,b])!;
+        var edit=PairDraft.IgnoreEdit(id,[a],[a,b])!;
         await Compatibility(f,edit,[a,c]);
         await Save(edit,a,b,c);
         await Save(new(id,[a,c],OriginalIgnores:[a,b,c]),a,c);
@@ -80,11 +80,20 @@ internal static class IgnoreRuleDeltaChecks
         var replace=new PairUpdate(id,[d,e],OriginalIgnores:[a,b]);
         var add=new PairUpdate(id,IgnoreRuleDelta:new(c,true));
         var replies=await HostWaits.Comes("both edits were answered",Task.WhenAll(api.Call("pair.update",replace),api.Call("pair.update",add)));
-        var sets=replies.Select(reply=>PairDraft.IgnoreText(ApiExchange.Required<PairDef>(reply).Rules.Ignores)).ToArray();
+        var sets=replies.Select(reply=>string.Join(';',ApiExchange.Required<PairDef>(reply).Rules.Ignores.Select(IgnoreRule.Format))).ToArray();
         Check.Require(sets is ["FileName:d;FileName:e","FileName:c;FileName:d;FileName:e"] or
             ["FileName:c;FileName:d;FileName:e","FileName:a;FileName:b;FileName:c"],"An edit leaked intermediate rules");
         await f.Call(0,"ignores","set","--pair",id,"--rules","FileName:a;FileName:b");
         Check.Require(db.Pairs.Find(id)!.Rules.Ignores.SequenceEqual([a,b]),"CLI did not replace the current list");
+        var odd=new IgnoreRule(IgnoreRule.KindName.FolderName,"x;y");
+        await Save(PairDraft.IgnoreEdit(id,[a,b],PairDraft.Ignores([a,b],odd))!,a,b,odd);
+        Check.Require(PairDraft.IgnoreEdit(id,[a,b,odd],PairDraft.Ignores([a,b,odd]))==null,"An opened list counted as an edit");
+        await Save(PairDraft.IgnoreEdit(id,[a,b,odd],[a,b])!,a,b);
+        foreach(var name in new[]{""," ","x:y"}) {
+            try { PairDraft.Ignores([a],odd with {Value=name}); }
+            catch(InvalidDataException refused) when(refused.Message==Text.Get(TextKey.InvalidIgnoreValue)) { continue; }
+            throw new InvalidDataException("Accepted an empty name or one with a colon");
+        }
         var extension=new IgnoreRule(IgnoreRule.KindName.FileExtension,".tmp");
         IgnoreRule[] original=[extension,File("foo"),File("οσ")];
         await Save(new(id,original),original);
@@ -109,7 +118,7 @@ internal static class IgnoreRuleDeltaChecks
         Check.Require((await Send(edit)).Status==ApiResult.Invalid && calls==0 &&
             f.Host.Store!.Pairs.Find(edit.Id)!.Rules.Ignores.SequenceEqual(current),"Old receiver accepted an editor replacement");
         Check.Require((await Send(edit with { OriginalIgnores=null })).IsOk() && calls==1,"Old receiver rejected ordinary CLI input");
-        var empty=PairDraft.IgnoreEdit(edit.Id,"",edit.Ignores!)!;
+        var empty=PairDraft.IgnoreEdit(edit.Id,[],edit.Ignores!)!;
         Check.Require(JsonSerializer.SerializeToElement(empty,ApiWire.Json).GetProperty("originalIgnores").GetArrayLength()==0,"Omitted empty editor baseline");
     }
 

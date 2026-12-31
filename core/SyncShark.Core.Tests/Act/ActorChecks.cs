@@ -191,7 +191,7 @@ internal static partial class ActorChecks
             reader.DownloadBytes = action == "corrupt" ? [3, 2, 1] : bytes;
             var activity=PairActivitySlot.Current.Value=new(); bool observedDownload=false,paused=false;
             reader.Paused = () => {
-                paused = true; lock(activity) observedDownload=activity.Operation is {Kind:PairActivityKind.Download,ReadSide:Side.Remote,WriteSide:Side.Local,BytesTotal:null} op && op.ReadPath==path && op.WritePath==path &&
+                paused = true; lock(activity) observedDownload=activity.Operation is {Kind:PairActivityKind.Download,ReadSide:Side.Remote,WriteSide:Side.Local} op && op.BytesTotal==source.Size && op.ReadPath==path && op.WritePath==path &&
                     op.Reason==Text.Get(row.Local==null?TextKey.ReasonAddLocal:TextKey.ReasonUpdateLocal);
                 Check.Require(activity.Files is [{Operation:Op.Download} work] && work.Path==path && work.Total==source.Size,"Executing download missing");
                 Check.Require(activity.Operation?.FileSize==source.Size,"Download metadata size was not available while the body was paused");
@@ -694,6 +694,12 @@ internal static partial class ActorChecks
         new(nameof(HeldDeletes),HeldDeletes),
         new(nameof(RefusedAndLostReplies),RefusedAndLostReplies),
         new(nameof(ConfirmedBeforeAStop),ConfirmedBeforeAStop),
+        new(nameof(ConflictSavedBeforeItsGroup),ConflictSavedBeforeItsGroup),
+        new(nameof(ConflictSaveRefused),ConflictSaveRefused),
+        new(nameof(ReplacementWaitsForItsSave),ReplacementWaitsForItsSave),
+        new(nameof(StoppedReplacement),StoppedReplacement),
+        new(nameof(LeftOutDuringReplacement),LeftOutDuringReplacement),
+        new(nameof(SavesOfAGroup),SavesOfAGroup),
         new(nameof(FolderDeletedBeforeAStop),FolderDeletedBeforeAStop),
         new(nameof(UnconfirmedRemoval),UnconfirmedRemoval),
         new(nameof(RefusedCustody),RefusedCustody),
@@ -800,6 +806,388 @@ internal static partial class ActorChecks
         Check.Require(Row(sent).Base?.RemoteRev==confirmed.Rev && Row(waiting)==before,$"Recorded at the stop: {Row(sent)}; {Row(waiting)}");
     });
 
+    // Files that both sides have, each with a newer version in Dropbox that the check's provider serves; those that conflict carry the notice of it.
+    private static async Task<Step[]> Newer(PairDef pair,Db db,Provider reader,string[] names,Func<string,bool> conflicts)
+    {
+        byte[] mine=[4];
+        reader.DownloadBytes=[1,2,3];
+        var source=Version(reader.DownloadBytes);
+        foreach(var name in names) File.WriteAllBytes(Path.Combine(pair.LocalRoot,name),mine);
+        await db.Observed.ApplyLocalAsync(pair.Id,names.Select(n=>new LocalSeen(n,LocalStat.Read(Path.Combine(pair.LocalRoot,n)))).ToArray(),null,default);
+        await db.Observed.ApplyRemoteAsync(pair.Id,names.Select(n=>new RemoteSeen(n,source with {Id=n})).ToArray(),null,default);
+        return names.Select(n=>new Step(Op.Download,db.Pairs.Find(pair.Id,PathNames.Key(n))!,Note:conflicts(n) ? nameof(TextKey.InfoNewestRemoteWon) : null)).ToArray();
+    }
+
+    // While another file of its group still runs, a second reader finds the notice of a conflict that is done: in the part that runs beside, in the ordered part, and where one step follows the other.
+    private static Task ConflictSavedBeforeItsGroup() => OnClock(async (pair,db,clock,reader,_) =>
+    {
+        var bin=Path.Combine(pair.LocalRoot,"own-bin");
+        using var second=db.Connect();
+        ItemRow Row(string name)=>second.Find(pair.Id,PathNames.Key(name))!;
+        Actor Logging(Action<string> line)=>new(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(bin),reader,reader,EvenBackoff(),new Loop.RepairChecks.Log(line),clock,()=>{});
+        const string folder="folder", conflict="conflict", held="held";
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot,folder));
+        await db.Observed.ApplyLocalAsync(pair.Id,[new(folder,LocalStat.Read(Path.Combine(pair.LocalRoot,folder)))],null,default);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new(folder,new(true,folder,null,null,0,1))],null,default);
+        List<string> failures=[];
+        foreach(var (place,first) in new (string,Step[])[] { ("",[]), (folder+"/",[new(Op.CreateLocalFolder,Row(folder))]) })
+        {
+            var steps=await Newer(pair,db,reader,[place+conflict,place+held],name=>name==place+conflict);
+            var entered=Signal();
+            var release=Signal();
+            var placed=Signal();
+            var actor=Logging(line=>{ if(line.StartsWith($"Effect\tDownload\t{place+conflict}\t",StringComparison.Ordinal)) placed.TrySetResult(); });
+            reader.Open=(path,_)=>Task.FromResult<Stream>(path=="/"+place+held ? new HeldBody(reader.DownloadBytes!,entered,release.Task) : new MemoryStream(reader.DownloadBytes!));
+            var run=actor.RunAsync([..first,..steps],true,default);
+            try
+            {
+                await Host.HostWaits.Comes("the conflict placed and the other download open",Task.WhenAll(placed.Task,entered.Task),run);
+                using var soon=new CancellationTokenSource(Check.HangLimit);
+                await Until(()=>Row(place+conflict).Base!=null,soon.Token,run);
+                Check.Require(SavedNotice.KeptEntry(Row(place+conflict).LastError) is {} entry && File.ReadAllBytes(Path.Combine(bin,entry,conflict)) is [4],$"The saved notice does not name the replaced version: {Row(place+conflict)}");
+                Check.Require(Row(place+held).Base==null && !run.IsCompleted,"The other download did not run any more");
+            }
+            catch(TimeoutException error) { failures.Add($"'{place}': {error.Message}"); }
+            finally
+            {
+                release.TrySetResult();
+                await run;
+            }
+            Check.Require(new[]{conflict,held}.All(name=>Row(place+name).Base!=null && File.ReadAllBytes(Path.Combine(pair.LocalRoot,place+name)) is [1,2,3]),"The group did not end with both files");
+            Check.Require(SavedNotice.KeptEntry(Row(place+conflict).LastError)!=null && Row(place+held).LastError==null,"The group changed the saved notice, or an ordinary download has one");
+        }
+        reader.Open=null;
+
+        // A file gives way to a folder of its name in Dropbox; the next one of the group is told only after it.
+        string[] files=["first","next"];
+        foreach(var name in files) File.WriteAllBytes(Path.Combine(pair.LocalRoot,name),[5]);
+        await db.Observed.ApplyLocalAsync(pair.Id,files.Select(n=>new LocalSeen(n,LocalStat.Read(Path.Combine(pair.LocalRoot,n)))).ToArray(),null,default);
+        await db.Observed.ApplyRemoteAsync(pair.Id,files.Select(n=>new RemoteSeen(n,new(true,n,null,null,0,1))).ToArray(),null,default);
+        string? found=null;
+        var ordered=Logging(line=>{ if(line.StartsWith("Effect\tDeleteLocal\tnext\t",StringComparison.Ordinal)) found=Row("first").LastError; });
+        await ordered.RunAsync(files.Select(n=>new Step(Op.DeleteLocal,Row(n),Note:nameof(TextKey.InfoTieRemoteWon))).ToArray(),true,default);
+        if(found!=nameof(TextKey.InfoTieRemoteWon)) failures.Add($"One after the other: the reader found '{found}'");
+        Check.Require(files.All(n=>Row(n) is {LastError:nameof(TextKey.InfoTieRemoteWon)} && !File.Exists(Path.Combine(pair.LocalRoot,n))),"A file that gave way kept its place or has no notice");
+        Check.Require(failures.Count==0,string.Join(Environment.NewLine,failures));
+    });
+
+    // Refuses the chosen saves, counted from 1, as a full disk does, and tells of each of the others once it stands.
+    private sealed class RefusingBase(IBaseStore store,Func<int,bool> refuses,Action<int>? saved=null) : IBaseStore
+    {
+        internal readonly List<int> Asked=[];
+        public IAsyncEnumerable<ItemRow> RestoreRowsAsync(string pairId,CancellationToken ct)=>store.RestoreRowsAsync(pairId,ct);
+        public Task ForgetAsync(string pairId,IReadOnlyList<string> keys,CancellationToken ct)=>store.ForgetAsync(pairId,keys,ct);
+        public async Task RecordAsync(string pairId,IReadOnlyList<Recorded> results,CancellationToken ct)
+        {
+            int save;
+            lock(Asked)
+            {
+                Asked.Add(results.Count);
+                save=Asked.Count;
+            }
+            if(refuses(save)) throw new InsufficientSpaceException(new IOException(nameof(RefusingBase)));
+            await store.RecordAsync(pairId,results,ct);
+            saved?.Invoke(save);
+        }
+    }
+
+    // When the save right after the file fails, the result goes with its group: once saved and once told. A failure that lasts ends the batch as a full disk does.
+    private static Task ConflictSaveRefused() => OnClock(async (pair,db,clock,reader,_) =>
+    {
+        List<string> failures=[];
+        foreach(var lasting in new[]{false,true})
+        {
+            string conflict=$"{lasting}-conflict", other=$"{lasting}-other";
+            var steps=await Newer(pair,db,reader,[conflict,other],name=>name==conflict);
+            var store=new RefusingBase(db.Base,save=>lasting ? save>=2 : save==2); // The first save is the one before the replacement.
+            var lines=new ConcurrentQueue<string>();
+            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,store,PcUser.Device(),reader,reader,EvenBackoff(),new Loop.RepairChecks.Log(lines.Enqueue),clock,()=>{});
+            var progress=PairActivitySlot.Current.Value=new();
+            progress.Phase=new(PairActivityKind.Apply,PlannedChanges:steps.Length,ProcessedChanges:0);
+            bool ended=false;
+            try { await actor.RunAsync(steps,true,default); }
+            catch(InsufficientSpaceException) { ended=true; }
+            finally { PairActivitySlot.Current.Value=null; }
+            void Require(bool holds,string what)
+            {
+                if(!holds) failures.Add($"{(lasting ? "Lasting" : "Once")}: {what}");
+            }
+            var row=db.Pairs.Find(pair.Id,PathNames.Key(conflict))!;
+            var notices=new List<Notice>();
+            await foreach(var notice in db.Notices.NoticesAsync(pair.Id,default)) notices.Add(notice);
+            Require(ended==lasting,ended ? "the batch ended" : "a failed save of the group was not told");
+            Require(store.Asked.SequenceEqual([1,1,2]),"saves of "+string.Join(", ",store.Asked));
+            Require(notices.Count(n=>n.Path==conflict)==(lasting ? 0 : 1) && (SavedNotice.KeptEntry(row.LastError)==null)==lasting && (row.Base==null)==lasting,$"the row is {row}");
+            Require(lines.Count(line=>line.StartsWith($"Effect\tDownload\t{conflict}\t",StringComparison.Ordinal))==1,"the file was not told once");
+            Require(lines.Count(line=>line.StartsWith($"Stage\t{nameof(IBaseStore.RecordAsync)}\t{conflict}\t",StringComparison.Ordinal) && line.Contains(nameof(RefusingBase),StringComparison.Ordinal))==1,"the failed save is not in the log");
+            Require(!lines.Any(line=>line.StartsWith("Failed\t",StringComparison.Ordinal)),"the file counts as failed");
+            Require(progress.Phase?.ProcessedChanges==steps.Length,$"counted {progress.Phase?.ProcessedChanges}");
+        }
+        Check.Require(failures.Count==0,string.Join(Environment.NewLine,failures));
+    });
+
+    private static readonly byte[] Mine=[4];
+    // The steps in which something of the PC gives way in a conflict: a file to a newer file that is downloaded or comes from the bin, a folder to a file, and a file to a folder.
+    private static async Task<Step[]> Losing(PairDef pair,Db db,Provider reader,ILocalFiles files,string prefix)
+    {
+        reader.DownloadBytes=[1,2,3];
+        byte[] old=[9,9];
+        string file=prefix+"file", kept=prefix+"kept", folder=prefix+"folder", taken=prefix+"taken";
+        var newer=Version(reader.DownloadBytes) with {Modified=DateTimeOffset.UtcNow.AddHours(-1).ToUnixTimeSeconds()};
+        var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,files,reader,reader,EvenBackoff(),new Sink(),TimeProvider.System,()=>{});
+        async Task Write(string name,byte[] bytes)
+        {
+            var full=Path.Combine(pair.LocalRoot,name);
+            File.WriteAllBytes(full,bytes);
+            File.SetLastWriteTimeUtc(full,DateTime.UtcNow.AddHours(-2));
+            await Seen(pair,db,name);
+        }
+        Task Remote(string name,RemoteFacts? facts)=>db.Observed.ApplyRemoteAsync(pair.Id,[new(name,facts is null ? null : facts with {Id=name})],null,default);
+        Task Run(Op op,string name)=>actor.RunAsync([new(op,db.Pairs.Find(pair.Id,PathNames.Key(name))!)],true,default);
+
+        await Write(file,old);
+        await Remote(file,Version(old));
+        await Run(Op.Record,file);
+        await Write(file,Mine);
+        await Remote(file,newer);
+
+        await Write(kept,reader.DownloadBytes);
+        await Remote(kept,newer);
+        await Run(Op.Record,kept);
+        await Remote(kept,null);
+        await Run(Op.DeleteLocal,kept);
+        await Write(kept,Mine);
+        await Remote(kept,newer);
+
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot,folder));
+        await Seen(pair,db,folder);
+        await Write(folder+"/inside",Mine);
+        await Remote(folder,newer);
+
+        await Write(taken,Mine);
+        await Remote(taken,new(true,taken,null,null,0,1));
+
+        var steps=new[]{file,kept,folder,taken}.Select(name=>Decided(db,pair,name)).ToArray();
+        Check.Require(steps.Select(s=>s.Op).SequenceEqual([Op.Download,Op.Download,Op.Download,Op.DeleteLocal]) && steps.All(s=>NoticeKeys.ReplacedLocal(s.Note)),"The steps are not the four conflicts: "+string.Join(", ",steps.Select(s=>$"{s.Op} {s.Note}")));
+        return steps;
+    }
+    private static Task Seen(PairDef pair,Db db,string name)=>db.Observed.ApplyLocalAsync(pair.Id,[new(name,LocalStat.Read(Path.Combine(pair.LocalRoot,name)))],null,default);
+    private static Step Decided(Db db,PairDef pair,string name)=>SyncShark.Core.Decide.Decider.For(new(db.Pairs.Find(pair.Id,PathNames.Key(name))!,null,DateTimeOffset.UtcNow,null,false,null,null,EvenBackoff().CaseRenameSuffix));
+    // Collects what does not hold for this step, so that one run tells of all steps.
+    private static Action<bool,string> Requires(List<string> failures,Step step)=>(holds,what)=>
+    {
+        if(!holds) failures.Add($"{step.Row.Path}: {what}");
+    };
+    // Whether the bin holds the version of Dropbox for this step, so that nothing is downloaded for it.
+    private static bool FromBin(Step step)=>step.Row.Path.EndsWith("kept",StringComparison.Ordinal);
+    // Whether the version of the PC stands in its place, unchanged.
+    private static bool Stands(PairDef pair,Step step)
+    {
+        var full=Path.Combine(pair.LocalRoot,step.Row.Path);
+        if(step.Row.Local!.IsFolder) full=Path.Combine(full,"inside");
+        return File.Exists(full) && File.ReadAllBytes(full).SequenceEqual(Mine);
+    }
+    // Whether the PC holds what Dropbox has; a file that gives way to a folder has only left its place.
+    private static bool Replaced(PairDef pair,Step step)
+    {
+        var full=Path.Combine(pair.LocalRoot,step.Row.Path);
+        return step.Op==Op.DeleteLocal ? !Path.Exists(full) : File.Exists(full) && File.ReadAllBytes(full) is [1,2,3];
+    }
+
+    // While the database takes no save, what loses a conflict stays in its place; the same step carries the change and its notice once it does.
+    private static Task ReplacementWaitsForItsSave() => OnClock(async (pair,db,clock,reader,_) =>
+    {
+        var files=PcUser.Device(Path.Combine(pair.LocalRoot,"own-bin"));
+        List<string> failures=[];
+        foreach(var step in await Losing(pair,db,reader,files,""))
+        {
+            var Require=Requires(failures,step);
+            ItemRow Row()=>db.Pairs.Find(pair.Id,step.Row.Key)!;
+            int downloads=reader.Downloads;
+            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,new RefusingBase(db.Base,save=>save==1),files,reader,reader,EvenBackoff(),new Sink(),clock,()=>{});
+            bool ended=false;
+            try
+            {
+                await actor.RunAsync([step],true,default);
+            }
+            catch(InsufficientSpaceException)
+            {
+                ended=true;
+            }
+            Require(ended,"the refused save did not end the batch");
+            Require(Stands(pair,step),"the version of the PC left its place");
+            Require(Row()==step.Row,$"the row changed: {Row()}");
+            if(!Stands(pair,step)) continue;
+            await actor.RunAsync([step],true,default);
+            Require(Replaced(pair,step),"the next try did not carry the change");
+            Require(!FromBin(step) || reader.Downloads==downloads,"the version did not come from the bin");
+            Require(SavedNotice.Read(Row().LastError).Reason==step.Note,$"the notice is {Row().LastError}");
+        }
+        Check.Require(failures.Count==0,string.Join(Environment.NewLine,failures));
+    });
+
+    // A stop right after the save, and one after the version of the PC went to the bin. What the database then holds decides for Dropbox's version again, and nothing is deleted or sent there.
+    private static Task StoppedReplacement() => OnClock(async (pair,db,clock,reader,_) =>
+    {
+        var bin=Path.Combine(pair.LocalRoot,"own-bin");
+        List<string> failures=[];
+        foreach(var left in new[]{false,true})
+        {
+            foreach(var step in await Losing(pair,db,reader,PcUser.Device(bin),left ? "left-" : "saved-"))
+            {
+                var Require=Requires(failures,step);
+                int downloads=reader.Downloads;
+                using var stop=new CancellationTokenSource();
+                // The bin tells of a file it has taken before the new one is put in place.
+                var told=new Loop.RepairChecks.Log(line=>
+                {
+                    if(!left || !line.Contains(nameof(ILocalFiles.Recycle),StringComparison.Ordinal)) return;
+                    stop.Cancel();
+                    stop.Token.ThrowIfCancellationRequested();
+                });
+                // A folder's items are saved after they went and before the file comes; after a file that gave way comes the save of its notice.
+                var store=new RefusingBase(db.Base,save=>left && step.Op==Op.DeleteLocal && save>1,save=>
+                {
+                    if(save==(left ? 2 : 1)) stop.Cancel();
+                });
+                var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,store,new LocalWrites(told) {RecoveryRoot=bin},reader,reader,EvenBackoff(),new Sink(),clock,()=>{});
+                bool ended=false;
+                try
+                {
+                    await actor.RunAsync([step],true,stop.Token);
+                }
+                catch(Exception e) when(e is OperationCanceledException or InsufficientSpaceException)
+                {
+                    ended=true;
+                }
+                Require(ended,"the step was not stopped");
+                Require(left ? !Path.Exists(Path.Combine(pair.LocalRoot,step.Row.Path)) : Stands(pair,step),"the stop came at another place");
+
+                await using var reopened=await Db.OpenAsync(Path.Combine(pair.LocalRoot,"fixture.db"),default,clock);
+                var row=reopened.Pairs.Find(pair.Id,step.Row.Key)!;
+                Require(row with {Tries=step.Row.Tries}==step.Row,$"the save changed more than the tries: {row}");
+                if(left) await Seen(pair,reopened,step.Row.Path);
+                var again=Decided(reopened,pair,step.Row.Path);
+                Require(left ? again.Op==(step.Op==Op.DeleteLocal ? Op.CreateLocalFolder : Op.Download) : again.Op==step.Op && again.Note==step.Note,$"decided again: {again.Op} {again.Note}");
+                var next=new Actor(pair,()=>new(pair,DriveType.Fixed),reopened.Observed,reopened.Base,PcUser.Device(bin),reader,reader,EvenBackoff(),new Sink(),clock,()=>{});
+                await next.RunAsync([again],true,default);
+                Require(again.Op==Op.CreateLocalFolder ? Directory.Exists(Path.Combine(pair.LocalRoot,step.Row.Path)) : Replaced(pair,step),"the version of Dropbox is not in its place");
+                Require(!FromBin(step) || reader.Downloads==downloads,"the version did not come from the bin");
+            }
+        }
+        Check.Require(reader.Deletes.Count==0,"Something was deleted in Dropbox");
+        Check.Require(failures.Count==0,string.Join(Environment.NewLine,failures));
+    });
+
+    // A folder is set to Not synced while the version that replaces something in it is still read, from Dropbox or from the bin, or while the row is saved right before the replacement.
+    // What stands on the PC stays, without a notice and without a next try. Once the folder syncs again, and under rules that then stay the same, the same conflict goes through.
+    private static Task LeftOutDuringReplacement() => OnClock(async (pair,db,clock,reader,_) =>
+    {
+        var bin=Path.Combine(pair.LocalRoot,"own-bin");
+        string[] InBin()=>[..new RecycleBinReader().RecoveredVersions(bin).Order(StringComparer.Ordinal)];
+        List<string> failures=[];
+        foreach(var saving in new[]{false,true})
+        {
+            var folder=saving ? "saving" : "reading";
+            Directory.CreateDirectory(Path.Combine(pair.LocalRoot,folder));
+            foreach(var step in (await Losing(pair,db,reader,PcUser.Device(bin),folder+"/")).Where(s=>s.Op==Op.Download))
+            {
+                var Require=Requires(failures,step);
+                ItemRow Row()=>db.Pairs.Find(pair.Id,step.Row.Key)!;
+                var rules=db.Pairs.Find(pair.Id)!;
+                async Task Save(params Exclusion[] left)
+                {
+                    clock.AdvanceSave();
+                    await db.Pairs.SetRulesAsync(pair.Id,now=>now with {Exclusions=left},default);
+                    rules=db.Pairs.Find(pair.Id)!;
+                }
+                bool leftOut=false;
+                void LeaveOut()
+                {
+                    if(leftOut) return;
+                    leftOut=true;
+                    Task.Run(()=>Save(new Exclusion(folder))).GetAwaiter().GetResult();
+                }
+                TaskCompletionSource entered=Signal(), release=Signal();
+                reader.Open=(_,_)=>Task.FromResult<Stream>(new HeldBody([1,2,3],entered,release.Task));
+                int downloads=reader.Downloads;
+                var before=InBin();
+                var lines=new ConcurrentQueue<string>();
+                var store=new RefusingBase(db.Base,_=>false,_=>
+                {
+                    if(saving) LeaveOut();
+                });
+                var actor=new Actor(pair,()=>new(rules,DriveType.Fixed),db.Observed,store,PcUser.Device(bin),reader,reader,EvenBackoff(),new Loop.RepairChecks.Log(lines.Enqueue),clock,()=>{});
+                // The version in the bin is shown as a move before its bytes are checked.
+                PairActivitySlot.Current.Value=new(()=>
+                {
+                    if(!saving && PairActivitySlot.Current.Value?.Operation is {Kind:PairActivityKind.Move}) LeaveOut();
+                });
+                try
+                {
+                    var run=actor.RunAsync([step],true,default);
+                    try
+                    {
+                        if(!saving && !FromBin(step))
+                        {
+                            using var watchdog=new CancellationTokenSource(Check.HangLimit);
+                            await Until(()=>entered.Task.IsCompleted,watchdog.Token,run);
+                            LeaveOut();
+                        }
+                    }
+                    finally
+                    {
+                        release.SetResult();
+                        await run;
+                    }
+                    Require(leftOut,"no rule was saved meanwhile");
+                    Require(Stands(pair,step),"the version of the PC left its place");
+                    Require(InBin().SequenceEqual(before),"the bin changed");
+                    Require(!Directory.EnumerateFiles(pair.LocalRoot).Any(file=>StageNames.IsStage(Path.GetFileName(file))),"the download was left behind");
+                    // Only the save before the replacement, when the rule came after it, has counted a try.
+                    Require(Row()==step.Row with {Tries=step.Row.Tries+(saving ? 1 : 0)},$"the row is {Row()}");
+                    Require(!await db.Notices.NoticesAsync(pair.Id,default).AnyAsync(notice=>notice.Path==step.Row.Path),"a notice stands");
+                    Require(lines.Count(line=>line.Contains(step.Row.Path,StringComparison.Ordinal))==1 && lines.Any(line=>line.Contains($"{nameof(Op.Download)}\t{step.Row.Path}\t",StringComparison.Ordinal) && line.Contains(nameof(RecordKind.Refused),StringComparison.Ordinal)),"the log says "+string.Join(" | ",lines));
+                    var later=clock.GetUtcNow().AddYears(1).ToUnixTimeMilliseconds();
+                    Require(DueBatch.Read(db,pair.Id,later,int.MaxValue,default).Batch.Rows.All(row=>row.Key!=step.Row.Key),"a left-out item is due again");
+                    if(!Stands(pair,step)) continue;
+
+                    await Save();
+                    var again=Decided(db,pair,step.Row.Path);
+                    Require(again.Op==step.Op && again.Note==step.Note,$"decided again: {again.Op} {again.Note}");
+                    await actor.RunAsync([again],true,default);
+                    Require(Replaced(pair,step),"the same conflict did not go through under unchanged rules");
+                    Require(SavedNotice.Read(Row().LastError).Reason==step.Note,$"the notice is {Row().LastError}");
+                    Require(reader.Downloads-downloads==(FromBin(step) ? 0 : 2),$"{reader.Downloads-downloads} downloads");
+                }
+                finally
+                {
+                    PairActivitySlot.Current.Value=null;
+                    reader.Open=null;
+                    await Save();
+                }
+            }
+        }
+        Check.Require(reader.Deletes.Count==0 && reader.Moves.Count==0,"Something was sent to Dropbox");
+        Check.Require(failures.Count==0,string.Join(Environment.NewLine,failures));
+    });
+
+    // Ordinary downloads are saved together, however many they are and although they replace a file; each conflict among them costs two saves more, one before the replacement and one for its notice.
+    private static Task SavesOfAGroup() => OnClock(async (pair,db,_,reader,engine) =>
+    {
+        async Task<int> Commits(string name,int ordinary,int conflicts)
+        {
+            var steps=await Newer(pair,db,reader,Enumerable.Range(0,ordinary+conflicts).Select(i=>$"{name}-{i}").ToArray(),file=>int.Parse(file[(name.Length+1)..],System.Globalization.CultureInfo.InvariantCulture)>=ordinary);
+            int commits=0;
+            await Harness.SqlTrace.TraceOpened(sql=>{ if(sql.StartsWith("COMMIT",StringComparison.OrdinalIgnoreCase)) Interlocked.Increment(ref commits); },()=>engine(()=>{}).RunAsync(steps,true,default));
+            Check.Require(steps.All(s=>db.Pairs.Find(pair.Id,s.Row.Key) is {Base:not null} row && (row.LastError==null)==(s.Note==null)),"A download was not saved, or a notice is missing");
+            return commits;
+        }
+        var saves=(await Commits("ten",10,0),await Commits("forty",40,0),await Commits("mixed",10,10));
+        Console.WriteLine($"Saves of a group: 10 ordinary {saves.Item1}, 40 ordinary {saves.Item2}, 10 ordinary and 10 conflicts {saves.Item3}");
+        Check.Require(saves is (1,1,21),$"Saves of 10 and 40 ordinary downloads and of 10 with 10 conflicts: {saves}");
+    });
+
     // Dropbox confirms the deletion of a folder while the pair is being stopped: the folder's record goes with it.
     private static Task FolderDeletedBeforeAStop() => OnClock(async (pair,db,clock,writer,engine) =>
     {
@@ -858,7 +1246,7 @@ internal static partial class ActorChecks
             var count = 0;
             await foreach (var n in db.Notices.NoticesAsync(vetoPair.Id,default)) {
                 Check.Require(RecycleRefusal.BoundHash(vetoPair,n.Item,n.Argument) == refused, "Refusal bound the wrong bytes");
-                count++; Check.Require(SyncShark.Host.Render.Reason(n,vetoPair).Contains("the private recovery bin is not available"), "Missing custody refusal reason");
+                count++; Check.Require(SyncShark.Host.Render.Reason(n,vetoPair).Contains("couldn't move it to the private recovery bin"), "Missing custody refusal reason");
             }
             Check.Require(count == 1 && (await File.ReadAllBytesAsync(leaf)).SequenceEqual(bytes),
                 "Custody refusal did not keep the original and report why");
@@ -1041,6 +1429,7 @@ internal static partial class ActorChecks
         }
         byte[] original=[1,2,3,4], replacement=[8,7,6,5,4];
         var first=Rev("first",original); var next=Rev("next",replacement);
+        bool Staged()=>Directory.EnumerateFiles(dir.FullName).Any(p=>StageNames.IsStage(Path.GetFileName(p)));
         async Task Overlap(string d,bool keep)
         {
             using var timeout=new CancellationTokenSource(Check.HangLimit); var watch=timeout.Token;
@@ -1062,7 +1451,16 @@ internal static partial class ActorChecks
             var run=actor.RunAsync(selected,true,watch,true);
             try { await Until(()=>LocalFacts.IsPointer(Row(r).Local) && Row(r).Base is {} b && b.RemoteRev==first.Rev && b.RemoteHash==first.Hash && Info(r).Disk==0,watch,run); }
             finally { release.TrySetResult(); await run; provider.Open=null; provider.Delete=null; provider.BeforeFresh=null; }
-            Check.Require(File.ReadAllBytes(Full(d)).SequenceEqual(replacement) && Row(d).Base?.RemoteRev==next.Rev && (keep || Row(other).Base?.RemoteRev==next.Rev && File.ReadAllBytes(Full(other)).SequenceEqual(replacement)) && remoteX==null && read.Find(pair.Id,PathNames.Key(x))?.Base==null && provider.History[first.Rev!].SequenceEqual(original) && !Directory.EnumerateFiles(dir.FullName).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"Joined batch did not preserve custody or record completed effects");
+            Check.Require(File.ReadAllBytes(Full(d)).SequenceEqual(replacement),$"Joined batch did not install the decided bytes of {d}");
+            Check.Require(Row(d).Base?.RemoteRev==next.Rev,$"Joined batch did not record the decided revision of {d}");
+            Check.Require(keep || Row(other).Base?.RemoteRev==next.Rev,$"Joined batch did not record the decided revision of the second download {other}");
+            Check.Require(keep || File.ReadAllBytes(Full(other)).SequenceEqual(replacement),$"Joined batch did not install the decided bytes of the second download {other}");
+            Check.Require(remoteX==null,$"Joined batch did not delete {x} in Dropbox");
+            Check.Require(read.Find(pair.Id,PathNames.Key(x))?.Base==null,$"Joined batch did not clear the base of {x}");
+            Check.Require(provider.History[first.Rev!].SequenceEqual(original),$"Joined batch changed the history of {first.Rev}");
+            // Windows can still end its last fetch when the bytes are there; a stage that is let go then disappears.
+            if(keep) await Until(()=>!Staged(),watch,awaited:"no visible stage left behind after the hydration");
+            else Check.Require(!Staged(),"Joined batch left a visible stage behind after the download");
             provider.Deletes.Clear();
         }
         try
@@ -1073,6 +1471,8 @@ internal static partial class ActorChecks
                 // Interrupt hydration after a page to leave a real, partly resident placeholder.
                 int page=Environment.SystemPageSize; byte[] partialBytes=RandomNumberGenerator.GetBytes(2*page);
                 var partial=Rev("partial",partialBytes); bool interrupt=false;
+                CancellationToken fetchToken=default;
+
                 long connection=CloudFiles.CfConnectSyncRoot(dir.FullName,(request,path,identity,at,n)=>
                 {
                     var relative=Path.GetRelativePath(dir.FullName,path).Replace(Path.DirectorySeparatorChar,'/');
@@ -1086,7 +1486,7 @@ internal static partial class ActorChecks
                         if(n>prefix) CloudFiles.CfExecute(request,at+prefix,n-prefix,null);
                     }
                     else if(identity?.Rev=="mixed") CloudFiles.CfExecute(request,at,n,new byte[n]);
-                    else actor.FetchAsync(request,relative,identity,at,n,default).GetAwaiter().GetResult();
+                    else actor.FetchAsync(request,relative,identity,at,n,fetchToken).GetAwaiter().GetResult();
                     Trace("end");
                 },_=>{},new Sink());
                 try
@@ -1188,6 +1588,27 @@ internal static partial class ActorChecks
                     Check.Require(Info(leaf) is {Disk:0,Version.Rev:"first"} && Row(leaf).Local==before && provider.Downloads==downloads && provider.Deletes.Count==0,"Recovery rewrote a row or transferred a version");
                     await Observe(leaf,next); await Run(Op.PlaceOnline,leaf);
                     Check.Require(Info(leaf) is {Disk:0,Version.Rev:"next"},"Remote edit did not refresh pointer");
+
+                    // In a conflict an online-only file names Dropbox's version only once the database has taken a save.
+                    const string tied="tied";
+                    await Observe(tied,first);
+                    await Run(Op.PlaceOnline,tied);
+                    await Observe(tied,next);
+                    var losing=new Step(Op.PlaceOnline,Row(tied),Note:nameof(TextKey.InfoTieRemoteWon));
+                    var waiting=new Actor(pair,()=>scope,db.Observed,new RefusingBase(db.Base,save=>save==1),PcUser.Device(),provider,provider,settings,log,TimeProvider.System,()=>{});
+                    bool refusedSave=false;
+                    try
+                    {
+                        await waiting.RunAsync([losing],true,default,true);
+                    }
+                    catch(InsufficientSpaceException)
+                    {
+                        refusedSave=true;
+                    }
+                    Check.Require(refusedSave && Info(tied).Version?.Rev=="first" && Row(tied)==losing.Row,$"An online-only file changed although its save was refused: {Info(tied)}; {Row(tied)}");
+                    await waiting.RunAsync([losing],true,default,true);
+                    Check.Require(Info(tied) is {Disk:0,Version.Rev:"next"} && Row(tied).LastError==losing.Note,$"The next try did not carry the change and its notice: {Info(tied)}; {Row(tied)}");
+
                     // A failed incoming Keep leaves the old revision named; success changes bytes, Record and identity together.
                     // A changed-revision Keep after a started download waits for it; the full disk that download finds stops the Keep before it starts.
                     const string started="started", kept0="keep-after-full"; await Observe(kept0,next); await Run(Op.PlaceOnline,kept0); await Observe(kept0,first);
@@ -1264,6 +1685,90 @@ internal static partial class ActorChecks
                     catch(Exception e) when(InsufficientSpaceException.IsDiskFull(e)) { }
                     provider.Open=null; await Run(Op.DeleteLocal,ranged);
                     Check.Require(!File.Exists(Full(ranged)) && InBin(rangeHandle,partialBytes),"Partly resident version did not reach the private recovery bin intact");
+
+                    // A partly read online-only file gives way to a folder of its name: its version goes to the bin, and its notice is saved while the next deletion waits to hydrate.
+                    const string conflict="conflict";
+                    const string nextName="next";
+                    string[] names=[conflict,nextName];
+                    using var conflictTimeout=new CancellationTokenSource(Check.HangLimit);
+                    var conflictWatch=conflictTimeout.Token;
+                    fetchToken=conflictWatch;
+                    try
+                    {
+                        foreach(var name in names)
+                        {
+                            CloudFiles.CfCreatePlaceholders(dir.FullName,name,(partial.Rev!,partial.Hash!,partial.Size),DateTimeOffset.FromUnixTimeSeconds(partial.Modified));
+                        }
+
+                        interrupt=true;
+                        try
+                        {
+                            foreach(var name in names)
+                            {
+                                try
+                                {
+                                    await File.ReadAllBytesAsync(Full(name),conflictWatch);
+                                    throw new InvalidDataException("Expected an interrupted partial read");
+                                }
+                                catch(IOException)
+                                {
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            interrupt=false;
+                        }
+
+                        foreach(var name in names)
+                        {
+                            var partlyDisk=Info(name).Disk;
+                            Check.Require(LocalFacts.IsPointer(LocalStat.Read(Full(name))) && partlyDisk>0 && partlyDisk<partial.Size,"The file was not left as a partly read pointer: "+name);
+                            await Observe(name,new(true,name,null,null,0,1));
+                        }
+
+                        var steps=names.Select(name=>SyncShark.Core.Decide.Decider.For(new(Row(name),pair.Rules.FirstSyncs.FirstOrDefault(),DateTimeOffset.UtcNow,null,false,null,provider.Clock,settings.CaseRenameSuffix))).ToArray();
+                        Check.Require(steps.All(s=>s.Op==Op.DeleteLocal && s.Note==nameof(TextKey.InfoTieRemoteWon)),"The steps are not the replacement by a folder of each file: "+string.Join(", ",steps.Select(s=>$"{s.Op} {s.Note}")));
+
+                        var heldEntered=Signal();
+                        var release=Signal();
+                        provider.Admit=async (path,ct)=>{
+                            if(path=="/next")
+                            {
+                                heldEntered.TrySetResult();
+                                await release.Task.WaitAsync(ct);
+                            }
+                        };
+
+                        using var conflictHandle=Track(conflict);
+                        var run=actor.RunAsync(steps,true,conflictWatch);
+                        try
+                        {
+                            await Host.HostWaits.Comes("the next deletion waits to hydrate",heldEntered.Task,run);
+                            Check.Require(SavedNotice.Read(Row(conflict).LastError).Reason==nameof(TextKey.InfoTieRemoteWon),"The notice is not saved while the next deletion runs: "+Row(conflict).LastError);
+                        }
+                        finally
+                        {
+                            provider.Admit=null;
+                            release.TrySetResult();
+                            try
+                            {
+                                await run;
+                            }
+                            catch(Exception e) when(conflictWatch.IsCancellationRequested)
+                            {
+                                throw new TimeoutException($"Not within {Check.HangLimit}: the held deletion ends",e);
+                            }
+                        }
+
+                        Check.Require(names.All(name=>!File.Exists(Full(name)) && Row(name) is { LastError:nameof(TextKey.InfoTieRemoteWon), Base:null }),"A replaced file kept its place or lost its notice");
+                        Check.Require(InBin(conflictHandle,partialBytes),"The partly read version did not reach the bin");
+                    }
+                    finally
+                    {
+                        fetchToken=default;
+                        provider.Admit=null;
+                    }
 
                     foreach(var folder in new[]{"replace","locked"})
                     {

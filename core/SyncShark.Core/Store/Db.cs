@@ -35,14 +35,7 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
     /// <summary>Returns the saved drive preferences by account.</summary>
     public IReadOnlyDictionary<string, DrivePreference>? Drives => settings.Drives;
 
-    /// <summary>Persists or removes a drive preference for one account.</summary>
-    public Task SetDriveAsync(string account, DrivePreference? preference, CancellationToken ct) => Write(c => {
-        preference = preference?.Validate();
-        if (c.Settings.Drives?.GetValueOrDefault(account) == preference) return c.Settings;
-        var drives = new Dictionary<string, DrivePreference>(c.Settings.Drives ?? new Dictionary<string, DrivePreference>());
-        if (preference == null) drives.Remove(account); else drives[account] = preference;
-        return c.Settings = c.Settings with { Drives = drives.Count == 0 ? null : drives };
-    }, ct);
+    Task IDrivePreferences.SetDriveAsync(string account, DrivePreference? preference, CancellationToken ct) => this.SetDriveAsync(account, preference, ct);
 
     /// <summary>After physical trim or empty, remove hints whose entry is no longer available.</summary>
     public Task PruneRecoveryAsync(Func<string, bool> retained, CancellationToken ct) => Write(c =>
@@ -192,7 +185,8 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         c.Transaction = null;
     }
 
-    internal async Task<T> Write<T>(Func<StoreConnection, Task<T>> run, CancellationToken ct, StoreConnection? existing = null, Action<T>? publish = null)
+    // stands: whether the database holds what this write asked for. It is asked only after a commit that ended with an error.
+    internal async Task<T> Write<T>(Func<StoreConnection, Task<T>> run, CancellationToken ct, StoreConnection? existing = null, Action<T>? publish = null, Func<StoreConnection, bool>? stands = null)
     {
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -210,7 +204,15 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
             {
                 var result = await run(c).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                if (ReferenceEquals(c.Settings, saved)) Commit(c, tx);
+                if (ReferenceEquals(c.Settings, saved))
+                {
+                    try { Commit(c, tx); }
+                    // An open transaction would read its own unsaved rows. An error inside this filter counts as no, and the commit's error goes on.
+                    catch (SqliteException error) when (tx.Connection == null && stands?.Invoke(c) == true)
+                    {
+                        Log.Result(nameof(Commit), error.GetType().Name);
+                    }
+                }
                 else await CommitSettings(c, tx, saved, now.UtcDateTime).ConfigureAwait(false);
                 if (result is not null) publish?.Invoke(result);
                 return result;
@@ -233,7 +235,8 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         bool replaced = false;
         try
         {
-            if (stamp == saved.SaveTimestamp) throw new IOException(nameof(SettingsFile.SaveTimestamp));
+            // Only a stamp that is new to the database proves this save below; memory can lack one whose outcome stayed unknown.
+            if (stamp == (string?)c.Scalar(SqlKey.SettingsSaveTimestamp)) throw new IOException(nameof(SettingsFile.SaveTimestamp));
             await candidate.ReplaceAsync(settingsPath, saved).ConfigureAwait(false);
             replaced = true;
             c.Exec(SqlKey.SetSettingsSaveTimestamp, ("v", stamp));
@@ -242,7 +245,7 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             // Android's directory sync fails after its rename; the backup then already holds the committed settings.
-            throw RollbackSettings(c, tx, replaced || error is ItemFailedException ? candidate : null, error);
+            if (RollbackSettings(c, tx, replaced || error is ItemFailedException ? candidate : null, error) is { } failed) throw failed;
         }
         settings = candidate;
         SettingsFile.Confirm(settingsPath, Log);
@@ -255,18 +258,23 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         {
             // SQLite ends the transaction itself on a full disk. The driver's rollback then fails and, on dispose, would replace this error.
             if (SQLitePCL.raw.sqlite3_get_autocommit(c.Connection.Handle!) != 0)
+            {
                 try { tx.Rollback(); } catch (SqliteException) { }
+                c.Transaction = null;
+            }
             throw;
         }
     }
 
-    private Exception RollbackSettings(StoreConnection c, SqliteTransaction tx, SettingsFile? live, Exception error)
+    // Gives no error when the database holds the stamp of this very save: it took effect although its commit reported an error.
+    private Exception? RollbackSettings(StoreConnection c, SqliteTransaction tx, SettingsFile? live, Exception error)
     {
+        var current = settings;
         try
         {
             if (tx.Connection != null) tx.Rollback();
             c.Transaction = null;
-            if (live != null) settings = SettingsFile.Recover(settingsPath, live, (string?)c.Scalar(SqlKey.SettingsSaveTimestamp), null);
+            if (live != null) current = SettingsFile.Recover(settingsPath, live, (string?)c.Scalar(SqlKey.SettingsSaveTimestamp), null);
         }
         catch (Exception rollback) when (rollback is not OutOfMemoryException)
         {
@@ -274,6 +282,8 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
             return new ItemFailedException(settingsPath, TextKey.RequestFailed, new AggregateException(error, rollback));
         }
         Log.Result(nameof(CommitSettings), error.GetType().Name);
+        if (live != null && ReferenceEquals(current, live)) return null;
+        settings = current;
         if (SqliteFull.Normalize(error) is { } full) return full;
         // The unacknowledged feed page or unrecorded action owns retry, not the settings file.
         if (c.SettingsSources != null)
@@ -283,21 +293,8 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         return new ItemFailedException(settingsPath, TextKey.SettingsSaveFailed, error);
     }
 
-    internal Task<T> Write<T>(Func<StoreConnection, T> run, CancellationToken ct, Action<T>? publish = null) =>
-        Write<T>(c => Task.FromResult(run(c)), ct, publish: publish);
-    /// <summary>Commits app settings together with any newly actionable name notices; a null choice keeps the saved one.</summary>
-    public Task SetAppSettingsAsync(bool fixWindowsNames, ThemeMode? theme, StatusIconStyle? statusIcons, int? recycleBinTrimDays,
-        CancellationToken ct, IEnumerable<string>? turnedOn = null, bool? mobileData = null, bool? pinFilesHeader = null, bool? magicCapsule = null,
-        string? deviceName = null) => Write(c => {
-        var next = c.Settings with { FixWindowsNames = fixWindowsNames, Theme = theme ?? c.Settings.Theme, StatusIcons = statusIcons ?? c.Settings.StatusIcons,
-            RecycleBinTrimDays = recycleBinTrimDays ?? c.Settings.RecycleBinTrimDays, MobileData = mobileData ?? c.Settings.MobileData,
-            PinFilesHeader = pinFilesHeader ?? c.Settings.PinFilesHeader, MagicCapsule = magicCapsule ?? c.Settings.MagicCapsule,
-            DeviceName = deviceName ?? c.Settings.DeviceName };
-        if (next == c.Settings) return c.Settings;
-        c.Settings = next;
-        foreach (var id in turnedOn ?? []) PairStore.NameNoticesDue(c, id);
-        return c.Settings;
-    }, ct);
+    internal Task<T> Write<T>(Func<StoreConnection, T> run, CancellationToken ct, Action<T>? publish = null, Func<StoreConnection, bool>? stands = null) =>
+        Write<T>(c => Task.FromResult(run(c)), ct, publish: publish, stands: stands);
     internal async IAsyncEnumerable<T> Stream<T>(SqlKey sql, Func<SqliteDataReader, T> map, (string, object? )[] args, [EnumeratorCancellation] CancellationToken ct)
     {
         using var c = Connect();

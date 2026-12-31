@@ -9,15 +9,12 @@ internal static class SettingsFileChecks
 {
     private static readonly DateTimeOffset Since = DateTimeOffset.UnixEpoch.AddDays(3);
 
-    public static async Task Run()
-    {
-        foreach (var check in new Func<string, Task>[] { Selection, SurvivesRestart, PreservesMobileData, KeepsOtherPlatforms, ReadsHarmonyOsFile, RepairState, Migration, DriveTypeMigration, NoticeMigration, UnstampedPairs, Refusals, EngineMove, FileMove, Remove, FailedSave, FailedCommit, InterruptedSave, StampCollision, LaunchAppearanceSaved, DefaultRulesOnce })
+    public static Task Run() => Check.All([.. new Func<string, Task>[] { DefaultRulesOnce, Selection, SurvivesRestart, PreservesMobileData, KeepsOtherPlatforms, ReadsHarmonyOsFile, RepairState, Migration, DriveTypeMigration, NoticeMigration, UnstampedPairs, Refusals, EngineMove, FileMove, Remove, FailedSave, FailedCommit, CommitWithAnError, SavedWithAnError, AddedWithAnError, SavedCost, InterruptedSave, StampCollision, UnknownStamp, LaunchAppearanceSaved }.Select(check => new Check(check.Method.Name, async () =>
         {
             var temp = Directory.CreateTempSubdirectory();
             try { await check(temp.FullName); }
             finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
-        }
-    }
+        }))]);
 
     private static async Task Selection(string root)
     {
@@ -34,10 +31,12 @@ internal static class SettingsFileChecks
             await using (var output = File.Create(backup)) await SettingsBackup.WriteAsync(db, output, default);
             var bytes = await File.ReadAllBytesAsync(SettingsPath(root));
             var stamp = JsonDocument.Parse(bytes).RootElement.GetProperty("saveTimestamp").GetString();
-            var legacy = new { version = 2, fixWindowsNames = false, pairs = new { a = new { name = plain.Name, localRoot = plain.LocalRoot,
-                remoteRoot = plain.RemoteRoot, provider = plain.Provider, connectionId = plain.ConnectionId, exclusions = Array.Empty<object>(), ignores = Array.Empty<object>() } }, saveTimestamp = stamp };
+            var expected = new { version = 3, fixWindowsNames = false, pairs = new { a = new { name = plain.Name, localRoot = plain.LocalRoot,
+                remoteRoot = plain.RemoteRoot, provider = plain.Provider, connectionId = plain.ConnectionId, exclusions = Array.Empty<object>(), ignores = Array.Empty<object>() } },
+                ignores = IgnoreRule.Ordered(Seven.Concat([new(IgnoreRule.KindName.FolderName, "node_modules"), new(IgnoreRule.KindName.FolderName, "__pycache__")]))
+                    .Select(rule => new { kind = rule.Kind.ToString(), value = rule.Value }), saveTimestamp = stamp };
             var backupBytes = await File.ReadAllBytesAsync(backup);
-            Check.Require(bytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(legacy, new JsonSerializerOptions { WriteIndented = true })) &&
+            Check.Require(bytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(expected, new JsonSerializerOptions { WriteIndented = true })) &&
                 bytes.SequenceEqual(backupBytes), "Unselected settings or backup bytes changed");
             await db.Pairs.AcceptRootsAsync(pair, pair.Roots!, new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), default);
             await using var saved = File.Create(backup);
@@ -105,15 +104,14 @@ internal static class SettingsFileChecks
     internal static readonly IgnoreRule[] Seven = [Name(".dropbox"), Name(".dropbox.attr"), Name(".ds_store"), Name("desktop.ini"), Name("thumbs.db"),
         new(IgnoreRule.KindName.FileNamePrefix, ".~"), new(IgnoreRule.KindName.FileNamePrefix, "~$")];
 
-    // A version 1 file left the seven names out without listing them. Read once, each pair lists them beside its own rules, whose spelling stays, and leaves
-    // out the same files as before; no scan is owed. A rule the user then removes stays removed, and the version 1 backup still reads the same.
+    // Both old formats inherit the shipped defaults, including any a pair lacked. Only the former seven leave the pair itself.
     private static async Task DefaultRulesOnce(string root)
     {
         var path = Path.Combine(root, "store.db"); var settings = SettingsPath(root); var backup = Path.Combine(root, "backup.json");
         // Other capitals, a decomposed and a composed spelling, and a default name as another kind of rule.
-        IgnoreRule[] own = [new(IgnoreRule.KindName.FileExtension, ".tmp"), Name("Thumbs.db"), Name("j\u030C"), Name("\u00E9"), new(IgnoreRule.KindName.FolderName, "desktop.ini")];
+        IgnoreRule[] own = [new(IgnoreRule.KindName.FileExtension, ".tmp"), Name("Thumbs.db"), Name("j\u030C"), Name("\u00E9"), new(IgnoreRule.KindName.FolderName, "desktop.ini"), new(IgnoreRule.KindName.FolderName, "node_modules")];
         var saved = new Dictionary<string, IgnoreRule[]> { ["a"] = [], ["b"] = IgnoreRule.Ordered(own) };
-        var listed = new Dictionary<string, IgnoreRule[]> { ["a"] = Seven, ["b"] = IgnoreRule.Ordered(own.Concat(Seven.Where(r => r != Name("thumbs.db")))) };
+        var listed = new Dictionary<string, IgnoreRule[]> { ["a"] = [], ["b"] = IgnoreRule.Ordered(own.Where(r => r != Name("Thumbs.db"))) };
         var owed = new Dictionary<string, PendingRepair?>();
         await using (var db = await Db.OpenAsync(path, default))
             foreach (var (id, rules) in saved)
@@ -122,7 +120,11 @@ internal static class SettingsFileChecks
                 await db.Pairs.AddAsync(pair with { Rules = pair.Rules with { Ignores = rules } }, default);
                 owed[id] = db.Pairs.RepairOwed(id);
             }
-        Check.Edit(settings, file => file["version"] = 1);
+        Check.Edit(settings, file =>
+        {
+            file["version"] = 1;
+            file.AsObject().Remove("ignores");
+        });
         File.Copy(settings, backup);
         var before = File.ReadAllText(settings);
         await using (var db = await Db.OpenAsync(path, default))
@@ -130,18 +132,18 @@ internal static class SettingsFileChecks
             foreach (var id in saved.Keys)
             {
                 var pair = db.Pairs.Find(id)!;
-                Check.Require(pair.Rules.Ignores.SequenceEqual(listed[id]), $"Pair {id} does not list each default rule once beside its own: " + string.Join(';', pair.Rules.Ignores));
+                Check.Require(pair.Rules.Ignores.SequenceEqual(listed[id]) && new PathScope(pair).Hides("a/__pycache__/b", null, false), $"Pair {id} inherited the wrong rules: " + string.Join(';', pair.Rules.Ignores));
                 Check.Require(db.Pairs.RepairOwed(id) == owed[id], "Listing the default rules asked for a scan");
                 SameLeftOut(pair, saved[id]);
             }
             Check.Require(File.ReadAllText(settings) == before, "Reading a version 1 file rewrote it");
-            await db.Pairs.SetRulesAsync("a", r => r with { Ignores = [.. r.Ignores.Where(rule => rule != Name("desktop.ini"))] }, default);
+            await db.Pairs.SetNameAsync("a", "Renamed", default);
         }
         await using (var db = await Db.OpenAsync(path, default))
         {
             var pair = db.Pairs.Find("a")!;
-            Check.Require(pair.Rules.Ignores.SequenceEqual(Seven.Where(rule => rule != Name("desktop.ini"))) && !new PathScope(pair, DriveType.Fixed).Excludes("desktop.ini", null, false),
-                "A removed default rule came back, or still leaves its file out");
+            Check.Require(pair.Rules.Ignores.Count == 0 && new PathScope(pair, DriveType.Fixed).Excludes("desktop.ini", null, false),
+                "A rename lost or copied the global rules");
             Check.Require(db.Pairs.Find("b")!.Rules.Ignores.SequenceEqual(listed["b"]), "The save of one pair changed the rules of another");
         }
         var (_, copy) = await SettingsBackup.ReadAsync(backup, default);
@@ -153,7 +155,8 @@ internal static class SettingsFileChecks
     {
         string[] left = [".DS_Store", ".dropbox", ".dropbox.attr", "Desktop.INI", "THUMBS.DB", "~$draft.docx", "docs/.~lock"];
         string[] others = ["j\u030C", "\u01F0", "e\u0301", "\u00E9", "own.tmp", "kept.txt", "desktop.ini/child", "thumbs.db/child"];
-        var former = new PathScope(pair with { Rules = pair.Rules with { Ignores = [.. Seven, .. saved] } }, DriveType.Fixed); var scope = new PathScope(pair, DriveType.Fixed);
+        var former = new PathScope(pair with { Rules = pair.Rules with { GlobalIgnores = [], Ignores = [.. Seven, .. saved] } }, DriveType.Fixed);
+        var scope = new PathScope(pair, DriveType.Fixed);
         Check.Require(left.All(name => scope.Excludes(name, null, false) && scope.Excludes(null, name, false)), $"Pair {pair.Id} no longer leaves out every default name");
         foreach (var name in left.Concat(others))
             foreach (var folder in new[] { false, true })
@@ -163,7 +166,7 @@ internal static class SettingsFileChecks
 
     private static PairDef Defined(string id, string root) => new(id, "Pair A", root, "/Parent", "dropbox", "account",
         new([new("Gone", Kept.Remote), new("Held", Kept.Both, Since)], [new(IgnoreRule.KindName.FileExtension, ".tmp")], NewFilesOnlineOnly: true, DropboxIcon: true,
-            FirstSyncs: [new FirstSyncRange("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, Scanned: true)], FixWindowsNames: false), null, null);
+            FirstSyncs: [new FirstSyncRange("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, Scanned: true)], FixWindowsNames: false) { GlobalIgnores = IgnoreRule.Defaults }, null, null);
 
     private static string Json(PairDef pair) => JsonSerializer.Serialize(pair, PairStore.Json);
     private static string SettingsPath(string root) => Path.Combine(root, ResourceNames.SettingsFile);
@@ -221,7 +224,7 @@ internal static class SettingsFileChecks
             foreach (var p in new[] { pair, timed, paused }) await db.Pairs.AddAsync(p, default);
         var text = System.IO.File.ReadAllText(SettingsPath(root));
         using var document = JsonDocument.Parse(text);
-        Check.Require(new[] { "theme", "statusIcons", "recycleBinTrimDays", "mobileData", "pinFilesHeader", "magicCapsule", "deviceName" }.All(key => !document.RootElement.TryGetProperty(key, out _)),
+        Check.Require(new[] { "theme", "statusIcons", "recycleBinTrimDays", "recycleBinMaxGigabytes", "mobileData", "pinFilesHeader", "magicCapsule", "deviceName" }.All(key => !document.RootElement.TryGetProperty(key, out _)),
             "Unset app settings must be omitted");
         Check.Require(text.Contains("\"Pair A\"") && text.Contains(".tmp") && !text.Contains("since") && !text.Contains("firstSyncs") && !text.Contains("resumeAt"),
             "The settings file lacks the definition or holds sync state");
@@ -232,7 +235,7 @@ internal static class SettingsFileChecks
             foreach (var p in new[] { pair, timed, paused })
                 Check.Require(db.Pairs.Find(p.Id) is {} back && Json(back) == Json(p), $"Pair {p.Id} did not survive a restart whole");
             var state = Column(db, "state_json", "a");
-            Check.Require(!state.Contains("Pair A") && !state.Contains(".tmp") && !state.Contains("Gone") && state.Contains("Held"), "The state column holds definition, or lost an exclusion's since");
+            Check.Require(!state.Contains("Pair A") && !state.Contains("globalIgnores") && !state.Contains(".tmp") && !state.Contains("Gone") && state.Contains("Held"), "The state column holds definition, or lost an exclusion's since");
             Check.Require(Column(db, "name", "a") == "" && Column(db, "local_root", "a") == "", "A pair added since version 5 wrote the columns kept from before it");
         }
     }
@@ -253,7 +256,7 @@ internal static class SettingsFileChecks
                 await db.SetAppSettingsAsync(!db.AppSettings.FixWindowsNames, ThemeMode.Dark, null, null, default);
             }
             using var file = JsonDocument.Parse(await File.ReadAllTextAsync(settings));
-            Check.Require(file.RootElement.GetProperty("version").GetInt32() == 2 &&
+            Check.Require(file.RootElement.GetProperty("version").GetInt32() == 3 &&
                 file.RootElement.GetProperty("mobileData").GetBoolean() == allowed, "An unrelated settings save lost the saved mobile data choice");
             await using (var db = await Db.OpenAsync(path, default))
                 await db.SetAppSettingsAsync(db.AppSettings.FixWindowsNames, db.AppSettings.Theme, null, null, default, mobileData: !allowed);
@@ -271,7 +274,7 @@ internal static class SettingsFileChecks
             var path = Path.Combine(folder, "store.db");
             var settings = SettingsPath(folder);
             await File.WriteAllTextAsync(settings, "{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{},\"drives\":{\"a\":{\"letter\":\"X\",\"title\":\"Drive\"}}," +
-                $"\"theme\":\"dark\",\"statusIcons\":\"symbol\",\"recycleBinTrimDays\":7,\"mobileData\":true,\"pinFilesHeader\":{(pinned ? "true" : "false")},\"magicCapsule\":{(pinned ? "false" : "true")},\"deviceName\":\"Desk\"}}");
+                $"\"theme\":\"dark\",\"statusIcons\":\"symbol\",\"recycleBinTrimDays\":7,\"recycleBinMaxGigabytes\":0,\"mobileData\":true,\"pinFilesHeader\":{(pinned ? "true" : "false")},\"magicCapsule\":{(pinned ? "false" : "true")},\"deviceName\":\"Desk\"}}");
             await using (var db = await Db.OpenAsync(path, default))
             {
                 Check.Require(db.AppSettings is { Theme: ThemeMode.Dark, StatusIcons: StatusIconStyle.Symbol, RecycleBinTrimDays: 7, MobileData: true, Drives.Count: 1 } all &&
@@ -282,6 +285,7 @@ internal static class SettingsFileChecks
             Check.Require(file.RootElement.GetProperty("pinFilesHeader").GetBoolean() == pinned && file.RootElement.GetProperty("magicCapsule").GetBoolean() == !pinned && file.RootElement.GetProperty("mobileData").GetBoolean() &&
                 file.RootElement.GetProperty("drives").GetProperty("a").GetProperty("title").GetString() == "Drive" && file.RootElement.GetProperty("deviceName").GetString() == "Desk" && file.RootElement.GetProperty("fixWindowsNames").GetBoolean(),
                 "An unrelated settings save lost another platform's choice");
+            Check.Require(file.RootElement.GetProperty("recycleBinMaxGigabytes").GetInt32() == 0, "An unrelated settings save lost that the bin has no limit");
             await using (var db = await Db.OpenAsync(path, default))
                 await db.SetAppSettingsAsync(true, null, null, null, default, pinFilesHeader: !pinned, magicCapsule: pinned);
             await using var reopened = await Db.OpenAsync(path, default);
@@ -301,11 +305,11 @@ internal static class SettingsFileChecks
         Check.Require(app is { DeviceName: "Device A", Theme: ThemeMode.Light, StatusIcons: StatusIconStyle.Combined, RecycleBinTrimDays: 14, MobileData: true, PinFilesHeader: true, MagicCapsule: true, FixWindowsNames: true },
             "A general choice was not read as written: " + app);
         Check.Require(app.Drives is { Count: 2 } drives && drives["account-a"] == new DrivePreference('X', "Drive A") && drives["account-b"] == new DrivePreference('Y', "Drive B"), "The drives were not read as written");
-        PairDef plain = new("a", "Pair A", "C:/Local/Parent", "/Parent/Child", "dropbox", "account-a", new([], []), null, null);
+        PairDef plain = new("a", "Pair A", "C:/Local/Parent", "/Parent/Child", "dropbox", "account-a", new([], []) { GlobalIgnores = IgnoreRule.Defaults }, null, null);
         var full = plain with { Id = "b", Name = "Pair B", LocalRoot = "%USERPROFILE%/C:/Local/Parent", Rules = new(
             [new("Held", Kept.Both), new("Local only", Kept.Local), new("Remote only", Kept.Remote)],
-            [new(IgnoreRule.KindName.FileExtension, ".tmp"), Name("caf\u00E9"), Name("cafe\u0301"), new(IgnoreRule.KindName.FolderName, ".git"), new(IgnoreRule.KindName.FileNamePrefix, ".~")],
-            NewFilesOnlineOnly: true, DropboxIcon: true, Paused: true, FixWindowsNames: true) };
+            [new(IgnoreRule.KindName.FileExtension, ".tmp"), Name("caf\u00E9"), Name("cafe\u0301"), new(IgnoreRule.KindName.FolderName, ".git")],
+            NewFilesOnlineOnly: true, DropboxIcon: true, Paused: true, FixWindowsNames: true) { GlobalIgnores = IgnoreRule.Defaults } };
         Check.Require(pairs.Count == 2 && PairDef.SameValues(pairs.Single(p => p.Id == "a"), plain) && PairDef.SameValues(pairs.Single(p => p.Id == "b"), full), "A pair was not read as written: " + string.Join("; ", pairs));
         await using (var db = await Db.OpenAsync(Path.Combine(root, "store.db"), default))
         {
@@ -315,6 +319,9 @@ internal static class SettingsFileChecks
         var expected = System.Text.Json.Nodes.JsonNode.Parse(written)!;
         var saved = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(settings))!;
         expected["theme"] = nameof(ThemeMode.Dark);
+        expected["version"] = 3;
+        expected["pairs"]!["b"]!["ignores"]!.AsArray().RemoveAt(full.Rules.Ignores.Count);
+        expected["ignores"] = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(IgnoreRule.Defaults, ApiWire.Json));
         expected["saveTimestamp"] = saved["saveTimestamp"]!.DeepClone();
         Check.Require(System.Text.Json.Nodes.JsonNode.DeepEquals(saved, expected), "A save of the theme changed something else in the file: " + saved.ToJsonString());
     }
@@ -392,7 +399,7 @@ internal static class SettingsFileChecks
         await using (var db = await Db.OpenAsync(path, default)) await db.Pairs.AddAsync(Defined("a", root), default);
         var settings = SettingsPath(root);
         var original = System.IO.File.ReadAllText(settings);
-        var newer = Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, settings), (TextArg.Value, "3"));
+        var newer = Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, settings), (TextArg.Value, "4"));
         var unreadable = Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, settings));
         foreach (var (text, refusal) in new[] {
             ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"saveTimestamp\":null}", settings),
@@ -405,18 +412,30 @@ internal static class SettingsFileChecks
             ("""{"version":1,"fixWindowsNames":false,"pairs":{},"magicCapsule":"true"}""", settings),
             ("""{"version":1,"fixWindowsNames":false,"pairs":{},"deviceName":" "}""", settings),
             ("""{"version":1,"fixWindowsNames":false,"pairs":{},"unknown":false}""", settings),
+            ("""{"version":3,"fixWindowsNames":false,"pairs":{}}""", unreadable),
+            ("""{"version":3,"fixWindowsNames":false,"pairs":{},"ignores":[null]}""", unreadable),
             (NullRule("exclusions"), settings), (NullRule("ignores"), settings),
-            ("{}", settings), ("{\"version\":2,\"fixWindowsNames\":true}", unreadable), ("{\"version\":3,\"fixWindowsNames\":true}", newer), ("{\"version\":1,\"fixWindowsNames\":false}", settings), ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":null}", settings),
+            ("{}", settings), ("{\"version\":2,\"fixWindowsNames\":true}", unreadable), ("{\"version\":4,\"fixWindowsNames\":true}", newer), ("{\"version\":1,\"fixWindowsNames\":false}", settings), ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":null}", settings),
             ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{\"a\":null}}", settings), ("{\"version\":\"one\",\"fixWindowsNames\":false,\"pairs\":{}}", settings),
             ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{\"a\":{\"name\":\"Pair A\"}}}", settings),
-            ("{\"version\":3,\"fixWindowsNames\":false,\"pairs\":{}}", newer), ("{\"Version\":3,\"fixWindowsNames\":false,\"pairs\":{}}", newer),
-            ("""{"version":2,"fixWindowsNames":false,"pairs":{},"later":{"a":1}}""", unreadable), ("""{"version":3,"fixWindowsNames":false,"pairs":{},"later":{"a":1}}""", newer), ("""{"later":true,"version":3,"pairs":[]}""", newer),
+            ("{\"version\":4,\"fixWindowsNames\":false,\"pairs\":{}}", newer), ("{\"Version\":4,\"fixWindowsNames\":false,\"pairs\":{}}", newer),
+            ("""{"version":2,"fixWindowsNames":false,"pairs":{},"later":{"a":1}}""", unreadable), ("""{"version":4,"fixWindowsNames":false,"pairs":{},"later":{"a":1}}""", newer), ("""{"later":true,"version":4,"pairs":[]}""", newer),
             ("""{"version":0,"fixWindowsNames":false,"pairs":{}}""", settings), ("""{"version":2,"later":""", settings), ("{ not json", settings) })
         {
             System.IO.File.WriteAllText(settings, text);
             try { await using var db = await Db.OpenAsync(path, default); throw new InvalidOperationException($"A settings file of {text} opened"); }
             catch (InvalidDataException e) { Check.Require(e.Message.Contains(refusal, StringComparison.Ordinal), $"The refusal of {text} does not explain the settings file: {e.Message}"); }
             Check.Require(System.IO.File.ReadAllText(settings) == text, $"A refused settings file of {text} was replaced");
+        }
+        // Without a store no stamp is missed, so the number alone decides.
+        foreach (var gigabytes in new[] { 0, -1 })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, gigabytes.ToString(System.Globalization.CultureInfo.InvariantCulture))).FullName;
+            System.IO.File.WriteAllText(SettingsPath(folder), $"{{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{{}},\"recycleBinMaxGigabytes\":{gigabytes}}}");
+            var opened = true;
+            try { await using var db = await Db.OpenAsync(Path.Combine(folder, "store.db"), default); }
+            catch (InvalidDataException) { opened = false; }
+            Check.Require(opened == (gigabytes == 0), $"A settings file with a largest bin of {gigabytes} GB was {(opened ? "read" : "refused")}");
         }
 
         string NullRule(string property)
@@ -643,10 +662,118 @@ internal static class SettingsFileChecks
         Check.Require(reopened.Pairs.Find("a") is { Rules.Paused: false }, "Two failed saves lost the pair");
     }
 
+    // The fault of the checks below by itself: the commit reports an error, its transaction is over, and another connection reads what it saved.
+    private static async Task CommitWithAnError(string root)
+    {
+        await using var db = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
+        foreach (var unread in new[] { false, true })
+        {
+            var stamp = unread.ToString();
+            await Harness.SqlTrace.LoseAnswer(() =>
+            {
+                using var c = db.Connect();
+                using var tx = c.Connection.BeginTransaction();
+                c.Transaction = tx;
+                c.Exec(SqlKey.SetSettingsSaveTimestamp, ("v", stamp));
+                Check.Require(Fails(tx.Commit), "The commit reported no error");
+                Check.Require(SQLitePCL.raw.sqlite3_get_autocommit(c.Connection.Handle!) != 0 && Fails(tx.Rollback), "The transaction was still open");
+                c.Transaction = null;
+                using (var other = db.Connect()) Check.Require((string?)other.Scalar(SqlKey.SettingsSaveTimestamp) == stamp, "The commit did not stand");
+                string? read = null;
+                Check.Require(Fails(() => read = (string?)c.Scalar(SqlKey.SettingsSaveTimestamp)) == unread && read == (unread ? null : stamp), "The next read did not go as asked");
+                return Task.CompletedTask;
+            }, unread);
+        }
+
+        static bool Fails(Action act)
+        {
+            try
+            {
+                act();
+                return false;
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException) { return true; }
+        }
+    }
+
+    // A save that took effect ends as any other: one publication, the new settings live and in the file, no old file left.
+    private static async Task SavedWithAnError(string root)
+    {
+        var path = await Closed(root, _ => Task.CompletedTask);
+        var lines = new List<string>();
+        var published = 0;
+        await using (var db = await Db.OpenAsync(path, default, TimeProvider.System, log: new Loop.RepairChecks.Log(lines.Add)))
+        {
+            await Harness.SqlTrace.LoseAnswer(() => db.Pairs.SetRulesAsync("a", r => r with { Ignores = [] }, default, _ => new(true, "rules"), _ => published++));
+            Check.Require(published == 1 && db.Pairs.Find("a")!.Rules.Ignores.Count == 0 && db.Pairs.RepairOwed("a") != null, "A save that took effect was not published once");
+            Check.Require(lines.Count == 1 && lines[0].Contains("CommitSettings", StringComparison.Ordinal), "The lost answer was not told in one line: " + string.Join(" | ", lines));
+            Check.Require(!File.Exists(SettingsPath(root) + ".previous"), "The old settings stayed beside the saved ones");
+        }
+        await using var reopened = await Db.OpenAsync(path, default);
+        Check.Require(reopened.Pairs.Find("a")!.Rules.Ignores.Count == 0, "A restart lost the save");
+    }
+
+    private static async Task AddedWithAnError(string _)
+    {
+        await using var f = new Host.HostContractChecks.Fixture();
+        await f.Start();
+        PairDef? added = null;
+        await Harness.SqlTrace.LoseAnswer(async () => added = await f.Add("A"));
+        Check.Require(f.Host.Store!.Pairs.Find(added!.Id) != null && f.Host.Progress(added.Id) != null, "The added pair is not known or does not run");
+        var again = await f.Call(2, "pairs", "add", "--name", "Again", "--path", added.RemoteRoot, "--local", added.LocalRoot, "--account", "account", "--first-sync", "pc");
+        Check.Require(again.Contains(SyncShark.Host.Presentation.ClientText.AlreadyPaired, StringComparison.Ordinal) && (await f.Host.List(default)).Count == 1, "The same folders were paired twice");
+    }
+
+    // One changed settings save and one save without a change, at 10,000 and 100,000 item rows (RangeCostChecks) with 1,000 and 2,000
+    // pair settings (LeftOutRenameChecks). Both cost the same at both sizes, and any added read shows.
+    // The numbers are what this check itself counted, with SQLitePCLRaw.bundle_e_sqlite3 3.0.5; another SQLite can take other steps.
+    private static readonly (int Statements, int Steps, int Reads) ChangedCost = (9, 273, 1), SameCost = (7, 240, 0);
+
+    private static async Task SavedCost(string root)
+    {
+        var changed = new List<(int Statements, int Steps, int Reads)>();
+        var same = new List<(int Statements, int Steps, int Reads)>();
+        foreach (var (items, settings) in new[] { (10_000, 1_000), (100_000, 2_000) })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, $"{items}-{settings}")).FullName;
+            await using var db = await Db.OpenAsync(Path.Combine(folder, "store.db"), default);
+            var pair = Defined("a", folder) with { Rules = new([.. Enumerable.Range(0, settings).Select(i => new Exclusion("Rule" + i))], []) };
+            await db.Pairs.AddAsync(pair, default);
+            Raw(db, $"WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<{items}) INSERT INTO item(pair_id,key,path) SELECT 'a','k'||printf('%06d',i),'k'||i FROM n");
+            var plain = await SaveCost(() => db.Pairs.SetNameAsync("a", pair.Name, default));
+            var cost = await SaveCost(() => db.Pairs.SetNameAsync("a", "Renamed", default));
+            var timed = await SaveCost(() => db.Pairs.SetPausedAsync(["a"], true, default, Since));
+            Check.Require(timed.Statements == plain.Statements && timed.Reads == 0, $"A timed pause ran {timed.Statements} statements, a save without a change {plain.Statements}");
+            Console.WriteLine($"Settings save cost with {items} items and {settings} pair settings: changed (statements, steps, stamp reads)={cost}, without change={plain}, timed pause={timed}");
+            changed.Add(cost);
+            same.Add(plain);
+        }
+        Check.Require(changed.All(c => c == ChangedCost) && same.All(c => c == SameCost),
+            $"A changed settings save cost {string.Join(" ", changed)} instead of {ChangedCost}, one without a change {string.Join(" ", same)} instead of {SameCost}");
+    }
+
+    private static async Task<(int Statements, int Steps, int Reads)> SaveCost(Func<Task> save)
+    {
+        var statements = 0;
+        var steps = 0;
+        var reads = 0;
+        Harness.SqlTrace.Progress step = _ =>
+        {
+            steps++;
+            return 0;
+        };
+        await Harness.SqlTrace.TraceOpened(sql =>
+        {
+            statements++;
+            if (sql.StartsWith("SELECT save_timestamp FROM settings_save", StringComparison.Ordinal)) reads++;
+        }, save, handle => Harness.SqlTrace.sqlite3_progress_handler(handle, 1, step, 0));
+        return (statements, steps, reads);
+    }
+
     private static async Task InterruptedSave(string root)
     {
         var path = Path.Combine(root, "store.db"); var file = SettingsPath(root); var previous = file + ".previous";
-        await using (var db = await Db.OpenAsync(path, default)) await db.SetAppSettingsAsync(true, null, null, null, default);
+        await using (var db = await Db.OpenAsync(path, default)) await db.SetAppSettingsAsync(true, null, null, null, default, mobileData: true);
         var original = File.ReadAllText(file);
         var stamp = JsonDocument.Parse(original).RootElement.GetProperty("saveTimestamp").GetString()!;
         Check.Require(stamp.EndsWith('Z'), "Stamp was not UTC");
@@ -655,9 +782,9 @@ internal static class SettingsFileChecks
         await using (var db = await Db.OpenAsync(path, default)) Check.Require(db.FixWindowsNames && File.Exists(previous), "Equal stamps read stale backup");
         File.WriteAllText(file, torn);
         try { await using var db = await Db.OpenAsync(path, default); throw new InvalidOperationException("Wrong-stamped backup was trusted"); }
-        catch (InvalidDataException e) { Check.Require(e.Message == $"The settings file {file} cannot be read: The previous settings could not be matched to the database." && File.ReadAllText(file) == torn && File.ReadAllText(previous) == torn, "Refusal lost evidence"); }
+        catch (InvalidDataException e) { Check.Require(e.Message == $"Sync Shark can't use {file} and couldn't restore the previous settings." && File.ReadAllText(file) == torn && File.ReadAllText(previous) == torn, "Refusal lost evidence"); }
         File.WriteAllText(previous, original);
-        await using (var db = await Db.OpenAsync(path, default)) Check.Require(db.FixWindowsNames && File.ReadAllText(file) == original && !File.Exists(previous), "Startup did not restore the exact committed file");
+        await using (var db = await Db.OpenAsync(path, default)) Check.Require(db.FixWindowsNames && db.AppSettings.MobileData == true && File.ReadAllText(file) == original && !File.Exists(previous), "Startup did not restore the exact committed file");
         // A first start stopped before it made the tables leaves an empty file, which is as good as none.
         foreach (var prepare in new Action[] { () => File.Delete(path), () => { }, () => File.WriteAllBytes(path, []) })
         {
@@ -675,5 +802,33 @@ internal static class SettingsFileChecks
         await db.SetAppSettingsAsync(true, null, null, null, default);
         await Refused(() => db.SetAppSettingsAsync(false, null, null, null, default));
         Check.Require(db.FixWindowsNames, "A repeated clock value replaced committed settings");
+    }
+
+    // A is live, B took effect without the app knowing, and C comes at B's clock value: its stamp would prove nothing.
+    private static async Task UnknownStamp(string root)
+    {
+        var path = Path.Combine(root, "store.db");
+        var clock = new FakeTimeProvider();
+        await using (var db = await Db.OpenAsync(path, default, clock))
+        {
+            await db.SetAppSettingsAsync(true, null, null, null, default);
+            clock.AdvanceSave();
+            await Harness.SqlTrace.LoseAnswer(async () =>
+            {
+                try
+                {
+                    await db.SetAppSettingsAsync(false, null, null, null, default);
+                    throw new InvalidOperationException("An unknown save was told as good");
+                }
+                catch (ItemFailedException e) when (e.Cause == TextKey.RequestFailed) { }
+            }, unread: true);
+            byte[][] Files() => [.. new[] { "", ".previous" }.Select(suffix => File.ReadAllBytes(SettingsPath(root) + suffix))];
+            var before = Files();
+            Check.Require(db.FixWindowsNames && SettingsFile.Read(SettingsPath(root)) is { FixWindowsNames: false }, "The first save was not the unknown one");
+            await Refused(() => db.SetAppSettingsAsync(true, ThemeMode.Dark, null, null, default));
+            Check.Require(Files().Zip(before).All(f => f.First.SequenceEqual(f.Second)) && db.AppSettings.Theme == null, "A save at a stamp of the database replaced something or went live");
+        }
+        await using var reopened = await Db.OpenAsync(path, default);
+        Check.Require(reopened.AppSettings is { FixWindowsNames: false, Theme: null }, "The save that took effect was lost");
     }
 }

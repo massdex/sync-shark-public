@@ -43,6 +43,22 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
             return (new DueBatch(selected.Values.ToArray(), moves, pair, scope) { WaitingFile = file }, due);
         }, ct);
 
+    // Pin the snapshot at the turn boundary: effects advance the card before their group is committed.
+    internal static async Task<long> CountWaiting(Db db, PairDef pair, long now, CancellationToken ct)
+    {
+        using var c = db.Connect();
+        using var snapshot = c.Connection.BeginTransaction(deferred: true);
+        c.Transaction = snapshot;
+        c.Scalar(SqlKey.SettingsSaveTimestamp);
+        return await Task.Run(() =>
+        {
+            ObservedStore.Scope(c, pair);
+            using var stop = ct.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Connection.Handle!));
+            ct.ThrowIfCancellationRequested();
+            return (long)c.Scalar(SqlKey.WaitingCount, ("p", pair.Id), ("now", now))!;
+        }, ct);
+    }
+
     // The earliest next try, and its file when no other item has one: beside one min(), SQLite reads a column from the row of the minimum
     // (sqlite.org/lang_select.html, bare columns). Any other item counts, also one that is held or excluded: asking whether it could run
     // would read every row behind the first.

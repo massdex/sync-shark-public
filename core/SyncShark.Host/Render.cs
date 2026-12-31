@@ -60,7 +60,14 @@ internal static class Render
     internal static string Reason(PairDef pair,string? error = null,string? path = null,string? argument = null,bool? twin = null) {
         error ??= pair.LastError ?? nameof(TextKey.PairNotSyncing);
         var known = EnumNames.TryExact<TextKey>(error, out var key);
-        var reason = known ? Text.Get(key, (TextArg.Path, path ?? pair.Name), (TextArg.Account, pair.ConnectionId),
+        if (known && key == TextKey.FailLocalUnreadable && argument == nameof(TextKey.RootLocalNoWatchLeft)) key = TextKey.FolderNotWatched;
+        if (known && ClientText.Service(pair) == ClientKey.GoogleDrive && key switch {
+            TextKey.InfoNewestRemoteWon => ClientKey.DriveNewestRemoteWon, TextKey.InfoTieRemoteWon => ClientKey.DriveTieRemoteWon,
+            TextKey.InfoAppearedOnPc => ClientKey.DriveAppearedOnPc, TextKey.InfoAppearedInDropbox => ClientKey.DriveAppearedInDrive,
+            TextKey.FailChooseVersion => ClientKey.DriveChooseVersion,
+            _ => (ClientKey?)null } is {} drive)
+            return ClientText.Format(drive, DeviceWords.Device, DeviceWords.Bin, path ?? pair.Name);
+        var reason = known ? Text.Get(key, (TextArg.Path, (key == TextKey.FailDropboxNameRejected ? argument : null) ?? path ?? pair.Name), (TextArg.Account, pair.ConnectionId),
             (TextArg.Pair, pair.Name), (TextArg.Message, argument ?? "")) : error;
         if (known && key == TextKey.FailLocalInUse && !string.IsNullOrWhiteSpace(argument))
             reason = Text.Get(TextKey.FileHolderKnown, (TextArg.Message, reason), (TextArg.Holder, argument!));

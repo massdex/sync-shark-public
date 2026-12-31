@@ -127,6 +127,7 @@ public sealed class ConvergenceTests : Instrumentation
         foreach (var shared in new[] { true, false })
             await Run($"canonical names: shared={shared}", () => LocalNameTests.SpellingOnDisk(TargetContext!, shared));
         await Run("observer moves beside a busy sibling", () => ObserverMoveTests.SiblingsDuringMoves(TargetContext!));
+        await Run("only a move leaves its name", () => ObserverMoveTests.OnlyMovesLeave(TargetContext!));
         await Run("observer move into fresh parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: false));
         await Run("observer move into renamed parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: true));
         await Run(nameof(ObserverMoveTests.ReplacedRoot), () => ObserverMoveTests.ReplacedRoot(TargetContext!));
@@ -134,6 +135,18 @@ public sealed class ConvergenceTests : Instrumentation
         await Run("observer restart during head", () => ObserverMoveTests.RestartDuringHead(TargetContext!));
         await Run("observer move outside watched root", () => ObserverMoveTests.MoveOutside(TargetContext!));
         await Run(nameof(ObserverMoveTimes), () => ObserverMoveTimes.Run(TargetContext!, costs.Add));
+        foreach (var between in new[] { false, true })
+            await Run($"own capitals rename in the queue: read between its steps={between}", () => ObserverMoveTests.OwnRenameRead(TargetContext!, between));
+        foreach (var taken in Enum.GetValues<ObserverMoveTests.Taken>())
+            await Run($"folder of an own capitals rename moved away: name taken={taken}", () => ObserverMoveTests.OwnRenameTakenOver(TargetContext!, taken));
+        foreach (var twice in new[] { false, true })
+            await Run($"own capitals rename in two pairs: twice={twice}", () => ObserverMoveTests.OwnRenameFollowed(TargetContext!, twice));
+        await Run(nameof(ObserverMoveTests.OwnRenameDuringWalk), () => ObserverMoveTests.OwnRenameDuringWalk(TargetContext!));
+        foreach (var fails in new[] { false, true })
+            await Run($"own capitals rename is forgotten: reading fails={fails}", () => ObserverMoveTests.OwnRenameForgotten(TargetContext!, fails));
+        await Run(nameof(ObserverMoveTests.LaterRenameKept), () => ObserverMoveTests.LaterRenameKept(TargetContext!));
+        foreach (var (covers, capitals) in new[] { (false, false), (false, true), (true, false), (true, true) })
+            await Run($"rename beside another pair's queue: has the folder={covers}, capitals={capitals}", () => ObserverMoveTests.OtherQueueRead(TargetContext!, covers, capitals));
         foreach (var change in Enum.GetValues<OverlapObserverTests.Change>())
             await Run("overlapping pairs: " + change, () => OverlapObserverTests.Run(TargetContext!, change));
         await Run(nameof(TestStorage.CheckLocalReads), () => TestStorage.CheckLocalReads(TargetContext!));
@@ -151,6 +164,8 @@ public sealed class ConvergenceTests : Instrumentation
         await Run("file arrival without departure", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.ArrivalOnly(world); });
         await Run(nameof(ObserverTraceTests.LiteralName), async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.LiteralName(world); });
         await Run(nameof(ObserverLossTests.RefusedFolder), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.RefusedFolder(world); });
+        await Run(nameof(ObserverLossTests.CapitalsWithoutWatchLeft), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.CapitalsWithoutWatchLeft(world); });
+        await Run(nameof(ObserverLossTests.RefusedSaysWhy), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.RefusedSaysWhy(world); });
         foreach (var running in new[] { false, true })
             await Run($"folder renamed without a watch: running={running}", async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.RenamedWithoutWatch(world, running); });
         await Run(nameof(ObserverLossTests.RefusedRoot), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.RefusedRoot(world); });
@@ -159,6 +174,8 @@ public sealed class ConvergenceTests : Instrumentation
         await Run(nameof(ObserverLossTests.MovedWithoutFacts), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.MovedWithoutFacts(world); });
         await Run(nameof(ObserverLossTests.RefusedFacts), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.RefusedFacts(world); });
         await Run(nameof(ObserverLossTests.UnprovedName), async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.UnprovedName(world); });
+        foreach (var rule in new IgnoreRule.KindName?[] { null, IgnoreRule.KindName.FileName, IgnoreRule.KindName.FolderName })
+            await Run($"unknown folder loses its rights: ignore rule={rule}", async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.UnknownWithoutRights(world, rule); });
         foreach (var moved in Enum.GetValues<ObserverLossTests.MovedItem>())
             foreach (var running in new[] { false, true })
                 await Run($"moved into a folder without a watch: {moved}, running={running}", async () => { await using var world = new TestHost(TargetContext!); await ObserverLossTests.MovedIntoUnwatched(world, moved, running); });
@@ -177,6 +194,7 @@ public sealed class ConvergenceTests : Instrumentation
         foreach (var folder in new[] { false, true })
         {
             await Run($"refused name: folder={folder}", async () => { await using var world = new TestHost(TargetContext!); await ObserverMoveTests.RefusedName(world, folder); });
+            await Run($"refused name stops nothing: folder={folder}", async () => { await using var world = new TestHost(TargetContext!); await ObserverMoveTests.RefusedNameStopsNothing(world, folder); });
             await Run($"renamed to a refused name: folder={folder}", async () => { await using var world = new TestHost(TargetContext!); await ObserverMoveTests.RenamedToRefused(world, @"a\b", folder); });
         }
         await Run(nameof(LocalNameTests.RenamedAtNotice), async () => { await using var world = new TestHost(TargetContext!); await LocalNameTests.RenamedAtNotice(world); });
@@ -233,6 +251,28 @@ public sealed class ConvergenceTests : Instrumentation
             await Run($"new folder in parts: moved folder={folder}", async () => { await using var world = new TestHost(TargetContext!); await ObserverMoveTests.NewFolderInParts(world, folder); });
         await Run(nameof(ObserverMoveTests.MovedFromClosed), async () => { await using var world = new TestHost(TargetContext!); await ObserverMoveTests.MovedFromClosed(world); });
         await Run(nameof(ObserverMoveTests.RefusedNameUnread), async () => { await using var world = new TestHost(TargetContext!); await ObserverMoveTests.RefusedNameUnread(world); });
+        await Run(nameof(ObserverSignalTests.RenamedBeforeLook), async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.RenamedBeforeLook(world); });
+        foreach (var replaced in new[] { true, false })
+            await Run($"file leaves a renamed folder that is listed: name taken={replaced}", async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.LeavesListedFolder(world, replaced); });
+        foreach (var oneMore in new[] { true, false })
+            await Run($"file leaves a listed folder with room for four reports: one more={oneMore}", async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.LeavesListedFolder(world, replaced: false, fourReports: true, oneMore); });
+        foreach (var replaced in new[] { true, false })
+            await Run($"new folder renamed before its listing: name taken={replaced}", async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.NewFolderRenamed(world, replaced); });
+        foreach (var inFolder in new[] { true, false })
+            await Run($"moved outside and back: in a folder={inFolder}", async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.BackFromOutside(world, inFolder); });
+        await Run(nameof(ObserverSignalTests.MovedWhileScanned), async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.MovedWhileScanned(world); });
+        await Run(nameof(ObserverSignalTests.LeftWhileScanned), async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.LeftWhileScanned(world); });
+        foreach (var inRound in new[] { true, false })
+            await Run($"second half of a folder's move comes later: in a round={inRound}", async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.SecondHalfMissing(world, inRound); });
+        await Run(nameof(ObserverSignalTests.GoneByLaterLook), async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.GoneByLaterLook(world); });
+        await Run(nameof(ObserverSignalTests.MovedAfterLook), async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.MovedAfterLook(world); });
+        foreach (var row in Enumerable.Range(0, ObserverSignalTests.Waiting.Length))
+            await Run("a round that may not read on: " + ObserverSignalTests.Waiting[row].Name, async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.WaitsUnlessFound(world, row); });
+        foreach (var taken in new[] { true, false })
+            await Run($"renamed folder with unsent files: name taken={taken}", async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.RenamedWithUnsent(world, taken); });
+        await Run(nameof(ObserverSignalTests.RenamedWithHidden), async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.RenamedWithHidden(world); });
+        foreach (var sent in new[] { true, false })
+            await Run($"new folder with a moved item is renamed: moved in Dropbox before={sent}", async () => { await using var world = new TestHost(TargetContext!); await ObserverSignalTests.RenamedAgain(world, sent); });
         await Run("local rename observer trace", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.Rename(world); });
         foreach (var boundary in Enum.GetValues<MovedFileDeleteTests.Boundary>())
             await Run("delete after cross-folder move: " + boundary, async () => {

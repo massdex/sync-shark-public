@@ -17,7 +17,7 @@ internal static class ActivityStatusChecks
             Check.Require(RunLineText.Subtitle(Row(op.ToString(),"a"),null,"phone","bin").Contains("phone"),"A shared text names a PC on another device: "+op);
         Check.Require(RunEventText.ActionText(new(RunEventKind.Effect,"ReconcilePin","a","","Failed"),"phone","bin").Contains("phone"),"A failed status update names a PC on another device");
         var pair=new PairInfo(new("p","Pair A","","","","a",new([],[]),null,null),false,null,null,null);
-        var card=HomeActivityCard.From(new(PairActivityKind.Move,ItemCount:1234),pair,DateTimeOffset.UnixEpoch,"This PC","PC",summary:true);
+        var card=HomeActivityCard.From(new(PairActivityKind.Move,ItemCount:1234),pair,DateTimeOffset.UnixEpoch,"This PC","PC");
         Check.Require(card.Headline.Contains(1234.ToString("N0")),"A count of moved items has no thousands separator: "+card.Headline);
     }
 
@@ -97,10 +97,10 @@ internal static class ActivityStatusChecks
             Check.Require((await HostWaits.Comes("the idle end of a burst reached the watch",WatchFrom(cursor))).Value is Wake idle && idle.Generation>cursor &&
                 ((PairInfo)(await Get(true)).Value!).Activity?.Kind==PairActivityKind.Idle,"Unwatched burst lost terminal idle");
             // The watch is read after the scanned file's lease has ended, as a delayed Home delivery is.
-            cursor=await Generation(); slot.RepairFolder="Dir"; slot.LocalReadToken++;
+            cursor=await Generation(); slot.Attempt=new(PairActivityKind.Starting,RepairFolder:"Dir"); slot.LocalReadToken++;
             using(slot.At(PairActivityKind.ReadLocal,"Dir/Scan")) {}
             Check.Require((await HostWaits.Comes("the scanned file reached the watch",WatchFrom(cursor))).Value is Wake scan && scan.LivePairs?[pair.Id].Activity?.ReadPath=="Dir/Scan","A delayed watch read lost the scanned file");
-            slot.LocalReadToken=0; slot.RepairFolder=null;
+            slot.LocalReadToken=0; slot.Attempt=null;
             cursor=await Generation(); host.Changes.Changed(); var coarse=await Generation(); slot.SetPhase(PairActivityKind.Compare);
             Check.Require((await HostWaits.Comes("a status change before activity reached the watch",WatchFrom(cursor))).Value is Wake mixed && mixed.LastStatusChange==coarse && mixed.Generation>coarse && mixed.LivePairs==null,
                 "Activity after a status change hid the mixed wake");
@@ -118,6 +118,16 @@ internal static class ActivityStatusChecks
             var framed=JsonSerializer.Deserialize<ApiResult>(ApiWire.ResultFrame(large).AsSpan(1),ApiExchange.Reply)!;
             Check.Require(large.Value is Wake {LivePairs:not null} original && ApiExchange.Optional<Wake>(framed) is {LivePairs:null} bounded &&
                 bounded.Generation==original.Generation && bounded.LastStatusChange==original.LastStatusChange,"Oversize wake lost its paging fallback");
+            // A pause ends the loop of the pair, not the first sync that is still being copied.
+            var began=DateTimeOffset.UnixEpoch.AddDays(1);
+            slot.Attempt=new(PairActivityKind.Starting,RepairStartedAtUtc:began);
+            release.Set();
+            await host.Pause(db.Pairs.Find(pair.Id)!,true,ct);
+            Check.Require(host.LivePair(pair.Id).Activity==null,"A paused pair is told as live");
+            await host.Pause(db.Pairs.Find(pair.Id)!,false,ct);
+            PairActivityInfo? resumed=null;
+            await HostWaits.Until(host,"the resumed pair had its activity",()=>(resumed=host.LivePair(pair.Id).Activity)!=null);
+            Check.Require(resumed?.RepairStartedAtUtc==began,"The pause lost the start: "+resumed);
         } finally { var stopping=host.StopAsync(default); release.Set(); await HostWaits.Comes("the host stopped",stopping); }
     }
 
@@ -148,7 +158,7 @@ internal static class ActivityStatusChecks
         PipeFrame.Validate(ApiWire.Frame(PipeFrame.Result,result));
         Check.Require(trimmed.Definition.Id==pair.Id && trimmed.Definition.Name==pair.Name,"Frame trimming lost the baseline pair");
         Check.Require(trimmed.Activity is {Kind:PairActivityKind.Download,ReadPath:null,WritePath:null},"Frame trimming did not remove just the optional paths");
-        var empty=trimmed with {Activity=null,Definition=pair with {Name=""}};
+        var empty=trimmed with {Activity=null,Definition=trimmed.Definition with {Name=""}};
         var envelope=new ApiResult(ApiResult.Ok,new Page<PairInfo>([empty],pair.Id));
         var name=huge[..(PipeFrame.MaximumPayload-(ApiWire.Frame(PipeFrame.Result,envelope).Length-1))];
         await db.Pairs.SetNameAsync(pair.Id,name,default);

@@ -146,6 +146,100 @@ public sealed class RunsViewModelTests
         Assert.DoesNotContain(vm.Runs,r=>r.Line==stale);
     }
 
+    /// <summary>A failed reading of the working files is no longer told after a return to the page and a good reading with the same rows.</summary>
+    [Fact]
+    public async Task A_return_to_the_page_cures_a_failed_reading_although_no_row_changes()
+    {
+        var (host, run, pair) = WorkingFilesPage();
+        Works(run, "Folder/1.txt");
+        using var vm = new RunsViewModel(new SynchronousDispatcher(), host, new RecordingExternalActions());
+        await vm.ApplyPairsAsync([pair], true);
+        var rows = vm.Runs.Select(row => row.Line).ToArray();
+        Assert.Contains(rows, line => line.IsWorking);
+        void Return()
+        {
+            vm.SetVisible(false);
+            vm.SetVisible(true);
+        }
+        host.Unread = true;
+        Return();
+        Assert.Equal(ClientText.Get(ClientKey.ActivityUnreadable), vm.ReadError);
+        host.Unread = false;
+        Return();
+        Assert.Null(vm.ReadError);
+        Assert.Equal(rows, vm.Runs.Select(row => row.Line));
+    }
+
+    /// <summary>A failed reading of the working files is no longer told once the pair rests, although no row changes.</summary>
+    [Fact]
+    public async Task The_rest_of_the_pair_cures_a_failed_reading_although_no_row_changes()
+    {
+        var (host, _, pair) = WorkingFilesPage();
+        host.Unread = true;
+        using var vm = new RunsViewModel(new SynchronousDispatcher(), host, new RecordingExternalActions());
+        await vm.ApplyPairsAsync([pair], true);
+        Assert.Equal(ClientText.Get(ClientKey.ActivityUnreadable), vm.ReadError);
+        var rows = vm.Runs.Select(row => row.Line).ToArray();
+        Assert.NotEmpty(rows);
+        await vm.ApplyPairsAsync([pair with { Activity = new(global::SyncShark.Core.Contracts.PairActivityKind.Idle) }], true);
+        Assert.Null(vm.ReadError);
+        Assert.Equal(rows, vm.Runs.Select(row => row.Line));
+    }
+
+    /// <summary>A log that could not be read keeps its warning and its Retry beside a good reading of the working files.</summary>
+    [Fact]
+    public async Task A_good_reading_of_the_working_files_keeps_the_warning_of_a_failed_log()
+    {
+        var (host, run, pair) = WorkingFilesPage();
+        host.Refused = true;
+        using var vm = new RunsViewModel(new SynchronousDispatcher(), host, new RecordingExternalActions());
+        await vm.ApplyPairsAsync([pair], true);
+        Assert.Equal(ClientText.Get(ClientKey.ActivityUnreadable), vm.ReadError);
+        Works(run, "Folder/1.txt");
+        vm.SetVisible(false);
+        vm.SetVisible(true);
+        Assert.Contains(vm.Runs, row => row.Line.IsWorking);
+        Assert.Equal(ClientText.Get(ClientKey.ActivityUnreadable), vm.ReadError);
+        Assert.True(vm.Retry.CanExecute(null));
+    }
+
+    // One pair at work with one recorded row, on a host whose readings a case can fail.
+    private static (WorkingFilesHost Host, global::Massdex.SyncShark.Desktop.Host.Fake.FakeRunState Run, PairInfo Pair) WorkingFilesPage()
+    {
+        var state = new global::Massdex.SyncShark.Desktop.Host.Fake.FakeHostState();
+        var host = global::Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost.Sample(state);
+        state.Runs.Clear();
+        state.Pairs.Clear();
+        var run = new global::Massdex.SyncShark.Desktop.Host.Fake.FakeRunState("live", TestHost.DesignPairId, RunHistory.AutoSync, global::SyncShark.Core.Contracts.LogLine.Automatic, DateTimeOffset.UtcNow);
+        state.Runs.Add(run.RunId, run);
+        run.Append(new(RunEventKind.Effect, "Upload", "done.txt", "", "Remote"));
+        var pair = TestHost.Pair(TestHost.DesignPairId, "Pair A", @"C:\Pair", "/Pair", "account") with {
+            Running = true,
+            CurrentLog = run.RunId,
+            Activity = new(global::SyncShark.Core.Contracts.PairActivityKind.Upload) };
+        state.Pairs[pair.Definition.Id] = pair;
+        return (new(host), run, pair);
+    }
+
+    private static void Works(global::Massdex.SyncShark.Desktop.Host.Fake.FakeRunState run, string path)
+    {
+        global::SyncShark.Core.Contracts.PairActivitySlot.Current.Value = run.Activity;
+        new global::SyncShark.Core.Contracts.PairActivitySlot.WorkingFile().Start(global::SyncShark.Core.Contracts.Op.Upload, path, total: 1024);
+    }
+
+    private sealed class WorkingFilesHost(global::Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost inner) : ForwardingHost(inner)
+    {
+        internal bool Unread, Refused;
+
+        public override Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default) =>
+            Unread && input is ActivityRequest { Action: ActivityRead.Progress } || Refused && input is Watch
+                ? Task.FromResult(new ApiResult(ApiResult.Unsupported))
+                : Host.Call(method, input, ct);
+
+        public override Task<ApiResult> StreamAsync<T>(string method, T input, Func<JsonElement, Task> output, CancellationToken ct) =>
+            Host.StreamAsync(method, input, output, ct);
+    }
+
     /// <summary>Closing the panel leaves the run selected without reopening it on a pair rename.</summary>
     [Fact]
     public async Task Dismissed_run_detail_stays_closed_when_events_render_again()
@@ -535,7 +629,8 @@ public sealed class RunsViewModelTests
         var host = new DeviceHost();
         using var vm = await OpenLaptop(host, answered: false);
         Assert.Equal(["Report.txt"], Titles(vm));
-        Assert.Equal(ClientText.Get(ClientKey.ActivityReading), vm.ReadError);
+        Assert.Null(vm.ReadError);
+        Assert.True(vm.Devices.Loading);
         foreach (var name in new[] { "Budget.xlsx", "Photo.jpg" }) {
             host.Append(name);
             await host.Arrive(DeviceHost.Laptop);
@@ -546,6 +641,67 @@ public sealed class RunsViewModelTests
         var follow = Assert.Single(host.Follows);
         Assert.Equal((DeviceHost.Account, DeviceHost.LaptopId, DateTime.Today, true, false), (follow.Account, follow.Device, follow.Since, follow.Ask, follow.Once));
         Assert.All(host.Reads, q => Assert.Equal(DeviceHost.LaptopId, q.Device));
+    }
+
+    /// <summary>What tells only of a wait reads nothing again and asks nothing; no empty words come before everything was read, nor does the wait take away what is wrong.</summary>
+    [Fact]
+    public async Task A_wait_for_Dropbox_is_told_without_a_new_read()
+    {
+        var busy = ClientText.Format(ClientKey.DeviceWait, DeviceHost.Laptop.Name);
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host, answered: false);
+        vm.Search = "nothing has this name";
+        await host.Tell(true);
+        int reads = host.Reads.Count;
+        Assert.True(vm.RowsExpected);
+        Assert.Equal(string.Empty, vm.EmptyText);
+        await host.Tell(true, retryAt: DateTimeOffset.UtcNow.AddHours(1));
+        Assert.StartsWith(busy, vm.Devices.Tip);
+        Assert.True(vm.RowsExpected);
+        await host.Tell(true);
+        Assert.StartsWith("Laptop", vm.Devices.Tip);
+        Assert.Equal((reads, 1), (host.Reads.Count, host.Follows.Count));
+        await host.Arrive(DeviceHost.Laptop);
+        Assert.False(vm.RowsExpected);
+        Assert.Equal("No match in downloaded activity", vm.EmptyText);
+        reads = host.Reads.Count;
+        var failed = DeviceHost.Laptop with { Problem = TextKey.RequestFailed };
+        await host.Tell(null, failed, null, null, []);
+        var error = vm.ReadError;
+        await host.Tell(null, failed, null, DateTimeOffset.UtcNow.AddHours(1), []); // Behind the shown rows it is no loading.
+        Assert.False(vm.RowsExpected);
+        Assert.StartsWith(busy, vm.Devices.Tip);
+        Assert.NotNull(error);
+        Assert.Equal(error, vm.ReadError);
+        Assert.Equal(reads, host.Reads.Count);
+    }
+
+    /// <summary>A wait belongs to the look that it slows down: another device, this one and a hidden window know nothing of it.</summary>
+    [Fact]
+    public async Task A_wait_ends_with_the_look_at_its_device()
+    {
+        var busy = ClientText.Format(ClientKey.DeviceWait, DeviceHost.Laptop.Name);
+        var host = new DeviceHost();
+        var study = DeviceHost.Laptop with { Id = new string(DeviceHost.LaptopId.Reverse().ToArray()), Name = "Study" };
+        host.Devices.Add(study);
+        using var vm = await OpenLaptop(host, answered: false);
+        var soon = DateTimeOffset.UtcNow.AddHours(1);
+        await host.Tell(true, retryAt: soon);
+        var late = host.Output!;
+        vm.Devices.Selected = (study.Account, study.Id);
+        Assert.StartsWith("Study", vm.Devices.Tip);
+        Assert.True(vm.Devices.Loading);
+        await late(System.Text.Json.JsonSerializer.SerializeToElement(new { device = DeviceHost.Laptop, reading = true, retryAtUtc = soon }, ApiWire.Json));
+        Assert.StartsWith("Study", vm.Devices.Tip);
+        await host.Tell(true, study, retryAt: soon);
+        vm.Devices.SetVisible(false);
+        Assert.False(vm.Devices.Loading);
+        Assert.DoesNotContain(busy, vm.Devices.Tip);
+        vm.Devices.SetVisible(true);
+        Assert.True(vm.Devices.Loading);
+        await host.Tell(true, study, retryAt: soon);
+        vm.Devices.Selected = (string.Empty, string.Empty);
+        Assert.Equal((false, null, null), (vm.Devices.Loading, vm.Devices.Tip, vm.Devices.Message));
     }
 
     /// <summary>A device that has nothing new, sleeps, is off, is offline or waits for Wi-Fi: its history and the time of its newest line.</summary>
@@ -564,9 +720,9 @@ public sealed class RunsViewModelTests
             Assert.Null(vm.ReadError);
             host.ReportedAt = new DateTimeOffset(new DateTime(2026, 12, 21, 9, 5, 0));
             await host.Arrive(DeviceHost.Laptop, null, DeviceHost.Reported());
-            Assert.Equal(["Laptop", "View only · Report changed 21/12/2026 09:05:00", "Folder in Dropbox: " + DeviceHost.LaptopId], vm.Devices.Tip!.Split(Environment.NewLine));
+            Assert.Equal(["Laptop", "View only. Report last updated 21/12/2026 09:05:00", "Folder in Dropbox: " + DeviceHost.LaptopId], vm.Devices.Tip!.Split(Environment.NewLine));
             await host.Arrive(DeviceHost.Laptop, null, null);
-            Assert.Equal(["Laptop", "Not reported", "Folder in Dropbox: " + DeviceHost.LaptopId], vm.Devices.Tip!.Split(Environment.NewLine));
+            Assert.Equal(["Laptop", "No report yet", "Folder in Dropbox: " + DeviceHost.LaptopId], vm.Devices.Tip!.Split(Environment.NewLine));
         } finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
     }
 
@@ -746,7 +902,7 @@ public sealed class RunsViewModelTests
 
     /// <summary>A newer format shows the name and what to do; a missing piece keeps the rows. Neither claims that nothing matches.</summary>
     [Theory]
-    [InlineData(TextKey.DeviceFormatNewer, "Update Sync Shark on this device to see it.")]
+    [InlineData(TextKey.DeviceFormatNewer, "Update Sync Shark on this device to view the other device's history.")]
     [InlineData(TextKey.DeviceHistoryIncomplete, "Part of this device's history is missing or could not be read.")]
     public async Task A_device_whose_history_cannot_be_shown_whole_says_why_and_never_no_match(TextKey problem, string words)
     {
@@ -771,7 +927,7 @@ public sealed class RunsViewModelTests
         Assert.Equal(string.Empty, vm.EmptyText);
         Assert.Equal(problem == TextKey.DeviceFormatNewer ? null : string.Empty, vm.RunsEmptyState);
         await vm.Retry.ExecuteAsync();
-        Assert.Equal([true, false], host.Follows.Select(f => f.Ask));
+        Assert.Equal([true, true], host.Follows.Select(f => f.Ask)); // Retry asks as Refresh does.
         await host.Arrive(DeviceHost.Laptop);
         Assert.Null(vm.ReadError);
         Assert.Equal("No match in downloaded activity", vm.EmptyText);
@@ -889,6 +1045,105 @@ public sealed class RunsViewModelTests
             if (Interlocked.Exchange(ref HoldNext, null) is { } hold) hold.SetResult(action);
             else action();
         }
+    }
+
+    /// <summary>A group reports its start and its final joined count, not a notification per piece.</summary>
+    [Fact]
+    public async Task One_wave_of_a_hundred_pieces_replaces_the_display_once()
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host);
+        int reads = host.Reads.Count, messages = 0, redraws = 0;
+        var output = host.Output!;
+        vm.PropertyChanged += (_, e) => {
+            if (e.PropertyName == nameof(vm.Reading) && !vm.Reading) redraws++;
+        };
+        async Task Send(bool reading)
+        {
+            await output(JsonSerializer.SerializeToElement(new DeviceActivity(DeviceHost.Laptop, Report: [], Reading: reading, History: host.History), ApiWire.Json));
+            messages++;
+        }
+        await Send(true);
+        for (int piece = 0; piece < 100; piece++) {
+            host.Append($"piece-{piece}.txt");
+            host.History++;
+        }
+        await Send(false);
+        Assert.Equal((1, 2, 1), (host.Reads.Count - reads, messages, redraws));
+        Assert.Equal("piece-99.txt", vm.Runs.First().Title);
+    }
+
+    /// <summary>A successful listing can complete an empty search without adding any pieces.</summary>
+    [Fact]
+    public async Task Missing_history_clears_once_for_an_empty_search()
+    {
+        var host = new DeviceHost { NothingHere = true };
+        using var vm = await OpenLaptop(host, answered: false);
+        var report = DeviceHost.Reported();
+        await host.Tell(true, DeviceHost.Laptop with { Problem = TextKey.DeviceHistoryOffline }, null, null, report);
+        int before = host.Reads.Count;
+        await host.Tell(false, null, null, null, report);
+        await host.Tell(false, null, null, null, report);
+        Assert.Equal(before + 1, host.Reads.Count);
+        Assert.Equal(ClientText.Get(ClientKey.DeviceNoMatch), vm.EmptyText);
+    }
+
+    /// <summary>A changed pair label is a search input, unlike the notices in its report.</summary>
+    [Fact]
+    public async Task Renamed_pair_reopens_a_standing_search_but_a_notice_does_not()
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host);
+        vm.Search = "Revised";
+        var before = host.Reads.Count;
+        await host.Tell(null, DeviceHost.Laptop, null, null, DeviceHost.Reported());
+        Assert.Equal(before, host.Reads.Count);
+        var renamed = DeviceHost.Laptop with { Pairs = new Dictionary<string, string> { [DeviceHost.PairId] = "Revised" } };
+        await host.Tell(null, renamed, null, null, DeviceHost.Reported());
+        Assert.Equal(before + 1, host.Reads.Count);
+        Assert.Equal("Revised", host.Reads[^1].Query.Search);
+        Assert.Equal("Revised", Assert.Single(vm.Runs).PairName);
+    }
+
+    /// <summary>A local failure takes priority over the device refusal until the page succeeds.</summary>
+    [Fact]
+    public async Task Page_failure_owns_retry_even_when_the_device_has_a_problem()
+    {
+        var host = new DeviceHost();
+        using var vm = await OpenLaptop(host);
+        host.ReadFailure = new(ApiResult.Unavailable);
+        vm.Search = "Report";
+        await host.Tell(null, DeviceHost.Laptop with { Problem = TextKey.DeviceHistoryOffline });
+        Assert.Equal(ClientText.Get(ClientKey.ActivityUnreadable), vm.ReadError);
+        Assert.Empty(vm.EmptyText);
+        host.ReadFailure = null;
+        await vm.Retry.ExecuteAsync();
+        Assert.Single(host.Follows);
+        Assert.NotEmpty(vm.Runs);
+        Assert.Equal(vm.Devices.Message, vm.ReadError);
+    }
+
+    /// <summary>The next wait is visible while the preceding query is held.</summary>
+    [Fact]
+    public async Task Wide_read_does_not_hold_a_moving_wait_or_miss_an_older_piece()
+    {
+        var host = new DeviceHost();
+        var dispatcher = new ReplyDispatcher();
+        using var vm = await OpenLaptop(host, dispatcher: dispatcher);
+        var held = dispatcher.HoldNext = new TaskCompletionSource<Action>();
+        vm.Search = ".txt";
+        var release = await held.Task;
+        var count = host.Reads.Count;
+        var latest = DateTimeOffset.UtcNow;
+        host.Append("older.txt");
+        await host.Arrive(DeviceHost.Laptop, latest);
+        await host.Tell(true, DeviceHost.Laptop, latest, latest.AddMinutes(1));
+        await host.Tell(true, DeviceHost.Laptop, latest, latest.AddMinutes(2));
+        Assert.Equal(latest.AddMinutes(2), vm.Devices.RetryAt);
+        Assert.Equal(count, host.Reads.Count);
+        release();
+        Assert.Equal(count + 1, host.Reads.Count);
+        Assert.Contains("older.txt", Titles(vm));
     }
 
     /// <summary>A download supersedes the last upward read even before its reply reaches the page.</summary>

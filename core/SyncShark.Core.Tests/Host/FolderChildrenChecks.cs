@@ -39,7 +39,7 @@ internal static class FolderChildrenChecks
                 Content = new StringContent("""{"error":"invalid_client"}""") });
             return DropboxProviderChecks.Json(uri.AbsolutePath switch {
                 "/token" => HostContractChecks.GoogleGrant, "/v1/userinfo" => """{"sub":"first"}""",
-                "/drive/v3/files/root" => mode == "denied" ? DriveApiChecks.Root.Replace("true", "false") : DriveApiChecks.Root,
+                "/drive/v3/files/root" => mode == "denied" ? DriveApiChecks.Root.Replace("true", "false") : DriveApiChecks.Root.Replace("\"id\"", "\"name\":\"My Drive\",\"id\""),
                 "/drive/v3/files/two" => DriveApiChecks.Root.Replace("parent", "two"),
                 "/drive/v3/files" => Children(SignInChecks.Query(uri)), _ => throw new InvalidOperationException() });
         }));
@@ -57,12 +57,12 @@ internal static class FolderChildrenChecks
         store.SaveGoogle(id, HostContractChecks.GoogleBundle);
         Check.Require((await List(request)).Status == ApiResult.Stale && calls == 0, "Unconnected bundle used");
         commands.Connections.SetConnected(root, ref root, id, true);
-        Check.Require(ApiExchange.Required<FolderCursor>(await List(request)) == new FolderCursor(null, null, "parent") &&
+        Check.Require(ApiExchange.Required<FolderCursor>(await List(request)) == new FolderCursor(null, null, "parent", "My Drive") &&
             rows.SequenceEqual([new FolderChild("A/B", true, Id: "one"), new FolderChild("A/B", true, Id: "two")]) && calls == 5,
             "Lost root, twins, slash or continuation");
         Check.Require((await api.Call("folder.children", request)).Status == ApiResult.Unrepresentable, "No receiver silently lost rows");
         rows.Clear();
-        Check.Require(ApiExchange.Required<FolderCursor>(await List(request with { ParentId = "two" })).ParentId == "two" && rows.Count == 0,
+        Check.Require(ApiExchange.Required<FolderCursor>(await List(request with { ParentId = "two" })) == new FolderCursor(null, null, "two") && rows.Count == 0,
             "Opening the second twin followed its name instead of its ID");
         foreach (var (failure, status, key) in new[] { ("denied", ApiResult.Refused, TextKey.FolderUnavailable),
             ("incomplete", ApiResult.Partial, TextKey.FolderListIncomplete), ("client", ApiResult.Failed, TextKey.GoogleConnectAgain),
@@ -115,7 +115,11 @@ internal static class FolderChildrenChecks
         catch(ArgumentException e) { Check.Require(HostDispatch.Failed(e)==new ApiResult(ApiResult.Invalid,Reason:Text.Get(TextKey.RequestFailed),Refusal:TextKey.RequestFailed),$"A text of .NET reached the client: {HostDispatch.Failed(e)}"); }
         // A sentence with a place to fill in goes as text, because a key cannot carry the value.
         try { throw new ItemFailedException("Leaf",TextKey.DownloadRevisionMismatch,null); }
-        catch(ItemFailedException e) { Check.Require(HostDispatch.Failed(e)==new ApiResult(ApiResult.Failed,Reason:"Dropbox returned a different revision of Leaf than requested. The download was not used. Sync tries again by itself."),$"A failure that names its item was answered as {HostDispatch.Failed(e)}"); }
+        catch(ItemFailedException e) {
+            var answer=HostDispatch.Failed(e);
+            var expected=new ApiResult(ApiResult.Failed,Reason:"Dropbox sent a different version of Leaf. Sync Shark didn't use it. If this is part of a sync, Sync Shark will retry automatically.");
+            Check.Require(answer==expected,$"A failure that names its item was answered as {answer}");
+        }
         // A failure that names its cause keeps it, for a request and for a listing.
         static async IAsyncEnumerable<RemotePage> Broken(Exception error) { await Task.Yield(); if(error.Message.Length!=0) throw error; yield break; }
         foreach(var (error,cause) in new (Exception,TextKey)[]{(new RemoteReadStoppedException(TextKey.AccountMoved,Text.Get(TextKey.AccountMoved)),TextKey.AccountMoved),

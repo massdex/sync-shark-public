@@ -136,4 +136,70 @@ public sealed class NoticesPageTests(WpfTestApp wpf)
             Assert.True(Offered(vm.Ignore)); Assert.True(Offered(vm.Retry)); Assert.True(Offered(vm.Exclude)); Assert.False(Offered(vm.Restore));
         }));
     }
+
+    /// <summary>The restored file belongs to the clicked notice, not the pair in the filter.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task Restore_names_the_service_of_the_clicked_notice(bool drive)
+    {
+        var owner = PairsPageTests.ServicePair(drive);
+        var other = PairsPageTests.ServicePair(!drive);
+        other = other with { Definition = other.Definition with { Id = "b" } };
+        var host = new ReleasedCommandHost([other, owner]);
+        var item = new ItemInfo("file", "InfoNewestRemoteWon", "won", Actions: [NoticeOffer.UseThisVersion]);
+        host.Items("a").Add((item, false));
+        var vm = new Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel(host, new RecordingDialogService(), new RecordingExternalActions());
+        vm.ShowVisible(other);
+        await vm.UseThisVersion.ExecuteAsync(vm.ToRow(owner, item, false).Target);
+        Assert.StartsWith(drive ? "Restored this PC's version. The Google Drive version is in the private recovery bin, unless it was online-only."
+            : "Restored this PC's version. The Dropbox version is in the private recovery bin, unless it was online-only.", vm.ActionText);
+    }
+
+    /// <summary>A notice of a Google Drive pair offers nothing that only Dropbox can do, and its path opens no Dropbox address.</summary>
+    [Theory, InlineData("Light", true), InlineData("Dark", true), InlineData("Light", false), InlineData("Dark", false)]
+    public async Task A_notice_offers_what_the_service_of_its_pair_can_do(string theme, bool drive)
+    {
+        var host = new ReleasedCommandHost([PairsPageTests.ServicePair(drive)]);
+        host.Items("a").Add((new("Reports/n:", "FailNameForbidden", "Windows cannot use this name.", Actions: drive ? ["ignore", "mute"] : ["rename", "swap", "keepDropboxOnly", "ignore", "mute"]), false));
+        host.Items("a").Add((new("Reports/two.txt", "FailChooseVersion", "Both versions stay until you choose.", Actions: drive ? ["chooseDropbox", "ignore", "mute"] : ["chooseDevice", "chooseDropbox", "ignore", "mute"]), false));
+        var external = new RecordingExternalActions();
+        var vm = new Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel(host, new RecordingDialogService(), external);
+        vm.Refresh();
+        await vm.Load;
+        var name = vm.ActivityRows.Single(row => row.Target.Item.Code == "FailNameForbidden");
+        var versions = vm.ActivityRows.Single(row => row.Target.Item.Code == "FailChooseVersion");
+        wpf.Run(theme, app => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm, Background = (System.Windows.Media.Brush)app.FindResource("Canvas") }, view =>
+        {
+            vm.Detail = name;
+            PairsPageTests.Picture(view, $"Notice-{PairsPageTests.ServiceWord(drive)}-{theme}.png");
+            foreach (var row in new[] { name, versions })
+            {
+                var more = Buttons(view).First(button => button.IsVisible && button.Name == "More" && Equals(button.DataContext, row));
+                var menu = more.ContextMenu!;
+                menu.PlacementTarget = more;
+                menu.IsOpen = true;
+                try
+                {
+                    var kind = row == name ? "NoticeMenu" : "VersionMenu";
+                    PairsPageTests.Picture(menu, $"{kind}-{PairsPageTests.ServiceWord(drive)}-{theme}.png");
+                    menu.UpdateLayout();
+                    if (row == versions)
+                    {
+                        Assert.Contains(menu.Items.OfType<MenuItem>(), entry => entry.Command == vm.ChooseDropbox && entry.IsVisible && entry.IsEnabled);
+                        Assert.Equal(drive ? "Use Google Drive's Version" : "Use Dropbox's Version", menu.Items.OfType<MenuItem>().Single(entry => entry.Command == vm.ChooseDropbox).Header);
+                        Assert.Equal(drive ? Visibility.Collapsed : Visibility.Visible, menu.Items.OfType<MenuItem>().Single(entry => entry.Command == vm.ChooseDevice).Visibility);
+                    }
+                }
+                finally { menu.IsOpen = false; }
+            }
+            vm.Choices.Reasons.Single(c => c.Label.StartsWith("Invalid name", StringComparison.Ordinal)).Selected = true;
+        }));
+        await vm.Load;
+        name.DetailFields.Single(field => field.Value == name.Target.Item.Path).Command!.Execute(null);
+        Assert.Multiple(
+            () => Assert.Equal(drive ? [] : [DropboxFolderLink.Build("/Folder A/Reports")], external.OpenedLinks),
+            () => Assert.Equal(!drive, vm.ChooseDevice.CanExecute(versions.Target)),
+            () => Assert.True(vm.ChooseDropbox.CanExecute(versions.Target)),
+            () => Assert.True(vm.Ignore.CanExecute(name.Target)),
+            () => Assert.True(vm.Ignore.CanExecute(vm.Choices)));
+    }
 }
