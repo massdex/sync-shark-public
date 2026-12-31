@@ -8,7 +8,7 @@ namespace SyncShark.Android.Screens;
 internal static class ListRow
 {
     // From this text size on the approved drawings put the time and the size on the last line.
-    private const float LargeText = 1.3f;
+    internal const float LargeText = 1.3f;
 
     internal static View Create(ViewGroup parent) => LayoutInflater.From(parent.Context)!.Inflate(Resource.Layout.list_row,parent,false)!;
 

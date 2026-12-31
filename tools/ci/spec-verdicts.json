@@ -4982,8 +4982,8 @@
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "0b492988abcf~903b51d2330a~a58e915df506~9669a2bbd7c0~e51ca259e999~1b30",
-      "reason": "The interpolation identifies a drawable variant in ImageView.Tag; the value is compared for equality and never rendered or announced. The visible and accessible wording is passed separately."
+      "use": "48eef35270a5~8bcd9cf0fc54~803d6f60fb6b~b448c246689c~4a2af06abb94~24b5",
+      "reason": "The text is only a key for the picture of the status mark: Sign keeps it in the Tag of that ImageView and compares it there, to draw the mark again only when the state or the badge style changed. No other code reads this Tag, and the image is hidden from accessibility, so the words are neither shown nor read out."
     },
     {
       "key": [
@@ -5730,6 +5730,49 @@
       "occurrence": 0,
       "use": "6bbbf92b0deb~97c0bd76673f~e53a37f116e1~0398c8130ef3~ffe77fc34e5d~da8f",
       "reason": "Zero is the smallest possible displayed byte count after a signed change to the last known size."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/HomePage.Status.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "4727cb21bf30~efdc4be0226e~2b417cfb141e~eea430f9c244~36fb45cbda8d~fb4d",
+      "size": 316,
+      "members": [
+        "HomePage:AskNotice(PairInfo?)",
+        "HomePage:BindLine(View,PairLine)",
+        "HomePage:BindSide(View,int,HomeActivityCard?)",
+        "HomePage:BuildStatus()",
+        "HomePage:Danger",
+        "HomePage:Facts(PairInfo,HomeActivityCard?,bool)",
+        "HomePage:FixHeight(View,View)",
+        "HomePage:Headline(string)",
+        "HomePage:Line(PairInfo,bool,DateTimeOffset)",
+        "HomePage:Live(PairInfo,DateTimeOffset)",
+        "HomePage:NewLine(LinearLayout,bool)",
+        "HomePage:NoticeText(PairInfo)",
+        "HomePage:OpenNotices()",
+        "HomePage:PaintLines()",
+        "HomePage:PaintStatus()",
+        "HomePage:Sentence(params string?[])",
+        "HomePage:SideSign(Side)",
+        "HomePage:StopSeconds()",
+        "HomePage:Way(HomeActivityCard)",
+        "HomePage:field:pairLines",
+        "HomePage:static FirstSyncRuns(PairInfo)",
+        "HomePage:static Joined(string,params string?[])",
+        "HomePage:static OnScreen(View)",
+        "HomePage:static Rank(PairInfo,TrayState)",
+        "HomePage:static Say(TextView,string?)",
+        "HomePage:static Sign(View,int,string?,Func<global::Android.Graphics.Drawables.Drawable>)",
+        "HomePage:static Times(PairInfo,PairLine,View,DateTimeOffset)",
+        "HomePage:static Words(string[],TrayState)",
+        "type:HomePage"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     }
   ],
   "register_reviews": []

@@ -140,10 +140,36 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
                         await Ready(Painted,name);
                         runner.RunOnMainSync(()=>{var card=main.Page.FindViewById<ScrollView>(Resource.Id.home_viewport)!;card.ScrollTo(0,end?card.GetChildAt(0)!.Height:0);});
                         using var shot=await Settled(name+(end?"-end":""),Painted);
+                        if(!end && profile=="large") runner.RunOnMainSync(()=>CheckWorkText(name,scope==Folder));
                         Save(shot,name+(end?"-end":""));
                     }
                 }
             });
+    }
+
+    // Fits alone allows Android to break a word or a grouped number across lines.
+    private void CheckWorkText(string step,bool single)
+    {
+        var pairs=main.Page.FindViewById<LinearLayout>(Resource.Id.home_pairs)!;
+        var line=pairs.GetChildAt(0)!;
+        var time=line.FindViewById<TextView>(single?Resource.Id.home_running:Resource.Id.home_line_time)!;
+        var name=line.FindViewById<TextView>(single?Resource.Id.home_pair_name:Resource.Id.home_line_pair_name)!;
+        var action=single?main.Page.FindViewById<TextView>(Resource.Id.home_headline)!:line.FindViewById<TextView>(Resource.Id.home_line_name)!;
+        var fact=line.FindViewById<TextView>(Resource.Id.home_fact)!;
+        Check.Require(name.IsShown && name.Text==Folder && time.IsShown && time.LineCount==1 && !string.IsNullOrEmpty(time.Text) &&
+            action.IsShown && !string.IsNullOrEmpty(action.Text) && fact.IsShown && !string.IsNullOrEmpty(fact.Text),step+": missing work text");
+        int indent=fact.CompoundPaddingLeft;
+        Check.Require(name.Left==0 && name.CompoundPaddingLeft==indent && time.Left==indent,step+": name, time and fact do not align");
+        var above=single?name:fact;
+        Check.Require(time.Top>=((View)above.Parent!).Bottom && (single || name.Top>=((View)action.Parent!).Bottom),step+": crowded work text");
+        foreach(var text in UiWait.Tree(pairs).OfType<TextView>().Where(v=>v.IsShown).Append(action).Distinct()) {
+            var words=text.Text!;
+            Check.Require(Fits(text),step+": clipped: "+words);
+            for(int i=1;i<text.LineCount;i++) {
+                int start=text.Layout!.GetLineStart(i);
+                Check.Require(char.IsWhiteSpace(words[start-1]) || char.IsWhiteSpace(words[start]),$"{step}: split at {start}: {words}");
+            }
+        }
     }
 
     private const string Resting = "Resting";

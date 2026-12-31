@@ -62,3 +62,6 @@
 
 ## core/SyncShark.Core/Act/RecycleBin.cs
 <!-- spec-source: 5cfc139b3a63~c87caf561bda~a083dacd8948~b1f3169080d6~24f7db80a8c0~7104 -->
+
+## apps/SyncShark.Android/Screens/HomePage.Status.cs
+<!-- spec-source: 4727cb21bf30~efdc4be0226e~2b417cfb141e~eea430f9c244~36fb45cbda8d~fb4d -->
