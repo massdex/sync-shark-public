@@ -12,4 +12,13 @@ public static class AccountName
 
     /// <summary>The known readable name of a connection ID, otherwise the ID, so that two accounts can always be told apart.</summary>
     public static string Label(IReadOnlyDictionary<string, string>? names, string id) => names?.GetValueOrDefault(id) ?? id;
+
+    /// <summary>The label of a pair's account; with Google Drive also its ID, because two accounts there can have one name.</summary>
+    public static string Full(IReadOnlyDictionary<string, string>? names, PairDef pair)
+    {
+        var label = Label(names, pair.ConnectionId);
+        return ClientText.Service(pair) == ClientKey.GoogleDrive && label != pair.ConnectionId
+            ? ClientText.Format(ClientKey.DeviceDetail, label, pair.ConnectionId)
+            : label;
+    }
 }

@@ -1,4 +1,5 @@
 using SyncShark.Android.Storage;
+using static SyncShark.Core.Store.AppSettingsEdits;
 
 namespace SyncShark.Android.Tests;
 
@@ -31,7 +32,7 @@ internal static class UpdateTests
         var bin = Path.Combine(FolderAccess.DataRoot(after), ResourceNames.RootBinFolder);
         Check.Require((await host.Disk.Files.Bin.SizeAsync(default)) == bytes.Length && File.ReadAllBytes(Directory.EnumerateFiles(bin, leaf, SearchOption.AllDirectories).Single()).SequenceEqual(bytes), nameof(PrivateBin.SizeAsync));
         await host.Start();
-        Check.Require((await host.Call("bin.empty", new { preview = true })).GetInt64() == bytes.Length, "Host size differs from private bytes");
+        Check.Require(Screens.ScreenHost.Value<PrivateBinSize[]>(await host.Call("bin.empty", new { preview = true })).Single().Bytes == bytes.Length, "Host size differs from private bytes");
         Check.Require(await files.Bin.SizeAsync(default) == bytes.Length, "Preview removed a retained file");
         await host.Call("bin.empty", new { preview = false });
         Check.Require(await files.Bin.SizeAsync(default) == 0 && !Directory.EnumerateFiles(bin, leaf, SearchOption.AllDirectories).Any(), "Confirmed empty retained the file");

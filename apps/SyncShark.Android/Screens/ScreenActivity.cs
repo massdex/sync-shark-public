@@ -12,6 +12,7 @@ using Android.OS;
 using Android.Views;
 using Android.Widget;
 using SyncShark.Android.Runtime;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
 namespace SyncShark.Android.Screens;
 
@@ -31,7 +32,14 @@ public abstract class ScreenActivity : AppCompatActivity
     internal (IReadOnlyList<PairInfo>? Items, string? Instance, long? Generation, TrayState State, bool Failed) Snapshot { get; private set; }
         = (null, null, null, TrayState.Starting, false);
     internal Notices? CurrentNotices;
+    /// <summary>The pairs of this phone, whatever is shown.</summary>
     internal IReadOnlyList<PairInfo> Pairs => Snapshot.Items ?? [];
+    /// <summary>The other device that the page in front shows; null when it shows this phone.</summary>
+    internal virtual ShownDevice? Away => null;
+    /// <summary>The pairs that the page in front shows; null while they are not known. Without the host nothing is known of another device either.</summary>
+    internal IReadOnlyList<PairInfo>? Viewed => Snapshot.Items != null && Away is {} other ? other.Pairs : Snapshot.Items;
+    /// <summary>The words of the shown device for itself and its bin.</summary>
+    internal (string Device, string Bin) Words => (Away?.Device?.Word ?? DeviceWords.Device, Away?.Device?.Bin ?? DeviceWords.Bin);
     internal BottomNavigationView Navigation { get; private set; } = null!;
     internal TaskBack Back { get; private set; } = null!;
     private View? bell;
@@ -71,7 +79,7 @@ public abstract class ScreenActivity : AppCompatActivity
         OnBackPressedDispatcher.AddCallback(this, Back);
         body = FindViewById<FrameLayout>(Resource.Id.screen_body)!;
         message = FindViewById<TextView>(Resource.Id.screen_message)!;
-        Host = new ScreenHost(Token);
+        Host = new ScreenHost(Token) { ReadOnly = () => Away != null };
         // Android can restore a secondary activity first after a process restart.
         SyncService.Open(this);
     }
@@ -110,7 +118,7 @@ public abstract class ScreenActivity : AppCompatActivity
     private void PaintBell()
     {
         if (bell == null) return;
-        var count = PairStateMapper.NoticeCount(Pairs);
+        var count = PairStateMapper.NoticeCount(Viewed ?? []);
         var badge = bell.FindViewById<TextView>(Resource.Id.notice_count)!;
         badge.Visibility = count > 0 ? ViewStates.Visible : ViewStates.Gone;
         badge.Text = count?.ToString();
@@ -204,11 +212,19 @@ public abstract class ScreenActivity : AppCompatActivity
         message.Visibility = string.IsNullOrEmpty(text) ? ViewStates.Gone : ViewStates.Visible;
     }
 
-    internal void TryAgain(Action attempt)
+    /// <summary>Brings what is missing of the shown device again.</summary>
+    internal virtual void FollowAgain() { }
+    /// <summary>Tells how a command of this phone ended; <paramref name="here"/> when the page where it began is in front.</summary>
+    internal virtual void Tell(string? text, bool failed = true, bool here = false) => Message(text);
+
+    /// <summary>Says that the settings could not be saved and offers the attempt again; without <paramref name="open"/> the sheet that would make it is closed, and it is only told.</summary>
+    internal void TryAgain(Action attempt, bool open = true)
     {
         if (IsFinishing || IsDestroyed) return;
         var page = Page;
-        DetailSheet.Confirmation(this).SetMessage(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed))
+        var said = global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed);
+        if (!open) { Tell(said); return; }
+        DetailSheet.Confirmation(this).SetMessage(said)
             .SetNegativeButton(ClientText.Get(ClientKey.Cancel), (_, _) => { })
             .SetPositiveButton(ClientText.Get(ClientKey.TryAgain), (_, _) => {
                 if (!IsFinishing && !IsDestroyed && Page == page) attempt();
@@ -217,15 +233,17 @@ public abstract class ScreenActivity : AppCompatActivity
 
     internal async void Run(Func<Task> work, CancellationToken scope = default)
     {
+        var began = Away == null ? body : null; // What began on this phone is told on this phone.
+        void Failed(string said) { if (began != null) Tell(said, here: began == body); else Message(said); }
         try { await work(); }
         catch (System.OperationCanceledException) when (lifetime.IsCancellationRequested || scope.IsCancellationRequested) { }
         catch (global::SyncShark.Core.Contracts.ItemFailedException e) when (e.Cause == global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed) {
-            if (!scope.IsCancellationRequested) Message(e.Message);
+            if (!scope.IsCancellationRequested) Failed(e.Message);
         }
         catch (Exception e) when (InlineFolderLoad.Expected(e)) {
             if (scope.IsCancellationRequested) return;
             var said = LogFiles.Report(GetType().Name, e);
-            if (!IsDestroyed && !IsFinishing) Message(said);
+            if (!IsDestroyed && !IsFinishing) Failed(said);
         }
     }
 }

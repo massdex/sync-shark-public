@@ -11,10 +11,10 @@ internal static class ActivityIndexTests
     // proc(5): rchar counts the bytes this process asked read calls for, cached or not.
     internal static long BytesRead() => long.Parse(File.ReadLines("/proc/self/io").Single(line => line.StartsWith("rchar:", StringComparison.Ordinal))["rchar:".Length..], CultureInfo.InvariantCulture);
 
-    internal static async Task Run(Context context, Func<string, Task> test)
+    internal static async Task Run(Context context, Func<string, ILocalFiles, Task> test)
     {
         using var disk = new TestStorage(context);
-        await test(disk.State);
+        await test(disk.State, disk.Files);
     }
 
     internal static async Task HostLifetime(TestHost host)

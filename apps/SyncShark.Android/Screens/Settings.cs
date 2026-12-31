@@ -55,9 +55,10 @@ internal sealed class Settings(Main ui)
         SettingsCard.Switch(Section(ui.GetString(Resource.String.network_heading)), Resource.String.mobile_data_hint,
             DeviceSwitch(ui, ClientKey.MobileData, () => NetworkPolicy.MobileData(ui), allowed => NetworkPolicy.SetMobileData(ui, allowed), work => ui.Run(work)));
         ShowAppearance();
+        SettingsCard.Row(Section(ClientText.Get(ClientKey.AllPairs)),ClientText.Get(ClientKey.RulesLabel),null,GlyphPaths.Next,() => IgnoreActivity.Open(ui));
         ShowServiceSettings();
-        var bin = ui.GetString(Resource.String.bin_title);
-        new SettingsBin(ui).Show(Section(bin), bin, token);
+        var bin = ClientText.Get(ClientKey.RecoveryBinTitle);
+        new SettingsBin(ui, Section(bin), bin, token).Show();
         ShowBackup();
         new AppUpdates(ui, Section(ClientText.Get(ClientKey.UpdatesTitle)), token).Show();
         var diagnostics = Section(ClientText.Get(ClientKey.DiagnosticsTitle));
@@ -180,8 +181,8 @@ internal sealed class Settings(Main ui)
         {
             var reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.Pause), new SetPaused(pause, ResumeAt: end));
             if (ui.IsFinishing || ui.IsDestroyed) return;
-            ui.Message(ScreenHost.DisplayRefusal(reply) ?? string.Format(ui.GetString(reply.IsOk() ? Resource.String.pair_command_done : Resource.String.pair_command_unknown),
-                ClientText.Get(ClientKey.AllPairs), pause ? ClientText.Get(ClientKey.PauseSync) : resume));
+            ui.Tell(ScreenHost.DisplayRefusal(reply) ?? string.Format(ui.GetString(reply.IsOk() ? Resource.String.pair_command_done : Resource.String.pair_command_unknown),
+                ClientText.Get(ClientKey.AllPairs), pause ? ClientText.Get(ClientKey.PauseSync) : resume), !reply.IsOk(), ui.IsSettings);
         });
     }
 
@@ -252,8 +253,11 @@ internal sealed class Settings(Main ui)
                 var disconnect = ClientText.Get(ClientKey.DisconnectAction);
                 DetailSheet.Confirmation(ui).SetTitle(disconnect).SetMessage(name)
                     .SetNegativeButton(ClientText.Get(ClientKey.Cancel), (_, _) => { })
-                    .SetPositiveButton(disconnect, (_, _) => ui.Run(async () => Change(await ui.Host.Request(
-                        ScreenHost.Method(CommandKeys.AccountsDisconnect), new AccountId(account.Id))))).Show();
+                    .SetPositiveButton(disconnect, (_, _) => ui.Run(async () => {
+                        try { Change(await ui.Host.Request(ScreenHost.Method(CommandKeys.AccountsDisconnect), new AccountId(account.Id))); }
+                        // The host drops what it downloaded also when the call ends early.
+                        finally { Main.Shown?.Disconnected(account.Id); }
+                    })).Show();
             });
             popup.Show();
         };

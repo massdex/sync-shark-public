@@ -18,6 +18,7 @@ internal static class AppSettingsChecks
         await PhoneChoice("magicCapsule", on => new(MagicCapsule: on));
         await DeviceName();
         await TrimUsesSavedDays();
+        await BinLimit();
         await DrivePreferencesSurvive();
         await UnreadableFileRefuses();
         await DamagedDatabaseRefuses();
@@ -39,7 +40,7 @@ internal static class AppSettingsChecks
             && saved.TrimDays(defaults) == 1, "A CLI setting was lost or ignored after restart");
         using var file = JsonDocument.Parse(await File.ReadAllTextAsync(SettingsFile(f)));
         var root = file.RootElement;
-        Check.Require(root.GetProperty("version").GetInt32() == 2 && root.GetProperty("theme").GetString() == "HighContrast"
+        Check.Require(root.GetProperty("version").GetInt32() == global::SyncShark.Core.Store.SettingsFile.Empty.Version && root.GetProperty("theme").GetString() == "HighContrast"
             && root.GetProperty("statusIcons").GetString() == "Symbol" && root.GetProperty("recycleBinTrimDays").GetInt32() == 1,
             "Settings did not use the shared file names and types");
         foreach (var days in new[] { "0", "-1", "1.2", "text" }) await f.Call(CliSyntax.UsageExitCode, "settings", "bin-days", "--days", days);
@@ -48,8 +49,11 @@ internal static class AppSettingsChecks
         var api = new HostApi(f.Host, f.Commands);
         Check.Require((await api.Call("host.setSettings", new { recycleBinTrimDays = 1.5 })).Status == ApiResult.Invalid,
             "A fractional retention period was accepted");
-        Check.Require((await api.Call("host.setSettings", new HostSettings(Theme: ThemeMode.Dark, RecycleBinTrimDays: 0))).Status == ApiResult.Invalid
-            && await Saved(f) == saved, "Invalid days changed settings");
+        // Record equality compares the rules list by reference, so compare its entries by value.
+        var refused = await api.Call("host.setSettings", new HostSettings(Theme: ThemeMode.Dark, RecycleBinTrimDays: 0));
+        var unchanged = await Saved(f);
+        Check.Require(refused.Status == ApiResult.Invalid && (unchanged with { Ignores = saved.Ignores }) == saved
+            && unchanged.Ignores.SequenceEqual(saved.Ignores), "Invalid days changed settings");
     }
 
     private static async Task MobileData()
@@ -79,6 +83,9 @@ internal static class AppSettingsChecks
         }
         Check.Require((await api.Call(route, new { mobileData = true, unknown = true })).Status == ApiResult.Invalid &&
             (await Saved(f)).MobileData == false, "An unknown field was accepted or changed the saved choice");
+        foreach (var wrong in new object[] { "true", 1 })
+            Check.Require((await api.Call(route, new { mobileData = wrong })).Status == ApiResult.Invalid && (await Saved(f)).MobileData == false,
+                $"mobileData as {wrong.GetType().Name} was accepted or changed the saved choice");
     }
 
     private static async Task PhoneChoice(string name, Func<bool, HostSettings> change)
@@ -146,12 +153,47 @@ internal static class AppSettingsChecks
         Check.Require(!Directory.Exists(entry), "Startup trim ignored the saved one-day retention");
     }
 
+    // An unset limit is the default and is not reported; no limit is a number of its own. What a request does not name stays.
+    private static async Task BinLimit()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start();
+        Task<ApiResult> Send(object change) => new HostApi(f.Host, f.Commands).Call("host.setSettings", change);
+        async Task<int?> Reported() => (await new HostApi(f.Host, f.Commands).Call("host.get", new { })).Value is JsonElement body &&
+            body.GetProperty("settings").TryGetProperty("recycleBinMaxGigabytes", out var limit) ? limit.GetInt32() : null;
+        Check.Require(await Reported() == null, "An unset limit was reported");
+        var defaults = SettingsParser.Load();
+        Check.Require(new AppSettings().BinGigabytes(defaults) == defaults.RecycleBinMaxGigabytes && new AppSettings(RecycleBinMaxGigabytes: 250).BinGigabytes(defaults) == 250 &&
+            new AppSettings(RecycleBinMaxGigabytes: 0).BinGigabytes(defaults) == 0, "The default, a number of gigabytes or no limit gave other gigabytes");
+        Check.Require(new AppSettings().BinLimit(defaults) == 100_000_000_000 && new AppSettings(RecycleBinMaxGigabytes: 250).BinLimit(defaults) == 250_000_000_000 &&
+            new AppSettings(RecycleBinMaxGigabytes: 0).BinLimit(defaults) == null, "The default, a number of gigabytes or no limit gave other bytes");
+        foreach (var limit in new[] { 250, 0 })
+        {
+            Check.Require((await Send(new { recycleBinMaxGigabytes = limit })).IsOk() && (await Send(new { recycleBinTrimDays = 7 })).IsOk(), $"The limit {limit} or the days were not saved");
+            await f.Restart();
+            Check.Require(await Reported() == limit && (await Saved(f)).RecycleBinTrimDays == 7, $"The limit {limit} did not survive a change of the days and a restart");
+        }
+        foreach (var wrong in new object[] { -1, 1.5, "5" })
+            Check.Require((await Send(new { recycleBinMaxGigabytes = wrong })).Status == ApiResult.Invalid && await Reported() == 0, $"The limit {wrong} was accepted");
+        foreach (var (word, limit) in new[] { ("250", 250), ("none", 0) })
+        {
+            await f.Call(0, "settings", "bin-limit", "--gigabytes", word);
+            Check.Require(await Reported() == limit && (await Saved(f)).RecycleBinTrimDays == 7, $"The command did not save the limit {word}, or changed the days");
+        }
+        foreach (var wrong in new[] { "0", "-1", "+1", "1.5", "text", "None", "", "2147483648" })
+        {
+            await f.Call(CliSyntax.UsageExitCode, "settings", "bin-limit", "--gigabytes", wrong);
+            Check.Require(await Reported() == 0, $"The command changed the limit with the wrong word {wrong}");
+        }
+        await f.Call(CliSyntax.UsageExitCode, "settings", "bin-limit");
+    }
+
     private static async Task DrivePreferencesSurvive()
     {
         await using var f = new HostContractChecks.Fixture(); await f.Start();
         await f.Call(0, "settings", "fix-names", "--choice", "on");
         await f.Host.Store!.SetDriveAsync("A", new('x', "Documents"), default);
-        await f.Host.Store.SetDriveAsync("B", new('Y', "Design"), default);
+        await f.Host.Store!.SetDriveAsync("B", new('Y', "Design"), default);
         await f.Restart();
         var saved = await Saved(f);
         Check.Require(saved.FixWindowsNames && saved.Drives!["A"] == new DrivePreference('X', "Documents"), "A drive setting did not survive restart");
@@ -186,7 +228,7 @@ internal static class AppSettingsChecks
     {
         await using var f = new HostContractChecks.Fixture(); await f.Start();
         var lines = new List<string>();
-        global::SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
+        global::SyncShark.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
         foreach (var on in new[] { true, false })
         {
             await f.Call(0, "settings", "fix-names", "--choice", on ? "on" : "off");

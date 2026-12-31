@@ -264,9 +264,11 @@ internal static class DownloadStageChecks
             Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null, Action<long>? progress = null) => throw new NotSupportedException();
         public bool RootExists(string path) => files.RootExists(path);
         public (long Volume, string FileId, DriveType? Type) RootIdentity(string path) => throw new NotSupportedException();
-        public Func<IEnumerable<string>, IReadOnlySet<string>?, CancellationToken, Task<IReadOnlySet<string>>>? EmptyBin => throw new NotSupportedException();
-        public Task<long> BinSizeAsync(IEnumerable<string> roots, CancellationToken ct) => throw new NotSupportedException();
+        public Func<IEnumerable<string>, string?, IReadOnlySet<string>?, CancellationToken, Task<IReadOnlySet<string>>>? EmptyBin => throw new NotSupportedException();
+        public Task<IReadOnlyList<string>> BinFoldersAsync(IEnumerable<string> roots, CancellationToken ct) => throw new NotSupportedException();
+        public Task<long> BinSizeAsync(IEnumerable<string> roots, string folder, CancellationToken ct) => throw new NotSupportedException();
         public Task<(LocalFacts Facts, string? Kept)?> TryRestore(PairDef pair, string path, RemoteFacts? source, LocalFacts? expected, (string Entry, string Path) copy, Func<IContentHash>? newHash, Func<Task<bool>> replacing, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlySet<string>> LimitBinAsync(IEnumerable<string> pairRoots, long bytes, CancellationToken ct) => throw new NotSupportedException();
     }
 }

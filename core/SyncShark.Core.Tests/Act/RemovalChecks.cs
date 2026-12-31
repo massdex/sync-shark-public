@@ -50,6 +50,26 @@ internal static class RemovalChecks
         public override bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => throw new UnauthorizedAccessException(path);
     }
 
+    // Local files that refuse to read this folder so many times.
+    private sealed class FolderUnread(ILocalFiles files, string folder, int refusals) : TestDoubles.PortableNames(files)
+    {
+        private int left = refusals;
+        public override LocalFacts? Read(PairDef pair, string path) => PathNames.Same(path, folder) && left-- > 0 ? throw new UnauthorizedAccessException(path) : base.Read(pair, path);
+    }
+
+    // Local files whose pair folder goes away at this look at one of its items and stays away until it is back.
+    private sealed class RootAway(ILocalFiles files, int look) : TestDoubles.PortableNames(files), ILocalFiles
+    {
+        internal int looks;
+        internal volatile bool Away;
+        public override LocalFacts? Read(PairDef pair, string path)
+        {
+            if (++looks == look) Away = true;
+            return Away ? throw LocalErrors.RootFailure(pair.LocalRoot, TextKey.LocalRootMissing) : base.Read(pair, path);
+        }
+        (long Volume, string FileId, DriveType? Type) ILocalFiles.RootIdentity(string path) => Away ? throw new DirectoryNotFoundException(path) : RootIdentity(path);
+    }
+
     private static Actor Engine(Db db, PairDef pair, IRemoteReader reader, IRemoteWriter writer, ILocalFiles? files = null, ILog? log = null, ILog? appLog = null, IObservedStore? observed = null) =>
         new(pair, () => new(pair, DriveType.Fixed), observed ?? db.Observed, db.Base, files ?? Convergence.PcUser.Device(), reader, writer, SettingsParser.Load(), log ?? new Sink(), TimeProvider.System, () => { }, appLog);
 
@@ -242,6 +262,37 @@ internal static class RemovalChecks
         }
     }
 
+    // The whole pass is told as one removal of the folder, however many items go one by one, and it ends with the pass: also one that is cancelled or fails.
+    private static async Task ToldAsOneRemoval(Db db, PairDef pair)
+    {
+        var folder = new RemoteFacts(true, "tid", null, null, 0, 0);
+        var facts = new Dictionary<string, RemoteFacts> { ["T"] = folder };
+        foreach (var name in new[] { "a", "b", "c" }) facts["T/" + name + ".txt"] = new(false, "t-" + name, "rev", "h", 1, 1);
+        foreach (var (name, remote) in facts) await Synced(db, pair, name, OnPc(pair, name, remote.IsFolder), remote);
+        var told = new PairActivityInfo(PairActivityKind.Delete, WriteSide: Side.Remote, WritePath: "T") { IsFolder = true, Reason = "Folder selection changed" };
+        var wrong = new List<string>();
+        foreach (var oneStep in new[] { true, false }) foreach (var end in new[] { "done", "cancelled", "failed" })
+        {
+            var wanted = true;
+            var wakes = 0;
+            var slot = new PairActivitySlot(() => wakes++) { Phase = new(PairActivityKind.Idle) };
+            wakes = 0;
+            var during = new List<PairActivityInfo?>();
+            var pages = new Pages(new RemotePage([], "c", false)) { Seen = path => facts.GetValueOrDefault(path.TrimStart('/')), Offline = end == "failed" };
+            pages.WhileWaiting = _ =>
+            {
+                during.Add(slot.Read());
+                wanted = end != "cancelled";
+            };
+            PairActivitySlot.Current.Value = slot;
+            try { await Unfinished(Engine(db, pair, pages, pages).RemoveAsync(new("T", Side.Remote, "tid"), oneStep, () => wanted, default)); }
+            finally { PairActivitySlot.Current.Value = null; }
+            if (during.Count == 0 || during.Any(shown => shown != told) || wakes != 2 || slot.Read()?.Kind != PairActivityKind.Idle)
+                wrong.Add($"{end}, one step {oneStep}: {wakes} wakes, then {slot.Read()?.Kind}; shown {string.Join(" | ", during.Distinct())}");
+        }
+        Check.Require(wrong.Count == 0, string.Join(Environment.NewLine, wrong));
+    }
+
     // What happens in Dropbox while a file's confirmed removal waits: it takes the file only at the place and in the version it was confirmed in.
     private static async Task ChangedWhileWaiting(Db db, PairDef pair)
     {
@@ -265,7 +316,10 @@ internal static class RemovalChecks
             var actor = Engine(db, pair, cloud, writer);
             var left = await actor.RemoveAsync(new(path, Side.Remote, file.Id, file.Rev), false, () => true, default);
             var now = (await cloud.ReadOneAsync(file.Id, default)).Facts;
-            Check.Require(waited && (change == "none" ? left == 0 && now == null : left == 1 && now?.Rev == file.Rev), $"A removal did not follow what it was confirmed for: {change}, left {left}, file {now?.Rev}");
+            // A move gives the file a new revision and leaves the rest of it as it was.
+            var moved = change is "moved" or "parent-moved";
+            var kept = now != null && now == file with { Rev = now.Rev } && (now.Rev != file.Rev) == moved;
+            Check.Require(waited && (change == "none" ? left == 0 && now == null : left == 1 && kept), $"A removal did not follow what it was confirmed for: {change}, left {left}, file {now?.Rev}");
         }
     }
 
@@ -418,6 +472,84 @@ internal static class RemovalChecks
             LogLine.Of("Failed", "RemoveAsync", path, "UnauthorizedAccessException: " + path, "Transient"))), "Missing removal error or wrong item");
     }
 
+    // The look at a folder that is to go whole is refused: the pair's session goes on and takes it item by item. A folder that stays unreadable keeps its place with the notice.
+    private static Task FolderLookRefused(bool always) => Loop.PairLoopChecks.WithClock(async (clock, _, pair, cloud, db) =>
+    {
+        const string name = "refused";
+        string[] files = [name + "/a.txt", name + "/b.txt"];
+        await Synced(db, pair, name, OnPc(pair, name, true), cloud.User.CreateFolder(pair.RemoteRoot + "/" + name));
+        foreach (var file in files) await Synced(db, pair, file, OnPc(pair, file, false), cloud.User.Create(pair.RemoteRoot + "/" + file, [1]));
+        var failed = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var log = new Loop.RepairChecks.Log(line =>
+        {
+            if (line.StartsWith("Wait\tPairLoop\t", StringComparison.Ordinal)) failed.Enqueue(line);
+        });
+        await using var volume = new Loop.PairLoopChecks.JournalFree(new SyncShark.Core.LocalFeed.VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false };
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        var unread = new FolderUnread(Convergence.PcUser.Device(), name, always ? int.MaxValue : 1);
+        var loop = new SyncShark.Core.Loop.PairLoop(pair, db, volume, unread, _ => new((cloud, cloud)), SettingsParser.Load(), log, clock);
+        using var stop = new CancellationTokenSource();
+        var running = loop.RunAsync(stop.Token);
+        try
+        {
+            await Loop.PairLoopChecks.Comes(loop, clock, stop, running, "the pair was idle", () => loop.Status.Phase == PairPhase.Idle);
+            var rules = db.Pairs.Find(pair.Id)!.Rules.KeepOneSide(name, Kept.Remote, db.Pairs.Find(pair.Id, PathNames.Key(name))).Rules;
+            clock.AdvanceSave();
+            await db.Pairs.SetRulesAsync(pair.Id, _ => rules, default);
+            loop.RulesSaved(rules, rules.Removals);
+            await Loop.PairLoopChecks.Comes(loop, clock, stop, running, "the removal ended", () => db.Pairs.Find(pair.Id)!.Rules.Removals.Count == 0);
+        }
+        finally { await Loop.RepairChecks.Stopped(running, stop); }
+        var notice = db.Pairs.Find(pair.Id, PathNames.Key(name))?.LastError;
+        Check.Require(failed.IsEmpty, "The refused look ended the session: " + string.Join(" | ", failed));
+        Check.Require(!files.Any(file => File.Exists(Path.Combine(pair.LocalRoot, file))) && Directory.Exists(Path.Combine(pair.LocalRoot, name)) == always &&
+            notice == (always ? nameof(TextKey.FailRemovalLeftItems) : null), $"Refused for good {always}: the notice is {notice ?? "none"}");
+        foreach (var file in files) Check.Require((await cloud.ReadOneAsync(pair.RemoteRoot + "/" + file, default)).Facts != null, "Dropbox lost " + file);
+    });
+
+    // The pair's folder goes away at the look at a folder that is to go whole, or at the second file of one that goes item by item. The removal
+    // waits without a notice, what had gone stays gone, and the rest goes once the pair's folder is back.
+    private static Task RootGoesAway(bool whole) => Loop.PairLoopChecks.WithClock(async (clock, _, pair, cloud, db) =>
+    {
+        const string name = "leaving";
+        var folder = Path.Combine(pair.LocalRoot, name);
+        await Synced(db, pair, name, OnPc(pair, name, true), cloud.User.CreateFolder($"{pair.RemoteRoot}/{name}"));
+        foreach (var file in new[] { "/1.txt", "/2.txt" })
+            await Synced(db, pair, name + file, OnPc(pair, name + file, false), cloud.User.Create($"{pair.RemoteRoot}/{name}{file}", [1]));
+        var walker = new SyncShark.Core.LocalFeed.VolumeFeed(pair.LocalRoot, db.Observed, new Sink());
+        await using var volume = new Loop.PairLoopChecks.JournalFree(walker, db.Observed, _ => { }) { WalksEveryStart = false };
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        var awayAt = whole ? 1 : 2;
+        var files = new RootAway(Convergence.PcUser.Device(), awayAt);
+        var loop = new SyncShark.Core.Loop.PairLoop(pair, db, volume, files, _ => new((cloud, cloud)), SettingsParser.Load(), new Sink(), clock);
+        PairDef Saved() => db.Pairs.Find(pair.Id)!;
+        string? Notice() => db.Pairs.Find(pair.Id, PathNames.Key(name))?.LastError;
+        using var stop = new CancellationTokenSource();
+        var running = loop.RunAsync(stop.Token);
+        Task Until(string awaited, Func<bool> done) => Loop.PairLoopChecks.Comes(loop, clock, stop, running, awaited, done);
+        try
+        {
+            await Until("the pair was idle", () => loop.Status.Phase == PairPhase.Idle);
+            clock.AdvanceSave();
+            var rules = Saved().Rules.KeepOneSide(name, Kept.Remote, db.Pairs.Find(pair.Id, PathNames.Key(name))).Rules;
+            await db.Pairs.SetRulesAsync(pair.Id, _ => rules, default);
+            loop.RulesSaved(rules, whole ? rules.Removals : null);
+            await Until("the loss was told", () => Saved() is var now && (now.LastError == nameof(TextKey.LocalRootMissing) || now.Rules.Removals.Count == 0));
+            var there = Directory.GetFiles(folder).Length;
+            Check.Require(files.Away && Saved().Rules.Removals.Count == 1 && Notice() == null && there == (whole ? 2 : 1),
+                $"Whole {whole}: while the pair's folder was away {Saved().Rules.Removals.Count} removals waited, {there} files stood, the notice was {Notice() ?? "none"}");
+            Check.Require(files.looks == awayAt, $"Whole {whole}: the removal looked {files.looks} times while the folder was away; it went away at look {awayAt}");
+            files.Away = false;
+            await Until("the removal ended", () => Saved().Rules.Removals.Count == 0);
+        }
+        finally { await Loop.RepairChecks.Stopped(running, stop); }
+        Check.Require(!Directory.Exists(folder) && Notice() == null && volume.Walks == 0,
+            $"Whole {whole}: the folder stayed {Directory.Exists(folder)}, the notice is {Notice() ?? "none"}, {volume.Walks} scans ran");
+        Check.Require(cloud.Snapshot($"{pair.RemoteRoot}/{name}").Entries.Count(entry => !entry.Facts!.IsFolder) == 2, "Dropbox lost a file");
+    });
+
     // Dropbox: a first page that is empty but has more entries is not empty.
     private static async Task ListedToTheEnd(Db db, PairDef pair)
     {
@@ -436,6 +568,8 @@ internal static class RemovalChecks
         // Each check has a pair and a store of its own.
         static Check On(Func<Db, PairDef, Task> check) => new(check.Method.Name, () => ActorChecks.WithPair((pair, _, db, _, _, _) => check(db, pair)));
         return Check.All(On(CancelledRecycle), On(ReplacedRoot), On(ItemByItem), On(CleanFolderGoesWhole), On(FirstFileEndsTheLook), On(ReappearedFolder), On(UnreadableItem), On(ListedToTheEnd),
-            On(KeptSideDecides), On(WholeIsRefused), On(AskedAfterWaiting), On(ChangedWhileWaiting), On(FilledWhileWaiting), On(FilledAfterTheLook), On(LostFolderReply), On(BusyAndUnread));
+            On(KeptSideDecides), On(WholeIsRefused), On(AskedAfterWaiting), On(ToldAsOneRemoval), On(ChangedWhileWaiting), On(FilledWhileWaiting), On(FilledAfterTheLook), On(LostFolderReply), On(BusyAndUnread),
+            new("The look at the folder is refused once", () => FolderLookRefused(false)), new("The look at the folder is refused for good", () => FolderLookRefused(true)),
+            new("The pair's folder goes away at the look at the folder", () => RootGoesAway(true)), new("The pair's folder goes away at the second file", () => RootGoesAway(false)));
     }
 }

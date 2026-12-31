@@ -10,7 +10,7 @@ namespace SyncShark.Core.Tests.Loop;
 /// <summary>An account that moved to another space stops its pair with one notice and no further request, until it is connected again.</summary>
 internal static class AccountMovedCheck
 {
-    private const string Notice = "AccountMoved", Words = "Your Dropbox account has moved to another space. Reconnect it to go on syncing this folder pair.";
+    private const string Notice = "AccountMoved", Words = "Your Dropbox account moved to a different space. Reconnect it to resume syncing this pair.";
     // Another folder at the pair's path.
     private const string Another = """{".tag":"folder","id":"id:another","path_display":"/Parent"}""";
 

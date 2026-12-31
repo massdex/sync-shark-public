@@ -28,7 +28,6 @@
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Move(PairDef, string, string, LocalFacts?, bool):LocalFacts", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Read(PairDef, string):LocalFacts?", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Source(PairDef, string, LocalFacts?):LocalReadStream", ""], "value": 1}
-{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:PrivateBin.SizeAsync(CancellationToken):Task<long>", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.ConvergenceTests()", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.ConvergenceTests(nint, JniHandleOwnership)", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.OnCreate(Bundle?):void", ""], "value": 1}
@@ -219,15 +218,11 @@
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderSave.Endpoints:string?", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderSave.Ready:bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderSave.Rows:FolderChangeRow[]", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.AddRule:AsyncRelayCommand", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.BrowseLocal:AsyncRelayCommand", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.CanPause:bool", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.EditorChoices:SyncChoices", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.ExcludedPaths:IReadOnlyList<RuleRow>", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.FilterActive:bool", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.IgnoreRows:IEnumerable<RuleRow>", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.LoadingExclusions:bool", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.RuleInput:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.RuleRow.PrimaryIcon:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:PairsViewModel.RuleRow.PrimaryLabel:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:SyncChoices.Differs:FirstSyncOption", ""], "value": 1}
@@ -538,7 +533,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:HomeCardsTests", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:HomeCardsTests.A_failed_upl~oad_is_not_c~ounted_as_an~_upload():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:HomeCardsTests.Card_names_t~he_local_sid~e_with_the_c~lient_word():void", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:HomeCardsTests.Card_reports~_observed_en~dpoints_and_~only_measure~d_upload_byt~es():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:HomeCardsTests.Card_shows_o~nly_for_rows~_whose_state~_does_not_hi~de_it():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:HomeCardsTests.Counts_only_recorded_changes(RunEventKind, string, int):void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:HomeCardsTests.Each_state_m~aps_to_its_s~hared_tone():void", ""], "value": 1}

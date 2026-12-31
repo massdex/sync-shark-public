@@ -12,19 +12,17 @@ internal sealed class DriveProvider(DriveApi api, PairDef pair, Func<Cancellatio
     public string Provider => pair.Provider;
     public (TimeSpan Offset, TimeSpan Uncertainty)? Clock => null;
     public IRemoteReader ForObserver() => this;
+    public IRemoteReader For(PathScope scope) =>
+        new DriveProvider(api, pair with { Rules = scope.Rules }, open, batch, pending, readRows, download, admit, finished);
     public Task<DeletionRecord?> LastDeletionAsync(string remotePath, CancellationToken ct) => Task.FromResult<DeletionRecord?>(null);
     public int UploadBatchMaximum => batch;
 
     public async Task<(string FolderId, string NamespaceId)> RootIdAsync(string remoteRoot, CancellationToken ct)
     {
-        var cause = TextKey.GoogleReconnect; // Until the folder is asked for, only the sign-in can be at fault.
-        try
-        {
-            var access = await open(ct);
-            cause = TextKey.FolderUnavailable;
-            return (await api.ResolveAsync(access, pair.RemoteRootId!, ct), pair.ConnectionId);
-        }
-        catch (InvalidDataException) { throw new RemoteReadStoppedException(cause, Text.Get(cause)); }
+        // The saved roots name the folder once it was proved for this pair. One that is only being chosen still has to be.
+        var known = pair.Roots?.RemoteRootId == pair.RemoteRootId && pair.Roots?.RemoteNamespaceId == pair.ConnectionId;
+        try { return (await api.ResolveAsync(await open(ct), pair.RemoteRootId!, ct, known), pair.ConnectionId); }
+        catch (InvalidDataException) { throw new RemoteReadStoppedException(TextKey.FolderUnavailable, Text.Get(TextKey.FolderUnavailable)); }
         catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
         {
             throw new RemoteReadStoppedException(TextKey.GoogleReconnect, Text.Get(TextKey.GoogleReconnect));

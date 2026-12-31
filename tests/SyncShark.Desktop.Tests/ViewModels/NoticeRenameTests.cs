@@ -27,14 +27,14 @@ public class NoticeRenameTests
         var preview = Assert.Single(host.Renames,r => r.Preview);
         Assert.Equal(("reason",Names),(preview.GroupBy,preview.Group)); Assert.Empty(preview.Rows);
         Assert.NotNull(shown);
-        Assert.Equal("Rename 1 items in Dropbox",shown!.ConfirmText);
-        Assert.Equal("1 new names clash with another item. These are not renamed.",shown.ClashText);
+        Assert.Equal("Rename in Dropbox (1)",shown!.ConfirmText);
+        Assert.Equal("Name conflicts: 1. Items with conflicting names won't be renamed.",shown.ClashText);
         shown.ShowOnlyClashes = true; Assert.Equal(["b:"],shown.Shown.Select(l => l.Target));
         shown.ShowOnlyClashes = false; shown.Search = "c"; Assert.Equal(["c:"],shown.Shown.Select(l => l.Target));
         var confirm = Assert.Single(host.Renames,r => !r.Preview);
         Assert.Equal([("a:","a:","id:a:","a_")],confirm.Rows.Select(r => (r.Path,r.Target,r.Id,r.NewName)));
         Assert.Null(confirm.GroupBy);
-        Assert.Null(vm.ErrorMessage); Assert.StartsWith("Renamed 1 items in Dropbox.",vm.ActionText);
+        Assert.Null(vm.ErrorMessage); Assert.StartsWith("Renamed in Dropbox: 1.",vm.ActionText);
         Assert.Equal(["bind","preview","confirm"],host.Order);
     }
 
@@ -48,8 +48,8 @@ public class NoticeRenameTests
         dialogs.EditRename = _ => true;
         await vm.Rename.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Single(host.Renames,r => !r.Preview);
-        Assert.Contains("Renamed 1 items",vm.ActionText); Assert.Contains("1 failed: Dropbox is busy",vm.ActionText);
-        Assert.Contains("1 items: Dropbox did not confirm",vm.ActionText);
+        Assert.Contains("Renamed in Dropbox: 1",vm.ActionText); Assert.Contains("1 failed: Dropbox couldn't process the request. Try again later.",vm.ActionText);
+        Assert.Contains("1: Sync Shark couldn't confirm the rename.",vm.ActionText);
     }
 
     [Fact]

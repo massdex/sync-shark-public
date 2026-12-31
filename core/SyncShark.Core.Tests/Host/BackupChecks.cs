@@ -20,6 +20,7 @@ internal static class BackupChecks
 
     public static async Task Run()
     {
+        await GlobalRules();
         await WholeCopy();
         await KeepsWhatEachSideHas();
         await MissingFolders();
@@ -28,12 +29,33 @@ internal static class BackupChecks
         await PairsAndDrivesFailAlone();
         await FailedSettingsStop();
         await PhoneChoicesComeBack();
-        await DeviceNameComesBack();
+        await DeviceKeepsItsName();
         await LostDatabase();
         await OneAtATime();
         await SavedPairAddedMeanwhile();
         await AppliesTheConfirmedList();
         await RefusedPreviewsAreLogged();
+        await RemovedLinkStaysOnItsDevice();
+    }
+
+    // A device still has to end the Windows link of a pair that was removed. Notices a copy that takes that along, a restore that loses it, and an older
+    // database that has no place for it.
+    private static async Task RemovedLinkStaysOnItsDevice()
+    {
+        const string id = "removed";
+        await using var f = await App(new FakeDropbox(TimeProvider.System));
+        var pair = await f.AddPaused("One", Account);
+        Store.SettingsFileChecks.Raw(f.Host.Store!, "DROP TABLE removed_link");
+        await f.Restart();
+        Store.SettingsFileChecks.Raw(f.Host.Store!, $"INSERT INTO removed_link(pair_id,local_root) VALUES('{id}','Gone')");
+        var path = await Save(f);
+        Check.Require(!File.ReadAllText(path).Contains(id, StringComparison.Ordinal), "The copy holds the link of a removed pair");
+        await f.Host.Remove(pair.Id, null, default);
+        Check.Require((await Restore(f, path)).IsOk() && (await f.Host.List(default)).Count == 1, "Setup: the pair was not restored");
+        using var c = f.Host.Store!.Connect();
+        using var kept = c.Connection.CreateCommand();
+        kept.CommandText = "SELECT pair_id FROM removed_link";
+        Check.Require((string?)kept.ExecuteScalar() == id, "The restore lost the link that is still to be ended");
     }
 
     // A command that its first call refuses is one line in the log of the command line, and in the host's only the cause of an unusable file. A restore that is carried out is logged by the host alone.
@@ -155,6 +177,54 @@ internal static class BackupChecks
         return lists;
     }
 
+    private static async Task GlobalRules()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        await using var old = await App(cloud);
+        Check.Require(await old.Call(0, "settings", "ignores", "--rules", "FolderName:cache;FileName:desktop.ini") == "",
+            "The command printed the settings reply instead of saving silently");
+        var pair = await old.AddPaused("Saved", Account);
+        var path = await Save(old);
+        var previous = await Save(old, "Previous");
+        Check.Edit(previous, root =>
+        {
+            root["version"] = 2;
+            root.AsObject().Remove("ignores");
+        });
+        await old.Call(0, "settings", "ignores", "--rules", "none");
+        var cleared = await Save(old, "Cleared");
+        const string global = "Ignore Rules for All Pairs: ";
+        const string added = "Ignore Rules Added to Restored Pairs: ";
+        await Check.All(
+            new("No pairs", () => Verify(path, false, global + "File name: desktop.ini; Folder name: cache")),
+            new("Existing pair", () => Verify(path, true, added + "Folder name: cache")),
+            new("Empty list", () => Verify(cleared, false, global + "No ignore rules")),
+            new("Already inherited", () => Verify(previous, true, null)),
+            new("Older copy", () => Verify(previous, false, global + string.Join("; ", IgnoreRule.Defaults.Select(rule =>
+                $"{ClientText.Get(rule.Kind.ToString())}: {rule.Value}")))));
+
+        async Task Verify(string copy, bool hasPair, string? expected)
+        {
+            await using var fresh = await App(cloud);
+            var existing = hasPair ? await fresh.AddPaused(ResourceNames.NewId(), Account) : null;
+            var listed = await List(fresh, copy);
+            var reply = await Send(fresh, new(Listed: listed));
+            Check.Require(reply.IsOk(), "Could not restore ignore rules");
+            var restored = (await fresh.Host.List(default)).Single(p => p.Name == pair.Name);
+            var globals = hasPair ? IgnoreRule.Defaults : listed.App.Ignores;
+            IgnoreRule[] own = hasPair && copy == path ? [new(IgnoreRule.KindName.FolderName, "cache")] : [];
+            Check.Require(restored.Rules.Ignores.SequenceEqual(own) && fresh.Host.AppSettings!.Ignores.SequenceEqual(globals) &&
+                new PathScope(restored).Hides("cache/file", null, false) == (copy == path) &&
+                (existing == null || PairDef.SameValues(existing, fresh.Host.Store!.Pairs.Find(existing.Id))), "Restore changed the destination or lost a backup rule");
+            var again = await List(fresh, copy);
+            Check.Require(Rows(await Send(fresh, new(Listed: again))).Items.Single().Status == ApiResult.Conflict &&
+                PairDef.SameValues(restored, fresh.Host.Store!.Pairs.Find(restored.Id)), "An already paired folder changed");
+            static IEnumerable<string> Rules(RestoreList list) => list.Items.Select(row => row.Text).Where(text => text.StartsWith("Ignore Rules", StringComparison.Ordinal));
+            Check.Require(Rules(listed).SequenceEqual(expected == null ? [] : new[] { expected }) && !Rules(again).Any(),
+                $"Expected {expected}, listed {string.Join(" | ", Rules(listed))}, repeated {string.Join(" | ", Rules(again))}");
+        }
+    }
+
     // Cases 1, 3 (a paused pair), 4, 10 and 11.
     private static async Task WholeCopy()
     {
@@ -162,6 +232,7 @@ internal static class BackupChecks
         await using var old = await App(cloud);
         await old.Call(0, "settings", "theme", "--choice", "dark");
         await old.Call(0, "settings", "bin-days", "--days", "7");
+        Check.Require((await new HostApi(old.Host, old.Commands).Call("host.setSettings", new { recycleBinMaxGigabytes = 0 })).IsOk(), "Setup: no limit was not saved");
         var one = await old.AddPaused("One", Account);
         await old.AddPaused("Two", Account);
         await old.Host.Store!.Pairs.SetRulesAsync(one.Id, r => r with { Exclusions = [new("Held"), new("Kept", Kept.Local), new("Cloud", Kept.Remote)],
@@ -174,10 +245,17 @@ internal static class BackupChecks
         var path = await Save(old);
         var bytes = File.ReadAllBytes(path);
         Check.Require(bytes.SequenceEqual(File.ReadAllBytes(Live(old))), "The copy differs from the committed settings");
+        async Task<string[]> Limits(HostContractChecks.Fixture app, string copy) =>
+            [.. (await List(app, copy)).Items.Select(row => row.Text).Where(text => text.StartsWith("Maximum size of the bin", StringComparison.Ordinal))];
+        var unlimited = await Limits(old, path);
+        Check.Require(unlimited is ["Maximum size of the bin: No limit"], "The list names no missing limit: " + string.Join(" | ", unlimited));
         bool Reserved(byte[] file) => System.Text.Encoding.UTF8.GetString(file).Contains(IgnoreRule.Reserved.Value, StringComparison.OrdinalIgnoreCase);
         Check.Require(!Reserved(bytes), "The settings or their backup store the entry of the reserved folder");
         await old.Call(0, "settings", "theme", "--choice", "light");
+        Check.Require((await new HostApi(old.Host, old.Commands).Call("host.setSettings", new { recycleBinMaxGigabytes = 2500 })).IsOk(), "Setup: the limit was not saved");
         var numbered = (await old.Call(0, "settings", "save", "--path", path)).Trim();
+        var limited = await Limits(old, numbered);
+        Check.Require(limited is ["Maximum size of the bin: 2500 GB"], "The list names another limit: " + string.Join(" | ", limited));
         Check.Require(Path.GetFileName(numbered) == "settings (2).json" && File.ReadAllBytes(path).SequenceEqual(bytes) && !File.ReadAllBytes(numbered).SequenceEqual(bytes),
             "A taken name was replaced or not numbered");
         var live = File.ReadAllBytes(Live(old));
@@ -195,6 +273,7 @@ internal static class BackupChecks
         var restored = await fresh.Host.List(default);
         Check.Require(restored.Count == saved.Count && fresh.Host.AppSettings is { Theme: ThemeMode.Dark, RecycleBinTrimDays: 7, StatusIcons: StatusIconStyle.Symbol },
             "An app setting was lost, or one missing from the file changed");
+        Check.Require(JsonNode.Parse(File.ReadAllText(Live(fresh)))!["recycleBinMaxGigabytes"]?.GetValue<int>() == 0, "The restore lost that the bin has no limit");
         foreach (var before in saved)
         {
             var after = restored.Single(p => p.Name == before.Name);
@@ -221,6 +300,7 @@ internal static class BackupChecks
         var none = await Save(empty);
         Check.Require(empty.Host.Store == null && !File.Exists(empty.PathToStore) && (await List(empty, none)).Items.Last().Text == ClientText.Get(ClientKey.EmptyPairs),
             "Saving with no store created one or wrote a file that does not read as empty");
+        Check.Require(await Limits(empty, none) is [], "The list names a limit that the backup does not have");
     }
 
     // Cases 2 and 3: a PC file that Dropbox history shows as deleted stays and is uploaded; excluded and ignored copies are left alone in
@@ -320,12 +400,15 @@ internal static class BackupChecks
         }
         using var log = LogFiles.OpenApp(fresh.Folder.FullName);
         var unreadable = $"The settings file {path} cannot be read.";
-        var newer = Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, path), (TextArg.Value, "3"));
+        var newer = Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, path), (TextArg.Value, "4"));
         await Refused(unreadable);
         File.WriteAllText(path, "{ not json"); await Refused(unreadable);
         Check.Require(RunLogChecks.ProcessLines(fresh.Folder.FullName).Any(line => line.Contains("JsonException: ", StringComparison.Ordinal)), "The log lost the reader's reason");
-        File.WriteAllText(path, text); Check.Edit(path, root => root["version"] = 3); await Refused(newer);
-        File.WriteAllText(path, text); Check.Edit(path, root => { root["version"] = 3; root["later"] = true; }); await Refused(newer);
+        File.WriteAllText(path, text);
+        Check.Edit(path, root => root["version"] = 4);
+        await Refused(newer);
+        Check.Edit(path, root => root["later"] = true);
+        await Refused(newer);
         File.WriteAllText(path, text); Check.Edit(path, root => root["later"] = true); await Refused(unreadable);
         foreach (var drive in new JsonNode?[] { null, new JsonObject { ["letter"] = "X", ["title"] = "" } })
         {
@@ -392,7 +475,7 @@ internal static class BackupChecks
         var cloud = new FakeDropbox(TimeProvider.System);
         await using var old = await App(cloud);
         var unsigned = await old.AddPaused("One", Other); var unnamed = await old.AddPaused("Two", Account); var good = await old.AddPaused("Three", Account);
-        await old.Host.Store!.SetDriveAsync(Account, new('Y', "Saved"), default); await old.Host.Store.SetDriveAsync(Other, new('Z', "Unsigned"), default);
+        await old.Host.Store!.SetDriveAsync(Account, new('Y', "Saved"), default); await old.Host.Store!.SetDriveAsync(Other, new('Z', "Unsigned"), default);
         var path = await Save(old); Check.Edit(path, root => root["pairs"]![unnamed.Id]!["name"] = " ");
         await using var fresh = await App(cloud);
         await fresh.Host.OpenStore(default);
@@ -466,22 +549,23 @@ internal static class BackupChecks
         }
     }
 
-    // The question before a restore names the device's saved name and the restore brings it back; a copy without one leaves the name that is here.
-    private static async Task DeviceNameComesBack()
+    // A copy holds the name that its device was given. Another device takes the settings of the copy and keeps its own name, chosen or not, and the question before does not name one.
+    private static async Task DeviceKeepsItsName()
     {
         var cloud = new FakeDropbox(TimeProvider.System);
         await using var old = await App(cloud);
-        await old.Call(0, "settings", "theme", "--choice", "dark");
-        var unnamed = await Save(old, "Unnamed");
         await old.Call(0, "settings", "device-name", "--name", "Desk");
-        var named = await Save(old);
-        await using var fresh = await App(cloud);
-        await fresh.Call(0, "settings", "device-name", "--name", "Mine");
-        foreach (var (path, lines, expected) in new[] { (unnamed, Array.Empty<string>(), "Mine"), (named, new[] { "Device name: Desk" }, "Desk") })
+        await old.Call(0, "settings", "theme", "--choice", "dark");
+        var path = await Save(old);
+        foreach (var chosen in new[] { "Mine", null })
         {
-            var listed = (await List(fresh, path)).Items.Select(row => row.Text).ToArray();
-            Check.Require(listed.Where(line => line.StartsWith("Device name", StringComparison.Ordinal)).SequenceEqual(lines), "The question before a restore misnamed the device: " + string.Join('|', listed));
-            Check.Require((await Restore(fresh, path)).IsOk() && fresh.Host.AppSettings!.DeviceName == expected, $"The restore left the device name {fresh.Host.AppSettings!.DeviceName}, not {expected}");
+            await using var fresh = await App(cloud);
+            if (chosen != null) await fresh.Call(0, "settings", "device-name", "--name", chosen);
+            var listed = await List(fresh, path);
+            Check.Require(listed.App.DeviceName == "Desk", "The copy does not hold the name of its device");
+            var restored = await Restore(fresh, path); var now = fresh.Host.AppSettings!;
+            Check.Require(restored.IsOk() && now.DeviceName == chosen && now.Theme == ThemeMode.Dark && !listed.Items.Any(row => row.Text.Contains("Desk")),
+                $"A device named {chosen ?? "by its system"} is now {now.DeviceName ?? "named by its system"} with the theme {now.Theme}, after the question: {string.Join('|', listed.Items.Select(row => row.Text))}");
         }
     }
 
@@ -507,9 +591,9 @@ internal static class BackupChecks
             await Choose(fresh, own);
             await fresh.Host.Store!.SetDriveAsync(Account, new('X', "Mine"), default);
             var word = saved == true ? "On" : "Off";
-            string[] named = saved == null ? [] : ["Allow Sync on Mobile Data: " + word, "Pin the top part of Files: " + word, "Show sync in Magic Capsule: " + word];
+            string[] named = saved == null ? [] : ["Allow Sync on Mobile Data: " + word, "Pin the Files toolbar: " + word, "Show sync in Magic Capsule: " + word];
             var listed = (await List(fresh, path)).Items.Select(r => r.Text).ToArray();
-            Check.Require(listed.Where(line => line.Contains("Mobile Data") || line.Contains("top part") || line.Contains("Magic Capsule")).SequenceEqual(named),
+            Check.Require(listed.Where(line => line.Contains("Mobile Data") || line.Contains("Files toolbar") || line.Contains("Magic Capsule")).SequenceEqual(named),
                 $"The question before a restore did not name the choice {saved}: {string.Join('|', listed)}");
             Check.Require((await Restore(fresh, path)).IsOk() && (await fresh.Host.List(default)).Count == 1 &&
                 fresh.Host.AppSettings is { Theme: ThemeMode.Dark, Drives.Count: 1 } now && now.MobileData == expected && now.PinFilesHeader == expected && now.MagicCapsule == expected && Holds(await Save(fresh), expected),

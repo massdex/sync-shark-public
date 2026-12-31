@@ -281,8 +281,10 @@ internal static class RepairChecks
         var feed = new RemoteFeed.RemoteFeed(pair, reader, db.Observed, new(1));
         try { await feed.RunAsync(saved, () => { if (feed.CaughtUp) stop.Cancel(); }, stop.Token); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        var now = (await cloud.ReadOneAsync(moved, default)).Facts;
+        Check.Require(fallback ? now == null : now!.Rev != file.Rev && now == file with { Rev = now.Rev }, "The move gave no new revision, or changed more than that");
         Check.Require(await db.Observed.RemoteCursorAsync(pair.Id, default) == cloud.HeadCursor(pair.RemoteRoot) &&
-            db.Pairs.Find(pair.Id, PathNames.Key("Top/moved"))?.Remote == (fallback ? null : file) &&
+            db.Pairs.Find(pair.Id, PathNames.Key("Top/moved"))?.Remote == now &&
             db.Pairs.Find(pair.Id, PathNames.Key("Top/Keep/file"))?.Remote == (fallback ? file : null),
             "The feed missed a move out of the selected child or a deletion before fallback");
     });
@@ -357,11 +359,62 @@ internal static class RepairChecks
             checks.SequenceEqual(["walk", "walk"]), "A fresh walk did not find the moved file or returned the end position");
     }
 
+    // The reader was made while "item" was ignored. The scan goes by the rules it was opened with, although another edit comes and goes while it lists.
+    private static async Task IgnoredInDrive(string change)
+    {
+        using var pc = new Convergence.PcUser();
+        var (local, _) = await Bound(pc);
+        IgnoreRule[] ignores = [new(IgnoreRule.KindName.FileName, "item")];
+        var pair = Drive.Pair() with { LocalRoot = local.LocalRoot,
+            Roots = local.Roots! with { RemoteRootId = "parent", RemoteNamespaceId = Drive.Account },
+            Rules = new(change == "renamed" ? [new("left")] : [], change == "twins" ? ignores : []) };
+        await using var db = await Stored(pc, pair);
+        var log = new Log();
+        await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log);
+        ItemRow? Find(string name) => db.Pairs.Find(pair.Id, PathNames.Key(name));
+        var old = new RemoteFacts(false, Drive.Account + ":one", "old", null, 4, 0);
+        if (change == "renamed") await db.Observed.ApplyRemoteAsync(pair.Id, [new("left", old)], "saved", default);
+        if (change == "removed")
+        {
+            var path = Path.Combine(pair.LocalRoot, "item");
+            File.WriteAllText(path, "data");
+            var file = LocalStat.Read(path)!;
+            await db.Observed.ApplyLocalAsync(pair.Id, [new("item", file)], null, default);
+            await db.Observed.ApplyRemoteAsync(pair.Id, [new("item", old)], "saved", default);
+            await db.Base.RecordAsync(pair.Id, [new(Find("item")!, RecordKind.Synced, file, old, null, null, 0)], default);
+        }
+        using var http = new HttpClient(new ReplyWire(Reply));
+        async Task<HttpResponseMessage> Reply(HttpRequestMessage request, CancellationToken ct)
+        {
+            switch (request.RequestUri!.Segments.Last())
+            {
+                case "root":
+                    if (change != "twins") await db.Pairs.SetRulesAsync(pair.Id, r => r with { Ignores = ignores }, ct);
+                    return await Json(Dropbox.DriveApiChecks.Root);
+                case "startPageToken": return await Json("""{"startPageToken":"walk"}""");
+                case "changes":
+                    if (change != "twins") await db.Pairs.SetRulesAsync(pair.Id, r => r with { Ignores = [] }, ct);
+                    return await Json(Drive.Quiet);
+                default: return await Json(Page(change == "twins" ? [Item("one", "item"), Item("two", "item")] : [Item("one", "item")]));
+            }
+        }
+        var reader = new DriveApi(http).Bind(Drive.Account, Drive.Access, Drive.Settings, Drive.Pending, Drive.Empty)(pair with { Rules = pair.Rules with { Ignores = ignores } }).Reader;
+        var scan = await Repair.RunAsync(pair, volume, db.Observed, reader, false, null, log, default);
+        Check.Require(scan is { LocalComplete: true, RemoteComplete: true }, "The scan did not end");
+        if (change == "twins") Check.Require(Find("item") == null && new[] { "one", "two" }.All(id => Find(RelativePaths.RefusedSpelling("item", id)) == null), "Two ignored files of one name got rows");
+        else Check.Require(Find("item")?.Remote?.Id == old.Id, "A file that Drive listed counted as gone");
+        if (change == "renamed") Check.Require(db.Pairs.Find(pair.Id)!.Rules.Exclusions.Select(e => e.Path).SequenceEqual(["item"]), "A left-out file was not followed to its new name");
+    }
+
     public static async Task Run()
     {
         await Check.All([new(nameof(TickedFolderListing), TickedFolderListing),
             ..from change in new[] { "seen then gone", "moved", "left out", "direct", "rejoin", "one file", "file gone", "no position", "save" }
-              select new Check("Drive: " + change, () => DriveScan(change)), new(nameof(RangeHistoryListing), RangeHistoryListing),
+              select new Check("Drive: " + change, () => DriveScan(change)),
+            ..from change in new[] { "removed", "renamed", "twins" } select new Check("Ignored in Drive: " + change, () => IgnoredInDrive(change)),
+            new(nameof(RangeHistoryListing), RangeHistoryListing),
+            ..from moved in new[] { false, true } from cancelled in new[] { false, true }
+              select new Check($"Kept stop: account moved {moved}, pair stopped {cancelled}", () => KeptStop(moved, cancelled)),
             new("Move between listings", () => ChangeBetweenListings(false)), new("Delete before fallback", () => ChangeBetweenListings(true)),
             new("Respelled folder", () => UnaddressableFolderListing(RelativePaths.StoredPath(@"bad\name"), false)),
             new("Stage folder", () => UnaddressableFolderListing(Path.GetFileName(StageNames.ForExport("folder")), false)),
@@ -772,6 +825,45 @@ internal static class RepairChecks
         using var read = db.Connect();
         await actor.RunAsync([new(destination == Side.Local ? Op.DeleteLocal : Op.DeleteRemote, read.Find(pair.Id, key)!)], true, default);
         Check.Require(!Directory.Exists(folder.FullName) && (await account.ReadOneAsync("/Parent/" + name, default)).Facts == null && read.Find(pair.Id, PathNames.Key(child)) == null, "Folder delete must carry its previously synced lock file: " + destination);
+    }
+
+    // The reply to an upload is lost, so the session is to begin again. Then the download beside it finds a full disk, or that the account has moved,
+    // and the pair says so all the same. A pair that is being stopped itself says nothing.
+    private static async Task KeptStop(bool moved, bool cancelled)
+    {
+        await using var f = await SyncedPair.Synced("sent", "fetched");
+        File.WriteAllBytes(f.At("sent"), [2, 2]);
+        await f.Observe(f.Seen("sent"));
+        var news = f.cloud.User.Edit("/Parent/fetched", [3, 3, 3]);
+        await f.ObserveDropbox();
+        f.cloud.Faults.Add(new(nameof(f.cloud.UploadAsync), 0, 1, FaultKind.LostAfterWrite));
+        var started = new TaskCompletionSource<PairLoop>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stop = new CancellationTokenSource();
+        var reader = new PairLoopChecks.Reader(f.cloud);
+        reader.BeforeDownloadAsync = async _ =>
+        {
+            reader.BeforeDownloadAsync = null;
+            var loop = await started.Task;
+            await Host.HostWaits.Until("the session was to begin again", () => !loop.Status.ObservationAttached);
+            if (cancelled) stop.Cancel();
+            throw moved ? new RemoteReadStoppedException(TextKey.AccountMoved, Text.Get(TextKey.AccountMoved)) : new System.ComponentModel.Win32Exception(112);
+        };
+        await StopDuringDownloadsCheck.Session(f, reader, f.pc.Files, stop, async (loop, running, ct) =>
+        {
+            started.SetResult(loop);
+            bool Fetched() => f.Row("fetched")?.Base?.RemoteRev == news.Rev;
+            var waits = false;
+            await Host.HostWaits.Until("the pair stopped, waited or went on", () =>
+            {
+                waits = loop.Status.Phase == PairPhase.DiskFull && loop.Activity?.Kind == PairActivityKind.WaitForRetry;
+                return waits || running.IsCompleted || Fetched();
+            });
+            var problem = f.db.Pairs.Find(f.pair.Id)!.LastError;
+            Check.Require(problem == (moved && !cancelled ? nameof(TextKey.AccountMoved) : null), "The pair ended with the problem " + (problem ?? "none"));
+            Check.Require(waits == !(moved || cancelled), $"The pair waited for room on the disk: {waits}, fetched: {Fetched()}");
+            if (waits) await Until("the file came once there was room", Task.CompletedTask, running, ct, Fetched);
+            else Check.Require(running.IsCompleted && !Fetched(), "The pair went on");
+        });
     }
 
     private static async Task RejectedRefreshStopsPair(PairDef pair, Db db, VolumeFeed volume, ILog log)

@@ -65,7 +65,7 @@ internal static class DriveApiChecks
         var queries = new List<string?>();
         using var http = new HttpClient(new ReplyWire((request, _) => {
             var q = SignInChecks.Query(request.RequestUri!);
-            Check.Require(q["q"] == "'parent' in parents and trashed = false" && q["fields"].Contains("sha256Checksum,version,headRevisionId,capabilities(canListChildren)"), "Filtered inventory");
+            Check.Require(q["q"] == "'parent' in parents and trashed = false" && q["fields"].Contains("md5Checksum,version,headRevisionId,capabilities(canListChildren)"), "Filtered inventory");
             queries.Add(q.GetValueOrDefault("pageToken"));
             return Task.FromResult(pages.Dequeue());
         }));
@@ -76,9 +76,9 @@ internal static class DriveApiChecks
         pages.Enqueue(await Json(First));
         pages.Enqueue(new(HttpStatusCode.BadRequest));
         pages.Enqueue(await Json(empty.Replace("\"b\"", "\"a+&\"")));
-        pages.Enqueue(await Json("""{"files":[{"id":"file","version":"42","headRevisionId":"head","size":"7","modifiedTime":"time","sha256Checksum":"sum","name":"Item","mimeType":"text/plain","trashed":false,"parents":["parent"]}],"incompleteSearch":false}"""));
+        pages.Enqueue(await Json("""{"files":[{"id":"file","version":"42","headRevisionId":"head","size":"7","modifiedTime":"time","md5Checksum":"0123456789abcdef0123456789abcdef","name":"Item","mimeType":"text/plain","trashed":false,"parents":["parent"]}],"incompleteSearch":false}"""));
         await List();
-        Check.Require(rows.Single() == ("file", "Item", "text/plain", "42", "head", "7", "time", "sum", false) &&
+        Check.Require(rows.Single() == ("file", "Item", "text/plain", "42", "head", "7", "time", "0123456789abcdef0123456789abcdef", false) &&
             queries.SequenceEqual([null, "a+&", null, "a+&"]), "Restart mixed two listings or lost inventory facts");
         queries.Clear();
         foreach (var page in new[] { First, empty })
@@ -104,7 +104,7 @@ internal static class DriveApiChecks
             using var hash = DriveApi.NewHash();
             var split = Math.Min(length, block - 1);
             hash.Append(bytes.AsSpan(0, split)); hash.Append(bytes.AsSpan(split));
-            Check.Require(hash.Finish() == Convert.ToHexStringLower(SHA256.HashData(bytes)), "Not raw SHA-256");
+            Check.Require(hash.Finish() == Convert.ToHexStringLower(MD5.HashData(bytes)), "Not raw MD5");
         }
         return Task.CompletedTask;
     }
@@ -115,7 +115,7 @@ internal static class DriveApiChecks
     private static async Task Media()
     {
         var bytes = new byte[] { 1, 2 };
-        var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var digest = Convert.ToHexStringLower(MD5.HashData(bytes));
         var current = Current; var reads = 0; var metadata = 0;
         using var http = new HttpClient(new ReplyWire((request, _) => {
             Check.Require(request.RequestUri!.AbsolutePath == "/drive/v3/files/file" && request.Headers.Authorization?.Parameter == (reads == 0 ? "first" : "current") &&
@@ -197,7 +197,7 @@ internal static class DriveApiChecks
         foreach (var atEnd in new[] { false, true })
         foreach (var (status, reason, text, slows) in new[] {
             (HttpStatusCode.TooManyRequests, "", message, true), (HttpStatusCode.Forbidden, "rateLimitExceeded", message, true),
-            (HttpStatusCode.Forbidden, "userRateLimitExceeded", message, true), (HttpStatusCode.Forbidden, "forbidden", message, false),
+            (HttpStatusCode.Forbidden, "userRateLimitExceeded", message, true), (HttpStatusCode.Forbidden, "dailyLimitExceeded", message, true), (HttpStatusCode.Forbidden, "forbidden", message, false),
             (HttpStatusCode.Forbidden, "", message, false), (HttpStatusCode.Forbidden, "rateLimitExceeded", tooLong, false) })
         {
             var calls = 0;
@@ -213,7 +213,8 @@ internal static class DriveApiChecks
                 _ = await body.ReadAsync(new byte[1], ct);
                 throw new InvalidOperationException("Refusal lost");
             }
-            catch (HttpRequestException e) when (e.StatusCode == status && e.InnerException == null && e.Message == Text.Get(TextKey.GoogleUnavailable)) { }
+            catch (ItemFailedException e) when (!slows && e is { Path: "Item", Cause: TextKey.FailRemoteUnreadable, InnerException: null }) { }
+            catch (HttpRequestException e) when (slows && e.StatusCode == HttpStatusCode.TooManyRequests && e.InnerException == null && e.Message == Text.Get(TextKey.GoogleUnavailable)) { }
             await using var first = await Start();
             var next = Start();
             var waiting = !next.IsCompleted;
@@ -265,7 +266,7 @@ internal static class DriveApiChecks
             if (uri.AbsolutePath == "/drive/v3/files/root")
             {
                 Check.Require(fields["fields"] == "id,name,parents,mimeType,trashed,driveId,capabilities(canListChildren)", "Missing parent facts");
-                return Json(Root);
+                return Json(Root.Replace("\"id\"", "\"name\":\"My Drive\",\"id\""));
             }
             Check.Require(uri.AbsolutePath == "/drive/v3/files" && fields["q"] ==
                 "'parent' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false" &&
@@ -287,7 +288,7 @@ internal static class DriveApiChecks
             rows.Add((id, name));
             return Task.CompletedTask;
         }, default);
-        Check.Require(actual == "parent" && rows.SequenceEqual([("one", "A/B"), ("two", "A/B")]) &&
+        Check.Require(actual == ("parent", "My Drive") && rows.SequenceEqual([("one", "A/B"), ("two", "A/B")]) &&
             requests.Count == 5 && http.DefaultRequestHeaders.Authorization == null, "Lost twins or fetched extra metadata");
     }
 
@@ -346,7 +347,7 @@ internal static class DriveApiChecks
         }));
         var resolved = await new DriveApi(http).FoldersAsync("fixture", parent,
             (_, _) => throw new InvalidOperationException("Unexpected child"), default);
-        Check.Require(resolved == parent, "Parent identity changed");
+        Check.Require(resolved == (parent, null), "Parent identity changed");
     }
 
     private static async Task Cancelled()

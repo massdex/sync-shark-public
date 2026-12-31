@@ -28,8 +28,9 @@ public sealed record PairDef(string Id, string Name, string LocalRoot, string Re
         if(a==b) return true;
         if(a==null || b==null) return false;
         var x=a.Rules; var y=b.Rules;
-        return x.Exclusions.SequenceEqual(y.Exclusions) && x.Ignores.SequenceEqual(y.Ignores) && x.FirstSyncs.SequenceEqual(y.FirstSyncs) && x.Removals.SequenceEqual(y.Removals) &&
-            a with { LocalDriveType=b.LocalDriveType, Rules=x with { Exclusions=y.Exclusions, Ignores=y.Ignores, FirstSyncs=y.FirstSyncs, Removals=y.Removals } } == b;
+        return x.Exclusions.SequenceEqual(y.Exclusions) && x.Ignores.SequenceEqual(y.Ignores) &&
+            (x.GlobalIgnores ?? []).SequenceEqual(y.GlobalIgnores ?? []) && x.FirstSyncs.SequenceEqual(y.FirstSyncs) && x.Removals.SequenceEqual(y.Removals) &&
+            a with { LocalDriveType=b.LocalDriveType, Rules=x with { Exclusions=y.Exclusions, Ignores=y.Ignores, GlobalIgnores=y.GlobalIgnores, FirstSyncs=y.FirstSyncs, Removals=y.Removals } } == b;
     }
 
     /// <summary>No whole-pair first sync is pending.</summary>

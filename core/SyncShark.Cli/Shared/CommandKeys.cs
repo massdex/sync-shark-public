@@ -33,6 +33,10 @@ public static class CommandKeys
     public const string SettingsStatusIcons = nameof(SettingsStatusIcons);
     /// <summary>Set the recovery retention period.</summary>
     public const string SettingsBinDays = nameof(SettingsBinDays);
+    /// <summary>Set the largest size of the recovery bin.</summary>
+    public const string SettingsBinLimit = nameof(SettingsBinLimit);
+    /// <summary>List or replace the ignore rules inherited by every pair.</summary>
+    public const string SettingsIgnores = nameof(SettingsIgnores);
     /// <summary>Name this device.</summary>
     public const string SettingsDeviceName = nameof(SettingsDeviceName);
     /// <summary>Set the start of sync and of the tray icon at sign-in.</summary>
@@ -83,6 +87,8 @@ public static class CommandKeys
     public const string DiagnosticsExport = nameof(DiagnosticsExport);
     /// <summary>Ask again for the administrator approval of setup.</summary>
     public const string SetupApprove = nameof(SetupApprove);
+    /// <summary>List every connected account.</summary>
+    public const string AccountsList = nameof(AccountsList);
     public const string AccountsConnect = nameof(AccountsConnect);
     public const string AccountsDisconnect = nameof(AccountsDisconnect);
     public const string PairsAccount = nameof(PairsAccount);

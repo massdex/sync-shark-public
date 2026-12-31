@@ -84,8 +84,16 @@ internal sealed class AccountTree(TimeProvider clock)
         if (rows.Count(r => !r.Facts!.IsFolder) > fileLimit) return TooManyFiles;
         Parents(to);
         foreach (var row in ChildrenFirstTombstones ? rows.OrderByDescending(r => r.Path.Length).AsEnumerable() : rows) Remove(row, false, visible);
-        foreach (var row in rows) Put(to + row.Path[root.Path.Length..], row.Facts!, visible);
-        return Done(root.Facts);
+        foreach (var row in rows) Put(to + row.Path[root.Path.Length..], row.Facts!.IsFolder ? row.Facts : Moved(row.Facts), visible);
+        return Done(Get(to)!.Facts);
+    }
+    // Dropbox gives a file a new revision at every move and rename, also below a moved folder; the old one can still be read.
+    private RemoteFacts Moved(RemoteFacts facts)
+    {
+        string rev = $"rev:{++nextRev}";
+        var moved = facts with { Rev = rev };
+        revisions.Add(rev, (moved, revisions[facts.Rev!].Bytes));
+        return moved;
     }
     internal WriteResult Delete(string path, string? rev)
     {

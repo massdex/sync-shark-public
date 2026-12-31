@@ -10,12 +10,12 @@ using Massdex.SyncShark.Desktop.ViewModels.Home;
 namespace Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 
 /// <summary>Owns the released pair list, inline rules draft, and pair-scoped actions.</summary>
-public sealed partial class PairsViewModel : ViewModelBase
+public sealed partial class PairsViewModel : IgnoreEditor
 {
     /// <summary>The account directory shared by the pair cards and the add-pair dialog.</summary>
     public Connections.ConnectionsViewModel Accounts { get; }
     /// <summary>The window's choice of device; the pairs of another one are only looked at.</summary>
-    internal Runs.DeviceChoice? Devices { get; init; }
+    public Runs.DeviceChoice? Devices { get; init => field = value?.OnLoading(() => OnPropertyChanged(nameof(EmptyText))); }
     /// <summary>Whether the pairs are another device's.</summary>
     public bool Away => Devices?.Away==true;
     /// <summary>What the page says without a pair.</summary>
@@ -24,15 +24,14 @@ public sealed partial class PairsViewModel : ViewModelBase
     public PairFolders Folders { get; }
     private readonly PairRename renames;
     private readonly IStructuredHost host;
-    private readonly IDialogService dialogs;
-    private string search = "", draft = "", baseline = "";
+    private string search = "";
     private PairInfo? selected;
 
     /// <summary>Connects the pair list and inline editor to host commands, dialogs, and location actions.</summary>
     /// <param name="configured">Every configured pair, when <paramref name="host"/> lists only some (an account scope); defaults to the host's pairs.</param>
-    public PairsViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions external, Connections.ConnectionsViewModel accounts, Func<IReadOnlyCollection<PairInfo>>? configured = null)
+    public PairsViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions external, Connections.ConnectionsViewModel accounts, Func<IReadOnlyCollection<PairInfo>>? configured = null) : base(dialogs)
     {
-        this.host = host; this.dialogs = dialogs; Accounts = accounts; Folders = new(this,host,folderDraft); renames = new(this,host,dialogs); this.configured = configured ?? (() => host.Pairs);
+        this.host = host; Accounts = accounts; Folders = new(this,host,folderDraft); renames = new(this,host,dialogs); this.configured = configured ?? (() => host.Pairs);
         accounts.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(accounts.Options) or nameof(accounts.Names)) OnPropertyChanged(nameof(AccountOptions)); };
         NewFilesOnlineOnly = new(host, dialogs, rules => rules.NewFilesOnlineOnly, (id, value) => new PairUpdate(id, NewFilesOnlineOnly: value));
         ExplorerIcon = new(host, dialogs, rules => rules.DropboxIcon, (id, value) => new PairUpdate(id, DropboxIcon: value),
@@ -51,12 +50,28 @@ public sealed partial class PairsViewModel : ViewModelBase
         PickFolder = Command(() => PickItem(path => dialogs.PickFolder(path)));
         KeepOnPc = Command(() => PinItem(true),HasItem); FreeSpace = Command(() => PinItem(false),HasItem);
         KeepRoots = Bind(async target=>{ if((target as PairInfo??Selected) is {} p) await AcceptRoots(p,OptionKeys.KeepValue,host.BindCommand()); },_=>true); ResetRoots=Bind(async target=>{ if((target as PairInfo??Selected) is {} p) await AcceptRoots(p,OptionKeys.FirstSyncValue,host.BindCommand()); },_=>true);
-        AddPreset = Command<string>(preset => {
-            Draft = PairDraft.IgnoreText(PairDraft.Ignores(Draft, preset));
+        Save=Command(()=>SaveOnce());
+        Discard=Command(()=>{
+            if(saving!=null) return;
+            Folders.ClosePicker();
             ClearError();
+            if(Selected is {} p && PairDraft.IsUnsaved(p.Definition)) {
+                Open(null);
+                return;
+            }
+            ClearFolderDraft();
+            Draft=Baseline;
+            RuleInput="";
+            if(SelectedRow is {} row) row.PendingName=null;
+            renames.Open(null);
+            var unchanged = moving==null && !Folders.ProjectUnchanged && !Folders.SelectionError;
+            moving=null;
+            SetChoices();
+            if(unchanged) return;
+            Folders.LoadTrees(selected?.Definition);
+            OnPropertyChanged(nameof(Account));
+            OnPropertyChanged(nameof(EditsAllowed));
         });
-        AddRule = Command(()=>{ Draft=PairDraft.IgnoreText(PairDraft.Ignores(Draft,RuleInput)); RuleInput=""; ClearError(); });
-        Save=Command(()=>SaveOnce()); Discard=Command(()=>{ if(saving!=null) return; ClearError(); if(Selected is {} p && PairDraft.IsUnsaved(p.Definition)) { Open(null); return; } ClearFolderDraft(); Draft=baseline; RuleInput=""; if(SelectedRow is {} row) row.PendingName=null; renames.Open(null); if(moving!=null || Folders.ProjectUnchanged || Folders.SelectionError) { moving=null; Folders.LoadTrees(selected?.Definition); OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(EditsAllowed)); } });
         TogglePause=Bind(target=>(target as PairInfo??Selected) is {} p ? PausePair(p,!p.Definition.Rules.Paused) : Task.CompletedTask,_=>true);
         Sync=PairActions.PairAction(host,target=>target as PairInfo ?? SelectedRow?.Facts,text=>ErrorMessage=text,()=>ResolveDraft(),canStart:()=>!Sync!.IsExecuting,failuresOnly:true);
         Pause=Bind(value=>value is ValueTuple<PairInfo,string?> item ? PausePair(item.Item1,true,item.Item2) : PausePair(Selected,true),_=>true);
@@ -73,11 +88,11 @@ public sealed partial class PairsViewModel : ViewModelBase
         if (!await SelectAsync(null)) return;
         ClearError();
         if (host.UnavailableReason is {} reason) ErrorMessage = reason; else { await Accounts.LoadAccounts(); if (Accounts.ReadFailure is {} failure) ErrorMessage = failure; }
-        await SelectAsync(PairDraft.New(source as PairDef,Accounts.Names,configured().Select(p=>p.Definition.Name)));
+        await SelectAsync(PairDraft.New(source as PairDef,source is PairDef template && Accounts.Offered(template.ConnectionId) ? Accounts.PairNames : Accounts.Names,configured().Select(p=>p.Definition.Name)));
     }
     // Removes the target (or selected) pair after confirmation; a host that offers to keep or drop its cloud copies asks once more.
     private async Task RemovePairAsync(object? target,IStructuredHost bound) {
-        if ((target as PairInfo ?? Selected) is not {} p || !await ResolveDraft() || !dialogs.Confirm(ConfirmRequest.ForPair(p.Definition,ClientKey.RemoveConfig,ClientKey.RemoveConfigTitle))) return;
+        if ((target as PairInfo ?? Selected) is not {} p || !await ResolveDraft() || !dialogs.Confirm(ConfirmRequest.ForPair(PairFolders.Named(p.Definition,Accounts.PairNames,Folders),ClientKey.RemoveConfig,ClientKey.RemoveConfigTitle))) return;
         var result=await bound.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id));
         if(result.Status==ApiResult.Choice && ApiExchange.Optional<Removal>(result) is {Choices:{} choices}) {
             if (!choices.Contains(OptionKeys.DownloadValue) || !choices.Contains(OptionKeys.NowValue)) { ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,result); return; }
@@ -117,7 +132,10 @@ public sealed partial class PairsViewModel : ViewModelBase
         ClearFolderDraft(); moving=null; RuleInput=""; PathText="";
         selected=next;
         if (SelectedRow is {} row && selected is {} latest && SamePair(row.Facts,latest)) selected=row.Facts;
-        LoadDraft(selected); Folders.LoadTrees(selected?.Definition); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); renames.Open(null);
+        LoadDraft(selected);
+        Folders.LoadTrees(selected?.Definition);
+        SetChoices();
+        renames.Open(null);
         if(selected!=null&&!Matches(selected,Search)) Search="";
         else Refresh();
         NotifySelection();
@@ -134,17 +152,14 @@ public sealed partial class PairsViewModel : ViewModelBase
     /// <summary>Opens a configured pair by host identity, including one outside the current filter.</summary>
     public void SelectPair(string? id) => Selected = host.Pairs.FirstOrDefault(pair => pair.Definition.Id == id);
     /// <summary>One excluded folder or ignore rule, with the command that syncs the folder again or removes the rule.</summary>
-    public sealed record RuleRow(string Title,string Subtitle,AsyncRelayCommand PrimaryCommand,bool Folder=false) {
-        public string PrimaryLabel => ClientText.Get(Folder?ClientKey.SyncAgain:ClientKey.Remove);
+    public sealed record RuleRow(string Title,string Subtitle,AsyncRelayCommand PrimaryCommand,bool Folder=false,bool Inherited=false) {
+        public string PrimaryLabel => ClientText.Get(Folder?ClientKey.SyncAgain:Inherited?ClientKey.RemoveFromPairOnly:ClientKey.Remove);
         public string PrimaryIcon => Folder?"sync":"delete";
     }
-    public IEnumerable<RuleRow> IgnoreRows => IgnoreRule.ParseForEdit(Draft).Select(rule=>new RuleRow(rule.Value,ClientText.Get(rule.Kind.ToString()),Command(()=>Draft=PairDraft.IgnoreText(IgnoreRule.ParseForEdit(Draft).Where(r=>r!=rule)))))
-        .Append(new(IgnoreRule.Reserved.Value,global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason),Command(()=>{},()=>false)));
-    public string RuleInput {get=>ruleInput;set{ if(SetProperty(ref ruleInput,value)) EditsChanged(); }}
-    private string ruleInput="";
-    public AsyncRelayCommand AddRule {get;}
-    /// <summary>Editable ignore rules that have not necessarily been saved.</summary>
-    public string Draft { get => draft; set { if(SetProperty(ref draft,value)) { OnPropertyChanged(nameof(IgnoreRows)); EditsChanged(); } } }
+    /// <summary>The reserved folder, which cannot be removed.</summary>
+    public RuleRow ReservedRow => new(IgnoreRule.Reserved.Value,global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason),Command(()=>{},()=>false));
+    /// <summary>Opens Settings, where the inherited rules are edited.</summary>
+    public AsyncRelayCommand? EditInSettings { get; init; }
     /// <summary>The name typed for the card whose name box is open, else the open card; editing it does not change the pair until Rename.</summary>
     public string NameDraft { get => renames.Draft; set => renames.Draft = value; }
     /// <summary>Updates the typed card's name independently of the ignore rules draft.</summary>
@@ -184,8 +199,6 @@ public sealed partial class PairsViewModel : ViewModelBase
     public AsyncRelayCommand KeepRoots {get;}
     /// <summary>Confirms acceptance of the folders with a fresh first sync.</summary>
     public AsyncRelayCommand ResetRoots {get;}
-    /// <summary>Adds common rules to the draft without saving the pair.</summary>
-    public AsyncRelayCommand AddPreset { get; }
     /// <summary>Saves everything edited in the open pair: a new or moved pair as one, otherwise its folders, name and ignore rules.</summary>
     public AsyncRelayCommand Save {get;}
     /// <summary>Drops everything edited in the open pair since its last save, or the whole pair when it is new.</summary>
@@ -240,11 +253,17 @@ public sealed partial class PairsViewModel : ViewModelBase
 
         bool changed = !PairDef.SameValues(selected?.Definition,next?.Definition);
         if (changed) {
-            if (Draft == baseline && Editable) LoadDraft(next);
-            if (selected?.Definition.Id != next?.Definition.Id) { moving=null; RuleInput=""; PathText=""; Folders.LoadTrees(next?.Definition); }
-            // The trees list one pair's folders; when its account or folders change (a move, the CLI), they are listed again.
-            else if (next is {} n && selected is {} s && PairDraft.RootsChanged(s.Definition, n.Definition)) { moving=null; ClearFolderDraft(); Folders.LoadTrees(n.Definition); }
-            selected=next; Folders.ShowStates();
+            if (Draft.SequenceEqual(Baseline) && Editable) LoadDraft(next);
+            var before=selected?.Definition;
+            selected=next;
+            if(next==null) RuleInput=PathText="";
+            if(next==null || before==null || PairDraft.RootsChanged(before,next.Definition)) {
+                moving=null;
+                ClearFolderDraft();
+                Folders.LoadTrees(next?.Definition);
+                SetChoices();
+            }
+            else Folders.ShowStates();
             foreach(var root in Folders.LocalTree.Concat(Folders.RemoteTree)) root.NotifyState();
         }
         // A card lives as long as its pair; the filter only chooses which cards are listed, so a hidden card keeps its typed name.

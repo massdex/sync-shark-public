@@ -227,6 +227,18 @@ internal static class FolderStatePlanChecks
         await StagingGrowth();
         PlanGrowth();
         CheckChoices();
+        var drive = Pair() with { Provider = PairDef.GoogleDrive };
+        var remove = Plan(drive, Root("A", true, true), "A", FolderStateChange.PcOnly).Row;
+        var keptLocal = drive with { Rules = Pair(new Exclusion("A", Kept.Local)).Rules };
+        var copy = Plan(keptLocal, Root("A", true, false), "A", FolderStateChange.Synced).Row;
+        Check.Require(remove.Outcome == FolderStateOutcome.RemoveDropbox && remove.Reachable.Contains(remove.State) &&
+            copy.Outcome == FolderStateOutcome.CopyToDropbox && copy.Reachable.Contains(copy.State), $"Drive previews: {remove}, {copy}");
+        var service = ClientText.Service(drive);
+        Check.Require(FolderChangeText.Explanation(remove.Outcome, remove.Path, "PC", service) == "Nothing is removed from Google Drive." &&
+            FolderChangeText.Counts(remove, service) == "" && FolderChangeText.Nested(remove, service) == "", "Drive promised removal");
+        Check.Require(FolderChangeText.Explanation(copy.Outcome, copy.Path, "PC", service) == "Files on this PC are not sent to Google Drive.", "Drive promised upload");
+        Check.Require(FolderChangeText.Counts(remove) == "Any copy of the folder, including ignored files" &&
+            FolderChangeText.Nested(remove) == Text.Get(TextKey.FolderSyncsFirst) + Environment.NewLine + Text.Get(TextKey.FolderLeaveUnchanged), "Dropbox lost removal details");
         RefusalWords();
         await StaleSave();
         ShownUntilTheSave();
@@ -321,6 +333,99 @@ internal static class FolderStatePlanChecks
         var replace = Plan(nested, Root("A", true, true), "A", FolderStateChange.DropboxOnly, caught: true);
         Check.Require(replace.Rules.Exclusions.Single().Path == "A" && replace.Row.Replaced.SequenceEqual(["A/B"]), "a one-side target replaces nested rules and lists them");
         Check.Require(Plan(nested, Root("A", true, true), "A", FolderStateChange.NotSynced).Rules.Exclusions.Count == 2, "a Not synced target leaves nested rules");
+        // A folder to one side is refused while a removal inside it that has started keeps the other side; the same side, and the Save after that removal ended, are accepted.
+        foreach (var (inner, state, expectRefused) in new[] {
+            (new PendingRemoval("A/B", Side.Remote, "42"), FolderStateChange.DropboxOnly, true),
+            (new PendingRemoval("A/B", Side.Local, "id:dbx"), FolderStateChange.PcOnly, true),
+            (new PendingRemoval("A/B", Side.Remote, "42"), FolderStateChange.PcOnly, false) })
+        {
+            var insideRemoval = Pair() with { Rules = new PairRules([], [], Removals: [inner]) };
+            string? oppositeSaid = null;
+            try
+            {
+                var accepted = Plan(insideRemoval, Root("A", true, true), "A", state, caught: true);
+                Check.Require(!expectRefused && accepted.Rules.Exclusions.Single() == new Exclusion("A", state == FolderStateChange.DropboxOnly ? Kept.Remote : Kept.Local),
+                    $"{state} above a removal keeping the same side: {accepted.Row.Outcome}");
+            }
+            catch (InvalidDataException e)
+            {
+                oppositeSaid = e.Message;
+                Check.Require(expectRefused, $"{state} above a removal keeping the same side was refused: {oppositeSaid}");
+            }
+            Check.Require(!expectRefused || oppositeSaid == Text.Get(TextKey.FolderStillRemoving, (TextArg.Path, inner.Path)),
+                $"{state} above a removal keeping the other side: {oppositeSaid ?? "accepted"}");
+            var endedInner = insideRemoval with { Rules = insideRemoval.Rules with { Removals = [] } };
+            var afterEnded = Plan(endedInner, Root("A", true, true), "A", state, caught: true);
+            Check.Require(afterEnded.Rules.Exclusions.Single() == new Exclusion("A", state == FolderStateChange.DropboxOnly ? Kept.Remote : Kept.Local)
+                && afterEnded.Rules.Removals.Single().Path == "A", $"{state} after the inner removal ended: {afterEnded.Row.Outcome}");
+        }
+
+        // A removal inside the folder that has not started keeps the other side: the choice above replaces it and names it.
+        foreach (var (inner, state, kept) in new[] {
+            (new PendingRemoval("A/B", Side.Remote), FolderStateChange.DropboxOnly, Kept.Remote),
+            (new PendingRemoval("A/B", Side.Local), FolderStateChange.PcOnly, Kept.Local) })
+        {
+            var waitingInner = Pair() with { Rules = new PairRules([], [], Removals: [inner]) };
+            var waitingAccepted = Plan(waitingInner, Root("A", true, true), "A", state, caught: true);
+            Check.Require(waitingAccepted.Rules.Exclusions.Single() == new Exclusion("A", kept), $"{state} above a waiting removal keeping the other side lost its rule: {waitingAccepted.Row.Outcome}");
+            Check.Require(waitingAccepted.Rules.Removals is [{ Path: "A", Kept: var remaining }] && remaining == kept && waitingAccepted.Row.Replaced.SequenceEqual([inner.Path]),
+                $"{state} above a waiting removal should replace it with a single removal of A on the other side: {string.Join(", ", waitingAccepted.Rules.Removals)}");
+        }
+
+        // A folder given to one side is held against the removals that stood before the Save, whichever row comes first.
+        foreach (var (inner, folder, parent) in new[] {
+            (new PendingRemoval("A/M/B", Side.Remote, "42"), FolderStateChange.PcOnly, FolderStateChange.DropboxOnly),
+            (new PendingRemoval("A/M/B", Side.Local, "42"), FolderStateChange.DropboxOnly, FolderStateChange.PcOnly) })
+        {
+            var opening = Pair() with { Rules = new PairRules([new("A", Kept.Both, Earlier)], [], Removals: [inner]) };
+            var rows = new[] { new FolderStateChange("A/M", folder), new FolderStateChange("A", parent) };
+            foreach (var order in new[] { rows, rows.Reverse().ToArray() })
+            {
+                ItemRow[] roots = [Root("A", true, true), Root("A/M", true, true)];
+                string? said = null;
+                try
+                {
+                    FolderStatePlan.Evaluate(order, SettingsParser.Load(), opening, roots, Now, true, _ => []);
+                }
+                catch (InvalidDataException e)
+                {
+                    said = e.Message;
+                }
+                Check.Require(said == Text.Get(TextKey.FolderStillRemoving, (TextArg.Path, inner.Path)), $"A Save of A/M to {folder} and A to {parent}: {said ?? "accepted"}");
+            }
+        }
+
+        // Two started removals below the folder: the opposite one is second, and it is the one the refusal names.
+        foreach (var (first, second, state) in new[] {
+            (new PendingRemoval("A/B", Side.Local, "42"), new PendingRemoval("A/C", Side.Remote, "id:dbx"), FolderStateChange.DropboxOnly),
+            (new PendingRemoval("A/B", Side.Remote, "42"), new PendingRemoval("A/C", Side.Local, "id:dbx"), FolderStateChange.PcOnly) })
+        {
+            var twoStarted = Pair() with { Rules = new PairRules([new("A", Kept.Both, Earlier)], [], Removals: [first, second]) };
+            string? said = null;
+            try
+            {
+                Plan(twoStarted, Root("A", true, true), "A", state, caught: true);
+            }
+            catch (InvalidDataException e)
+            {
+                said = e.Message;
+            }
+            Check.Require(said == Text.Get(TextKey.FolderStillRemoving, (TextArg.Path, second.Path)), $"{state} above two started removals: {said ?? "accepted"}");
+        }
+
+        await using (var fixture = new HostContractChecks.Fixture())
+        {
+            await fixture.Start();
+            var storedPair = await fixture.AddPaused("Pair A");
+            var storedRemoval = new PendingRemoval("Up/A", Side.Remote, "42");
+            await fixture.Host.Store!.Pairs.SetRulesAsync(storedPair.Id, rules => rules with { Removals = [storedRemoval] }, default);
+            var hostApi = new HostApi(fixture.Host, fixture.Commands);
+            var reply = await hostApi.Call("pair.setExclusion", new SetExclusion(storedPair.Id, [new("Up", FolderStateChange.DropboxOnly)]));
+            var after = fixture.Host.Store.Pairs.Find(storedPair.Id)!;
+            Check.Require(reply is { Status: ApiResult.Refused, Reason: var sentence } && sentence == Text.Get(TextKey.FolderStillRemoving, (TextArg.Path, storedRemoval.Path))
+                && after.Rules.Exclusions.Count == 0 && after.Rules.Removals.SequenceEqual([storedRemoval]),
+                $"A Save above a started removal was answered {reply.Status} {reply.ShownReason()} and left {after.Rules.Exclusions.Count} rules, {after.Rules.Removals.Count} removals");
+        }
         // Partial selection: siblings keep the folder's state and Since; the folder becomes a pending range; no removal.
         var partial = Plan(notSynced, null, "A/Keep", FolderStateChange.Synced, children: ["Keep", "Other", "file.txt"]);
         Check.Require(partial.Rules.Exclusions.Select(e => (e.Path, e.Kept, e.Since)).OrderBy(e => e.Path).SequenceEqual([("A/file.txt", Kept.Both, (DateTimeOffset?)Earlier), ("A/Other", Kept.Both, Earlier)]) &&

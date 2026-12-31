@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Android.OS;
 using Android.Views;
 using SyncShark.Cli.Shared;
@@ -21,12 +22,18 @@ internal sealed class HistoryPage
     internal HistoryPath? Scope => scope;
     internal int Days => Period==ActivityFilter.Retention ? Main.RetentionDays : ActivityFilter.Days(Period);
     internal void SelectPair(string? pair){if(PairId!=pair) scope=null; PairId=pair;}
-    internal void Target(string? pair,string? path,bool folder)
+    /// <summary>Drops all that belongs to the source that was shown: its rows, pair, path, day and opened run. Period, kind and search stay.</summary>
+    internal void Forget()
     {
         Stop();
         memory.Reset();
         memory.ParentReading=default;
-        Run=null; LastDay=null; Show=ActivityFilter.DefaultShow; Period=ActivityFilter.Retention; PairId=pair;
+        Run=null; LastDay=null; PairId=null; scope=null;
+    }
+    internal void Target(string? pair,string? path,bool folder)
+    {
+        Forget();
+        Show=ActivityFilter.DefaultShow; Period=ActivityFilter.Retention; PairId=pair;
         scope=string.IsNullOrEmpty(path)?null:new HistoryPath(path,folder); Search=folder?string.Empty:path ?? string.Empty;
         Operations.Clear(); Types.Clear();
     }
@@ -36,6 +43,8 @@ internal sealed class HistoryPage
     internal readonly HistoryMemory memory;
     internal DateTime? LastDay;
     internal Bundle? Run { get; private set; }
+    /// <summary>The read of what last arrived, or the opening one that covers it.</summary>
+    internal Task Arriving { get; private set; } = Task.CompletedTask;
     internal bool HasDetail => Run != null;
     internal HistoryPage(Main ui, Bundle? state)
     {
@@ -64,10 +73,12 @@ internal sealed class HistoryPage
     {
         screen?.Saved();
         visible?.Cancel(); visible?.Dispose(); visible = null; screen = null;
+        if(!Arriving.IsCompletedSuccessfully) memory.Arrivals=-1; // It ends with the page, so the page reads again when it is shown.
+        Arriving=Task.CompletedTask;
     }
     // One function: the new pairs are compared with those of the last time more than once, so these are replaced only after the last comparison.
     internal void HostChanged() {
-        if(ui.Snapshot.Items is not {} pairs) {
+        if(ui.Snapshot.Items is not {} own) {
             bool attached=screen!=null;
             Stop();
             memory.Reset();
@@ -76,6 +87,9 @@ internal sealed class HistoryPage
             if(attached) Open();
             return;
         }
+        var away=ui.Away;
+        if(away!=null && visible==null) return; // Nothing of another device is read for a page that is not seen.
+        var pairs=away?.Known ?? own;
         var selected=Run?.GetString(nameof(RunLines.Pair))??PairId;
         // Only a list that just arrived can tell that the shown pair is gone; a new pair is chosen before its list arrives.
         if(selected!=null && !ReferenceEquals(memory.Pairs,pairs) && !pairs.Any(p=>p.Definition.Id==selected)) {
@@ -86,10 +100,7 @@ internal sealed class HistoryPage
             memory.ParentReading=default;
             ui.UpdateNavigation();
         }
-        var (since,until)=ActivityFilter.Bounds(LastDay??DateTime.Today,Days);
-        var run=Opened;
-        long? end=Run?.ContainsKey(nameof(RunLines.End))==true?Run.GetLong(nameof(RunLines.End)):null;
-        var request=new ActivityRequest(ActivityRead.Open,new(since,until,Show,Search,[..Operations],[..Types],Scope,Span:run,SpanEnd:end),Pair:selected,DetailLog:Run?.GetString(nameof(RunLines.Log)));
+        var request=Selection;
         bool Changed(string? id,bool logs) {
             IEnumerable<(string,string,string?)> Members(IEnumerable<PairInfo> rows)=>rows.Where(p=>id==null || p.Definition.Id==id)
                 .Select(p=>(p.Definition.Id,p.Definition.ConnectionId,logs?p.CurrentLog:null));
@@ -100,19 +111,42 @@ internal sealed class HistoryPage
         bool open=!same || screen==null && Changed(selected,true);
         // The filter button on screen says the name of the chosen pair, which can arrive or change after the button was made.
         bool renamed=PairId!=null && screen!=null && !HasDetail && ChosenName(Pairs)!=ChosenName(pairs);
+        // As on Home, what failed is asked again with a new list, also when the device reports the same.
+        bool again=away!=null && !ReferenceEquals(memory.Pairs,pairs) && ActivityClient.RetryRequest(memory.Reading.Page,memory.Reading.Retry)!=null;
         memory.Pairs=pairs;
         if(renamed) ui.UpdateNavigation();
         memory.Instance=ui.Snapshot.Instance;
+        bool arrived=away!=null && memory.Arrivals!=away.Arrivals;
+        // The list below a run is read again on the way back, unless it stands at older rows.
+        if(arrived && memory.ParentReading.Above is not {Count:>0}) memory.ParentReading=default;
         if(open) {
             bool replace=screen!=null && (memory.Selection!=null || memory.Reading.Page!=null);
             if(replace) Stop();
+            if(away!=null) memory.Arrivals=away.Arrivals;
             memory.Open(request,same);
             if(replace) {
                 Open();
+                Arriving=memory.Pending ?? Task.CompletedTask;
                 return;
             }
         }
+        ui.Follow(request.Query.Since);
         screen?.HostChanged();
+        if(open) Arriving=memory.Pending ?? Task.CompletedTask;
+        else if(arrived && screen!=null) {
+            memory.Arrivals=away!.Arrivals;
+            var read=Arriving=screen.Arrived();
+            ui.Run(()=>read,visible!.Token);
+        } else if(again) screen?.Retry();
+    }
+    /// <summary>What the page shows, opened at its newest row.</summary>
+    internal ActivityRequest Selection {
+        get {
+            var (since,until)=ActivityFilter.Bounds(LastDay??DateTime.Today,Days);
+            long? end=Run?.ContainsKey(nameof(RunLines.End))==true?Run.GetLong(nameof(RunLines.End)):null;
+            return new(ActivityRead.Open,new(since,until,Show,Search,[..Operations],[..Types],Scope,Span:Opened,SpanEnd:end),
+                ui.Away?.Device?.Account,Run?.GetString(nameof(RunLines.Pair))??PairId,Run?.GetString(nameof(RunLines.Log)),Device:ui.Away?.Device?.Id);
+        }
     }
     internal void Preview() => new ActivityScreen(ui,this,CancellationToken.None).BuildView();
     internal void Resume()
@@ -141,7 +175,12 @@ internal sealed class HistoryPage
         if (run.Outcome is not (RunHistory.Running or RunHistory.Unexpected) && line.RecordEnd is {} end) Run.PutLong(nameof(RunLines.End),end);
         Open(); ui.UpdateNavigation();
     }
-    internal void LeavePeer() => Stop();
+    /// <summary>Ends what only a page in front may do.</summary>
+    internal void LeavePeer()
+    {
+        Stop();
+        if(ui.Away!=null) memory.EndOpening();
+    }
     internal void CloseDetail()
     {
         Stop();

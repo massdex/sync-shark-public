@@ -4,7 +4,6 @@ using Android.Views;
 using Android.Widget;
 using SyncShark.Cli.Shared;
 using SyncShark.Host.Presentation;
-using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
 namespace SyncShark.Android.Screens;
 
@@ -39,7 +38,10 @@ internal sealed partial class HomePage
         ui.LayoutInflater.Inflate(Resource.Layout.home_picker,card.FindViewById<LinearLayout>(Resource.Id.card_actions),true);
         periodPicker=card.FindViewById<TextView>(Resource.Id.home_period_picker)!;
         periodPicker.SetCompoundDrawablesRelativeWithIntrinsicBounds(ActivityIcon.Sign(ui,GlyphPaths.Clock),null,ActivityIcon.Sign(ui,GlyphPaths.Down),null);
-        periodPicker.Click+=(_,_)=>ChoiceMenu.Show(periodPicker,Periods.Select(p=>(p.Value,T(p.Label))).ToArray(),period,SelectPeriod);
+        periodPicker.Click+=(_,_)=>{
+            var still=ui.StillShown();
+            ChoiceMenu.Show(periodPicker,Periods.Select(p=>(p.Value,T(p.Label))).ToArray(),period,value=>{if(still())SelectPeriod(value);});
+        };
         var column=card.FindViewById<LinearLayout>(Resource.Id.card_body)!;
         totals=new(column,x=>x.Key,x=>{
             var row=PlainRow(column);Show(row.FindViewById(Resource.Id.row_detail)!,false);
@@ -85,7 +87,7 @@ internal sealed partial class HomePage
         var title=RunLineText.Title(line,entry.Run);
         var failed=RunEventText.IsFailure(line.Event);
         ListRow.Bind(row,row.FindViewById<ImageView>(Resource.Id.row_icon)!.Drawable ?? ActivityIcon.Item(ui,line,failed),title,
-            RunLineText.Subtitle(line,entry.Run,DeviceWords.Device,DeviceWords.Bin));
+            RunLineText.Subtitle(line,entry.Run,ui.Words.Device,ui.Words.Bin));
         PathLabel.Show(row.FindViewById<TextView>(Resource.Id.row_title)!,title);
         ListRow.Facts(row,entry.PairName,When(line.At),RunLineText.Size(line),row.FindViewById<ImageView>(Resource.Id.row_state)!.Drawable ?? (
             line.IsWorking?Tinted(TrayState.Working,Resource.Color.mark_working):

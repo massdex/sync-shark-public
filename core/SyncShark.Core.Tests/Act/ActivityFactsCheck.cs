@@ -71,7 +71,7 @@ internal static class ActivityFactsCheck
         await db.Observed.ApplyRemoteAsync(pair.Id, [new("old.bin", null)], null, default);
         await Act(Op.DeleteLocal, Row("old.bin"));
         await db.Observed.ApplyRemoteAsync(pair.Id, [new("back.bin", remote)], null, default);
-        await Shows(new(PairActivityKind.Move, WriteSide: Side.Local, WritePath: "back.bin", FileSize: bytes.Length), () => Act(Op.Download, Row("back.bin")));
+        await Shows(new(PairActivityKind.Move, WriteSide: Side.Local, WritePath: "back.bin", FileSize: bytes.Length) { Reason = "Restore from the private recovery bin" }, () => Act(Op.Download, Row("back.bin")));
         Check.Require(wrong.Count == 0, string.Join(Environment.NewLine, wrong));
         Check.Require(provider.Downloads == 0 && File.ReadAllBytes(Full("back.bin")).SequenceEqual(bytes), "The file did not come from the bin");
 

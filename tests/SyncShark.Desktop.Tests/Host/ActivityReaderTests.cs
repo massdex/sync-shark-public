@@ -22,7 +22,7 @@ public sealed class ActivityReaderTests
         try {
             StartUploads(count);
             var q=new ActivityRequest(ActivityRead.Progress,Query(),Take:100,First:1,Count:2);
-            ApiResult Read(ActivityRequest request)=>ActivityReader.ReadProgress(request,[(Pair("p").Definition,"A",slot.Files)],100,"PC","bin",default);
+            ApiResult Read(ActivityRequest request)=>ActivityLiveRows.ReadProgress(request,[(Pair("p").Definition,"A",slot.Files)],100,"PC","bin",default);
             ActivityPage Page(ActivityRequest request)=>Assert.IsType<ActivityPage>(Read(request).Value);
             var page=Page(q);
             Assert.Equal(Math.Min(count,100),page.Rows.Length);
@@ -68,7 +68,7 @@ public sealed class ActivityReaderTests
             var path=new string('界',PipeFrame.MaximumPayload/8);
             for(int i=0;i<3;i++) new PairActivitySlot.WorkingFile().Start(Op.DeleteLocal,path+i);
             var q=new ActivityRequest(ActivityRead.Progress,Query(),Take:3,First:0,Count:1);
-            ActivityPage Read(ActivityRequest r)=>Assert.IsType<ActivityPage>(ActivityReader.ReadProgress(r,[(Pair("p").Definition,"A",slot.Files)],3,"PC","bin",default).Value);
+            ActivityPage Read(ActivityRequest r)=>Assert.IsType<ActivityPage>(ActivityLiveRows.ReadProgress(r,[(Pair("p").Definition,"A",slot.Files)],3,"PC","bin",default).Value);
             var first=Read(q);
             Assert.True(first.OlderAvailable);
             var second=Read(q with {Before=Assert.Single(first.Rows).Line.Sequence,Move=1});
@@ -378,9 +378,9 @@ public sealed class ActivityReaderTests
         Assert.Equal(ordered[..3], Keys(page));
         foreach (int step in new[] { 1, 2, -2, 2, -1, -1 }) {
             int depth = Math.Clamp(above.Count + step, 0, ordered.Length - 3);
-            var sent = ActivityReader.ScrollRequest(page.Next, step > 0 ? ActivityRead.Older : ActivityRead.Newer, Math.Abs(step), above);
+            var sent = ActivityClient.ScrollRequest(page.Next, step > 0 ? ActivityRead.Older : ActivityRead.Newer, Math.Abs(step), above);
             page = await w.Reader(sent, 3);
-            Assert.True(ActivityReader.AcceptScroll(sent, page.Next, above));
+            Assert.True(ActivityClient.AcceptScroll(sent, page.Next, above));
             Assert.Equal(ordered[depth..(depth + 3)], Keys(page));
             Assert.Equal(ordered[..depth], above.Select(k => $"{k.Log}/{k.RecordEnd}"));
             Assert.Equal(depth < ordered.Length - 3, page.OlderAvailable);
@@ -479,9 +479,9 @@ public sealed class ActivityReaderTests
         var above = new List<HistoryKey>();
         var keys = Keys(page).ToList();
         while (page.OlderAvailable) {
-            var sent = ActivityReader.ScrollRequest(page.Next, ActivityRead.Older, 2, above);
+            var sent = ActivityClient.ScrollRequest(page.Next, ActivityRead.Older, 2, above);
             page = await w.Reader(sent, 2);
-            Assert.True(ActivityReader.AcceptScroll(sent, page.Next, above));
+            Assert.True(ActivityClient.AcceptScroll(sent, page.Next, above));
             keys.AddRange(Keys(page));
         }
         Assert.Equal(["A/28","A/25","A/22","A/19","A/16","A/13","A/10","A/7","A/4","A/1"], keys);
@@ -489,9 +489,9 @@ public sealed class ActivityReaderTests
         Assert.Equal(slices.Length, slices.DistinctBy(q => q.Older!.Before).Count());
         Assert.All(slices, q => Assert.True(!q.Older!.Search && q.Since == Query().Since.ToUniversalTime()));
         w.Reads.Clear();
-        var up = ActivityReader.ScrollRequest(page.Next, ActivityRead.Newer, 2, above);
+        var up = ActivityClient.ScrollRequest(page.Next, ActivityRead.Newer, 2, above);
         page = await w.Reader(up, 2);
-        Assert.True(ActivityReader.AcceptScroll(up, page.Next, above));
+        Assert.True(ActivityClient.AcceptScroll(up, page.Next, above));
         Assert.Equal(["A/10", "A/7"], Keys(page));
         Assert.All(w.Reads, q => Assert.Equal(q.After + 1, q.End));
         Assert.Equal(4, w.Reads.Count);
@@ -510,7 +510,7 @@ public sealed class ActivityReaderTests
         var release = new TaskCompletionSource();
         w.Before = _ => { entered.TrySetResult(); return release.Task; };
         using var stop = new CancellationTokenSource();
-        var older = w.Reader(ActivityReader.ScrollRequest(saved, ActivityRead.Older, 1, above), 2, stop.Token);
+        var older = w.Reader(ActivityClient.ScrollRequest(saved, ActivityRead.Older, 1, above), 2, stop.Token);
         await entered.Task;
         stop.Cancel();
         release.SetResult();
@@ -533,9 +533,9 @@ public sealed class ActivityReaderTests
         var page = await w.Reader(new(ActivityRead.Open, Query()), 2);
         var above = new List<HistoryKey>();
         foreach (var direction in new[] { ActivityRead.Older, ActivityRead.Newer }) {
-            var sent = ActivityReader.ScrollRequest(page.Next, direction, 1, above);
+            var sent = ActivityClient.ScrollRequest(page.Next, direction, 1, above);
             page = await w.Reader(sent, 2);
-            Assert.True(ActivityReader.AcceptScroll(sent, page.Next, above));
+            Assert.True(ActivityClient.AcceptScroll(sent, page.Next, above));
         }
         Assert.Empty(above);
         int end = first + anchor;
@@ -621,9 +621,9 @@ public sealed class ActivityReaderTests
         var above = new List<HistoryKey>();
         var page = await w.Reader(new(ActivityRead.Open, Query(), Pair: "p"), 2, available: List);
         async Task Move(ActivityRead direction, bool paused) {
-            var sent = ActivityReader.ScrollRequest(page.Next, direction, 1, above);
+            var sent = ActivityClient.ScrollRequest(page.Next, direction, 1, above);
             page = await w.Reader(sent, 2, available: List, paused: paused);
-            Assert.True(ActivityReader.AcceptScroll(sent, page.Next, above));
+            Assert.True(ActivityClient.AcceptScroll(sent, page.Next, above));
         }
         await Move(ActivityRead.Older, false);
         await Move(ActivityRead.Newer, false);
@@ -666,7 +666,7 @@ public sealed class ActivityReaderTests
         await Grow(Marker(run with { Outcome = RunHistory.Completed }, 4));
         Assert.Equal(["A/4","A/3","A/1"], Keys(page));
         Assert.False(ActivityReader.SameSelection(open, open with { Device = null }));
-        Assert.Equal("other", ActivityReader.Reopened(page.Next, new(ApiResult.Missing))?.Device);
+        Assert.Equal("other", ActivityClient.Reopened(page.Next, new(ApiResult.Missing))?.Device);
     }
 
     /// <summary>No writer parks the cursor; an unproved retirement or regressed boundary is not a close.</summary>
@@ -677,7 +677,7 @@ public sealed class ActivityReaderTests
         string? failed = null;
         var position = 2L;
         var closed = false;
-        await ActivityReader.FollowLog("p", "A", (input, _) => {
+        await ActivityClient.FollowLog("p", "A", (input, _) => {
             asked.Add(input);
             return Task.FromResult(asked.Count == 1 ? new Wake(2, null, false) : new Wake(3, final, true) { Closed = final != null, Fault = fault });
         }, () => position, (end, done) => {

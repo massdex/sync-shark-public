@@ -122,8 +122,8 @@
         "SyncShark.Android:SyncShark.Android.Screens.ActivityScreen",
         "Scroll()"
       ],
-      "hash": "74e47a322a43~48f6175ba684~50e94d381d1d~f7e3dddf2f20~50800ab69d05~735a",
-      "size": 52,
+      "hash": "9d4604327835~38f0200b2b0e~0d437db37b8f~874c5aae86c8~378406846149~da3e",
+      "size": 58,
       "members": [
         "Move(float)"
       ],
@@ -181,8 +181,8 @@
         "SyncShark.Cli:SyncShark.Cli.Shared.LogFiles",
         ""
       ],
-      "hash": "17b87f917191~292bbe701d8e~94c6d290412a~dfd737df1a9b~94fe1f8675b5~587c",
-      "size": 452,
+      "hash": "02645a219ef4~685b4550d564~88b3781615aa~3834c785b5fc~329732f7eb3f~1a54",
+      "size": 351,
       "members": [
         "LogFiles.Record:Deconstruct(out string?,out bool,out long)",
         "LogFiles:Append(string,string?)",
@@ -190,7 +190,6 @@
         "LogFiles:Backward(string,long,int,CancellationToken)",
         "LogFiles:CloseWriter()",
         "LogFiles:Dispose()",
-        "LogFiles:History(string,string,int,CancellationToken)",
         "LogFiles:ILog.Line(string)",
         "LogFiles:LastFailure",
         "LogFiles:Length(string)",
@@ -199,12 +198,10 @@
         "LogFiles:Open(string,int)",
         "LogFiles:Position",
         "LogFiles:Positioned(string,long,long,int,CancellationToken,bool)",
-        "LogFiles:Prune(string,TimeSpan,DateTimeOffset,Action<Exception>,ILog?)",
         "LogFiles:ReadAsync(string,long,long,int,CancellationToken)",
         "LogFiles:Record",
         "LogFiles:Resolve(string,string,string)",
         "LogFiles:Retained(string,string)",
-        "LogFiles:field:Downloads",
         "LogFiles:field:Navigate",
         "LogFiles:field:NewLineByte",
         "LogFiles:field:ReplyRecordBudget",
@@ -225,9 +222,6 @@
         "LogFiles:static App",
         "LogFiles:static Decode(ReadOnlySpan<byte>,bool)",
         "LogFiles:static Decoded(ReadOnlySpan<byte>,bool,long)",
-        "LogFiles:static ExportAsync(string,string,int,CancellationToken)",
-        "LogFiles:static ExportName",
-        "LogFiles:static ExportToAsync(string,string,int,CancellationToken)",
         "LogFiles:static FollowsLineEnd(FileStream,long,byte[],CancellationToken)",
         "LogFiles:static GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle,uint[])",
         "LogFiles:static IsPairId(string)",
@@ -238,7 +232,6 @@
         "LogFiles:static NewAppLog(string)",
         "LogFiles:static OpenApp(string,int)",
         "LogFiles:static Original(FileStream,long,long,CancellationToken)",
-        "LogFiles:static Ours(Exception)",
         "LogFiles:static Output(string,FileMode,FileShare)",
         "LogFiles:static Owned(string)",
         "LogFiles:static Positioned(FileStream,long,long,int,CancellationToken,bool)",
@@ -261,8 +254,8 @@
         "",
         ""
       ],
-      "hash": "d22b261dd3fe~aac2b7fe2b9d~36bfc17c9875~7ed247b06e29~4deb90a13580~f4c6",
-      "size": 462,
+      "hash": "f2b0739c3a9a~a44c2acff822~faa46309af90~2d22204b4192~128e60d3fe66~fb69",
+      "size": 360,
       "members": [
         "LogFiles.Record:Deconstruct(out string?,out bool,out long)",
         "LogFiles:Append(string,string?)",
@@ -270,7 +263,6 @@
         "LogFiles:Backward(string,long,int,CancellationToken)",
         "LogFiles:CloseWriter()",
         "LogFiles:Dispose()",
-        "LogFiles:History(string,string,int,CancellationToken)",
         "LogFiles:ILog.Line(string)",
         "LogFiles:LastFailure",
         "LogFiles:Length(string)",
@@ -279,12 +271,10 @@
         "LogFiles:Open(string,int)",
         "LogFiles:Position",
         "LogFiles:Positioned(string,long,long,int,CancellationToken,bool)",
-        "LogFiles:Prune(string,TimeSpan,DateTimeOffset,Action<Exception>,ILog?)",
         "LogFiles:ReadAsync(string,long,long,int,CancellationToken)",
         "LogFiles:Record",
         "LogFiles:Resolve(string,string,string)",
         "LogFiles:Retained(string,string)",
-        "LogFiles:field:Downloads",
         "LogFiles:field:Navigate",
         "LogFiles:field:NewLineByte",
         "LogFiles:field:ReplyRecordBudget",
@@ -305,9 +295,6 @@
         "LogFiles:static App",
         "LogFiles:static Decode(ReadOnlySpan<byte>,bool)",
         "LogFiles:static Decoded(ReadOnlySpan<byte>,bool,long)",
-        "LogFiles:static ExportAsync(string,string,int,CancellationToken)",
-        "LogFiles:static ExportName",
-        "LogFiles:static ExportToAsync(string,string,int,CancellationToken)",
         "LogFiles:static FollowsLineEnd(FileStream,long,byte[],CancellationToken)",
         "LogFiles:static GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle,uint[])",
         "LogFiles:static IsPairId(string)",
@@ -318,7 +305,6 @@
         "LogFiles:static NewAppLog(string)",
         "LogFiles:static OpenApp(string,int)",
         "LogFiles:static Original(FileStream,long,long,CancellationToken)",
-        "LogFiles:static Ours(Exception)",
         "LogFiles:static Output(string,FileMode,FileShare)",
         "LogFiles:static Owned(string)",
         "LogFiles:static Positioned(FileStream,long,long,int,CancellationToken,bool)",
@@ -334,36 +320,6 @@
       ],
       "verdict": "SPLIT-PENDING",
       "register": "tools/ci/structure-debt.md"
-    },
-    {
-      "key": [
-        "core/SyncShark.Host/Presentation/ActivityReader.cs",
-        "magic-tunables",
-        "ActivityReader",
-        "static ReadProgress(ActivityRequest,IEnumerable<(PairDef Pair, string Log, PairActivitySlot.WorkingFile[]Files)>,int,string,string,CancellationToken)"
-      ],
-      "hash": "474b3927303f~820a44bc6047~5774e790c6bc~ffc58e9d6db2~082153dbd31a~16bf",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "4912ccbe6a63~d4f2acd41489~9c65d90f112c~9730b5a55d1b~f8236f8097f2~e7ca",
-      "reason": "The first match is at index zero; moving toward newer entries cannot cross it."
-    },
-    {
-      "key": [
-        "core/SyncShark.Host/Presentation/ActivityReader.cs",
-        "magic-tunables",
-        "ActivityReader",
-        "static ReadProgress(ActivityRequest,IEnumerable<(PairDef Pair, string Log, PairActivitySlot.WorkingFile[]Files)>,int,string,string,CancellationToken)"
-      ],
-      "hash": "f08587b024e6~bd0d621418c1~dcd6d7191e20~e5a888b344e5~c15762b18673~66bc",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "4912ccbe6a63~d4f2acd41489~9c65d90f112c~9730b5a55d1b~f8236f8097f2~e7ca",
-      "reason": "Only a negative movement shifts the start toward newer entries; no movement is zero."
     },
     {
       "key": [
@@ -482,8 +438,8 @@
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "a0162c7c5cc8~dcea5e8a2ef8~567c131b514e~18020c13e0ca~1a99f7370249~6f15",
-      "reason": "A fresh session begins at byte offset zero."
+      "use": "7d839a097350~cbf2a81603ff~ede2f8b3fb75~e85852bafb89~61cecbb0071a~8819",
+      "reason": "Size comes from the source item and the first Dropbox upload-session offset is byte zero, before any part is accepted; the actual part limit comes from the route owner."
     },
     {
       "key": [
@@ -549,169 +505,10 @@
         "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
         "Pump(CancellationToken)"
       ],
-      "hash": "7102caf89482~2889418c3806~49a84c782541~b82a8ba2afb9~51c52aa09833~43f3",
-      "size": 46,
+      "hash": "8427e2b1ff71~21ce925b5894~bb0dc5aa2899~60151f3da8db~9ce4b5c91004~5c29",
+      "size": 47,
       "members": [],
       "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/LocalFeed/VolumeFeed.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
-        "Apply(Member,IReadOnlyList<UsnRecord>,JournalPosition,CancellationToken)"
-      ],
-      "hash": "0b5d10bcd9e8~472023713266~88677834da61~eac65686ffc7~646976b5c816~aba1",
-      "size": 42,
-      "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/LocalFeed/VolumeFeed.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
-        "WalkFolders(Member,Lazy<PathScope>,List<LocalSeen>,List<LocalSeen>,ILookup<long, string>,CancellationToken)"
-      ],
-      "hash": "8a6dace96056~766d9e466338~711882f23dac~59555ae986ca~a539ac154930~e6c7",
-      "size": 60,
-      "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/LocalFeed/VolumeFeed.cs",
-        "class-size",
-        "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
-        ""
-      ],
-      "hash": "46bd5820a667~145ec3d8664c~ebb98b6d6490~48de7b309187~d500c951dbbd~034f",
-      "size": 397,
-      "members": [
-        "VolumeFeed.Member:Equals(Member?)",
-        "VolumeFeed.Member:GetHashCode()",
-        "VolumeFeed.Member:field:Activity",
-        "VolumeFeed.Member:field:Cursor",
-        "VolumeFeed.Member:field:DiskFull",
-        "VolumeFeed.Member:field:Waits",
-        "VolumeFeed:Apply(Member,IReadOnlyList<UsnRecord>,JournalPosition,CancellationToken)",
-        "VolumeFeed:Arrange(PairDef,List<LocalSeen>,List<LocalSeen>,ILookup<long, string>,CancellationToken)",
-        "VolumeFeed:AttachAsync(PairDef,Func<PathScope>,JournalPosition,Action,Action<string, int?>,CancellationToken,Func<bool>?,Action<string, long, bool>?)",
-        "VolumeFeed:BackOffAsync(Exception,CancellationToken)",
-        "VolumeFeed:BindingLost(Member)",
-        "VolumeFeed:CaughtUp(string,JournalPosition)",
-        "VolumeFeed:Detach(string)",
-        "VolumeFeed:DisposeAsync()",
-        "VolumeFeed:Head()",
-        "VolumeFeed:Member",
-        "VolumeFeed:MovedBehind(PairDef,IReadOnlyList<LocalSeen>,CancellationToken)",
-        "VolumeFeed:PlaceRecords(Member,UsnRecord[],DirectoryIdentity,Lazy<PathScope>,List<(string Path, UsnRecord Record)>,CancellationToken)",
-        "VolumeFeed:Pump(CancellationToken)",
-        "VolumeFeed:ReachedAsync(string,JournalPosition)",
-        "VolumeFeed:ReadRangeRoot(PairDef,string,bool,PathScope,Action<string, long, bool>?)",
-        "VolumeFeed:ReleaseAll()",
-        "VolumeFeed:Retry(Member,string,int?)",
-        "VolumeFeed:RunAsync(CancellationToken)",
-        "VolumeFeed:Stalled",
-        "VolumeFeed:StillThere(PairDef,IEnumerable<string>,CancellationToken)",
-        "VolumeFeed:TryNow()",
-        "VolumeFeed:VolumeFeed(string,IObservedStore,ILog)",
-        "VolumeFeed:VolumeFeed(string,IObservedStore,ILog,IVolumeJournal,EngineSettings?)",
-        "VolumeFeed:WalkAsync(PairDef,PathScope,LocalSeen?,CancellationToken,bool,Action<string, long, bool>?)",
-        "VolumeFeed:WalkFolders(Member,Lazy<PathScope>,List<LocalSeen>,List<LocalSeen>,ILookup<long, string>,CancellationToken)",
-        "VolumeFeed:WalksEveryStart",
-        "VolumeFeed:field:Close",
-        "VolumeFeed:field:Content",
-        "VolumeFeed:field:Create",
-        "VolumeFeed:field:Delete",
-        "VolumeFeed:field:Links",
-        "VolumeFeed:field:New",
-        "VolumeFeed:field:Old",
-        "VolumeFeed:field:Reparse",
-        "VolumeFeed:field:failed",
-        "VolumeFeed:field:journal",
-        "VolumeFeed:field:lifetime",
-        "VolumeFeed:field:pairs",
-        "VolumeFeed:field:retries",
-        "VolumeFeed:field:running",
-        "VolumeFeed:field:stalled",
-        "VolumeFeed:field:wake",
-        "VolumeFeed:static Add(Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,Lazy<PathScope>,List<(string Path, UsnRecord Record)>,string,UsnRecord,bool)",
-        "VolumeFeed:static ReadChanges(Member,Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,UsnRecord[],Lazy<PathScope>,CancellationToken)",
-        "VolumeFeed:static Release(Member,Func<JournalPosition, bool>)",
-        "VolumeFeed:static StandsElsewhere(PairDef,string,long,CancellationToken)",
-        "type:VolumeFeed.Member"
-      ],
-      "verdict": "SPLIT-PENDING",
-      "register": "tools/ci/structure-debt.md"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/LocalFeed/VolumeFeed.cs",
-        "file-size",
-        "",
-        ""
-      ],
-      "hash": "c4cadef6b178~3a29feaa49ff~1b4108f680e7~f9463baaffbb~6e0312a1a651~a5ee",
-      "size": 402,
-      "members": [
-        "VolumeFeed.Member:Equals(Member?)",
-        "VolumeFeed.Member:GetHashCode()",
-        "VolumeFeed.Member:field:Activity",
-        "VolumeFeed.Member:field:Cursor",
-        "VolumeFeed.Member:field:DiskFull",
-        "VolumeFeed.Member:field:Waits",
-        "VolumeFeed:Apply(Member,IReadOnlyList<UsnRecord>,JournalPosition,CancellationToken)",
-        "VolumeFeed:Arrange(PairDef,List<LocalSeen>,List<LocalSeen>,ILookup<long, string>,CancellationToken)",
-        "VolumeFeed:AttachAsync(PairDef,Func<PathScope>,JournalPosition,Action,Action<string, int?>,CancellationToken,Func<bool>?,Action<string, long, bool>?)",
-        "VolumeFeed:BackOffAsync(Exception,CancellationToken)",
-        "VolumeFeed:BindingLost(Member)",
-        "VolumeFeed:CaughtUp(string,JournalPosition)",
-        "VolumeFeed:Detach(string)",
-        "VolumeFeed:DisposeAsync()",
-        "VolumeFeed:Head()",
-        "VolumeFeed:Member",
-        "VolumeFeed:MovedBehind(PairDef,IReadOnlyList<LocalSeen>,CancellationToken)",
-        "VolumeFeed:PlaceRecords(Member,UsnRecord[],DirectoryIdentity,Lazy<PathScope>,List<(string Path, UsnRecord Record)>,CancellationToken)",
-        "VolumeFeed:Pump(CancellationToken)",
-        "VolumeFeed:ReachedAsync(string,JournalPosition)",
-        "VolumeFeed:ReadRangeRoot(PairDef,string,bool,PathScope,Action<string, long, bool>?)",
-        "VolumeFeed:ReleaseAll()",
-        "VolumeFeed:Retry(Member,string,int?)",
-        "VolumeFeed:RunAsync(CancellationToken)",
-        "VolumeFeed:Stalled",
-        "VolumeFeed:StillThere(PairDef,IEnumerable<string>,CancellationToken)",
-        "VolumeFeed:TryNow()",
-        "VolumeFeed:VolumeFeed(string,IObservedStore,ILog)",
-        "VolumeFeed:VolumeFeed(string,IObservedStore,ILog,IVolumeJournal,EngineSettings?)",
-        "VolumeFeed:WalkAsync(PairDef,PathScope,LocalSeen?,CancellationToken,bool,Action<string, long, bool>?)",
-        "VolumeFeed:WalkFolders(Member,Lazy<PathScope>,List<LocalSeen>,List<LocalSeen>,ILookup<long, string>,CancellationToken)",
-        "VolumeFeed:WalksEveryStart",
-        "VolumeFeed:field:Close",
-        "VolumeFeed:field:Content",
-        "VolumeFeed:field:Create",
-        "VolumeFeed:field:Delete",
-        "VolumeFeed:field:Links",
-        "VolumeFeed:field:New",
-        "VolumeFeed:field:Old",
-        "VolumeFeed:field:Reparse",
-        "VolumeFeed:field:failed",
-        "VolumeFeed:field:journal",
-        "VolumeFeed:field:lifetime",
-        "VolumeFeed:field:pairs",
-        "VolumeFeed:field:retries",
-        "VolumeFeed:field:running",
-        "VolumeFeed:field:stalled",
-        "VolumeFeed:field:wake",
-        "VolumeFeed:static Add(Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,Lazy<PathScope>,List<(string Path, UsnRecord Record)>,string,UsnRecord,bool)",
-        "VolumeFeed:static ReadChanges(Member,Dictionary<string, (bool Folder, bool Arrival, long FileId, bool Unplaced)>,UsnRecord[],Lazy<PathScope>,CancellationToken)",
-        "VolumeFeed:static Release(Member,Func<JournalPosition, bool>)",
-        "VolumeFeed:static StandsElsewhere(PairDef,string,long,CancellationToken)",
-        "type:VolumeFeed",
-        "type:VolumeFeed.Member"
-      ],
-      "verdict": "SPLIT-PENDING",
-      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -732,7 +529,7 @@
         "SyncShark.Dropbox:SyncShark.Dropbox.DropboxApi",
         "SendAsync(string,string,HttpContent?,int,CancellationToken,string?,Action<DropboxRefusal>?,bool,Func<CancellationToken, Task<bool>>?)"
       ],
-      "hash": "e55723f53627~7eeeca9f9d00~9f0e8a61cb92~83bddf511bc8~b38ddafb3184~ac1e",
+      "hash": "cf7a86e48c62~69dffdf30b8c~59bbfd7d376e~95b4a7e5c070~9a0d9df42ec8~9287",
       "size": 62,
       "members": [],
       "verdict": "REASON-RECORDED"
@@ -756,8 +553,8 @@
         "SyncShark.Dropbox:SyncShark.Dropbox.DropboxApi",
         ""
       ],
-      "hash": "fb775499d514~b4cc41a1c6b9~3567b670a707~566a6660ce5f~ee9171b9b6ed~2ec3",
-      "size": 363,
+      "hash": "7c5f856a457d~1f9ac6e44bc6~aa8d327e1120~7e458410bdf9~c9c86bda05e1~c73f",
+      "size": 364,
       "members": [
         "DropboxApi:CallJsonAsync(string,string,CancellationToken,string?)",
         "DropboxApi:CallJsonAsync<1>(string,string,Func<JsonElement, T>,CancellationToken,bool,string?,Action<DropboxRefusal>?)",
@@ -800,8 +597,8 @@
         "",
         ""
       ],
-      "hash": "ba0d9eedcc65~b9aa81ca5506~ecae78cb73ff~0a3cc5ff4c94~7fe847901ab5~7cae",
-      "size": 373,
+      "hash": "641f2de37af2~11fe8a1e2285~e44589e3e85c~61e2d803cfcf~f689ef8b413d~8ac2",
+      "size": 374,
       "members": [
         "DropboxApi:CallJsonAsync(string,string,CancellationToken,string?)",
         "DropboxApi:CallJsonAsync<1>(string,string,Func<JsonElement, T>,CancellationToken,bool,string?,Action<DropboxRefusal>?)",
@@ -859,8 +656,8 @@
         "SyncShark.Cli:SyncShark.Cli.CliRequest",
         "static Of(CliInvocation,ItemInfo?)"
       ],
-      "hash": "c48843d2aa0c~ffc1214b7d23~b3d16d02146b~22322b65e3d7~634126bf9466~c38a",
-      "size": 59,
+      "hash": "4b965e293018~eaf5d3fd2948~e8b453914873~b7d47a7ec4d3~55851622bb4d~17ba",
+      "size": 62,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -883,7 +680,7 @@
         "SyncShark.Core:SyncShark.Core.Act.RecycleBin",
         "static Verified(SafeFileHandle,string?,(string Entry, string Path),RemoteFacts?,Func<IContentHash>?,CancellationToken)"
       ],
-      "hash": "970a8be6ec67~dd8bf0511607~709bcc6e2c05~dffb40e6a07a~16acd31ad9c1~f459",
+      "hash": "c6b51d1c2643~21f9815aeeb8~03941acf44a7~3767834c08a2~d620b465b07e~e57f",
       "size": 43,
       "members": [],
       "verdict": "REASON-RECORDED"
@@ -993,7 +790,7 @@
         "SyncShark.Dropbox:SyncShark.Dropbox.DropboxReplyShapes",
         "static Batch(string,JsonElement,int,Func<int, JsonElement, WriteResult>)"
       ],
-      "hash": "79a2f02dcf3a~882adb1838a1~03604a7f0e69~0525ccb62a28~8afd45ea1a9a~1fae",
+      "hash": "2f6ab68f2771~72ccc6746b4d~3ea1b39bc95c~3900e30d676b~3f93234ec036~b9f7",
       "size": 47,
       "members": [],
       "verdict": "REASON-RECORDED"
@@ -1101,8 +898,8 @@
         "SyncShark.Dropbox:SyncShark.Dropbox.UploadContent",
         "static Send(DropboxApi,IReadOnlyList<UploadItem>,CancellationToken)"
       ],
-      "hash": "2e4f93365d2c~0c8823afcd28~24e738ba6bb4~d1bff2d93123~b111267ba1e5~96f6",
-      "size": 48,
+      "hash": "7bf52217e3e6~395fc0e02035~a7ef6d962050~2194518c58e9~574a29f0a586~7450",
+      "size": 57,
       "members": [
         "Commit((int Index, Task<Stage?>Staged)[])"
       ],
@@ -1115,7 +912,7 @@
         "SyncShark.Dropbox:SyncShark.Dropbox.UploadContent",
         "static SendParts(DropboxApi,UploadItem,ContentHash,PairActivitySlot.OperationScope?,TaskCompletionSource,CancellationToken)"
       ],
-      "hash": "a0162c7c5cc8~dcea5e8a2ef8~567c131b514e~18020c13e0ca~1a99f7370249~6f15",
+      "hash": "7d839a097350~cbf2a81603ff~ede2f8b3fb75~e85852bafb89~61cecbb0071a~8819",
       "size": 50,
       "members": [],
       "verdict": "REASON-RECORDED"
@@ -1139,8 +936,8 @@
         "SyncShark.Dropbox:SyncShark.Dropbox.UploadContent",
         ""
       ],
-      "hash": "096d095547a3~6ca4eee3fc22~a60a360095b3~aaadd7cd12bb~a52536516a7b~6c46",
-      "size": 319,
+      "hash": "5f28153f90c2~348a2a9b93d5~6bad7a49b568~dd3da44da31f~1b9c85c38131~d164",
+      "size": 340,
       "members": [
         "UploadContent.Body:Failure",
         "UploadContent.Body:Release()",
@@ -1149,6 +946,8 @@
         "UploadContent.Body:TryComputeLength(out long)",
         "UploadContent:Body",
         "UploadContent:Stage",
+        "UploadContent:field:FewestJoined",
+        "UploadContent:static Begin(UploadItem)",
         "UploadContent:static CanReadAgain(UploadItem)",
         "UploadContent:static Commit(UploadItem,DropboxApi)",
         "UploadContent:static Confirmed(DropboxRefusal?,long,long,long)",
@@ -1159,6 +958,7 @@
         "UploadContent:static Sending(IReadOnlyList<UploadItem>,int)",
         "UploadContent:static SentTime(DateTimeOffset,DropboxApi)",
         "UploadContent:static StageItem(DropboxApi,IReadOnlyList<UploadItem>,int,WriteResult[],TaskCompletionSource,CancellationToken)",
+        "UploadContent:static Staged(DropboxApi,UploadItem,string,string)",
         "UploadContent:static StillGrows(EngineSettings.BackoffSettings,int)",
         "UploadContent:static Unread",
         "UploadContent:static Verified(UploadItem,JsonElement,string)",
@@ -1174,8 +974,8 @@
         "",
         ""
       ],
-      "hash": "b9dd31cd277e~14aebed0f243~f898211e7331~951b0d9e8609~4f0b1a56747f~bb6a",
-      "size": 329,
+      "hash": "5c03723644dd~0e51043e7f61~b26f57d6e5ef~5c1d3bf59f3f~d4099e41563a~93cd",
+      "size": 350,
       "members": [
         "UploadContent.Body:Failure",
         "UploadContent.Body:Release()",
@@ -1184,6 +984,8 @@
         "UploadContent.Body:TryComputeLength(out long)",
         "UploadContent:Body",
         "UploadContent:Stage",
+        "UploadContent:field:FewestJoined",
+        "UploadContent:static Begin(UploadItem)",
         "UploadContent:static CanReadAgain(UploadItem)",
         "UploadContent:static Commit(UploadItem,DropboxApi)",
         "UploadContent:static Confirmed(DropboxRefusal?,long,long,long)",
@@ -1194,6 +996,7 @@
         "UploadContent:static Sending(IReadOnlyList<UploadItem>,int)",
         "UploadContent:static SentTime(DateTimeOffset,DropboxApi)",
         "UploadContent:static StageItem(DropboxApi,IReadOnlyList<UploadItem>,int,WriteResult[],TaskCompletionSource,CancellationToken)",
+        "UploadContent:static Staged(DropboxApi,UploadItem,string,string)",
         "UploadContent:static StillGrows(EngineSettings.BackoffSettings,int)",
         "UploadContent:static Unread",
         "UploadContent:static Verified(UploadItem,JsonElement,string)",
@@ -1234,7 +1037,7 @@
         "SyncShark.Host:SyncShark.Host.HostApi",
         "HostApi(Host,Commands)"
       ],
-      "hash": "de6dc7651441~bda83eb1a26e~2744ed9e2f93~96f1683ceac6~2003bc8a1ebc~7605",
+      "hash": "8461154f2e54~9bfec4fb5992~cb1560c6bdf7~5dc68671f79b~266ea33e0d89~2dea",
       "size": 72,
       "members": [],
       "verdict": "REASON-RECORDED"
@@ -1289,7 +1092,7 @@
         "SyncShark.Host:SyncShark.Host.Program",
         "static Main(string[])"
       ],
-      "hash": "e4c0b115870c~8a2695680ac8~2f79c6863a03~e219ac399f06~faedac101a08~768d",
+      "hash": "c00e60e18817~2f316e2d608e~b007bbf8850f~4ccf8b554e16~e88a9736426a~4909",
       "size": 50,
       "members": [
         "Interrupt(object?,ConsoleCancelEventArgs)",
@@ -1335,7 +1138,7 @@
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.App",
         "OnStartup(StartupEventArgs)"
       ],
-      "hash": "43a67f27d050~c69c08d458ac~31abb6022f6c~5631e3488289~5ae720cf3039~f1a0",
+      "hash": "398e32e8f2ec~86fec946722c~977dcb871c61~a1baa40dff43~3bccea2aeadc~ff80",
       "size": 43,
       "members": [],
       "verdict": "REASON-RECORDED"
@@ -1444,9 +1247,130 @@
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.Runs.ActivityPages",
         "ReadPage(ActivityRequest,CancellationToken)"
       ],
-      "hash": "0983c19d508f~47c4d06fea2d~1fd8b174dac9~9d365da3208c~1101aafebd63~bca5",
-      "size": 41,
+      "hash": "71b05a96d279~afc04302c3d0~11fd19da9fa1~3c0b88eabcef~131276272604~2cd2",
+      "size": 43,
       "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Runs/ActivityPages.cs",
+        "class-size",
+        "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.Runs.ActivityPages",
+        ""
+      ],
+      "hash": "dd10e7287c33~edcea38ab004~6ef07aebde3d~f2b4a88bea09~4c1abf7b7de3~ebfb",
+      "size": 304,
+      "members": [
+        "ActivityPages:Accept(ActivityRequest,ActivityPage?,ApiResult?)",
+        "ActivityPages:ActivityPages(IUiDispatcher,IStructuredHost,IActivityView,int,Func<((long, TextKey?), IReadOnlyList<PairOption>?)>)",
+        "ActivityPages:AtNewest",
+        "ActivityPages:Behind",
+        "ActivityPages:Display",
+        "ActivityPages:Dispose()",
+        "ActivityPages:EndReads()",
+        "ActivityPages:EndWaits()",
+        "ActivityPages:Fetch(ActivityRequest,Func<System.Text.Json.JsonElement, Task>,CancellationToken)",
+        "ActivityPages:Follow()",
+        "ActivityPages:FollowedPairs",
+        "ActivityPages:Grow(string,string,long?,CancellationToken)",
+        "ActivityPages:Load(bool)",
+        "ActivityPages:Opened",
+        "ActivityPages:Position(string,string)",
+        "ActivityPages:PreviousDay",
+        "ActivityPages:Progress(ActivityRequest?)",
+        "ActivityPages:ReadPage(ActivityRequest,CancellationToken)",
+        "ActivityPages:ReadThrough(string,string,long,bool,CancellationToken)",
+        "ActivityPages:Reading",
+        "ActivityPages:Refresh(bool)",
+        "ActivityPages:Retry()",
+        "ActivityPages:Scroll(ActivityRead,int)",
+        "ActivityPages:SetVisible(bool)",
+        "ActivityPages:Settled(CancellationToken)",
+        "ActivityPages:Show(ActivityPage,HistoryRow[]?)",
+        "ActivityPages:State",
+        "ActivityPages:Stop()",
+        "ActivityPages:Unreadable()",
+        "ActivityPages:Visible",
+        "ActivityPages:Wait(string,string)",
+        "ActivityPages:field:above",
+        "ActivityPages:field:before",
+        "ActivityPages:field:commands",
+        "ActivityPages:field:current",
+        "ActivityPages:field:following",
+        "ActivityPages:field:gate",
+        "ActivityPages:field:moreWork",
+        "ActivityPages:field:page",
+        "ActivityPages:field:pending",
+        "ActivityPages:field:readAt",
+        "ActivityPages:field:retry",
+        "ActivityPages:field:sampling",
+        "ActivityPages:field:take",
+        "ActivityPages:field:view",
+        "ActivityPages:field:visible",
+        "ActivityPages:field:waits"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Runs/ActivityPages.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "f6473e78cc51~bc696315cc28~e0aaa45791c7~b2e66b17810b~a78c9ecf6529~a199",
+      "size": 311,
+      "members": [
+        "ActivityPages:Accept(ActivityRequest,ActivityPage?,ApiResult?)",
+        "ActivityPages:ActivityPages(IUiDispatcher,IStructuredHost,IActivityView,int,Func<((long, TextKey?), IReadOnlyList<PairOption>?)>)",
+        "ActivityPages:AtNewest",
+        "ActivityPages:Behind",
+        "ActivityPages:Display",
+        "ActivityPages:Dispose()",
+        "ActivityPages:EndReads()",
+        "ActivityPages:EndWaits()",
+        "ActivityPages:Fetch(ActivityRequest,Func<System.Text.Json.JsonElement, Task>,CancellationToken)",
+        "ActivityPages:Follow()",
+        "ActivityPages:FollowedPairs",
+        "ActivityPages:Grow(string,string,long?,CancellationToken)",
+        "ActivityPages:Load(bool)",
+        "ActivityPages:Opened",
+        "ActivityPages:Position(string,string)",
+        "ActivityPages:PreviousDay",
+        "ActivityPages:Progress(ActivityRequest?)",
+        "ActivityPages:ReadPage(ActivityRequest,CancellationToken)",
+        "ActivityPages:ReadThrough(string,string,long,bool,CancellationToken)",
+        "ActivityPages:Reading",
+        "ActivityPages:Refresh(bool)",
+        "ActivityPages:Retry()",
+        "ActivityPages:Scroll(ActivityRead,int)",
+        "ActivityPages:SetVisible(bool)",
+        "ActivityPages:Settled(CancellationToken)",
+        "ActivityPages:Show(ActivityPage,HistoryRow[]?)",
+        "ActivityPages:State",
+        "ActivityPages:Stop()",
+        "ActivityPages:Unreadable()",
+        "ActivityPages:Visible",
+        "ActivityPages:Wait(string,string)",
+        "ActivityPages:field:above",
+        "ActivityPages:field:before",
+        "ActivityPages:field:commands",
+        "ActivityPages:field:current",
+        "ActivityPages:field:following",
+        "ActivityPages:field:gate",
+        "ActivityPages:field:moreWork",
+        "ActivityPages:field:page",
+        "ActivityPages:field:pending",
+        "ActivityPages:field:readAt",
+        "ActivityPages:field:retry",
+        "ActivityPages:field:sampling",
+        "ActivityPages:field:take",
+        "ActivityPages:field:view",
+        "ActivityPages:field:visible",
+        "ActivityPages:field:waits",
+        "type:ActivityPages"
+      ],
       "verdict": "REASON-RECORDED"
     },
     {
@@ -1456,7 +1380,7 @@
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.Views.Files.FilesView",
         "Keys(object,KeyEventArgs)"
       ],
-      "hash": "854c6edc0fa9~59bd1956d3c2~2562dcc10981~9b6442b84099~8b7dd3d478dc~2f01",
+      "hash": "c09b6f6129bc~eb132587fbd4~c254c1a243ac~114499ca2bcd~32ef3fd2c39a~4b02",
       "size": 50,
       "members": [],
       "verdict": "REASON-RECORDED"
@@ -1471,20 +1395,6 @@
       "hash": "2c3ee28acbf6~ebb4e58a73e9~1a5bfbd06f29~9f01d87fd917~c8fab400eb0b~ee83",
       "size": 50,
       "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/Act/Actor.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.Act.Actor",
-        "Download(Step,WorkingFile,bool,CancellationToken,bool,Func<Exception, bool>,CancellationToken)"
-      ],
-      "hash": "167d77bdce25~f9b7074f7f6f~c3ac14c2ccdb~fba44aea2fce~b0dc5a7768e6~628a",
-      "size": 45,
-      "members": [
-        "Replacing()"
-      ],
       "verdict": "REASON-RECORDED"
     },
     {
@@ -1506,8 +1416,8 @@
         "SyncShark.Core:SyncShark.Core.Store.BaseStore",
         "static Record(StoreConnection,string,Recorded,bool,CancellationToken)"
       ],
-      "hash": "b69d75c262a4~26aa6bb5cfc5~6437764bbda6~3b8b352249ea~25de1e07648d~a828",
-      "size": 47,
+      "hash": "5398cf985a20~04c40b82896c~7019d4292c05~c9e85b2f1fb2~2d506324dae9~da09",
+      "size": 50,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -1583,7 +1493,7 @@
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel",
         ""
       ],
-      "hash": "7f3bf7d85e67~a0dffd5ea58d~959e6b3b49c8~34dba0266da7~78f2f61ed466~b273",
+      "hash": "934e2418bc67~b8480a3e122e~e36cc655e384~d91380feba27~92b84107d740~6584",
       "size": 346,
       "members": [
         "TrayViewModel:Account",
@@ -1669,7 +1579,8 @@
         "TrayViewModel:field:showingNotices",
         "TrayViewModel:static TooltipText(TrayState,string,IReadOnlyList<PairInfo>?)"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -1678,7 +1589,7 @@
         "",
         ""
       ],
-      "hash": "b16f5a25e318~b190b7e2857f~bf006338bdc0~f7265a94cc90~e3e13fd0e0b7~35c8",
+      "hash": "d183bb45ddba~d1090e611d6c~ff13cddfd6dc~df70d850657b~3eafd94fb51b~d347",
       "size": 366,
       "members": [
         "TrayViewModel:Account",
@@ -1765,7 +1676,8 @@
         "TrayViewModel:static TooltipText(TrayState,string,IReadOnlyList<PairInfo>?)",
         "type:TrayViewModel"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -1853,28 +1765,13 @@
     },
     {
       "key": [
-        "core/SyncShark.Host/Presentation/ActivityProgress.cs",
-        "magic-tunables",
-        "ActivityProgress",
-        "static AcceptProgress(ActivityPage?,ActivityRequest,int,HashSet<(string, string?)>,bool,long?,HistoryRow[],Action<HistoryRow[], long?, bool>,Action,ref bool)"
-      ],
-      "hash": "480b3abffa83~9f88b2007c56~6c1ea3bbc22c~475a2e5c6dd2~7f4e77fc54ec~ab9d",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "7ed9787ad564~b15ddfc679ed~814d997ebc05~d8c31747ee07~4a6a13671725~106b",
-      "reason": "Zip compares consecutive working rows; skipping one aligns each sequence number with its immediate successor, not a configurable interval."
-    },
-    {
-      "key": [
         "core/SyncShark.Host/FolderStatePlan.cs",
         "long-member",
         "SyncShark.Host:SyncShark.Host.FolderStatePlan",
         "One(Row,ItemRow?,Facts,Func<Row, ItemRow?, string?, string?>?)"
       ],
-      "hash": "57f44a6793ce~3b0ca9e26bd3~16c88b9d2a15~e52d8a42ff62~d86dc6873e24~a070",
-      "size": 45,
+      "hash": "b75f03890d88~a1b8f2eaa663~4263d22c053c~75097f97233c~9b56a844e78d~0409",
+      "size": 46,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -1885,8 +1782,8 @@
         "SyncShark.Android:SyncShark.Android.Screens.ActivityView",
         "Detail(HistoryRow)"
       ],
-      "hash": "ffc16c63f411~4558898dd1b7~ac20e8571e77~d4a1a1e94da7~892e84f8dc88~7163",
-      "size": 42,
+      "hash": "d007bc2df391~433256776c3e~5764511e3e97~07c7cdf07acd~d94d3f35811f~bb2a",
+      "size": 47,
       "members": [
         "Opens()"
       ],
@@ -1913,8 +1810,8 @@
         "SyncShark.Android:SyncShark.Android.Screens.NoticeActions",
         "Action(Target[],bool,NoticeAction)"
       ],
-      "hash": "f922a955ee3a~2acf90db7d70~8cfe4843e110~43939391c1b9~c0ebb859e317~914d",
-      "size": 44,
+      "hash": "5606e2c5e11b~2cb9834378e4~474d69b79e8f~a8d9277a2b46~3e7f34464afd~f52f",
+      "size": 45,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -1925,7 +1822,7 @@
         "SyncShark.Android:SyncShark.Android.Screens.NoticeActions",
         "Apply(NoticeAction,object[],Func<object, Task<ApiResult>>,bool,Action?)"
       ],
-      "hash": "9b94770aae9d~40c57c2c0253~214f1d949fe1~6c3e0dbec5af~5e6eb05c618b~029c",
+      "hash": "f6334b587620~2a1ef8c1069d~ca6458f4de7c~30ce65fa1331~ae21703e2be1~0501",
       "size": 53,
       "members": [
         "Total()"
@@ -1939,8 +1836,8 @@
         "SyncShark.Android:SyncShark.Android.Screens.NoticeRows",
         "static Open(ScreenActivity,Notices,NoticeActions,Target)"
       ],
-      "hash": "bbedb91c4ac4~a98de8774231~356eaab052c9~65d9d9dfe1fa~ed187159465f~31b6",
-      "size": 42,
+      "hash": "1e1323b30d9f~04d104d63435~5e98eb96d616~1d46c82c8847~bc1a41e548d1~619d",
+      "size": 47,
       "members": [
         "Button(NoticeAction)"
       ],
@@ -1953,8 +1850,8 @@
         "SyncShark.Android:SyncShark.Android.Screens.Notices",
         "Load((string Pair, string?After)?,string?,PairInfo?,CancellationTokenSource?,ScreenHost?)"
       ],
-      "hash": "444d5fd90cfb~567f7b7d88d2~07b02be81029~da6add7a0aac~dff78a5e1fe7~90c8",
-      "size": 42,
+      "hash": "605c3ced4d84~0dc266b99543~da44deca866b~13ad8d16ffbb~7f79f9e79cf6~7cc0",
+      "size": 58,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -1965,10 +1862,111 @@
         "SyncShark.Android:SyncShark.Android.Storage.ChangeObserver",
         "WalkAsync(PairDef,PathScope,LocalSeen?,CancellationToken,bool,Action<string, long, bool>?)"
       ],
-      "hash": "af95dd825efa~3659db9cbbcb~6f1e895540c7~e21f2986a97a~c1d01646e687~38d7",
+      "hash": "11516595d65d~53bb6a46cbc6~e0a980c6242d~0a38237cdf0b~e3f691041b41~1e1a",
       "size": 54,
       "members": [],
       "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Storage/ChangeObserver.cs",
+        "class-size",
+        "SyncShark.Android:SyncShark.Android.Storage.ChangeObserver",
+        ""
+      ],
+      "hash": "157e954b6092~8b914e9fbaeb~2c624bddcaae~cdd437292408~014830dd34a8~6e4e",
+      "size": 338,
+      "members": [
+        "ChangeObserver:AttachAsync(PairDef,Func<PathScope>,JournalPosition,Action,Action<string, int?>,CancellationToken,Func<bool>?,Action<string, long, bool>?)",
+        "ChangeObserver:CaughtUp(string,JournalPosition)",
+        "ChangeObserver:Detach(string)",
+        "ChangeObserver:DisposeAsync()",
+        "ChangeObserver:Drain(PairObservation)",
+        "ChangeObserver:FollowCaseRename(string,string,bool)",
+        "ChangeObserver:Head()",
+        "ChangeObserver:LogUnlisted(PairObservation,string,Exception)",
+        "ChangeObserver:Lose(PairObservation,string,Exception?)",
+        "ChangeObserver:MemberFor(PairDef)",
+        "ChangeObserver:ReachedAsync(string,JournalPosition)",
+        "ChangeObserver:ReadAndWake(PairObservation)",
+        "ChangeObserver:ReadRangeRoot(PairDef,string,bool,PathScope,Action<string, long, bool>?)",
+        "ChangeObserver:Record(PairObservation,CancellationToken,JournalPosition?)",
+        "ChangeObserver:RunAsync(CancellationToken)",
+        "ChangeObserver:WalkAsync(PairDef,PathScope,LocalSeen?,CancellationToken,bool,Action<string, long, bool>?)",
+        "ChangeObserver:WalksEveryStart",
+        "ChangeObserver:Watch(PairObservation,string)",
+        "ChangeObserver:WatchDestination(PairDef,string)",
+        "ChangeObserver:WatchWalked(PairObservation,string)",
+        "ChangeObserver:field:ObservationLost",
+        "ChangeObserver:field:closed",
+        "ChangeObserver:field:generation",
+        "ChangeObserver:field:lifetime",
+        "ChangeObserver:field:pairs",
+        "ChangeObserver:field:position",
+        "ChangeObserver:static Joined(Report,Report)",
+        "ChangeObserver:static Merge(Dictionary<string, Report>,string,Report)"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Storage/ChangeObserver.cs",
+        "long-member",
+        "SyncShark.Android:SyncShark.Android.Storage.ChangeObserver",
+        "Record(PairObservation,CancellationToken,JournalPosition?)"
+      ],
+      "hash": "4addb24919a4~be4e36276f99~e9060531a988~798d0dd90f63~24964b830bec~8adf",
+      "size": 53,
+      "members": [
+        "GiveBack(IEnumerable<string>?)",
+        "Left(bool)",
+        "ReadOn()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Storage/ChangeObserver.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "c597123df220~9fd7c4b61650~bcec268af94c~e214aa10fd2f~31fc7226f2d7~70ef",
+      "size": 351,
+      "members": [
+        "ChangeObserver:AttachAsync(PairDef,Func<PathScope>,JournalPosition,Action,Action<string, int?>,CancellationToken,Func<bool>?,Action<string, long, bool>?)",
+        "ChangeObserver:CaughtUp(string,JournalPosition)",
+        "ChangeObserver:Detach(string)",
+        "ChangeObserver:DisposeAsync()",
+        "ChangeObserver:Drain(PairObservation)",
+        "ChangeObserver:FollowCaseRename(string,string,bool)",
+        "ChangeObserver:Head()",
+        "ChangeObserver:LogUnlisted(PairObservation,string,Exception)",
+        "ChangeObserver:Lose(PairObservation,string,Exception?)",
+        "ChangeObserver:MemberFor(PairDef)",
+        "ChangeObserver:ReachedAsync(string,JournalPosition)",
+        "ChangeObserver:ReadAndWake(PairObservation)",
+        "ChangeObserver:ReadRangeRoot(PairDef,string,bool,PathScope,Action<string, long, bool>?)",
+        "ChangeObserver:Record(PairObservation,CancellationToken,JournalPosition?)",
+        "ChangeObserver:RunAsync(CancellationToken)",
+        "ChangeObserver:WalkAsync(PairDef,PathScope,LocalSeen?,CancellationToken,bool,Action<string, long, bool>?)",
+        "ChangeObserver:WalksEveryStart",
+        "ChangeObserver:Watch(PairObservation,string)",
+        "ChangeObserver:WatchDestination(PairDef,string)",
+        "ChangeObserver:WatchWalked(PairObservation,string)",
+        "ChangeObserver:field:ObservationLost",
+        "ChangeObserver:field:closed",
+        "ChangeObserver:field:generation",
+        "ChangeObserver:field:lifetime",
+        "ChangeObserver:field:pairs",
+        "ChangeObserver:field:position",
+        "ChangeObserver:static Joined(Report,Report)",
+        "ChangeObserver:static Merge(Dictionary<string, Report>,string,Report)",
+        "type:ChangeObserver"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -1977,8 +1975,8 @@
         "",
         ""
       ],
-      "hash": "811d6bf5eef6~660faa7de2ce~aad3f83cabb9~a2be877af312~b33c2a33978b~0411",
-      "size": 301,
+      "hash": "af52854256b9~befecf3df7e7~d1e1636dca45~0ba89b8f0e56~7f2c70c69b07~169e",
+      "size": 328,
       "members": [
         "ObservationRecorder:Find(IReadOnlyList<LocalSeen>)",
         "ObservationRecorder:Identified(IEnumerable<LocalSeen>)",
@@ -1987,9 +1985,9 @@
         "ObservationRecorder:LeftNames(IReadOnlyList<LocalSeen>,Dictionary<string, string>,bool)",
         "ObservationRecorder:List(LocalSeen,bool,bool)",
         "ObservationRecorder:ListLater(LocalSeen,LocalFacts?)",
-        "ObservationRecorder:Look((string Path, bool Arrival)[])",
+        "ObservationRecorder:Look(IEnumerable<(string Path, bool Arrival, bool IsFolder)>)",
         "ObservationRecorder:Publish()",
-        "ObservationRecorder:Record((string Path, bool Arrival)[],JournalPosition)",
+        "ObservationRecorder:Record(IEnumerable<(string Path, bool Arrival, bool IsFolder)>,JournalPosition)",
         "ObservationRecorder:Refused(string,bool)",
         "ObservationRecorder:StillThere()",
         "ObservationRecorder:Store(IReadOnlyList<LocalSeen>,JournalPosition?)",
@@ -2008,11 +2006,11 @@
         "ObservationRecorder:field:refused",
         "ObservationRecorder:field:rows",
         "ObservationRecorder:field:whole",
-        "ObservationRecorder:static ApplyAsync(IObservedStore,int,PairDef,PathScope,(string Path, bool Arrival)[],JournalPosition,LocalWrites,Func<string, bool>,CancellationToken,Action<string, Exception>?)",
+        "ObservationRecorder:static ApplyAsync(IObservedStore,int,PairDef,PathScope,IEnumerable<(string Path, bool Arrival, bool IsFolder)>,JournalPosition,LocalWrites,Func<string, bool>,CancellationToken,Action<string, Exception>?,(Func<bool, string[]>Left, Action<IEnumerable<string>?>GiveBack)?)",
         "ObservationRecorder:static Below(string,ICollection<string>)",
-        "ObservationRecorder:static IsGone(PairDef,string)",
         "ObservationRecorder:static Key(LocalSeen)",
         "ObservationRecorder:static Key(string)",
+        "ObservationRecorder:static Places(IEnumerable<string>)",
         "ObservationRecorder:static Unread(LocalFacts)",
         "ObservationRecorder:static Unread(LocalSeen)",
         "type:ObservationRecorder"
@@ -2022,12 +2020,60 @@
     {
       "key": [
         "apps/SyncShark.Android/Storage/ObservationRecorder.cs",
+        "class-size",
+        "SyncShark.Android:SyncShark.Android.Storage.ObservationRecorder",
+        ""
+      ],
+      "hash": "26587054b74b~3acf426996ee~64481a73ae77~3fd8eebbdc08~bf394273e295~0cbb",
+      "size": 317,
+      "members": [
+        "ObservationRecorder:Find(IReadOnlyList<LocalSeen>)",
+        "ObservationRecorder:Identified(IEnumerable<LocalSeen>)",
+        "ObservationRecorder:Known(LocalSeen)",
+        "ObservationRecorder:Left(string,LocalFacts,bool)",
+        "ObservationRecorder:LeftNames(IReadOnlyList<LocalSeen>,Dictionary<string, string>,bool)",
+        "ObservationRecorder:List(LocalSeen,bool,bool)",
+        "ObservationRecorder:ListLater(LocalSeen,LocalFacts?)",
+        "ObservationRecorder:Look(IEnumerable<(string Path, bool Arrival, bool IsFolder)>)",
+        "ObservationRecorder:Publish()",
+        "ObservationRecorder:Record(IEnumerable<(string Path, bool Arrival, bool IsFolder)>,JournalPosition)",
+        "ObservationRecorder:Refused(string,bool)",
+        "ObservationRecorder:StillThere()",
+        "ObservationRecorder:Store(IReadOnlyList<LocalSeen>,JournalPosition?)",
+        "ObservationRecorder:UnprovenNames(HashSet<string>)",
+        "ObservationRecorder:field:asked",
+        "ObservationRecorder:field:covered",
+        "ObservationRecorder:field:first",
+        "ObservationRecorder:field:held",
+        "ObservationRecorder:field:items",
+        "ObservationRecorder:field:last",
+        "ObservationRecorder:field:listed",
+        "ObservationRecorder:field:listings",
+        "ObservationRecorder:field:looked",
+        "ObservationRecorder:field:names",
+        "ObservationRecorder:field:places",
+        "ObservationRecorder:field:refused",
+        "ObservationRecorder:field:rows",
+        "ObservationRecorder:field:whole",
+        "ObservationRecorder:static ApplyAsync(IObservedStore,int,PairDef,PathScope,IEnumerable<(string Path, bool Arrival, bool IsFolder)>,JournalPosition,LocalWrites,Func<string, bool>,CancellationToken,Action<string, Exception>?,(Func<bool, string[]>Left, Action<IEnumerable<string>?>GiveBack)?)",
+        "ObservationRecorder:static Below(string,ICollection<string>)",
+        "ObservationRecorder:static Key(LocalSeen)",
+        "ObservationRecorder:static Key(string)",
+        "ObservationRecorder:static Places(IEnumerable<string>)",
+        "ObservationRecorder:static Unread(LocalFacts)",
+        "ObservationRecorder:static Unread(LocalSeen)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Storage/ObservationRecorder.cs",
         "long-member",
         "SyncShark.Android:SyncShark.Android.Storage.ObservationRecorder",
-        "Record((string Path, bool Arrival)[],JournalPosition)"
+        "Record(IEnumerable<(string Path, bool Arrival, bool IsFolder)>,JournalPosition)"
       ],
-      "hash": "0ee8289d3372~4a43c857f47a~b5bc1935aa0c~fc908c5682fc~f7bbf552bd4e~d536",
-      "size": 47,
+      "hash": "c5624b188fa8~6a5237b904bb~0e64f5f06d55~2be1791e2b30~235cde1ca6f3~e138",
+      "size": 50,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -2038,8 +2084,8 @@
         "SyncShark.Host:SyncShark.Host.Presentation.ActivityReader",
         ""
       ],
-      "hash": "e0607a7a50b3~5f6071a242d1~9c7183591d43~081999fddcd9~5bd80dbb6ebc~ecd1",
-      "size": 580,
+      "hash": "e2a004a45ce3~b9460c2bb90a~de7356e2c6e4~8a192523eef2~d46a240e341e~1cbb",
+      "size": 434,
       "members": [
         "ActivityReader.Source:field:Before",
         "ActivityReader.Source:field:Closed",
@@ -2078,35 +2124,21 @@
         "ActivityReader:field:read",
         "ActivityReader:field:rows",
         "ActivityReader:field:sources",
-        "ActivityReader:static AcceptRead(ActivityRequest,ActivityPage?,string?,List<HistoryKey>,ref ActivityPage?,ref ActivityRequest?)",
-        "ActivityReader:static AcceptScroll(ActivityRequest,ActivityRequest,List<HistoryKey>)",
         "ActivityReader:static ActivityReader()",
-        "ActivityReader:static CanScroll(ActivityPage,HistoryRow[],bool,long?,int,bool)",
         "ActivityReader:static Current(ActivityQuery)",
         "ActivityReader:static Display(IEnumerable<HistoryRow>,IEnumerable<HistoryRow>,int,bool)",
         "ActivityReader:static Fit(ActivityRequest)",
-        "ActivityReader:static FollowLog(string,string,Func<Watch, CancellationToken, Task<Wake>>,Func<long>,Func<long, bool, Task<bool>>,Action<string>,CancellationToken)",
-        "ActivityReader:static MarkClosed(ref ActivityPage,string,string,long)",
-        "ActivityReader:static MarkFailed(ref ActivityPage,ref ActivityRequest?,string,string,long?)",
         "ActivityReader:static Matches(ActivityQuery,RunLine,RunHistory?,string,Func<RunLine, RunHistory?, string, bool>)",
         "ActivityReader:static Matches(string,string,string)",
         "ActivityReader:static Matches(string,string,string,out Func<string, bool>,out Func<string, bool>)",
-        "ActivityReader:static Opening(ActivityRequest)",
-        "ActivityReader:static Placed(ActivityPage,HistoryPosition)",
-        "ActivityReader:static Position(ActivityPage,string,string)",
         "ActivityReader:static ReadPage(ActivityRequest,IReadOnlyList<PairInfo>,Func<RunList, CancellationToken, IAsyncEnumerable<(string Key, RunInfo Row)>>,Func<RunLines, CancellationToken, Func<DateTime, Task>?, Task<ApiResult>>,int,string,string,Func<object?, Task>,CancellationToken,Func<RunLine, RunHistory?, string, bool>?)",
-        "ActivityReader:static ReadProgress(ActivityRequest,IEnumerable<(PairDef Pair, string Log, PairActivitySlot.WorkingFile[]Files)>,int,string,string,CancellationToken)",
         "ActivityReader:static Remaining(ApiResult)",
-        "ActivityReader:static Reopened(ActivityRequest,ApiResult?)",
-        "ActivityReader:static RetryRequest(ActivityPage?,ActivityRequest?)",
         "ActivityReader:static RowSize(HistoryRow)",
         "ActivityReader:static SameSelection(ActivityRequest?,ActivityRequest)",
-        "ActivityReader:static ScrollRequest(ActivityRequest,ActivityRead,int,List<HistoryKey>,HistoryRow[]?,long?)",
         "ActivityReader:static Selected(ActivityRequest,PairDef)",
         "type:ActivityReader.Source"
       ],
-      "verdict": "SPLIT-PENDING",
-      "register": "tools/ci/structure-debt.md"
+      "verdict": "REASON-RECORDED"
     },
     {
       "key": [
@@ -2115,8 +2147,8 @@
         "",
         ""
       ],
-      "hash": "7998d349b77f~c4cc073f3fe3~ad54fbcb82bf~36fb9da70b77~7917ce59fc33~8ea1",
-      "size": 595,
+      "hash": "82661bf3f40a~b0d19224c67d~10c292abf690~4cb2312f2deb~e0da931f87b4~79c2",
+      "size": 449,
       "members": [
         "ActivityReader.Source:field:Before",
         "ActivityReader.Source:field:Closed",
@@ -2155,36 +2187,22 @@
         "ActivityReader:field:read",
         "ActivityReader:field:rows",
         "ActivityReader:field:sources",
-        "ActivityReader:static AcceptRead(ActivityRequest,ActivityPage?,string?,List<HistoryKey>,ref ActivityPage?,ref ActivityRequest?)",
-        "ActivityReader:static AcceptScroll(ActivityRequest,ActivityRequest,List<HistoryKey>)",
         "ActivityReader:static ActivityReader()",
-        "ActivityReader:static CanScroll(ActivityPage,HistoryRow[],bool,long?,int,bool)",
         "ActivityReader:static Current(ActivityQuery)",
         "ActivityReader:static Display(IEnumerable<HistoryRow>,IEnumerable<HistoryRow>,int,bool)",
         "ActivityReader:static Fit(ActivityRequest)",
-        "ActivityReader:static FollowLog(string,string,Func<Watch, CancellationToken, Task<Wake>>,Func<long>,Func<long, bool, Task<bool>>,Action<string>,CancellationToken)",
-        "ActivityReader:static MarkClosed(ref ActivityPage,string,string,long)",
-        "ActivityReader:static MarkFailed(ref ActivityPage,ref ActivityRequest?,string,string,long?)",
         "ActivityReader:static Matches(ActivityQuery,RunLine,RunHistory?,string,Func<RunLine, RunHistory?, string, bool>)",
         "ActivityReader:static Matches(string,string,string)",
         "ActivityReader:static Matches(string,string,string,out Func<string, bool>,out Func<string, bool>)",
-        "ActivityReader:static Opening(ActivityRequest)",
-        "ActivityReader:static Placed(ActivityPage,HistoryPosition)",
-        "ActivityReader:static Position(ActivityPage,string,string)",
         "ActivityReader:static ReadPage(ActivityRequest,IReadOnlyList<PairInfo>,Func<RunList, CancellationToken, IAsyncEnumerable<(string Key, RunInfo Row)>>,Func<RunLines, CancellationToken, Func<DateTime, Task>?, Task<ApiResult>>,int,string,string,Func<object?, Task>,CancellationToken,Func<RunLine, RunHistory?, string, bool>?)",
-        "ActivityReader:static ReadProgress(ActivityRequest,IEnumerable<(PairDef Pair, string Log, PairActivitySlot.WorkingFile[]Files)>,int,string,string,CancellationToken)",
         "ActivityReader:static Remaining(ApiResult)",
-        "ActivityReader:static Reopened(ActivityRequest,ApiResult?)",
-        "ActivityReader:static RetryRequest(ActivityPage?,ActivityRequest?)",
         "ActivityReader:static RowSize(HistoryRow)",
         "ActivityReader:static SameSelection(ActivityRequest?,ActivityRequest)",
-        "ActivityReader:static ScrollRequest(ActivityRequest,ActivityRead,int,List<HistoryKey>,HistoryRow[]?,long?)",
         "ActivityReader:static Selected(ActivityRequest,PairDef)",
         "type:ActivityReader",
         "type:ActivityReader.Source"
       ],
-      "verdict": "SPLIT-PENDING",
-      "register": "tools/ci/structure-debt.md"
+      "verdict": "REASON-RECORDED"
     },
     {
       "key": [
@@ -2193,7 +2211,7 @@
         "SyncShark.Core:SyncShark.Core.Act.Actor",
         "CopyInDropbox(List<Step>,List<Recorded>,bool,CancellationToken)"
       ],
-      "hash": "46bda90087a0~f1df83871f23~c5f0035a3405~c1831da1d576~17438f2a6964~4881",
+      "hash": "c8c5262b4403~3453cc55f705~cd494ccbbaf2~1e8357713226~3d0d45b52d25~1448",
       "size": 48,
       "members": [
         "Ask(string)"
@@ -2207,7 +2225,7 @@
         "SyncShark.Core:SyncShark.Core.Act.Actor",
         "SendCopies(List<Step>,List<MoveItem>,List<FileVersion>,CancellationToken)"
       ],
-      "hash": "0c36337156d0~de380ffa3e5c~4767cbbf5d01~2902412deae8~b9bf8ed6b75e~0793",
+      "hash": "16afc8010863~9508ff9fe214~d32090af9339~2b5fba7ee730~7be159b7b442~9277",
       "size": 42,
       "members": [
         "Apply(List<int>,Func<Task<IReadOnlyList<WriteResult>>>,Action<int, WriteResult>)"
@@ -2221,38 +2239,76 @@
         "",
         ""
       ],
-      "hash": "9c5fe860ab79~1c83b4a12db6~ec74339f431c~623b3b51252c~16f5efe35445~c46a",
-      "size": 306,
+      "hash": "5cfc139b3a63~c87caf561bda~a083dacd8948~b1f3169080d6~24f7db80a8c0~7104",
+      "size": 390,
       "members": [
         "RecycleBin:field:room",
-        "RecycleBin:static Bins(IEnumerable<string>,string?,CancellationToken,HashSet<string>,Func<string, bool>,Action<string, Exception>)",
+        "RecycleBin:static Bins(IEnumerable<string>,string?,string?,CancellationToken,Action<string, IEnumerable<string>>,Action<string, Exception>)",
         "RecycleBin:static Entries(string)",
         "RecycleBin:static Failure(Exception)",
+        "RecycleBin:static Folders(IEnumerable<string>,string?,CancellationToken,ILog?)",
         "RecycleBin:static Holds(string,CancellationToken,Action<string, Exception>)",
-        "RecycleBin:static List(IEnumerable<string>,string?,CancellationToken,ILog?)",
-        "RecycleBin:static MakeRoom(HeldTarget,string?,long,Func<(long Blocks, long BlockBytes)>?,CancellationToken,ILog?,LocalFacts?,Func<IContentHash>?)",
+        "RecycleBin:static Limit(IEnumerable<string>,string?,long,CancellationToken,ILog?,Action<string, long>?)",
+        "RecycleBin:static List(IEnumerable<string>,string?,string?,CancellationToken,ILog?)",
+        "RecycleBin:static MakeRoom(HeldTarget,string?,long,Func<(long Blocks, long BlockBytes)>?,CancellationToken,ILog?,Action<string, long>?,LocalFacts?,Func<IContentHash>?)",
         "RecycleBin:static NoResidentBytes(LocalFacts,bool,long)",
         "RecycleBin:static OpenForRecycle(HeldTarget,LocalFacts,Func<IContentHash>?)",
         "RecycleBin:static Pin(string,SafeFileHandle,bool)",
         "RecycleBin:static Prepare(HeldTarget,LocalFacts,CancellationToken)",
-        "RecycleBin:static RecycleAsync(HeldTarget,LocalFacts,CancellationToken,Func<IContentHash>?,string?,bool)",
+        "RecycleBin:static RecycleAsync(HeldTarget,LocalFacts,CancellationToken,Func<IContentHash>?,string?,ILog?,Action<string, long>?,bool)",
         "RecycleBin:static Root(SafeFileHandle,string?)",
+        "RecycleBin:static Shown(string)",
         "RecycleBin:static Verified(SafeFileHandle,string?,(string Entry, string Path),RemoteFacts?,Func<IContentHash>?,CancellationToken)",
-        "RecycleBin:static Visit(IEnumerable<string>,string?,DateTime?,bool,CancellationToken,ILog?,IReadOnlySet<string>?)",
-        "RecycleBin:static VisitItem(string,DateTime?,bool,CancellationToken,ref long,Action<string, Exception>,bool)",
+        "RecycleBin:static Visit(IEnumerable<string>,string?,string?,DateTime?,bool,CancellationToken,ILog?,Action<string, long>?,IReadOnlySet<string>?)",
+        "RecycleBin:static VisitItem(string,DateTime?,bool,CancellationToken,Action<long>?,Action<string, Exception>,bool)",
         "RecycleBin:static VolumeRoot(SafeFileHandle)",
         "type:RecycleBin"
       ],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/RecycleBin.cs",
+        "class-size",
+        "SyncShark.Core:SyncShark.Core.Act.RecycleBin",
+        ""
+      ],
+      "hash": "77708469519a~f8c5ef2d80fa~06ba03e4318e~70d5a9bda93a~08fc4f29b964~e589",
+      "size": 383,
+      "members": [
+        "RecycleBin:field:room",
+        "RecycleBin:static Bins(IEnumerable<string>,string?,string?,CancellationToken,Action<string, IEnumerable<string>>,Action<string, Exception>)",
+        "RecycleBin:static Entries(string)",
+        "RecycleBin:static Failure(Exception)",
+        "RecycleBin:static Folders(IEnumerable<string>,string?,CancellationToken,ILog?)",
+        "RecycleBin:static Holds(string,CancellationToken,Action<string, Exception>)",
+        "RecycleBin:static Limit(IEnumerable<string>,string?,long,CancellationToken,ILog?,Action<string, long>?)",
+        "RecycleBin:static List(IEnumerable<string>,string?,string?,CancellationToken,ILog?)",
+        "RecycleBin:static MakeRoom(HeldTarget,string?,long,Func<(long Blocks, long BlockBytes)>?,CancellationToken,ILog?,Action<string, long>?,LocalFacts?,Func<IContentHash>?)",
+        "RecycleBin:static NoResidentBytes(LocalFacts,bool,long)",
+        "RecycleBin:static OpenForRecycle(HeldTarget,LocalFacts,Func<IContentHash>?)",
+        "RecycleBin:static Pin(string,SafeFileHandle,bool)",
+        "RecycleBin:static Prepare(HeldTarget,LocalFacts,CancellationToken)",
+        "RecycleBin:static RecycleAsync(HeldTarget,LocalFacts,CancellationToken,Func<IContentHash>?,string?,ILog?,Action<string, long>?,bool)",
+        "RecycleBin:static Root(SafeFileHandle,string?)",
+        "RecycleBin:static Shown(string)",
+        "RecycleBin:static Verified(SafeFileHandle,string?,(string Entry, string Path),RemoteFacts?,Func<IContentHash>?,CancellationToken)",
+        "RecycleBin:static Visit(IEnumerable<string>,string?,string?,DateTime?,bool,CancellationToken,ILog?,Action<string, long>?,IReadOnlySet<string>?)",
+        "RecycleBin:static VisitItem(string,DateTime?,bool,CancellationToken,Action<long>?,Action<string, Exception>,bool)",
+        "RecycleBin:static VolumeRoot(SafeFileHandle)"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
         "core/SyncShark.Core/Act/RecycleBin.cs",
         "long-member",
         "SyncShark.Core:SyncShark.Core.Act.RecycleBin",
-        "static MakeRoom(HeldTarget,string?,long,Func<(long Blocks, long BlockBytes)>?,CancellationToken,ILog?,LocalFacts?,Func<IContentHash>?)"
+        "static MakeRoom(HeldTarget,string?,long,Func<(long Blocks, long BlockBytes)>?,CancellationToken,ILog?,Action<string, long>?,LocalFacts?,Func<IContentHash>?)"
       ],
-      "hash": "52706f958744~878410608a15~5fb4521cc9e2~9797f3ba4713~43952be9cefc~d7ef",
+      "hash": "9f7883cfcfb1~5eb2e781fdb7~8f95bf88ee5f~abed80b602ef~a54380792992~5771",
       "size": 43,
       "members": [
         "Delete(string)",
@@ -2260,6 +2316,36 @@
         "Released(string)"
       ],
       "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/RecycleBin.cs",
+        "magic-tunables",
+        "RecycleBin",
+        "static MakeRoom(HeldTarget,string?,long,Func<(long Blocks, long BlockBytes)>?,CancellationToken,ILog?,Action<string, long>?,LocalFacts?,Func<IContentHash>?)"
+      ],
+      "hash": "e940ea347358~2d2640709e76~eed897b85a05~5a61e6fa394d~3bf7fa53556c~db1c",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "9f7883cfcfb1~5eb2e781fdb7~8f95bf88ee5f~abed80b602ef~a54380792992~5771",
+      "reason": "The sum of bytes an entry would release starts at zero before any file is visited."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/RecycleBin.cs",
+        "magic-tunables",
+        "RecycleBin",
+        "static Limit(IEnumerable<string>,string?,long,CancellationToken,ILog?,Action<string, long>?)"
+      ],
+      "hash": "e940ea347358~2d2640709e76~eed897b85a05~5a61e6fa394d~3bf7fa53556c~db1c",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "5dca99f3ec1b~16609f72e34d~d9743df53215~ff1d0a6a943d~023a77da7659~a104",
+      "reason": "The sum of bytes in the newest entries starts at zero before the first entry is measured."
     },
     {
       "key": [
@@ -2300,8 +2386,8 @@
         "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
         "RunAsync(CancellationToken)"
       ],
-      "hash": "485ecc3a1714~0b23700a6c05~1fe5ca6bdd31~2e04a33eb8c9~ea1dec024b31~2e05",
-      "size": 49,
+      "hash": "121f4965fcd8~11b7c514e228~96b95ccf5b11~32ba31d73490~16f7aa18e3ac~ba1c",
+      "size": 53,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -2322,6 +2408,33 @@
     },
     {
       "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "magic-tunables",
+        "Repair",
+        "static RunAsync(PairDef,ILocalObserver,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken,bool,Action<string, long, bool>?,bool,bool,Func<bool>?,Func<bool>?,DateTimeOffset?,bool)"
+      ],
+      "hash": "f4e50b45f423~ea4d354d60d1~b3d0c38c9699~874c54003020~ba5d36b03ff7~a6e2",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "836225b39730~2d91f3b1c235~bac5805f91ff~3c20b791dc9b~dd162d04bc9b~4704",
+      "reason": "The running Repair starts with zero observations on each side it lists; null represents the side it does not list. This reports the existing Repair and does not trigger it."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.Repair",
+        "static RunAsync(PairDef,ILocalObserver,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken,bool,Action<string, long, bool>?,bool,bool,Func<bool>?,Func<bool>?,DateTimeOffset?,bool)"
+      ],
+      "hash": "836225b39730~2d91f3b1c235~bac5805f91ff~3c20b791dc9b~dd162d04bc9b~4704",
+      "size": 47,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
         "core/SyncShark.Dropbox/Dispatcher.cs",
         "long-member",
         "SyncShark.Dropbox:SyncShark.Dropbox.Dispatcher",
@@ -2333,21 +2446,6 @@
         "Result(MoveItem,JsonElement)"
       ],
       "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/Act/RecycleBin.cs",
-        "magic-tunables",
-        "RecycleBin",
-        "static MakeRoom(HeldTarget,string?,long,Func<(long Blocks, long BlockBytes)>?,CancellationToken,ILog?,LocalFacts?,Func<IContentHash>?)"
-      ],
-      "hash": "e940ea347358~2d2640709e76~eed897b85a05~5a61e6fa394d~3bf7fa53556c~db1c",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "52706f958744~878410608a15~5fb4521cc9e2~9797f3ba4713~43952be9cefc~d7ef",
-      "reason": "The zero is where a sum starts: VisitItem adds each released file's bytes to it. No limit, wait or choice depends on it."
     },
     {
       "key": [
@@ -2549,8 +2647,8 @@
         "SyncShark.Core:SyncShark.Core.Store.Db",
         ""
       ],
-      "hash": "63ee87dc57c9~17a8a9baaeb0~5b17fe70ec56~e68616079da5~f3e7148c1cdc~ce79",
-      "size": 312,
+      "hash": "d5fca767267a~7ce50244c6d4~d73de0cf0041~99f2c3e42dac~493a3cc6de68~96e9",
+      "size": 309,
       "members": [
         "Db:AppSettings",
         "Db:Base",
@@ -2560,6 +2658,7 @@
         "Db:DisposeAsync()",
         "Db:Drives",
         "Db:FixWindowsNames",
+        "Db:IDrivePreferences.SetDriveAsync(string,DrivePreference?,CancellationToken)",
         "Db:LocalPath(string)",
         "Db:Log",
         "Db:MigratePrimaryAsync(PairDef,CancellationToken)",
@@ -2570,12 +2669,10 @@
         "Db:PruneRecoveryAsync(Func<string, bool>,CancellationToken)",
         "Db:Read<1>(Func<StoreConnection, T>,CancellationToken)",
         "Db:RollbackSettings(StoreConnection,SqliteTransaction,SettingsFile?,Exception)",
-        "Db:SetAppSettingsAsync(bool,ThemeMode?,StatusIconStyle?,int?,CancellationToken,IEnumerable<string>?,bool?,bool?,bool?,string?)",
-        "Db:SetDriveAsync(string,DrivePreference?,CancellationToken)",
         "Db:Settings",
         "Db:Stream<1>(SqlKey,Func<SqliteDataReader, T>,(string, object?)[],CancellationToken)",
-        "Db:Write<1>(Func<StoreConnection, T>,CancellationToken,Action<T>?)",
-        "Db:Write<1>(Func<StoreConnection, Task<T>>,CancellationToken,StoreConnection?,Action<T>?)",
+        "Db:Write<1>(Func<StoreConnection, T>,CancellationToken,Action<T>?,Func<StoreConnection, bool>?)",
+        "Db:Write<1>(Func<StoreConnection, Task<T>>,CancellationToken,StoreConnection?,Action<T>?,Func<StoreConnection, bool>?)",
         "Db:field:CurrentVersion",
         "Db:field:OldestVersion",
         "Db:field:SchemaResource",
@@ -2606,8 +2703,8 @@
         "",
         ""
       ],
-      "hash": "d40634faa7c4~e3043d675466~8e73b1701864~fe09be46a027~04e596efc2c6~fc50",
-      "size": 317,
+      "hash": "e3296cbba6e4~2bdf705eb006~79c9ff3d9797~f81096be762d~f0d1f4fe77da~e589",
+      "size": 314,
       "members": [
         "Db:AppSettings",
         "Db:Base",
@@ -2617,6 +2714,7 @@
         "Db:DisposeAsync()",
         "Db:Drives",
         "Db:FixWindowsNames",
+        "Db:IDrivePreferences.SetDriveAsync(string,DrivePreference?,CancellationToken)",
         "Db:LocalPath(string)",
         "Db:Log",
         "Db:MigratePrimaryAsync(PairDef,CancellationToken)",
@@ -2627,12 +2725,10 @@
         "Db:PruneRecoveryAsync(Func<string, bool>,CancellationToken)",
         "Db:Read<1>(Func<StoreConnection, T>,CancellationToken)",
         "Db:RollbackSettings(StoreConnection,SqliteTransaction,SettingsFile?,Exception)",
-        "Db:SetAppSettingsAsync(bool,ThemeMode?,StatusIconStyle?,int?,CancellationToken,IEnumerable<string>?,bool?,bool?,bool?,string?)",
-        "Db:SetDriveAsync(string,DrivePreference?,CancellationToken)",
         "Db:Settings",
         "Db:Stream<1>(SqlKey,Func<SqliteDataReader, T>,(string, object?)[],CancellationToken)",
-        "Db:Write<1>(Func<StoreConnection, T>,CancellationToken,Action<T>?)",
-        "Db:Write<1>(Func<StoreConnection, Task<T>>,CancellationToken,StoreConnection?,Action<T>?)",
+        "Db:Write<1>(Func<StoreConnection, T>,CancellationToken,Action<T>?,Func<StoreConnection, bool>?)",
+        "Db:Write<1>(Func<StoreConnection, Task<T>>,CancellationToken,StoreConnection?,Action<T>?,Func<StoreConnection, bool>?)",
         "Db:field:CurrentVersion",
         "Db:field:OldestVersion",
         "Db:field:SchemaResource",
@@ -2659,6 +2755,18 @@
     },
     {
       "key": [
+        "core/SyncShark.Core/Store/Db.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Store.Db",
+        "Write<1>(Func<StoreConnection, Task<T>>,CancellationToken,StoreConnection?,Action<T>?,Func<StoreConnection, bool>?)"
+      ],
+      "hash": "670e8c816373~6104b20909fb~fbd87e17695e~664f34b9f4dd~8278f01af738~e4df",
+      "size": 41,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
         "core/SyncShark.Dropbox/Google/DriveApi.cs",
         "long-member",
         "SyncShark.Dropbox:SyncShark.Google.DriveApi",
@@ -2676,25 +2784,11 @@
         "SyncShark.Dropbox:SyncShark.Google.DriveMedia",
         "static Transfers(DriveApi,EngineSettings,Func<CancellationToken, Task<string>>)"
       ],
-      "hash": "c55c4c039947~ab83c7f9bd56~7c0416023948~14d0f8fdcb7a~0f6cede26909~6600",
+      "hash": "8d1b4ce081a4~4b73737fec3e~b45207ad7d2a~e572b82d86a7~202b91090a2f~63eb",
       "size": 46,
       "members": [
         "OpenAsync(string,(string Id, string Parent, string Version, string?Head),CancellationToken)",
         "SlowDown()"
-      ],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Host/Devices/DeviceHistory.cs",
-        "long-member",
-        "SyncShark.Host:SyncShark.Host.DeviceHistory",
-        "FetchAsync(ActivityFolder,DeviceDownloads,long,CancellationToken)"
-      ],
-      "hash": "d12bd2eb0c75~3bb7ac027b8a~bde1604c1754~8372babc6bd7~f71f8d5c81fd~1c15",
-      "size": 45,
-      "members": [
-        "PieceAsync(int,RemoteFacts,Task)"
       ],
       "verdict": "REASON-RECORDED"
     },
@@ -2790,28 +2884,31 @@
     },
     {
       "key": [
+        "core/SyncShark.Dropbox/Google/DriveApi.cs",
+        "user-strings",
+        "DriveApi",
+        "FolderAsync(string,string,CancellationToken,bool,bool)"
+      ],
+      "hash": "da0f188d71f2~3371c46692d7~ef680527ae5c~3ed5e6bd505c~1fd9ba09245e~7fcd",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "6f0cf4dd7541~f44d8527af39~38bd65dfcfee~530f5b70854f~5bf12942b4ed~3bf3",
+      "reason": "This interpolation builds the Google Drive files.get URL with the documented root alias and the adapter-owned folderFields selection. It is protocol syntax, not a displayed sentence."
+    },
+    {
+      "key": [
         "apps/SyncShark.Android/Screens/HistoryPage.cs",
         "long-member",
         "SyncShark.Android:SyncShark.Android.Screens.HistoryPage",
         "HostChanged()"
       ],
-      "hash": "f11e82c1e790~320b52988ae0~2e3fb475e76a~a7378167d6d0~304c6adc659b~b74f",
-      "size": 48,
+      "hash": "56074f400cd1~a76eb929a28d~b78cf3252408~19b0640658d6~3d726d60ef45~6c8f",
+      "size": 62,
       "members": [
         "Changed(string?,bool)"
       ],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "apps/SyncShark.Android/Screens/HomePage.Status.cs",
-        "long-member",
-        "SyncShark.Android:SyncShark.Android.Screens.HomePage",
-        "BuildStatus()"
-      ],
-      "hash": "ae390ebd3815~506742cfae11~04e8cc83ee36~6679fbce0e4f~683287536027~b4d1",
-      "size": 41,
-      "members": [],
       "verdict": "REASON-RECORDED"
     },
     {
@@ -2833,8 +2930,8 @@
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.Home.HomeHistory",
         "Read(IHostClient,HomeScope,long)"
       ],
-      "hash": "66a3408cc196~8966cf2822bc~5ddfedd24272~51ea49dade45~e99fbcd8356e~5d18",
-      "size": 46,
+      "hash": "57cced3d433b~9e72a7eacfe5~eb97619ac283~17796cf93cd9~f52e737519a3~4967",
+      "size": 52,
       "members": [
         "Accept(IReadOnlyList<RunLine>,ActivityHistory<RunLineRowViewModel>)"
       ],
@@ -2859,13 +2956,14 @@
         "",
         ""
       ],
-      "hash": "788cd70d3753~e53370f85da3~a55502d855ab~6e740bf2f0d8~c3a2f8517cd5~df45",
-      "size": 310,
+      "hash": "3cbf306b8167~3cb151321269~eaa2d6bb45db~0e50c569691e~2a657477547c~a8be",
+      "size": 352,
       "members": [
         "DeviceChoice:Account",
         "DeviceChoice:AccountMissing",
         "DeviceChoice:AccountNames",
         "DeviceChoice:Arrived",
+        "DeviceChoice:Ask()",
         "DeviceChoice:Away",
         "DeviceChoice:Choose((string Account, string Id))",
         "DeviceChoice:Chosen",
@@ -2873,7 +2971,9 @@
         "DeviceChoice:DeviceChoice(IUiDispatcher,IStructuredHost)",
         "DeviceChoice:Dispose()",
         "DeviceChoice:EmptyText(ClientKey)",
+        "DeviceChoice:EndWait()",
         "DeviceChoice:Follow(DateTime)",
+        "DeviceChoice:History",
         "DeviceChoice:HomeSince",
         "DeviceChoice:IsConnected(string)",
         "DeviceChoice:IsOpen",
@@ -2888,6 +2988,7 @@
         "DeviceChoice:Message",
         "DeviceChoice:NameOptions()",
         "DeviceChoice:NewerFormat",
+        "DeviceChoice:OnLoading(Action)",
         "DeviceChoice:Options",
         "DeviceChoice:Pairs",
         "DeviceChoice:Pick((string Account, string Id))",
@@ -2896,6 +2997,7 @@
         "DeviceChoice:ReportArrived",
         "DeviceChoice:Reported",
         "DeviceChoice:ResolveDraft",
+        "DeviceChoice:RetryAt",
         "DeviceChoice:Run(DeviceFollow)",
         "DeviceChoice:Selected",
         "DeviceChoice:SetScreen(bool)",
@@ -2908,6 +3010,8 @@
         "DeviceChoice:Take(DeviceActivity)",
         "DeviceChoice:Tip",
         "DeviceChoice:Usable",
+        "DeviceChoice:Wait(DateTimeOffset)",
+        "DeviceChoice:WaitReason",
         "DeviceChoice:Widen()",
         "DeviceChoice:field:ThisDevice",
         "DeviceChoice:field:asked",
@@ -2927,8 +3031,97 @@
         "DeviceChoice:field:started",
         "DeviceChoice:field:tip",
         "DeviceChoice:field:visible",
+        "DeviceChoice:field:wait",
         "DeviceChoice:static Refusal(ApiResult)",
         "type:DeviceChoice"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Runs/DeviceChoice.cs",
+        "class-size",
+        "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.Runs.DeviceChoice",
+        ""
+      ],
+      "hash": "45c475829290~0a6c7e9eb83c~a17aa34ed222~060c2adad102~b8f066aca941~27e3",
+      "size": 341,
+      "members": [
+        "DeviceChoice:Account",
+        "DeviceChoice:AccountMissing",
+        "DeviceChoice:AccountNames",
+        "DeviceChoice:Arrived",
+        "DeviceChoice:Ask()",
+        "DeviceChoice:Away",
+        "DeviceChoice:Choose((string Account, string Id))",
+        "DeviceChoice:Chosen",
+        "DeviceChoice:Describe()",
+        "DeviceChoice:DeviceChoice(IUiDispatcher,IStructuredHost)",
+        "DeviceChoice:Dispose()",
+        "DeviceChoice:EmptyText(ClientKey)",
+        "DeviceChoice:EndWait()",
+        "DeviceChoice:Follow(DateTime)",
+        "DeviceChoice:History",
+        "DeviceChoice:HomeSince",
+        "DeviceChoice:IsConnected(string)",
+        "DeviceChoice:IsOpen",
+        "DeviceChoice:KeepIn(string)",
+        "DeviceChoice:LastReport",
+        "DeviceChoice:Leave()",
+        "DeviceChoice:List()",
+        "DeviceChoice:ListAgain",
+        "DeviceChoice:ListStatus",
+        "DeviceChoice:Listing",
+        "DeviceChoice:Loading",
+        "DeviceChoice:Message",
+        "DeviceChoice:NameOptions()",
+        "DeviceChoice:NewerFormat",
+        "DeviceChoice:OnLoading(Action)",
+        "DeviceChoice:Options",
+        "DeviceChoice:Pairs",
+        "DeviceChoice:Pick((string Account, string Id))",
+        "DeviceChoice:Picked",
+        "DeviceChoice:Refresh",
+        "DeviceChoice:ReportArrived",
+        "DeviceChoice:Reported",
+        "DeviceChoice:ResolveDraft",
+        "DeviceChoice:RetryAt",
+        "DeviceChoice:Run(DeviceFollow)",
+        "DeviceChoice:Selected",
+        "DeviceChoice:SetScreen(bool)",
+        "DeviceChoice:SetVisible(bool)",
+        "DeviceChoice:Show(ref bool,bool)",
+        "DeviceChoice:ShowDevice(DeviceInfo?)",
+        "DeviceChoice:Start()",
+        "DeviceChoice:Stop()",
+        "DeviceChoice:Switched",
+        "DeviceChoice:Take(DeviceActivity)",
+        "DeviceChoice:Tip",
+        "DeviceChoice:Usable",
+        "DeviceChoice:Wait(DateTimeOffset)",
+        "DeviceChoice:WaitReason",
+        "DeviceChoice:Widen()",
+        "DeviceChoice:field:ThisDevice",
+        "DeviceChoice:field:asked",
+        "DeviceChoice:field:commands",
+        "DeviceChoice:field:devices",
+        "DeviceChoice:field:following",
+        "DeviceChoice:field:last",
+        "DeviceChoice:field:listStatus",
+        "DeviceChoice:field:listing",
+        "DeviceChoice:field:loading",
+        "DeviceChoice:field:message",
+        "DeviceChoice:field:open",
+        "DeviceChoice:field:readingList",
+        "DeviceChoice:field:request",
+        "DeviceChoice:field:screenOn",
+        "DeviceChoice:field:selected",
+        "DeviceChoice:field:started",
+        "DeviceChoice:field:tip",
+        "DeviceChoice:field:visible",
+        "DeviceChoice:field:wait",
+        "DeviceChoice:static Refusal(ApiResult)"
       ],
       "verdict": "SPLIT-PENDING",
       "register": "tools/ci/structure-debt.md"
@@ -2940,8 +3133,8 @@
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.ShellViewModel",
         ""
       ],
-      "hash": "151e87b1820a~a5f9e4d4420f~4dcf5c87f993~e398b9cc40fb~77e73a438b68~1aae",
-      "size": 574,
+      "hash": "2d93e9bf4cbf~3ecd3ad446a5~097751ea66c2~04b4f697cbf4~17d486cedb41~ebca",
+      "size": 600,
       "members": [
         "ShellViewModel:AccountOptions",
         "ShellViewModel:Accounts",
@@ -2970,11 +3163,13 @@
         "ShellViewModel:Navigate(NavigationItem?,string?,(string Path, bool Folder)?,bool)",
         "ShellViewModel:NavigateItem(object?)",
         "ShellViewModel:Navigation",
-        "ShellViewModel:OpenPair(string?,(string Path, bool Folder)?)",
+        "ShellViewModel:OpenPair(string?,(string Path, bool Folder)?,bool)",
         "ShellViewModel:OpenPairFromTray(string)",
         "ShellViewModel:PairsPage",
         "ShellViewModel:ReadCurrentPairsAsync()",
         "ShellViewModel:RefreshAsync()",
+        "ShellViewModel:ResolveDrafts()",
+        "ShellViewModel:ResolveDraftsOnWindow()",
         "ShellViewModel:ReturnHere()",
         "ShellViewModel:Runs",
         "ShellViewModel:ScopedPairs",
@@ -2982,13 +3177,14 @@
         "ShellViewModel:SelectedAccountId",
         "ShellViewModel:SelectedNavigation",
         "ShellViewModel:Settings",
-        "ShellViewModel:ShellViewModel(IHostClient,IUiDispatcher,IDialogService,IExternalActions,IStructuredHost,ThemeService?,EngineSettings?)",
+        "ShellViewModel:ShellViewModel(IHostClient,IUiDispatcher,IDialogService,IExternalActions,IStructuredHost,ThemeService?,EngineSettings?,global::SyncShark.Cli.Shared.ReleaseUpdates?)",
         "ShellViewModel:ShowConnectionPanel",
         "ShellViewModel:ShowConnectionProblem(string,string?,bool)",
         "ShellViewModel:ShowItemHistory(string,string,bool)",
         "ShellViewModel:ShowNotConnected(StatusRead,HostConnectionState)",
         "ShellViewModel:ShowPages(bool)",
         "ShellViewModel:ShowStartButton",
+        "ShellViewModel:ShowsDevice(object?)",
         "ShellViewModel:StartHostAsync()",
         "ShellViewModel:StartHostCommand",
         "ShellViewModel:StatusPairs",
@@ -3035,8 +3231,8 @@
         "",
         ""
       ],
-      "hash": "19437730a75e~f3c76d9e7439~a8bba4f2de7e~42ad659938d3~3ae03abc7ef7~7845",
-      "size": 592,
+      "hash": "15d40e52aff6~21b82c23c92c~189f344b22fc~35108b272448~f7675e3cca5e~dba1",
+      "size": 618,
       "members": [
         "ShellViewModel:AccountOptions",
         "ShellViewModel:Accounts",
@@ -3065,11 +3261,13 @@
         "ShellViewModel:Navigate(NavigationItem?,string?,(string Path, bool Folder)?,bool)",
         "ShellViewModel:NavigateItem(object?)",
         "ShellViewModel:Navigation",
-        "ShellViewModel:OpenPair(string?,(string Path, bool Folder)?)",
+        "ShellViewModel:OpenPair(string?,(string Path, bool Folder)?,bool)",
         "ShellViewModel:OpenPairFromTray(string)",
         "ShellViewModel:PairsPage",
         "ShellViewModel:ReadCurrentPairsAsync()",
         "ShellViewModel:RefreshAsync()",
+        "ShellViewModel:ResolveDrafts()",
+        "ShellViewModel:ResolveDraftsOnWindow()",
         "ShellViewModel:ReturnHere()",
         "ShellViewModel:Runs",
         "ShellViewModel:ScopedPairs",
@@ -3077,13 +3275,14 @@
         "ShellViewModel:SelectedAccountId",
         "ShellViewModel:SelectedNavigation",
         "ShellViewModel:Settings",
-        "ShellViewModel:ShellViewModel(IHostClient,IUiDispatcher,IDialogService,IExternalActions,IStructuredHost,ThemeService?,EngineSettings?)",
+        "ShellViewModel:ShellViewModel(IHostClient,IUiDispatcher,IDialogService,IExternalActions,IStructuredHost,ThemeService?,EngineSettings?,global::SyncShark.Cli.Shared.ReleaseUpdates?)",
         "ShellViewModel:ShowConnectionPanel",
         "ShellViewModel:ShowConnectionProblem(string,string?,bool)",
         "ShellViewModel:ShowItemHistory(string,string,bool)",
         "ShellViewModel:ShowNotConnected(StatusRead,HostConnectionState)",
         "ShellViewModel:ShowPages(bool)",
         "ShellViewModel:ShowStartButton",
+        "ShellViewModel:ShowsDevice(object?)",
         "ShellViewModel:StartHostAsync()",
         "ShellViewModel:StartHostCommand",
         "ShellViewModel:StatusPairs",
@@ -3129,10 +3328,10 @@
         "apps/SyncShark.Desktop/ViewModels/ShellViewModel.cs",
         "long-member",
         "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.ShellViewModel",
-        "ShellViewModel(IHostClient,IUiDispatcher,IDialogService,IExternalActions,IStructuredHost,ThemeService?,EngineSettings?)"
+        "ShellViewModel(IHostClient,IUiDispatcher,IDialogService,IExternalActions,IStructuredHost,ThemeService?,EngineSettings?,global::SyncShark.Cli.Shared.ReleaseUpdates?)"
       ],
-      "hash": "ae1f640d1c84~6f0870e5eef0~0a5635631f9a~e1bbb6567b7f~6751359001b9~d29e",
-      "size": 54,
+      "hash": "d52da396d874~80ce4f86b1e7~4a9872b00293~26f933bd0904~c604655dd702~1f6b",
+      "size": 63,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -3143,10 +3342,11 @@
         "SyncShark.Core:SyncShark.Core.Act.Actor",
         ""
       ],
-      "hash": "cd559c8155af~09d8210efcfe~3a9c66a241bb~654909c13cc8~083a4acf9cb9~93a0",
-      "size": 314,
+      "hash": "29da4212cdde~75ab019728b9~e446552368df~d6c699267645~6ed05e4ac4fd~ac50",
+      "size": 331,
       "members": [
         "Actor:BelowFailed(Step,string,Side,Dictionary<(Side, string), string?>)",
+        "Actor:Completed(Step,Side,Recorded,Exception?,bool)",
         "Actor:ConfirmDelete(CancellationToken)",
         "Actor:Excluded(Step)",
         "Actor:Finish(Step,bool,bool,CancellationToken,Side,Func<Exception, bool>,CancellationToken)",
@@ -3183,10 +3383,11 @@
         "",
         ""
       ],
-      "hash": "381f383a63fb~03d7096fae3e~a566232a7c3f~e285b80dd157~47990631effa~2a73",
-      "size": 321,
+      "hash": "2ac28ceeddc2~829905e7f10d~e11feaba1334~27abf4d1f771~efa03c363d2b~e1e9",
+      "size": 338,
       "members": [
         "Actor:BelowFailed(Step,string,Side,Dictionary<(Side, string), string?>)",
+        "Actor:Completed(Step,Side,Recorded,Exception?,bool)",
         "Actor:ConfirmDelete(CancellationToken)",
         "Actor:Excluded(Step)",
         "Actor:Finish(Step,bool,bool,CancellationToken,Side,Func<Exception, bool>,CancellationToken)",
@@ -3224,8 +3425,8 @@
         "SyncShark.Core:SyncShark.Core.Act.Actor",
         "RunAsync(IReadOnlyList<Step>,bool,CancellationToken,bool,System.Collections.Concurrent.ConcurrentQueue<ItemRow>?,TimeSpan?,PathScope?,HashSet<string>?)"
       ],
-      "hash": "0f5010986da3~101d75b61cc7~52042661e9c2~fc357f239cd7~0e1e284e297e~4ebd",
-      "size": 47,
+      "hash": "9c81c972927e~78111f133d23~10cde8247c7a~0c12795cc5da~01c8ff36738a~e78e",
+      "size": 48,
       "members": [
         "RunPart(IGrouping<Op?, Step>)"
       ],
@@ -3238,8 +3439,8 @@
         "SyncShark.Core:SyncShark.Core.Act.Actor",
         "RunGroup(IGrouping<(int phase, int depth, Op Op), Step>,Dictionary<(Side, string), string?>?,HashSet<string>?,bool,HashSet<string>?,bool,TimeSpan?,CancellationToken,Func<Exception, bool>,CancellationToken)"
       ],
-      "hash": "52866df00f0a~22ff1c35b448~01adbfeb14b4~9e80840350cc~ca73b9fe5a03~fa19",
-      "size": 61,
+      "hash": "964951fb2965~bcbdba11de0f~bcb0d61474b6~9c681525e1bd~68f703bf9ca7~4335",
+      "size": 60,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -3250,8 +3451,8 @@
         "",
         ""
       ],
-      "hash": "f5900ba4e804~9b6140ec3d17~f3c9bedb9b17~638103be4942~d55a52ad9e8d~b6ed",
-      "size": 321,
+      "hash": "640cd5e92f61~ba2b1f6d9b2b~8916af954774~95832bb8d1b9~3fe56a70338f~5593",
+      "size": 329,
       "members": [
         "TextKey:enum:AccountChangeStale",
         "TextKey:enum:AccountMissing",
@@ -3320,6 +3521,7 @@
         "TextKey:enum:FailureHttp",
         "TextKey:enum:FailureNativeCode",
         "TextKey:enum:FileHolderKnown",
+        "TextKey:enum:FilesDeleteNeedsVersion",
         "TextKey:enum:FilesDestinationUnbound",
         "TextKey:enum:FilesIntoItself",
         "TextKey:enum:FilesItemChanged",
@@ -3330,6 +3532,7 @@
         "TextKey:enum:FinPath",
         "TextKey:enum:FolderLeaveUnchanged",
         "TextKey:enum:FolderListIncomplete",
+        "TextKey:enum:FolderNotWatched",
         "TextKey:enum:FolderStillRemoving",
         "TextKey:enum:FolderSyncsFirst",
         "TextKey:enum:FolderUnavailable",
@@ -3416,6 +3619,7 @@
         "TextKey:enum:ItemNotFound",
         "TextKey:enum:JournalSourceFailed",
         "TextKey:enum:KeptVersionFileChanged",
+        "TextKey:enum:KeptVersionFirstSyncPending",
         "TextKey:enum:KeptVersionGone",
         "TextKey:enum:LocalRootMissing",
         "TextKey:enum:MatchNeedsWinner",
@@ -3478,12 +3682,18 @@
         "TextKey:enum:ReadLocalFailed",
         "TextKey:enum:ReasonAddLocal",
         "TextKey:enum:ReasonAddRemote",
+        "TextKey:enum:ReasonChangedBoth",
         "TextKey:enum:ReasonChangedLocal",
         "TextKey:enum:ReasonChangedRemote",
         "TextKey:enum:ReasonDeletion",
+        "TextKey:enum:ReasonEditedBoth",
+        "TextKey:enum:ReasonEditedLocal",
+        "TextKey:enum:ReasonEditedRemote",
         "TextKey:enum:ReasonHash",
         "TextKey:enum:ReasonKeep",
         "TextKey:enum:ReasonParent",
+        "TextKey:enum:ReasonRestore",
+        "TextKey:enum:ReasonSelection",
         "TextKey:enum:ReasonUpdateLocal",
         "TextKey:enum:ReasonUpdateRemote",
         "TextKey:enum:RecordStageDetail",
@@ -3493,6 +3703,7 @@
         "TextKey:enum:RepairCauseDetail",
         "TextKey:enum:RequestFailed",
         "TextKey:enum:ReservedFolderReason",
+        "TextKey:enum:ResultDrivePairLine",
         "TextKey:enum:ResultIgnoreRuleLine",
         "TextKey:enum:ResultIgnoreRulesHeader",
         "TextKey:enum:ResultPairLine",
@@ -3580,8 +3791,8 @@
         "SyncShark.Core:SyncShark.Core.Loop.BatchPlanner",
         "static Turn(PairLoop,Actor,DueBatch,IRemoteReader,RemoteFeed.RemoteFeed,bool,bool,DateTimeOffset,Db,EngineSettings,ILog,PairActivitySlot,CancellationToken,TimeSpan?,HashSet<string>?)"
       ],
-      "hash": "a214459d9391~8ad2a30c032e~82b699613798~247fbac0cdee~494b4297f5d0~6425",
-      "size": 55,
+      "hash": "04cacccc6d16~9bf384428a97~1fcdb858295e~fbeab10e4b14~12c4430bdd7c~14e7",
+      "size": 59,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -3592,8 +3803,8 @@
         "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
         ""
       ],
-      "hash": "afe1f8c17985~dc4637b4536b~7ccb1b8a392c~f98e35549fc4~d763e33140b6~5786",
-      "size": 367,
+      "hash": "7b44cd9be0bd~deb42c5647e3~3e9a48686821~25e1a6856377~58cca0610cbf~1888",
+      "size": 378,
       "members": [
         "PairLoop:AttachAsync(JournalPosition,CancellationTokenSource,bool,CancellationToken)",
         "PairLoop:CancelRepair()",
@@ -3602,6 +3813,7 @@
         "PairLoop:Idle(long?,string?,Task,CancellationToken,CancellationToken)",
         "PairLoop:ObserveItem(string,FirstSyncRange?,IRemoteReader,bool,CancellationTokenSource)",
         "PairLoop:ObserveRanges(IRemoteReader,bool,CancellationTokenSource)",
+        "PairLoop:PrepareRules(PairDef,PairRules)",
         "PairLoop:PublishRepair(Func<PendingRepair?, PendingRepair>)",
         "PairLoop:RangeRepair(string,FirstSyncRange?,IRemoteReader,bool,bool,string,CancellationToken,bool,Func<bool>?)",
         "PairLoop:ReadHead()",
@@ -3643,8 +3855,8 @@
         "",
         ""
       ],
-      "hash": "34ccb45bf206~8aa2650ed1e2~fb49e11e1527~a782f428bdda~468fe2bad56b~c898",
-      "size": 373,
+      "hash": "e6a392eb8523~c6df902c646d~2e646cb3e674~4f3c35eee966~672b5ca3e717~019d",
+      "size": 384,
       "members": [
         "PairLoop:AttachAsync(JournalPosition,CancellationTokenSource,bool,CancellationToken)",
         "PairLoop:CancelRepair()",
@@ -3653,6 +3865,7 @@
         "PairLoop:Idle(long?,string?,Task,CancellationToken,CancellationToken)",
         "PairLoop:ObserveItem(string,FirstSyncRange?,IRemoteReader,bool,CancellationTokenSource)",
         "PairLoop:ObserveRanges(IRemoteReader,bool,CancellationTokenSource)",
+        "PairLoop:PrepareRules(PairDef,PairRules)",
         "PairLoop:PublishRepair(Func<PendingRepair?, PendingRepair>)",
         "PairLoop:RangeRepair(string,FirstSyncRange?,IRemoteReader,bool,bool,string,CancellationToken,bool,Func<bool>?)",
         "PairLoop:ReadHead()",
@@ -3695,15 +3908,17 @@
         "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
         ""
       ],
-      "hash": "4e45de45498d~af84ddbc5354~15e9dd57d274~b56ab10bed7d~d748d2b4eb3e~9f1a",
-      "size": 410,
+      "hash": "53672147823a~4a26463213d6~e9dcee45b415~2ce1e2e4c600~1ef68c1a2e97~a137",
+      "size": 459,
       "members": [
         "PairLoop:Activity",
         "PairLoop:ActivityChanged",
         "PairLoop:ActivityFailure(Exception)",
         "PairLoop:ActorFor((IRemoteReader Reader, IRemoteWriter Writer),Action,Action<Exception>?)",
+        "PairLoop:Before",
         "PairLoop:CheckActivity()",
         "PairLoop:ClearAttachedRootNotice(bool,CancellationToken)",
+        "PairLoop:CountChanges(PairDef,CancellationTokenSource)",
         "PairLoop:FetchAsync((long Connection, long Transfer, long RequestKey),string,(string Rev, string Hash, long Size)?,long,long,CancellationToken)",
         "PairLoop:Files",
         "PairLoop:FinishSessionAsync(Exception?,Task?,CancellationToken)",
@@ -3731,6 +3946,7 @@
         "PairLoop:VerifyRootAsync(IRemoteReader,CancellationToken)",
         "PairLoop:field:activity",
         "PairLoop:field:cancelRepair",
+        "PairLoop:field:counting",
         "PairLoop:field:current",
         "PairLoop:field:journalDiskFull",
         "PairLoop:field:observationSession",
@@ -3753,15 +3969,17 @@
         "",
         ""
       ],
-      "hash": "61054f8a15e7~37a918fb3d48~6db076418d30~053556ec615b~b2486e5570ce~9c81",
-      "size": 418,
+      "hash": "398207002f3a~a1f3c1963ca5~6777d668293d~8b202c93dce1~63f738527704~4656",
+      "size": 467,
       "members": [
         "PairLoop:Activity",
         "PairLoop:ActivityChanged",
         "PairLoop:ActivityFailure(Exception)",
         "PairLoop:ActorFor((IRemoteReader Reader, IRemoteWriter Writer),Action,Action<Exception>?)",
+        "PairLoop:Before",
         "PairLoop:CheckActivity()",
         "PairLoop:ClearAttachedRootNotice(bool,CancellationToken)",
+        "PairLoop:CountChanges(PairDef,CancellationTokenSource)",
         "PairLoop:FetchAsync((long Connection, long Transfer, long RequestKey),string,(string Rev, string Hash, long Size)?,long,long,CancellationToken)",
         "PairLoop:Files",
         "PairLoop:FinishSessionAsync(Exception?,Task?,CancellationToken)",
@@ -3789,6 +4007,7 @@
         "PairLoop:VerifyRootAsync(IRemoteReader,CancellationToken)",
         "PairLoop:field:activity",
         "PairLoop:field:cancelRepair",
+        "PairLoop:field:counting",
         "PairLoop:field:current",
         "PairLoop:field:journalDiskFull",
         "PairLoop:field:observationSession",
@@ -3812,22 +4031,11 @@
         "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
         "RunTurnsAsync(IRemoteReader,IRemoteWriter,RemoteFeed.RemoteFeed,Task,CancellationTokenSource,bool,CancellationToken,Action<Exception>)"
       ],
-      "hash": "caea346b118c~6111955b2a4a~a50005df236a~62eb745b794d~5acf84d7fdc6~6f84",
-      "size": 75,
+      "hash": "07c23286cc18~b668ed1e89d3~f132ac3a3b84~63abfa83644b~f99fe21e1d20~db3f",
+      "size": 91,
       "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
-        "core/SyncShark.Core/Loop/Repair.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.Loop.Repair",
-        "static RunAsync(PairDef,ILocalObserver,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken,bool,Action<string, long, bool>?,bool,bool,Func<bool>?,Func<bool>?)"
-      ],
-      "hash": "b59a4fc27974~b4c770bcf66d~d1abb7d33902~9360a860e626~1f75289bd329~a310",
-      "size": 42,
-      "members": [],
-      "verdict": "REASON-RECORDED"
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
     },
     {
       "key": [
@@ -3864,8 +4072,8 @@
         "SyncShark.Core:SyncShark.Core.Store.ObservedStore",
         ""
       ],
-      "hash": "79ccc36911a4~e593fbe178bb~ebc4699b784d~57ad97fa9c89~40b392a6e98b~7844",
-      "size": 437,
+      "hash": "e7c91064ca82~22dbd401a71d~be97e9c8da07~72ed4fd075b9~790b411ec4ea~ba32",
+      "size": 458,
       "members": [
         "ObservedStore:Apply(StoreConnection,Microsoft.Data.Sqlite.SqliteCommand,string,PathScope,string,LocalFacts?,RemoteFacts?,Side,bool,bool,Microsoft.Data.Sqlite.SqliteCommand?)",
         "ObservedStore:ApplyLocalAsync(string,IReadOnlyList<(ItemRow Read, LocalSeen Seen)>,CancellationToken)",
@@ -3888,6 +4096,7 @@
         "ObservedStore:PinnedAncestorAsync(string,string,CancellationToken)",
         "ObservedStore:RecoveryAsync(string,string,string,CancellationToken)",
         "ObservedStore:RemoteCursorAsync(string,CancellationToken)",
+        "ObservedStore:RemoteParent(StoreConnection,string,string)",
         "ObservedStore:RemoteRowsAsync(string,string[],string[],CancellationToken)",
         "ObservedStore:RemovalTargetsAsync(string,string,CancellationToken)",
         "ObservedStore:StoreLocal(StoreConnection,string,IReadOnlyList<LocalSeen>,JournalPosition?,CancellationToken)",
@@ -3902,6 +4111,7 @@
         "ObservedStore:field:PathColumn",
         "ObservedStore:field:RemoteUnread",
         "ObservedStore:field:Skipped",
+        "ObservedStore:field:Unwatched",
         "ObservedStore:field:UsnColumn",
         "ObservedStore:field:disposed",
         "ObservedStore:field:lookup",
@@ -3926,8 +4136,8 @@
         "",
         ""
       ],
-      "hash": "157ce34f0ec2~9d68e87076db~047b465c6ea0~49c59b36d9a4~b4b7f22482c9~6fa4",
-      "size": 442,
+      "hash": "02baacb1d26a~dd411ed20f4d~bbf99ae133a4~f1baf9dabab0~72eb51c4698b~7dde",
+      "size": 463,
       "members": [
         "ObservedStore:Apply(StoreConnection,Microsoft.Data.Sqlite.SqliteCommand,string,PathScope,string,LocalFacts?,RemoteFacts?,Side,bool,bool,Microsoft.Data.Sqlite.SqliteCommand?)",
         "ObservedStore:ApplyLocalAsync(string,IReadOnlyList<(ItemRow Read, LocalSeen Seen)>,CancellationToken)",
@@ -3950,6 +4160,7 @@
         "ObservedStore:PinnedAncestorAsync(string,string,CancellationToken)",
         "ObservedStore:RecoveryAsync(string,string,string,CancellationToken)",
         "ObservedStore:RemoteCursorAsync(string,CancellationToken)",
+        "ObservedStore:RemoteParent(StoreConnection,string,string)",
         "ObservedStore:RemoteRowsAsync(string,string[],string[],CancellationToken)",
         "ObservedStore:RemovalTargetsAsync(string,string,CancellationToken)",
         "ObservedStore:StoreLocal(StoreConnection,string,IReadOnlyList<LocalSeen>,JournalPosition?,CancellationToken)",
@@ -3964,6 +4175,7 @@
         "ObservedStore:field:PathColumn",
         "ObservedStore:field:RemoteUnread",
         "ObservedStore:field:Skipped",
+        "ObservedStore:field:Unwatched",
         "ObservedStore:field:UsnColumn",
         "ObservedStore:field:disposed",
         "ObservedStore:field:lookup",
@@ -3984,13 +4196,25 @@
     },
     {
       "key": [
+        "core/SyncShark.Core/Store/ObservedStore.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Store.ObservedStore",
+        "Apply(StoreConnection,Microsoft.Data.Sqlite.SqliteCommand,string,PathScope,string,LocalFacts?,RemoteFacts?,Side,bool,bool,Microsoft.Data.Sqlite.SqliteCommand?)"
+      ],
+      "hash": "3f045e587048~6b65d965560c~05a204907c2f~9096d06d5766~73f862935153~a04c",
+      "size": 41,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
         "core/SyncShark.Core/Store/PairStore.cs",
         "class-size",
         "SyncShark.Core:SyncShark.Core.Store.PairStore",
         ""
       ],
-      "hash": "2a6dcbb33fb1~329bba3efc67~620ac9fc2768~09edfc3c7f47~70ec6be8c2ba~e2b5",
-      "size": 330,
+      "hash": "ffef71469bac~d9ccecca83b0~ec1e1925aaa5~cde460034b33~342e74eeb750~17d6",
+      "size": 341,
       "members": [
         "PairStore:AcceptRootsAsync(PairDef,RootIds,FirstSyncRange?,CancellationToken,IEnumerable<string>?)",
         "PairStore:AddAsync(PairDef,CancellationToken,IEnumerable<string>?)",
@@ -4008,6 +4232,8 @@
         "PairStore:MarkScannedAsync(string,FirstSyncRange,CancellationToken)",
         "PairStore:MarkSkippedAsync(string,FirstSyncRange,CancellationToken)",
         "PairStore:RemoveAsync(string,CancellationToken,IEnumerable<string>?)",
+        "PairStore:RemovedLinkEndedAsync(string,CancellationToken)",
+        "PairStore:RemovedLinks()",
         "PairStore:RepairOwed(string)",
         "PairStore:RetryAsync(string,string,CancellationToken,string?)",
         "PairStore:SaveRulesAsync<1>(string,IEnumerable<string>?,Func<PairDef, Func<string, ItemRow?>, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect>Effects, T Result)>,CancellationToken,Action<T>?)",
@@ -4042,8 +4268,10 @@
         "PairStore:static NameNoticesDue(StoreConnection,string)",
         "PairStore:static One(StoreConnection,string)",
         "PairStore:static Pairs(StoreConnection,SqlKey,params(string, object?)[])",
+        "PairStore:static RepairOwed(StoreConnection,string)",
         "PairStore:static Retry(StoreConnection,string,string,string?,ref PathScope?)",
         "PairStore:static Save(StoreConnection,PairDef,PendingRepair?)",
+        "PairStore:static SetRepairOwed(StoreConnection,string,PendingRepair?)",
         "PairStore:static SetRoots(StoreConnection,string,RootIds,DriveType?)"
       ],
       "verdict": "SPLIT-PENDING",
@@ -4056,8 +4284,8 @@
         "",
         ""
       ],
-      "hash": "c0e41f5801d8~7f43f757af6e~47ad4b2b9d85~8812fc7f250f~15bdcf16470a~edcf",
-      "size": 335,
+      "hash": "c20884a9676c~01a02853f6ac~2aca81d5fcb1~9fe6f9feb46c~8d75c4e6a4a2~d3ba",
+      "size": 346,
       "members": [
         "PairStore:AcceptRootsAsync(PairDef,RootIds,FirstSyncRange?,CancellationToken,IEnumerable<string>?)",
         "PairStore:AddAsync(PairDef,CancellationToken,IEnumerable<string>?)",
@@ -4075,6 +4303,8 @@
         "PairStore:MarkScannedAsync(string,FirstSyncRange,CancellationToken)",
         "PairStore:MarkSkippedAsync(string,FirstSyncRange,CancellationToken)",
         "PairStore:RemoveAsync(string,CancellationToken,IEnumerable<string>?)",
+        "PairStore:RemovedLinkEndedAsync(string,CancellationToken)",
+        "PairStore:RemovedLinks()",
         "PairStore:RepairOwed(string)",
         "PairStore:RetryAsync(string,string,CancellationToken,string?)",
         "PairStore:SaveRulesAsync<1>(string,IEnumerable<string>?,Func<PairDef, Func<string, ItemRow?>, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect>Effects, T Result)>,CancellationToken,Action<T>?)",
@@ -4109,8 +4339,10 @@
         "PairStore:static NameNoticesDue(StoreConnection,string)",
         "PairStore:static One(StoreConnection,string)",
         "PairStore:static Pairs(StoreConnection,SqlKey,params(string, object?)[])",
+        "PairStore:static RepairOwed(StoreConnection,string)",
         "PairStore:static Retry(StoreConnection,string,string,string?,ref PathScope?)",
         "PairStore:static Save(StoreConnection,PairDef,PendingRepair?)",
+        "PairStore:static SetRepairOwed(StoreConnection,string,PendingRepair?)",
         "PairStore:static SetRoots(StoreConnection,string,RootIds,DriveType?)",
         "type:PairStore"
       ],
@@ -4251,15 +4483,15 @@
         "SyncShark.Host:SyncShark.Host.DeviceHistory",
         ""
       ],
-      "hash": "04d5b66ea5be~d5f8310cd946~0fafb36942a9~a87587af4607~6e11adcefdde~759f",
-      "size": 384,
+      "hash": "a7fbe98e239b~01d0fd2c0be8~80f4563d3f3b~58a1b903d89d~389bad4d314c~f377",
+      "size": 446,
       "members": [
         "DeviceHistory:AskAsync(DeviceDownloads)",
-        "DeviceHistory:BringAsync(ActivityFolder,DeviceDownloads,string?,long,CancellationToken)",
+        "DeviceHistory:BringAsync(ActivityFolder,DeviceDownloads,string?,long,Func<bool, Task<bool>>,CancellationToken)",
         "DeviceHistory:Clear(string?)",
         "DeviceHistory:DescribeAsync(ActivityFolder,DeviceDownloads,CancellationToken)",
         "DeviceHistory:DeviceHistory(Host,Commands,AccountBrowser)",
-        "DeviceHistory:FetchAsync(ActivityFolder,DeviceDownloads,long,CancellationToken)",
+        "DeviceHistory:FetchAsync(ActivityFolder,DeviceDownloads,long,Func<bool, Task<bool>>,CancellationToken)",
         "DeviceHistory:Follow(DeviceFollow,Func<object?, Task>,CancellationToken)",
         "DeviceHistory:FollowAsync(DeviceFollow,DeviceDownloads,Func<object?, Task>,CancellationToken)",
         "DeviceHistory:ForgetAsync(string)",
@@ -4268,6 +4500,7 @@
         "DeviceHistory:Lines(RunLines,CancellationToken)",
         "DeviceHistory:List(DeviceList,CancellationToken)",
         "DeviceHistory:ListAsync(string,CancellationToken)",
+        "DeviceHistory:ListenAsync(DeviceFollow,DeviceDownloads,PairActivitySlot,Func<bool, TextKey?, bool, Task<bool>>,CancellationToken)",
         "DeviceHistory:OpenAsync(string,CancellationToken)",
         "DeviceHistory:PageAsync(ActivityRequest,DeviceDownloads,CancellationToken)",
         "DeviceHistory:PathOf(DeviceDownloads,DeviceDownloads.Log)",
@@ -4298,15 +4531,15 @@
         "",
         ""
       ],
-      "hash": "9ab9c969636a~0225ac766aec~81df38cbbafd~db8e33079193~7bce4d894ce0~dad8",
-      "size": 396,
+      "hash": "753f84c222ad~6f71fe70a10b~6658a3c9a3b0~f3e45e65f5d6~11e5abd2f96d~e537",
+      "size": 459,
       "members": [
         "DeviceHistory:AskAsync(DeviceDownloads)",
-        "DeviceHistory:BringAsync(ActivityFolder,DeviceDownloads,string?,long,CancellationToken)",
+        "DeviceHistory:BringAsync(ActivityFolder,DeviceDownloads,string?,long,Func<bool, Task<bool>>,CancellationToken)",
         "DeviceHistory:Clear(string?)",
         "DeviceHistory:DescribeAsync(ActivityFolder,DeviceDownloads,CancellationToken)",
         "DeviceHistory:DeviceHistory(Host,Commands,AccountBrowser)",
-        "DeviceHistory:FetchAsync(ActivityFolder,DeviceDownloads,long,CancellationToken)",
+        "DeviceHistory:FetchAsync(ActivityFolder,DeviceDownloads,long,Func<bool, Task<bool>>,CancellationToken)",
         "DeviceHistory:Follow(DeviceFollow,Func<object?, Task>,CancellationToken)",
         "DeviceHistory:FollowAsync(DeviceFollow,DeviceDownloads,Func<object?, Task>,CancellationToken)",
         "DeviceHistory:ForgetAsync(string)",
@@ -4315,6 +4548,7 @@
         "DeviceHistory:Lines(RunLines,CancellationToken)",
         "DeviceHistory:List(DeviceList,CancellationToken)",
         "DeviceHistory:ListAsync(string,CancellationToken)",
+        "DeviceHistory:ListenAsync(DeviceFollow,DeviceDownloads,PairActivitySlot,Func<bool, TextKey?, bool, Task<bool>>,CancellationToken)",
         "DeviceHistory:OpenAsync(string,CancellationToken)",
         "DeviceHistory:PageAsync(ActivityRequest,DeviceDownloads,CancellationToken)",
         "DeviceHistory:PathOf(DeviceDownloads,DeviceDownloads.Log)",
@@ -4346,9 +4580,11 @@
         "SyncShark.Host:SyncShark.Host.DeviceHistory",
         "FollowAsync(DeviceFollow,DeviceDownloads,Func<object?, Task>,CancellationToken)"
       ],
-      "hash": "99b80d2410e6~c6f5db9b2f54~2e5f1d941bc9~0d6f7ff222e3~f8064f2ac6de~ff01",
-      "size": 45,
-      "members": [],
+      "hash": "5f9cc7924a5c~f6166b0494e1~9f1fb68bd8f1~278bd059ed65~216bcb0fa0aa~2a27",
+      "size": 48,
+      "members": [
+        "Tell(bool,TextKey?,bool)"
+      ],
       "verdict": "REASON-RECORDED"
     },
     {
@@ -4358,13 +4594,9 @@
         "SyncShark.Host:SyncShark.Host.Host",
         ""
       ],
-      "hash": "49cd36b928c8~1e9779a13111~d9ac5735580b~0c6824489e9e~10a42dd1f630~b8f3",
-      "size": 419,
+      "hash": "5caba9c8176f~73cd738012c6~dfdfdb51c3dc~a99c25f6d0ec~f643acc16cfd~8c4e",
+      "size": 462,
       "members": [
-        "Host.DiagnosticLog:LastFailure",
-        "Host.DiagnosticLog:Line(string)",
-        "Host.DiagnosticLog:Run",
-        "Host.DiagnosticLog:field:PairLog",
         "Host:Add(PairDef,CancellationToken,bool)",
         "Host:Affected(IReadOnlyList<PairDef>,PairDef,bool,bool)",
         "Host:AppSettings",
@@ -4374,22 +4606,24 @@
         "Host:Change(IReadOnlyList<PairDef>,PairDef,bool,bool,Func<IEnumerable<string>, Task>,CancellationToken,bool,bool)",
         "Host:DetachAccount(IReadOnlyList<PairDef>,string)",
         "Host:DeviceName(AppSettings?)",
-        "Host:DiagnosticLog",
         "Host:Download(PairDef,bool,bool,bool,CancellationToken)",
         "Host:DrivePreferences",
         "Host:EligibleRoot",
+        "Host:EndRemovedLinks(CancellationToken)",
         "Host:Entry(PairDef)",
         "Host:FixWindowsNames",
         "Host:Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>>)",
         "Host:Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>>,EngineSettings)",
         "Host:Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>>,ILocalFiles,Func<string, IObservedStore, ILocalObserver>,EngineSettings?)",
         "Host:Index",
+        "Host:LimitBin(long)",
         "Host:List(CancellationToken)",
         "Host:LocalFiles",
         "Host:LocalName(string)",
         "Host:Logs",
         "Host:Loop(string)",
         "Host:LoopFor(PairDef,CancellationToken)",
+        "Host:MayRegister(PairDef,Dictionary<string, string>)",
         "Host:Member",
         "Host:Mutate(Func<Task<ApiResult>>,CancellationToken)",
         "Host:OpenExisting(CancellationToken)",
@@ -4421,6 +4655,7 @@
         "Host:SystemDeviceName",
         "Host:WaitingForStorage(bool)",
         "Host:_",
+        "Host:field:Bin",
         "Host:field:Bindings",
         "Host:field:Drives",
         "Host:field:Gate",
@@ -4430,16 +4665,18 @@
         "Host:field:database",
         "Host:field:feeds",
         "Host:field:files",
+        "Host:field:limiting",
         "Host:field:local",
         "Host:field:members",
         "Host:field:observe",
         "Host:field:resumes",
         "Host:field:started",
         "Host:field:stopped",
+        "Host:field:stopping",
         "Host:field:topology",
+        "Host:static Logged(string,Func<Task>)",
         "Host:static OpenAppLog(string,int)",
         "Host:static ReadRootsAsync(ILocalFiles,string,string,IRemoteReader,CancellationToken)",
-        "type:Host.DiagnosticLog",
         "type:Host.Member"
       ],
       "verdict": "SPLIT-PENDING",
@@ -4452,13 +4689,9 @@
         "",
         ""
       ],
-      "hash": "269bb275e048~33965a539e47~934ad7267b99~0f3f062c1910~0c3bc89da908~0300",
-      "size": 432,
+      "hash": "b623c88c66f0~bea12d39c798~b73ae3eec4df~084593889fbf~903f030bdbc4~5310",
+      "size": 475,
       "members": [
-        "Host.DiagnosticLog:LastFailure",
-        "Host.DiagnosticLog:Line(string)",
-        "Host.DiagnosticLog:Run",
-        "Host.DiagnosticLog:field:PairLog",
         "Host:Add(PairDef,CancellationToken,bool)",
         "Host:Affected(IReadOnlyList<PairDef>,PairDef,bool,bool)",
         "Host:AppSettings",
@@ -4468,22 +4701,24 @@
         "Host:Change(IReadOnlyList<PairDef>,PairDef,bool,bool,Func<IEnumerable<string>, Task>,CancellationToken,bool,bool)",
         "Host:DetachAccount(IReadOnlyList<PairDef>,string)",
         "Host:DeviceName(AppSettings?)",
-        "Host:DiagnosticLog",
         "Host:Download(PairDef,bool,bool,bool,CancellationToken)",
         "Host:DrivePreferences",
         "Host:EligibleRoot",
+        "Host:EndRemovedLinks(CancellationToken)",
         "Host:Entry(PairDef)",
         "Host:FixWindowsNames",
         "Host:Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>>)",
         "Host:Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>>,EngineSettings)",
         "Host:Host(Func<string, Task<(IRemoteReader, IRemoteWriter, IAccountFiles?)>>,ILocalFiles,Func<string, IObservedStore, ILocalObserver>,EngineSettings?)",
         "Host:Index",
+        "Host:LimitBin(long)",
         "Host:List(CancellationToken)",
         "Host:LocalFiles",
         "Host:LocalName(string)",
         "Host:Logs",
         "Host:Loop(string)",
         "Host:LoopFor(PairDef,CancellationToken)",
+        "Host:MayRegister(PairDef,Dictionary<string, string>)",
         "Host:Member",
         "Host:Mutate(Func<Task<ApiResult>>,CancellationToken)",
         "Host:OpenExisting(CancellationToken)",
@@ -4515,6 +4750,7 @@
         "Host:SystemDeviceName",
         "Host:WaitingForStorage(bool)",
         "Host:_",
+        "Host:field:Bin",
         "Host:field:Bindings",
         "Host:field:Drives",
         "Host:field:Gate",
@@ -4524,17 +4760,19 @@
         "Host:field:database",
         "Host:field:feeds",
         "Host:field:files",
+        "Host:field:limiting",
         "Host:field:local",
         "Host:field:members",
         "Host:field:observe",
         "Host:field:resumes",
         "Host:field:started",
         "Host:field:stopped",
+        "Host:field:stopping",
         "Host:field:topology",
+        "Host:static Logged(string,Func<Task>)",
         "Host:static OpenAppLog(string,int)",
         "Host:static ReadRootsAsync(ILocalFiles,string,string,IRemoteReader,CancellationToken)",
         "type:Host",
-        "type:Host.DiagnosticLog",
         "type:Host.Member"
       ],
       "verdict": "SPLIT-PENDING",
@@ -4547,7 +4785,7 @@
         "SyncShark.Host:SyncShark.Host.NoticeLists",
         "ApplyBatch(string,ItemList,bool,CancellationToken)"
       ],
-      "hash": "df5226c58cda~41d115152d9b~dbcfb1cf3b0a~44c575afd5b0~1b25deeef283~ff9b",
+      "hash": "138d18fdcf94~f34c2311d100~642601bae4aa~2a82a7a5c72a~ae35b74d768c~7e8d",
       "size": 44,
       "members": [
         "Apply()"
@@ -4561,7 +4799,7 @@
         "SyncShark.Host:SyncShark.Host.NoticeLists",
         "Notices(PairDef,ItemList,CancellationToken)"
       ],
-      "hash": "cd95b2552ccc~0ec376f656f4~efa983d6abd5~162550764149~3780468b89b6~fa29",
+      "hash": "a7ca9483530f~f4203ab18fc9~34aeae2483cb~1999c5de24f2~7f8590d2257b~cf0f",
       "size": 42,
       "members": [
         "Row(Notice,bool)"
@@ -4663,6 +4901,32 @@
     },
     {
       "key": [
+        "core/SyncShark.Host/Devices/DeviceHistory.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.DeviceHistory",
+        "FetchAsync(ActivityFolder,DeviceDownloads,long,Func<bool, Task<bool>>,CancellationToken)"
+      ],
+      "hash": "82fc0876bb20~cfe6bb9ff2fc~3544b7b92fb7~f4bbb821dde1~90edcf86719e~f4a9",
+      "size": 46,
+      "members": [
+        "PieceAsync(int,RemoteFacts,Task)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Devices/DeviceHistory.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.DeviceHistory",
+        "ListenAsync(DeviceFollow,DeviceDownloads,PairActivitySlot,Func<bool, TextKey?, bool, Task<bool>>,CancellationToken)"
+      ],
+      "hash": "83cce6944fb5~73f4c6a9515c~9342f687f6e9~e2df43a7069a~de149da5240b~be09",
+      "size": 56,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
         "core/SyncShark.Host/Presentation/OtherDevices.cs",
         "magic-tunables",
         "OtherDevices",
@@ -4705,6 +4969,767 @@
       "occurrence": 0,
       "use": "a39ed2334c49~77dafe56560d~7a5531c86ec6~61b85316cd07~df59d3899b70~a6d2",
       "reason": "0 is the beginning of the log byte stream on the older branch; the newer branch uses its actual end and start offsets."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/HomePage.Status.cs",
+        "user-strings",
+        "HomePage",
+        "BindLine(View,PairLine)"
+      ],
+      "hash": "e43496eddc76~6cbae271bd6d~e05ea94b9a07~bc8d6601d3f8~948cec5aef1c~1ba1",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0b492988abcf~903b51d2330a~a58e915df506~9669a2bbd7c0~e51ca259e999~1b30",
+      "reason": "The interpolation identifies a drawable variant in ImageView.Tag; the value is compared for equality and never rendered or announced. The visible and accessible wording is passed separately."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/Main.cs",
+        "class-size",
+        "SyncShark.Android:SyncShark.Android.Screens.Main",
+        ""
+      ],
+      "hash": "15cac22d991b~7761926e5a70~d45cffafdc90~a721681cba53~f31defaefc78~62f2",
+      "size": 407,
+      "members": [
+        "Main:Away",
+        "Main:Choose(DeviceInfo?)",
+        "Main:Chosen",
+        "Main:Command(PairInfo,bool,bool)",
+        "Main:DeviceName()",
+        "Main:DeviceNames(DeviceInfo[])",
+        "Main:Disconnected(string)",
+        "Main:FileWindow",
+        "Main:FolderWindow",
+        "Main:Follow(DateTime)",
+        "Main:FollowAgain()",
+        "Main:IsPairs",
+        "Main:IsSettings",
+        "Main:LeaveTask()",
+        "Main:Listen(DeviceFollow,CancellationToken)",
+        "Main:Note(FrameLayout)",
+        "Main:OnActivityResult(int,Result,Intent?)",
+        "Main:OnCreate(Bundle?)",
+        "Main:OnCreateOptionsMenu(IMenu?)",
+        "Main:OnOptionsItemSelected(IMenuItem)",
+        "Main:OnRequestPermissionsResult(int,string[],global::Android.Content.PM.Permission[])",
+        "Main:OnResume()",
+        "Main:OnSaveInstanceState(Bundle)",
+        "Main:OnStart()",
+        "Main:OnStop()",
+        "Main:OpenPairs()",
+        "Main:PaintLogo()",
+        "Main:PairHistory(string?)",
+        "Main:PairsChanged()",
+        "Main:PreparePeers(int)",
+        "Main:Refresh()",
+        "Main:RestoreSettingsPosition()",
+        "Main:SelectPeer(int)",
+        "Main:ShowChanges(string?,string,int)",
+        "Main:StillShown()",
+        "Main:Take(DeviceActivity,CancellationToken)",
+        "Main:Tell(string?,bool,bool)",
+        "Main:TellUntold()",
+        "Main:Unfollow()",
+        "Main:UpdateNavigation()",
+        "Main:Word(PairInfo)",
+        "Main:field:EditRequest",
+        "Main:field:PeerResult",
+        "Main:field:bodies",
+        "Main:field:deviceName",
+        "Main:field:files",
+        "Main:field:followed",
+        "Main:field:following",
+        "Main:field:history",
+        "Main:field:home",
+        "Main:field:pager",
+        "Main:field:pairPosition",
+        "Main:field:pairsPage",
+        "Main:field:peer",
+        "Main:field:peers",
+        "Main:field:settings",
+        "Main:field:settingsScroll",
+        "Main:field:started",
+        "Main:field:viewed",
+        "Main:static RetentionDays",
+        "Main:static Same(DeviceInfo?,DeviceInfo?)",
+        "Main:static Shown",
+        "Main:static ShowsDevice(int)",
+        "Main:static ThisDevice"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/Main.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "39f5ed1d5061~6dcddaef0c47~a38f27d9fadb~8d56ecb93c79~a91976ff53bc~3e6e",
+      "size": 429,
+      "members": [
+        "Main:Away",
+        "Main:Choose(DeviceInfo?)",
+        "Main:Chosen",
+        "Main:Command(PairInfo,bool,bool)",
+        "Main:DeviceName()",
+        "Main:DeviceNames(DeviceInfo[])",
+        "Main:Disconnected(string)",
+        "Main:FileWindow",
+        "Main:FolderWindow",
+        "Main:Follow(DateTime)",
+        "Main:FollowAgain()",
+        "Main:IsPairs",
+        "Main:IsSettings",
+        "Main:LeaveTask()",
+        "Main:Listen(DeviceFollow,CancellationToken)",
+        "Main:Note(FrameLayout)",
+        "Main:OnActivityResult(int,Result,Intent?)",
+        "Main:OnCreate(Bundle?)",
+        "Main:OnCreateOptionsMenu(IMenu?)",
+        "Main:OnOptionsItemSelected(IMenuItem)",
+        "Main:OnRequestPermissionsResult(int,string[],global::Android.Content.PM.Permission[])",
+        "Main:OnResume()",
+        "Main:OnSaveInstanceState(Bundle)",
+        "Main:OnStart()",
+        "Main:OnStop()",
+        "Main:OpenPairs()",
+        "Main:PaintLogo()",
+        "Main:PairHistory(string?)",
+        "Main:PairsChanged()",
+        "Main:PreparePeers(int)",
+        "Main:Refresh()",
+        "Main:RestoreSettingsPosition()",
+        "Main:SelectPeer(int)",
+        "Main:ShowChanges(string?,string,int)",
+        "Main:StillShown()",
+        "Main:Take(DeviceActivity,CancellationToken)",
+        "Main:Tell(string?,bool,bool)",
+        "Main:TellUntold()",
+        "Main:Unfollow()",
+        "Main:UpdateNavigation()",
+        "Main:Word(PairInfo)",
+        "Main:field:EditRequest",
+        "Main:field:PeerResult",
+        "Main:field:bodies",
+        "Main:field:deviceName",
+        "Main:field:files",
+        "Main:field:followed",
+        "Main:field:following",
+        "Main:field:history",
+        "Main:field:home",
+        "Main:field:pager",
+        "Main:field:pairPosition",
+        "Main:field:pairsPage",
+        "Main:field:peer",
+        "Main:field:peers",
+        "Main:field:settings",
+        "Main:field:settingsScroll",
+        "Main:field:started",
+        "Main:field:viewed",
+        "Main:static RetentionDays",
+        "Main:static Same(DeviceInfo?,DeviceInfo?)",
+        "Main:static Shown",
+        "Main:static ShowsDevice(int)",
+        "Main:static ThisDevice",
+        "type:Main"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/Main.cs",
+        "magic-tunables",
+        "Main",
+        "DeviceNames(DeviceInfo[])"
+      ],
+      "hash": "480b3abffa83~9f88b2007c56~6c1ea3bbc22c~475a2e5c6dd2~7f4e77fc54ec~ab9d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "3d9f9d28c5d0~b737e5d68c26~09bb637450ed~87442d656a83~00edf51edb91~bf77",
+      "reason": "Skip the first distinct combined account to test for a second, without counting the whole set. One is the definition of a single account, not a page size."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Storage/LocalWrites.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "97f09db8b585~6ad3f6684f91~a3d675e68fd4~d091fb9c650f~1c9e827c1909~ad4f",
+      "size": 312,
+      "members": [
+        "LocalWrites:Bin",
+        "LocalWrites:BinFoldersAsync(IEnumerable<string>,CancellationToken)",
+        "LocalWrites:BinMoved",
+        "LocalWrites:BinSizeAsync(IEnumerable<string>,string,CancellationToken)",
+        "LocalWrites:CaseRename",
+        "LocalWrites:CheckName(string)",
+        "LocalWrites:DeleteVersionAsync(PairDef,string,LocalFacts,string,IContentHash,Func<Action, Task>,CancellationToken)",
+        "LocalWrites:DownloadNotes",
+        "LocalWrites:EmptyBin",
+        "LocalWrites:Folder(PairDef,string,LocalFacts?)",
+        "LocalWrites:HasEntries(PairDef,string,LocalFacts?)",
+        "LocalWrites:ILocalFiles.IsDiskFull(Exception)",
+        "LocalWrites:ILocalFiles.LocalPath(string)",
+        "LocalWrites:ILocalFiles.MayMoveStage(PairDef,string)",
+        "LocalWrites:ILocalFiles.ResolveFolder(PairDef,string)",
+        "LocalWrites:ILocalFiles.RootExists(string)",
+        "LocalWrites:ISelectedFiles.CreateChild(string,string)",
+        "LocalWrites:ISelectedFiles.Export(string,string,Func<FileStream, Task>,CancellationToken)",
+        "LocalWrites:ISelectedFiles.Hold(string,LocalFacts?)",
+        "LocalWrites:ISelectedFiles.Read(string,CancellationToken)",
+        "LocalWrites:ISelectedFiles.RenameChild(string,string,string,LocalFacts)",
+        "LocalWrites:ISelectedFiles.Source(string)",
+        "LocalWrites:LimitBinAsync(IEnumerable<string>,long,CancellationToken)",
+        "LocalWrites:Move(PairDef,string,string,LocalFacts?,bool)",
+        "LocalWrites:Place(PairDef,string,RemoteFacts,LocalFacts?,Stream,IContentHash,Func<Task<bool>>,CancellationToken,Func<IContentHash>?,Action<long>?)",
+        "LocalWrites:Place(PairDef,string,long,LocalFacts?,Func<FileStream, Task>,Func<Task<bool>>,string?,CancellationToken,Func<IContentHash>?)",
+        "LocalWrites:Read(PairDef,string)",
+        "LocalWrites:Recycle(PairDef,string,LocalFacts,CancellationToken,Func<IContentHash>?)",
+        "LocalWrites:RecycleEmptied(PairDef,string,LocalFacts,CancellationToken)",
+        "LocalWrites:RootIdentity(string)",
+        "LocalWrites:Source(PairDef,string,LocalFacts?)",
+        "LocalWrites:TakesFoldersApart",
+        "LocalWrites:TrimBinAsync(IEnumerable<string>,TimeProvider,int,CancellationToken)",
+        "LocalWrites:TryRestore(PairDef,string,RemoteFacts?,LocalFacts?,(string Entry, string Path),Func<IContentHash>?,Func<Task<bool>>,CancellationToken)",
+        "LocalWrites:field:BeforeDirectoryMove",
+        "LocalWrites:field:FolderCaseRename",
+        "LocalWrites:field:NoReplace",
+        "LocalWrites:static Check((string Path, LocalFacts?Facts),string,LocalFacts?)",
+        "LocalWrites:static Check(PairDef,string,LocalFacts?)",
+        "LocalWrites:static CheckedParts(string)",
+        "LocalWrites:static Download(string,RemoteFacts,Stream,IContentHash,FileStream,Action<long>?,CancellationToken)",
+        "LocalWrites:static FullVolume(Exception)",
+        "LocalWrites:static MakeFolder(string,bool)",
+        "LocalWrites:static MoveFree(string,string)",
+        "LocalWrites:static Target(PairDef,string,bool,bool)",
+        "LocalWrites:static renameat2(int,string,int,string,uint)",
+        "type:LocalWrites"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Storage/PrivateBin.cs",
+        "class-size",
+        "SyncShark.Android:SyncShark.Android.Storage.PrivateBin",
+        ""
+      ],
+      "hash": "64c1282dcefc~287fed5b6729~5704476744ad~86c959a9fb59~ff1bc885f869~4795",
+      "size": 317,
+      "members": [
+        "PrivateBin.Custody:Dispose()",
+        "PrivateBin.Custody:field:held",
+        "PrivateBin:ClearAsync(DateTime?,IReadOnlySet<string>?,CancellationToken)",
+        "PrivateBin:Custody",
+        "PrivateBin:DeleteEntry(string,long)",
+        "PrivateBin:Folders",
+        "PrivateBin:KeepAsync(PairDef,string,LocalFacts,CancellationToken,string?,Func<IContentHash>?,string?,bool)",
+        "PrivateBin:KeepFile(PairDef,string,LocalFacts,string,string,string[],CancellationToken)",
+        "PrivateBin:KeepItem(PairDef,(string Path, LocalFacts?Facts),LocalFacts,string,string[],CancellationToken,bool)",
+        "PrivateBin:Kept(string?,string?)",
+        "PrivateBin:LimitAsync(long,CancellationToken)",
+        "PrivateBin:MakeRoom(string,long,string[],CancellationToken)",
+        "PrivateBin:MakeRoomAsync(string,long,CancellationToken,string?)",
+        "PrivateBin:Moved",
+        "PrivateBin:OpenAsync((string Entry, string Path),bool,CancellationToken)",
+        "PrivateBin:SizeAsync(CancellationToken)",
+        "PrivateBin:TrimAsync(TimeProvider,int,CancellationToken)",
+        "PrivateBin:field:custody",
+        "PrivateBin:field:root",
+        "PrivateBin:static Content(PairDef,string,LocalFacts,Func<IContentHash>,CancellationToken)",
+        "PrivateBin:static CopyVersion(string,Stream,LocalFacts,FileStream,CancellationToken)",
+        "PrivateBin:static DeleteVersionAsync(PairDef,string,LocalFacts,string,IContentHash,Func<Action, Task>,CancellationToken)",
+        "PrivateBin:static Folder(string)",
+        "PrivateBin:static Free(string)",
+        "PrivateBin:static Remove(PairDef,string,LocalFacts,string,FileVersion)",
+        "PrivateBin:static Sizes(string,CancellationToken,bool)",
+        "type:PrivateBin.Custody"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Storage/PrivateBin.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "8a32fa30d14d~fa935352f0a6~cb01f89bd03b~475035862e0e~8cf2e0e6c9be~e4d0",
+      "size": 331,
+      "members": [
+        "PrivateBin.Custody:Dispose()",
+        "PrivateBin.Custody:field:held",
+        "PrivateBin:ClearAsync(DateTime?,IReadOnlySet<string>?,CancellationToken)",
+        "PrivateBin:Custody",
+        "PrivateBin:DeleteEntry(string,long)",
+        "PrivateBin:Folders",
+        "PrivateBin:KeepAsync(PairDef,string,LocalFacts,CancellationToken,string?,Func<IContentHash>?,string?,bool)",
+        "PrivateBin:KeepFile(PairDef,string,LocalFacts,string,string,string[],CancellationToken)",
+        "PrivateBin:KeepItem(PairDef,(string Path, LocalFacts?Facts),LocalFacts,string,string[],CancellationToken,bool)",
+        "PrivateBin:Kept(string?,string?)",
+        "PrivateBin:LimitAsync(long,CancellationToken)",
+        "PrivateBin:MakeRoom(string,long,string[],CancellationToken)",
+        "PrivateBin:MakeRoomAsync(string,long,CancellationToken,string?)",
+        "PrivateBin:Moved",
+        "PrivateBin:OpenAsync((string Entry, string Path),bool,CancellationToken)",
+        "PrivateBin:SizeAsync(CancellationToken)",
+        "PrivateBin:TrimAsync(TimeProvider,int,CancellationToken)",
+        "PrivateBin:field:custody",
+        "PrivateBin:field:root",
+        "PrivateBin:static Content(PairDef,string,LocalFacts,Func<IContentHash>,CancellationToken)",
+        "PrivateBin:static CopyVersion(string,Stream,LocalFacts,FileStream,CancellationToken)",
+        "PrivateBin:static DeleteVersionAsync(PairDef,string,LocalFacts,string,IContentHash,Func<Action, Task>,CancellationToken)",
+        "PrivateBin:static Folder(string)",
+        "PrivateBin:static Free(string)",
+        "PrivateBin:static Remove(PairDef,string,LocalFacts,string,FileVersion)",
+        "PrivateBin:static Sizes(string,CancellationToken,bool)",
+        "type:PrivateBin",
+        "type:PrivateBin.Custody"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/FolderPairs/PairsViewModel.cs",
+        "long-member",
+        "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.FolderPairs.PairsViewModel",
+        "PairsViewModel(IStructuredHost,IDialogService,IExternalActions,Connections.ConnectionsViewModel,Func<IReadOnlyCollection<PairInfo>>?)"
+      ],
+      "hash": "04772573e718~23ef93c0145a~a0d667068b5f~e81d50b6ee47~8a66f8d61fe5~c8a4",
+      "size": 54,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Notices/NoticesViewModel.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "b82d68b3adff~0d4f2e520683~3eb03cc11a74~5a32cada8316~0508fa8cb2c7~0e91",
+      "size": 301,
+      "members": [
+        "NoticesViewModel:AccountNames",
+        "NoticesViewModel:ActionText",
+        "NoticesViewModel:ActivityRows",
+        "NoticesViewModel:ApplyPairs(bool,bool,bool)",
+        "NoticesViewModel:Away",
+        "NoticesViewModel:Choices",
+        "NoticesViewModel:ChooseDevice",
+        "NoticesViewModel:ChooseDropbox",
+        "NoticesViewModel:Clear(bool)",
+        "NoticesViewModel:ClearFilters",
+        "NoticesViewModel:Delete",
+        "NoticesViewModel:Detail",
+        "NoticesViewModel:Devices",
+        "NoticesViewModel:Done",
+        "NoticesViewModel:EmptyText",
+        "NoticesViewModel:ErrorMessage",
+        "NoticesViewModel:Exclude",
+        "NoticesViewModel:FilterActive",
+        "NoticesViewModel:FullPath(NoticeTarget)",
+        "NoticesViewModel:Generation",
+        "NoticesViewModel:HasIgnored",
+        "NoticesViewModel:HeaderStatus",
+        "NoticesViewModel:HostSearch",
+        "NoticesViewModel:Ignore",
+        "NoticesViewModel:Ignored",
+        "NoticesViewModel:IsApplying",
+        "NoticesViewModel:IsShown",
+        "NoticesViewModel:ItemCountLabel",
+        "NoticesViewModel:KeepDropboxOnly",
+        "NoticesViewModel:KeepNotSynced",
+        "NoticesViewModel:KeepRoots",
+        "NoticesViewModel:Load",
+        "NoticesViewModel:MorePages",
+        "NoticesViewModel:Mute",
+        "NoticesViewModel:Narrow()",
+        "NoticesViewModel:NextPage",
+        "NoticesViewModel:NoRows",
+        "NoticesViewModel:NoticesViewModel(IStructuredHost,IDialogService,IExternalActions,bool,Connections.ConnectionsViewModel?,EngineSettings?)",
+        "NoticesViewModel:Offers",
+        "NoticesViewModel:OpenPair",
+        "NoticesViewModel:PageLength",
+        "NoticesViewModel:Pair",
+        "NoticesViewModel:PairOptions",
+        "NoticesViewModel:PreviewNote",
+        "NoticesViewModel:PreviewPairs",
+        "NoticesViewModel:PreviewSearch",
+        "NoticesViewModel:RaiseActions()",
+        "NoticesViewModel:ReadError",
+        "NoticesViewModel:ReadList(ItemList,CancellationToken)",
+        "NoticesViewModel:ReadNotices(bool,long,CancellationToken)",
+        "NoticesViewModel:ReadPair(PairInfo?,IReadOnlyCollection<PairInfo>,bool)",
+        "NoticesViewModel:Reading",
+        "NoticesViewModel:Refresh()",
+        "NoticesViewModel:RefreshRead",
+        "NoticesViewModel:Rename",
+        "NoticesViewModel:ResetRoots",
+        "NoticesViewModel:Restore",
+        "NoticesViewModel:Retry",
+        "NoticesViewModel:Roots",
+        "NoticesViewModel:Search",
+        "NoticesViewModel:SelectedPairId",
+        "NoticesViewModel:SetActions",
+        "NoticesViewModel:ShowPreview(NoticeRow[])",
+        "NoticesViewModel:ShowReadError(string?)",
+        "NoticesViewModel:ShowVisible(PairInfo?)",
+        "NoticesViewModel:StopPreview()",
+        "NoticesViewModel:Swap",
+        "NoticesViewModel:SyncAgain",
+        "NoticesViewModel:ToRow(PairInfo,ItemInfo,bool)",
+        "NoticesViewModel:UseThisVersion",
+        "NoticesViewModel:field:accounts",
+        "NoticesViewModel:field:actions",
+        "NoticesViewModel:field:copyPath",
+        "NoticesViewModel:field:detail",
+        "NoticesViewModel:field:generation",
+        "NoticesViewModel:field:hasPicker",
+        "NoticesViewModel:field:host",
+        "NoticesViewModel:field:ignored",
+        "NoticesViewModel:field:owners",
+        "NoticesViewModel:field:page",
+        "NoticesViewModel:field:pair",
+        "NoticesViewModel:field:progress",
+        "NoticesViewModel:field:reading",
+        "NoticesViewModel:field:reads",
+        "NoticesViewModel:field:scope",
+        "NoticesViewModel:field:search",
+        "NoticesViewModel:static OnDrive(PairInfo)",
+        "NoticesViewModel:static ReadFailure(ApiResult)",
+        "NoticesViewModel:static RefreshFailed(string)",
+        "type:NoticesViewModel"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Settings/SettingsViewModel.cs",
+        "magic-tunables",
+        "SettingsViewModel",
+        "SettingsViewModel(ThemeService,IExternalActions,string,IStructuredHost?,ReleaseUpdates?,Connections.ConnectionsViewModel?,IDialogService?,global::SyncShark.Core.Contracts.EngineSettings?,AdministratorApproval?,Func<Task<bool>>?)"
+      ],
+      "hash": "ce3f5a80700f~ccaa785c5ffe~d5dcd7108b9d~98466d53f168~fde7e001eda5~79aa",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "466fc497e742~068fba4d891e~58f899487fec~f833e23f2f87~1f7d916c5991~58e3",
+      "reason": "The editor displays the stored no-limit value as a blank field; zero is not the default."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Settings/SettingsViewModel.cs",
+        "magic-tunables",
+        "SettingsViewModel",
+        "SettingsViewModel(ThemeService,IExternalActions,string,IStructuredHost?,ReleaseUpdates?,Connections.ConnectionsViewModel?,IDialogService?,global::SyncShark.Core.Contracts.EngineSettings?,AdministratorApproval?,Func<Task<bool>>?)"
+      ],
+      "hash": "1cdbd511534b~eadb7161f9ac~f578d67ef31f~c7e751a51f7b~f350aea27ca0~3e7e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "466fc497e742~068fba4d891e~58f899487fec~f833e23f2f87~1f7d916c5991~58e3",
+      "reason": "Clearing the field sends the no-limit value defined by AppSettings. A nonblank value comes from the user."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Settings/SettingsViewModel.cs",
+        "long-member",
+        "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.Settings.SettingsViewModel",
+        "SettingsViewModel(ThemeService,IExternalActions,string,IStructuredHost?,ReleaseUpdates?,Connections.ConnectionsViewModel?,IDialogService?,global::SyncShark.Core.Contracts.EngineSettings?,AdministratorApproval?,Func<Task<bool>>?)"
+      ],
+      "hash": "466fc497e742~068fba4d891e~58f899487fec~f833e23f2f87~1f7d916c5991~58e3",
+      "size": 52,
+      "members": [
+        "Saved(HostSettings,Action)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.Online.cs",
+        "class-size",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        ""
+      ],
+      "hash": "a979db032834~4864474cca4e~d61e1aa5b625~bdc2dcbd65f0~560d1cd29e4e~dc79",
+      "size": 313,
+      "members": [
+        "Actor:Covered",
+        "Actor:FetchAsync(Request,string,FileVersion?,long,long,CancellationToken)",
+        "Actor:Fetched(string,LocalFacts?,FileVersion?,CancellationToken)",
+        "Actor:FillLeftOut(ItemRow,CancellationToken)",
+        "Actor:Hydrate(Step,CancellationToken)",
+        "Actor:Keep(Step,PairActivitySlot.WorkingFile,CancellationToken)",
+        "Actor:Label(string,LocalFacts?)",
+        "Actor:LeftOutPlace(ItemRow,CancellationToken)",
+        "Actor:MaterializeAsync(CancellationToken,bool)",
+        "Actor:PlaceOnline(Step)",
+        "Actor:PooledRelease(Step,PairActivitySlot.WorkingFile,CancellationToken,CancellationToken)",
+        "Actor:PutBack(ItemRow,string)",
+        "Actor:Release(Step,PairActivitySlot.WorkingFile,CancellationToken)",
+        "Actor:RestoreAsync(CancellationToken)",
+        "Actor:TransferAsync(string,FileVersion?,long,long,Action<long, long, byte[]?, Exception?>,CancellationToken,Action<long, long>?)",
+        "Actor:WithBody(string,FileVersion,Func<FileStream, Task>,CancellationToken,Action<long, long>?)",
+        "Actor:field:unticked",
+        "Actor:static Create(HeldTarget,FileVersion,DateTimeOffset)",
+        "Actor:static LeaveSync(PairDef,string,long,Func<bool>,CancellationToken)",
+        "Actor:static MaterializeAsync(PairDef,CancellationToken,bool,ILog?)",
+        "Actor:static Version(RemoteFacts?,string)"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.Online.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "73a151c013e3~53309bd874e6~964fc7154044~5b28a6c59e84~86d557865f25~0af2",
+      "size": 321,
+      "members": [
+        "Actor:Covered",
+        "Actor:FetchAsync(Request,string,FileVersion?,long,long,CancellationToken)",
+        "Actor:Fetched(string,LocalFacts?,FileVersion?,CancellationToken)",
+        "Actor:FillLeftOut(ItemRow,CancellationToken)",
+        "Actor:Hydrate(Step,CancellationToken)",
+        "Actor:Keep(Step,PairActivitySlot.WorkingFile,CancellationToken)",
+        "Actor:Label(string,LocalFacts?)",
+        "Actor:LeftOutPlace(ItemRow,CancellationToken)",
+        "Actor:MaterializeAsync(CancellationToken,bool)",
+        "Actor:PlaceOnline(Step)",
+        "Actor:PooledRelease(Step,PairActivitySlot.WorkingFile,CancellationToken,CancellationToken)",
+        "Actor:PutBack(ItemRow,string)",
+        "Actor:Release(Step,PairActivitySlot.WorkingFile,CancellationToken)",
+        "Actor:RestoreAsync(CancellationToken)",
+        "Actor:TransferAsync(string,FileVersion?,long,long,Action<long, long, byte[]?, Exception?>,CancellationToken,Action<long, long>?)",
+        "Actor:WithBody(string,FileVersion,Func<FileStream, Task>,CancellationToken,Action<long, long>?)",
+        "Actor:field:unticked",
+        "Actor:static Create(HeldTarget,FileVersion,DateTimeOffset)",
+        "Actor:static LeaveSync(PairDef,string,long,Func<bool>,CancellationToken)",
+        "Actor:static MaterializeAsync(PairDef,CancellationToken,bool,ILog?)",
+        "Actor:static Version(RemoteFacts?,string)",
+        "type:Actor"
+      ],
+      "verdict": "SPLIT-PENDING",
+      "register": "tools/ci/structure-debt.md"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.Online.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        "RestoreAsync(CancellationToken)"
+      ],
+      "hash": "df19d5953859~b51c245341af~10160437ce8c~323ec2cbe5aa~37982f05dc2e~2e30",
+      "size": 46,
+      "members": [
+        "Save()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Contracts/AppSettings.cs",
+        "magic-tunables",
+        "AppSettings",
+        "static BytesPerGigabyte"
+      ],
+      "hash": "7b0e4cd10605~4a6ee7c98aee~ce26c02afd5f~6c7faffa7991~9cdc7a1ef7d3~b710",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "878295a82d50~4a503bfe591a~dec606ffbae2~2af9dcddf1ad~2ee257ece78f~c2e1",
+      "reason": "Decimal GB is exactly 10^9 bytes by the SI giga prefix; the shared app settings contract converts the configured GB and the existing AppSettingsChecks fixture verifies the returned byte count and unlimited value."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Contracts/PairActivitySlot.cs",
+        "magic-tunables",
+        "PairActivitySlot",
+        "SetPhase(PairActivityKind,long?,DateTimeOffset?,Side?,string?,string?)"
+      ],
+      "hash": "baaca72db23a~efa16e93e077~9813a2271d83~dce1826d6b3b~0b5d40108d0a~9629",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0c3ebbad35f9~456d3e70f9cc~86242373763c~4c95fe88a14e~12cbd8d17ea0~353f",
+      "reason": "An absent Apply count contributes no additional work to the known planning floor; an unknown planned total stays unknown. This is arithmetic on reported progress, not a limit."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Decide/Decider.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Decide.Decider",
+        "static For(DecideInput)"
+      ],
+      "hash": "925bd809fd30~71041702ae3a~329de0bdacba~7f149b4263cf~5d9e458e91b8~8aab",
+      "size": 47,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/PageObserver.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.LocalFeed.PageObserver",
+        "WalkFolders(VolumeMember,Lazy<PathScope>,List<LocalSeen>,List<LocalSeen>,ILookup<long, string>,CancellationToken)"
+      ],
+      "hash": "66dfc345d575~d6bb350c09be~f228426ecf64~13d1d0170da2~a40937afc347~8f77",
+      "size": 60,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/PairEndpoints.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.PairEndpoints",
+        "static Add(Host,AddPair,CancellationToken,PairDef?)"
+      ],
+      "hash": "dfd8e2a416b8~884141f1dbd1~e6b48575c29d~406f930b7dbc~28c2151f0a6d~8640",
+      "size": 43,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/ActivityLiveRows.cs",
+        "magic-tunables",
+        "ActivityLiveRows",
+        "static ReadProgress(ActivityRequest,IEnumerable<(PairDef Pair, string Log, PairActivitySlot.WorkingFile[]Files)>,int,string,string,CancellationToken)"
+      ],
+      "hash": "474b3927303f~820a44bc6047~5774e790c6bc~ffc58e9d6db2~082153dbd31a~16bf",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "4912ccbe6a63~d4f2acd41489~9c65d90f112c~9730b5a55d1b~f8236f8097f2~e7ca",
+      "reason": "A backward page offset can reach the first row but not a negative index; the movement and page size still come from the request."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/ActivityLiveRows.cs",
+        "magic-tunables",
+        "ActivityLiveRows",
+        "static ReadProgress(ActivityRequest,IEnumerable<(PairDef Pair, string Log, PairActivitySlot.WorkingFile[]Files)>,int,string,string,CancellationToken)"
+      ],
+      "hash": "f08587b024e6~bd0d621418c1~dcd6d7191e20~e5a888b344e5~c15762b18673~66bc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "4912ccbe6a63~d4f2acd41489~9c65d90f112c~9730b5a55d1b~f8236f8097f2~e7ca",
+      "reason": "Only negative movement takes the row start backward; absent movement contributes zero. This is the signed request convention, not a capacity."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/ActivityProgress.cs",
+        "magic-tunables",
+        "ActivityProgress",
+        "static AcceptProgress(ActivityPage?,ActivityRequest,int,HashSet<(string, string?)>,bool,long?,HistoryRow[]?,Action<HistoryRow[], long?, bool>,Action,ref bool)"
+      ],
+      "hash": "480b3abffa83~9f88b2007c56~6c1ea3bbc22c~475a2e5c6dd2~7f4e77fc54ec~ab9d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "66f10a6681a4~034993dcf7f1~f62cfe730b95~69bc06ee220d~a5ee4712e071~3aa3",
+      "reason": "Zipping each row with its immediate successor checks descending sequence order; one is the adjacency offset, not the number of rows to show."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/HomeActivityCard.cs",
+        "magic-tunables",
+        "HomeActivityCard",
+        "static Latest(PairInfo,IEnumerable<RunLine>,bool,bool)"
+      ],
+      "hash": "d99e23d2437a~956efe6196c9~db69a8a4ab25~29ca3b7fd84c~0312633fe6d7~ce4c",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "9b225837b8f2~7a930b456040~4252799b0010~e7a9a12c787f~6e1980755fc3~5bb4",
+      "reason": "This branch has already established at least one matching working row. With incomplete or fully read working rows and no published count, one is a known lower bound, not a limit on counted files."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/BinSize.cs",
+        "magic-tunables",
+        "BinSize",
+        "Count(string,Total)"
+      ],
+      "hash": "f2049e64958c~bbc57481f468~04516ce067ad~5a2ec9404cb8~18092486daea~5148",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "48a44a2b92c8~6b25f464d630~5bb24d802784~a34ab23ac8f8~35e08a677017~79d2",
+      "reason": "Zero is the smallest possible displayed byte count after movement during a recount."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/BinSize.cs",
+        "magic-tunables",
+        "BinSize",
+        "Count(string,Total)"
+      ],
+      "hash": "40a0f68659f6~5fa368c9f342~f29bd7567995~80aa03b7490c~a798bc190223~205e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "48a44a2b92c8~6b25f464d630~5bb24d802784~a34ab23ac8f8~35e08a677017~79d2",
+      "reason": "Zero is the smallest possible displayed byte count after movement during a recount."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/BinSize.cs",
+        "magic-tunables",
+        "BinSize",
+        "Move(string,long)"
+      ],
+      "hash": "cb34f21e0803~598eda60b499~8c563f3d0e3d~205a111de753~c405974629bf~bf65",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "6bbbf92b0deb~97c0bd76673f~e53a37f116e1~0398c8130ef3~ffe77fc34e5d~da8f",
+      "reason": "Zero is the smallest possible displayed byte count after a signed change to the last known size."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/BinSize.cs",
+        "magic-tunables",
+        "BinSize",
+        "Move(string,long)"
+      ],
+      "hash": "75032be82b58~b99115509d0a~21f62261f085~5106811b5fb0~c11f103ed00e~789b",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "6bbbf92b0deb~97c0bd76673f~e53a37f116e1~0398c8130ef3~ffe77fc34e5d~da8f",
+      "reason": "Zero is the smallest possible displayed byte count after a signed change to the last known size."
     }
   ],
   "register_reviews": []

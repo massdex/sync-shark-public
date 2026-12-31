@@ -12,12 +12,14 @@ internal sealed class BatchEvidence(ExpectedPair expected, bool walksEveryStart)
     internal bool DropboxListed;
     private string? stage;
     private bool refreshed, resuming;
+    // A restart or a Relist resumes the session with one local walk on platforms that require it.
+    internal void SessionStarts() => refreshed = walksEveryStart;
+
     internal void Observe(string line)
     {
         if (!RunEvent.TryParse(line, out var item)) return;
         lock (this) {
-            // Where every session start walks the PC, the one automatic whole-pair walk after the engine's own refresh resumes the session; any other walk is a Repair.
-            if (item is { Kind: RunEventKind.Stage, What: nameof(Actor.Relist) }) refreshed = walksEveryStart;
+            if (item is { Kind: RunEventKind.Stage, What: nameof(Actor.Relist) }) SessionStarts();
             if (item.RepairStage && item.Outcome == LogLine.InProgressOutcome)
             {
                 resuming = refreshed && item.FullRepair && item.Detail == LogLine.Automatic;
@@ -32,8 +34,8 @@ internal sealed class BatchEvidence(ExpectedPair expected, bool walksEveryStart)
                 if (resuming && item.Path.Length == 0) RejectedStage ??= stage;
             }
             if (item.Kind != RunEventKind.Effect) return;
-            if (Enum.TryParse<Op>(item.What, out var op) && op.IsMove() && Enum.TryParse<Side>(item.Outcome, out var side))
-                Moves.Add(new(side, op, item.Detail, item.Path));
+            if (Enum.TryParse<Op>(item.What, out var op) && (expected.EveryEffect || op.IsMove()) && Enum.TryParse<Side>(item.Outcome, out var side))
+                Moves.Add(op.IsMove() ? new(side, op, item.Detail, item.Path) : new(side, op, item.Path));
             var reason = item.Detail.Split('\t', 2)[0];
             foreach (var notice in expected.Notices)
                 if (notice.Path == item.Path && reason == notice.Cause.ToString()) Notices.Add(notice);

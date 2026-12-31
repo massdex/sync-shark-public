@@ -328,22 +328,24 @@ internal static class FilesPageTests
         await s.Shows("",ClientText.Get(ClientKey.FilesEmpty));
     }
 
+    /// <summary>The order of the rows, which Clear takes back. The funnel is one sign, and another order only adds its dot; would notice a second shape for it.</summary>
     private static async Task Order(Screen s)
     {
+        bool Funnel(bool dot) { using var sign=ActivityIcon.Sign(s.Main,GlyphPaths.Filter,chosen:dot); return s.Find<ImageButton>(Resource.Id.files_menu).Drawable is global::Android.Graphics.Drawables.BitmapDrawable { Bitmap:{} shown } && shown.SameAs(sign.Bitmap); }
         s.Answer=async(input,page)=>{
             if(input is FolderChildren) await page([new("Large",false,12,300),new("Folder",true),new("Unknown",false),new("small",false,1),new("Beta",true),new("Later",false,1,400)]);
             return Screen.Reply(input);
         };
         await s.Open(Label);
-        await s.Shows("Beta|Folder|Large|Later|small|Unknown","");
+        await s.Shows("Beta|Folder|Large|Later|small|Unknown",""); s.Do(()=>Check.Require(Funnel(false),"The funnel has a dot or another shape before a choice"));
         foreach(var (key,descending,names) in new[]{
             (ClientKey.FilesSize,false,"Beta|Folder|Later|small|Large|Unknown"),(ClientKey.FilesSize,true,"Folder|Beta|Large|small|Later|Unknown"),
             (ClientKey.FilesModified,true,"Folder|Beta|Later|Large|Unknown|small"),(ClientKey.Name,true,"Folder|Beta|Unknown|small|Later|Large")}) {
             await s.Choose(ClientKey.FilesSortBy,key); await s.Choose(ClientKey.FilesDirection,descending ? ClientKey.FilesDescending : ClientKey.FilesAscending);
-            s.Do(()=>Check.Require(s.Names==names && s.Find<TextView>(Resource.Id.files_order).Text==ClientText.Format(descending ? ClientKey.FilesSortDown : ClientKey.FilesSortUp,ClientText.Get(key)),"Wrong order: "+s.Names));
+            s.Do(()=>Check.Require(s.Names==names && s.Find<TextView>(Resource.Id.files_order).Text==ClientText.Format(descending ? ClientKey.FilesSortDown : ClientKey.FilesSortUp,ClientText.Get(key)),"Wrong order: "+s.Names)); s.Do(()=>Check.Require(Funnel(true),"The funnel of another order is not the same sign with a dot"));
         }
         int reads=s.Sent.Count; await s.Choose(ClientKey.Clear);
-        s.Do(()=>Check.Require(s.Names=="Beta|Folder|Large|Later|small|Unknown" && s.Sent.Count==reads,"Clear did not restore the order, or read again"));
+        s.Do(()=>Check.Require(s.Names=="Beta|Folder|Large|Later|small|Unknown" && s.Sent.Count==reads && Funnel(false),"Clear did not restore the order or the funnel, or read again"));
         // Equal names go by account, then by path, and the direction turns them too.
         List<Target> same=[new(new("n",false),"b","b/n"),new(new("n",false),"a","a/n"),new(new("n",true),"","",Accounts[1]),new(new("n",true),"","",Accounts[0])];
         FilesPage.Sort(same,ClientKey.Name,false,StringComparer.CurrentCultureIgnoreCase);
@@ -734,18 +736,15 @@ internal static class FilesPageTests
         ImageButton? Button() => main.Page?.FindViewById<ImageButton>(Resource.Id.files_pin);
         Task Says(bool on,string step) => UiWait.Rendered(runner,main,()=>Button() is { Enabled:true } pin && pin.Activated==on,step);
         async Task Turn() { var turned=main; main=await UiWait.Opened<Main>(runner,turned.Recreate); }
-        // The store does one write at a time, and this one, which changes nothing, does not end before the new page has asked. The page is watched from then on: when its button can be pressed first, the save must have ended.
+        // No write ends before the new page has asked. The page is watched from then on: when its button can be pressed first, the save must have ended.
         async Task TurnWhileSaving(int ended)
         {
-            var begun=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); using var free=new ManualResetEventSlim(); int? seen=null; Task answered;
-            IEnumerable<string> Nobody(CancellationToken token) { begun.SetResult(); free.Wait(token); yield break; }
-            var write=StageLimit.Run("held write let go",token=>Task.Run(()=>fixture.Store.Pairs.SetPausedAsync(Nobody(token),true,token)));
-            try {
-                await StageLimit.Run("write held",token=>begun.Task.WaitAsync(token));
+            int? seen=null; var answered=Task.CompletedTask;
+            await fixture.HoldWrites(async()=>{
                 runner.RunOnMainSync(()=>Check.Require(Button()!.PerformClick(),"press the pin")); await Turn();
                 runner.RunOnMainSync(()=>Check.Require(Button() is { Enabled:false },"The new page did not wait for the save"));
                 answered=UiWait.Rendered(runner,main,()=>{ if(Button() is { Enabled:true }) seen??=saves().Length; return seen!=null; },"the pin after the held save");
-            } finally { free.Set(); await write; }
+            });
             await answered; Check.Require(seen==ended,"The pin could be pressed after "+seen+" ended saves, not "+ended);
         }
         try {
@@ -826,8 +825,8 @@ internal static class FilesPageTests
         }
     }
 
-    /// <summary>The path is one framed bar, 36 to 40 dp high to the eye, that ends before the signs, left to right and right to left, also with a long name and text at twice its size. Its parts have no outline, are as high as a finger needs, stand on one line with an arrow between them, say their name and lead to their place; the last one in Files is where the user is.
-    /// Would notice a part that looks like a button of its own, a frame that is missing or too high, a name cut off without fading, and a step up that is gone.</summary>
+    /// <summary>The path is one framed bar, 36 to 40 dp high to the eye, that ends before the signs, left to right and right to left, also with a long name and text at twice its size. Its parts have no outline, are as high as a finger needs, stand on one line with an arrow between them, say their name and lead to their place; the last one in Files is where the user is. A long path shows its end, and a path of one part that is wider than the bar its first word, whichever way its words and the row run.
+    /// Would notice a part that looks like a button of its own, a frame that is missing or too high, a name cut off without fading, a step up that is gone, and a path that stands at its wrong end.</summary>
     private static Task PathBar(Screen s)
     {
         s.Do(()=>{
@@ -839,7 +838,8 @@ internal static class FilesPageTests
                 root.LayoutDirection=rtl ? LayoutDirection.Rtl : LayoutDirection.Ltr;
                 FolderNavigation.Crumbs(root,Label,"",name+"/In",PathNames.Child,went.Add,()=>went.Add("above"),here);
                 int width=(int)(360*unit),height=(int)(640*unit); // An upright phone.
-                root.Measure(View.MeasureSpec.MakeMeasureSpec(width,MeasureSpecMode.Exactly),View.MeasureSpec.MakeMeasureSpec(height,MeasureSpecMode.Exactly)); root.Layout(0,0,width,height);
+                void Lay() { root.Measure(View.MeasureSpec.MakeMeasureSpec(width,MeasureSpecMode.Exactly),View.MeasureSpec.MakeMeasureSpec(height,MeasureSpecMode.Exactly)); root.Layout(0,0,width,height); }
+                Lay();
                 var bar=root.FindViewById<LinearLayout>(Resource.Id.folder_crumbs)!; var frame=(HorizontalScrollView)bar.Parent!; var parts=UiWait.Tree(bar).OfType<Google.Android.Material.Button.MaterialButton>().ToArray();
                 Check.Require(frame.Background!=null && parts.All(part=>part.StrokeWidth==0),"The path is not one frame around plain words, "+at);
                 using var drawn=global::Android.Graphics.Bitmap.CreateBitmap(frame.Width,frame.Height,global::Android.Graphics.Bitmap.Config.Argb8888!)!; using var canvas=new global::Android.Graphics.Canvas(drawn);
@@ -855,6 +855,17 @@ internal static class FilesPageTests
                 Check.Require(parts.Select(part=>part.Enabled).SequenceEqual(names.Select(part=>part!="In")) && (!here || parts[^1].Typeface!.IsBold && parts[^1].CurrentTextColor!=parts[1].CurrentTextColor),"The place where the user is does not stand out, "+at);
                 foreach(var part in parts.Where(part=>part.Enabled)) Check.Require(part.PerformClick(),"A step up cannot be pressed, "+at);
                 Check.Require(went.SequenceEqual(["above","",name]),"The steps led to "+string.Join("|",went)+", "+at);
+                // The path takes its place just before it is drawn; nothing draws this one.
+                int back=rtl ? 1 : -1; // Towards the first word.
+                bar.ViewTreeObserver!.DispatchOnPreDraw();
+                Check.Require(frame.CanScrollHorizontally(back) && !frame.CanScrollHorizontally(-back),"The end of the long path is not in view, "+at);
+                // Words that run from left to right, and Hebrew letters, which run from right to left.
+                foreach(string alone in new[]{name+" "+name,string.Join(' ',Enumerable.Repeat("\u05D0\u05D1\u05D2\u05D3",16))}) {
+                    FolderNavigation.Crumbs(root,alone,"",here ? "" : "In",PathNames.Child,_=>{},here:here); Lay(); bar.ViewTreeObserver!.DispatchOnPreDraw();
+                    var part=(TextView)bar.GetChildAt(0)!; float left=bar.Left+part.Left+part.TotalPaddingLeft-frame.ScrollX;
+                    float[] word=[left+part.Layout!.GetPrimaryHorizontal(0),left+part.Layout.GetPrimaryHorizontal(alone.IndexOf(' '))];
+                    Check.Require(bar.Width>frame.Width && word.Min()>=0 && word.Max()<=frame.Width,$"The first word of a path of one part is not in view: {string.Join(" to ",word)} of {frame.Width}, {alone}, {at}");
+                }
             }
         });
         return Task.CompletedTask;

@@ -52,13 +52,23 @@ public sealed partial class PairLoop
     public Task UpdateRulesAsync(Func<PairRules, PairRules> edit, CancellationToken ct)
     {
         PairRules? before = null;
-        PathScope? prepared = null;
+        Action? publish = null;
         return db.Pairs.SetRulesAsync(current.Id, rules => edit(before = rules), ct, next => {
-            if (before!.NewFilesOnlineOnly != next.Rules.NewFilesOnlineOnly && before.Ignores.SequenceEqual(next.Rules.Ignores)) return null;
-            prepared = new PathScope(next);
-            return Fold(Volatile.Read(ref repair), true, null);
-        }, request => {
-            Volatile.Write(ref scope, prepared!);
+            PendingRepair? request;
+            (request, publish) = PrepareRules(next, before!);
+            return request;
+        }, _ => publish!());
+    }
+    /// <summary>Prepare under the store writer; publish the matching scope and scan only after its commit.</summary>
+    public (PendingRepair? Request, Action? Publish) PrepareRules(PairDef next, PairRules before)
+    {
+        var rules = next.Rules;
+        if (before with { Ignores = rules.Ignores, GlobalIgnores = rules.GlobalIgnores, NewFilesOnlineOnly = rules.NewFilesOnlineOnly } == rules &&
+            before.InForce().ToHashSet(IgnoreRule.ByKindAndValue).SetEquals(rules.InForce())) return default;
+        var prepared = new PathScope(next);
+        var request = Fold(Volatile.Read(ref repair), true, null);
+        return (request, () => {
+            Volatile.Write(ref scope, prepared);
             Volatile.Write(ref repair, request);
             Signal();
         });
@@ -115,13 +125,14 @@ public sealed partial class PairLoop
     // A range's first-sync Repair; only a Respect deletes range with a whole-pair scope or a Since lists and stages Dropbox deleted names.
     private async Task<RepairResult> RangeRepair(string path, FirstSyncRange? first, IRemoteReader reader, bool owned, bool requested, string cause, CancellationToken ct, bool listRemote = true, Func<bool>? retire = null)
     {
+        counting.Stop?.Cancel();
         var key = PathNames.Key(path);
         var history = listRemote && first is { OneSide: OneSidePolicy.RespectDeletes } && (first.Path.Length == 0 || first.Since != null);
         // A scan that can be cancelled comes after the one that began the list: it adds to the names, so a cancelled one leaves them as they were.
         if (history && retire == null) await db.Pairs.BeginFirstSyncAsync(current.Id, key, ct);
         // Every Repair starts here: say why in the pair's own log just before its start line.
         log.Line(LogLine.Of(LogLine.StageKind, nameof(RequestRepair), key, cause, requested ? LogLine.Requested : LogLine.Automatic));
-        return await Repair.RunAsync(current,volume,db.Observed,reader,history,path,log,ct,owned,Reconcile(owned), requested, listRemote, retire, StillLinked(current, owned));
+        return await Repair.RunAsync(current,volume,db.Observed,reader,history,path,log,ct,owned,Reconcile(owned), requested, listRemote, retire, StillLinked(current, owned), clock.GetUtcNow(), first != null);
     }
     // Home shows this failure as the reason of the wait. Its cause stands in the log.
     private void RequireComplete(RepairResult result, bool listRemote, string range)
@@ -130,8 +141,8 @@ public sealed partial class PairLoop
         var (sentence, root) = result.LocalComplete ? (TextKey.ReadDropboxFailed, current.RemoteRoot) : (TextKey.ReadLocalFailed, current.LocalRoot);
         throw new IOException(NotRead(sentence, range.Length == 0 ? root : range));
     }
-    // Held by the Dropbox feed while it stores what changed, and by the scan of a range from its listing until it is stored. So a listing never
-    // goes over something newer: the feed then reads on from where it stood before the scan.
+    // Held by the Dropbox feed while it stores what changed, by the scan of a range from its listing until it is stored, and by a change of capitals
+    // in Dropbox. So a listing never goes over something newer, and no name between two renames is stored: the feed then reads on from where it stood before.
     private readonly SemaphoreSlim storing = new(1);
     // The row of a range's folder while the folder is unread.
     private ItemRow? UnreadRow(FirstSyncRange range) => db.Pairs.Find(current.Id, PathNames.Key(range.Path)) is { Local.Size: -1 } row ? row : null;
@@ -160,6 +171,7 @@ public sealed partial class PairLoop
             else return false;
             if (scope.Ignores(path, folder)) return false;
             RepairResult result;
+            activity.SetPhase(PairActivityKind.WaitForObservations); // The last batch is over, and its phase would hide the scan.
             await storing.WaitAsync(ct);
             try
             {
@@ -244,6 +256,7 @@ public sealed partial class PairLoop
     // The between-batch wait: sleeps until the next due item, feed event, request or retry of the head.
     private async Task Idle(long? due,string? file,Task feed,CancellationToken sessionToken,CancellationToken ct)
     {
+        counting.Stop?.Cancel();
         if (unreadHead is { } unread) due = Math.Min(due ?? long.MaxValue, (clock.GetUtcNow() + settings.Backoff.RetryDelay(unread.Count)).ToUnixTimeMilliseconds());
         var retry = due is long msDue && msDue != long.MaxValue ? DateTimeOffset.FromUnixTimeMilliseconds(msDue) : (DateTimeOffset?)null;
         if (unreadHead != null) file = null; // The whole pair waits for the journal, not one file.
@@ -310,11 +323,9 @@ public sealed partial class PairLoop
         var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
         var result = await RangeRepair("", whole, reader, owned, requested, cause, ct, listRemote, retire);
         RequireComplete(result, listRemote, "");
-        if (listRemote)
-        {
-            await RemoteFeed.RemoteFeed.SaveStartAsync(db.Observed, current.Id, result.RemoteStart, ct);
-            if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
-        }
+        if (listRemote) await RemoteFeed.RemoteFeed.SaveStartAsync(db.Observed, current.Id, result.RemoteStart, ct);
+        // Also after a walk of the PC alone, which only a range that was scanned before can have: a file it found equal to Dropbox's is synced, and its next edit is a change.
+        if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
 #if WINDOWS
         if (owned) ExplorerMarks.MarkAgreedRoot(current,log);
 #endif

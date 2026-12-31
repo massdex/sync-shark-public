@@ -164,7 +164,9 @@ internal static class FolderSettingsTests
                 (nameof(RecreateFolderPage),()=>RecreateFolderPage(runner,main)),
                 (nameof(StoredFolderPage),()=>StoredFolderPage(runner,main,fixture,saved)),
                 (nameof(FolderPickerTests.SavedPhone),()=>FolderPickerTests.SavedPhone(runner,main,fixture,saved)),
-                (nameof(IgnoreEdits),()=>IgnoreEdits(runner,main,fixture,saved.Id)));
+                (nameof(IgnoreActivityTests),()=>IgnoreActivityTests.Run(runner,main,fixture,saved.Id)),
+                (nameof(IgnoreEdits),()=>IgnoreEdits(runner,main,fixture,saved.Id)),
+                (nameof(RuleWithSemicolon),()=>RuleWithSemicolon(runner,main,fixture,saved.Id)));
         } finally {
             runner.RunOnMainSync(()=>{
                 main.Navigation.SelectedItemId=Resource.Id.tab_settings;
@@ -205,7 +207,7 @@ internal static class FolderSettingsTests
         UiWait.Tree((View)Choice(ui,label)!.Parent!.Parent!.Parent!).OfType<CheckedTextView>().Single(v=>v.Text==value).PerformClick();
 
     /// <summary>Every text of the open question, its title and buttons included, or null without one. The names behind a tap count too.</summary>
-    private static string? Question() => WindowInspector.GlobalWindowViews.LastOrDefault(v=>v.FindViewById(Resource.Id.sheet_title)?.IsShown==true && v.FindViewById(global::Android.Resource.Id.Button1)?.IsShown==true) is {} sheet
+    internal static string? Question() => WindowInspector.GlobalWindowViews.LastOrDefault(v=>v.FindViewById(Resource.Id.sheet_title)?.IsShown==true && v.FindViewById(global::Android.Resource.Id.Button1)?.IsShown==true) is {} sheet
         ? string.Join("\n",UiWait.Tree(sheet).OfType<TextView>().Select(v=>v.Text)) : null;
 
     /// <summary>No question is open and the page can be tapped again.</summary>
@@ -215,7 +217,7 @@ internal static class FolderSettingsTests
     private static void Section(ScreenActivity ui,int at) => ui.FindViewById<TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(at)!.Select();
 
     /// <summary>The main action in the bar of the editor.</summary>
-    private static Button MainAction(ScreenActivity ui) => UiWait.Tree(ui.FindViewById(Resource.Id.page_buttons)!).OfType<Button>().Single();
+    internal static Button MainAction(ScreenActivity ui) => UiWait.Tree(ui.FindViewById(Resource.Id.page_buttons)!).OfType<Button>().Single();
 
     /// <summary>The box says that all of Dropbox syncs only while no folder is left out.</summary>
     private static async Task WholeDropbox(Instrumentation runner,Main main,PairDef saved)
@@ -635,7 +637,7 @@ internal static class FolderSettingsTests
         await UiWait.Rendered(runner,main,()=>Question()==null,"the question about "+path+" closes");
         return text;
     }
-    private static async Task Answer(Instrumentation runner,Main main,ClientKey title,int button)
+    internal static async Task Answer(Instrumentation runner,ScreenActivity main,ClientKey title,int button)
     {
         await UiWait.Rendered(runner,main,()=>Question()?.Contains(ClientText.Get(title))==true,"the question "+title);
         runner.RunOnMainSync(()=>ScreensTests.ClickDialog(button));
@@ -900,7 +902,7 @@ internal static class FolderSettingsTests
 
         await Opened(); await Untick(local,first); using var ruled=new Bundle();
         runner.RunOnMainSync(()=>{
-            editor.Store(ruled); ruled.PutString("typedRule","FileName:pending");
+            editor.Store(ruled); ruled.PutString("typedRule","pending");
             main.FindViewById<EditText>(Resource.Id.editor_input)!.Text=nameof(TopRow); Top(main,local).PerformClick();
             var line=main.FindViewById<TextView>(Resource.Id.screen_message)!;
             Check.Require(line.IsShown && line.Text==ClientText.Get(ClientKey.SaveOrDiscardFirst),"The refused tap beside a typed name gives no reason");
@@ -1030,7 +1032,7 @@ internal static class FolderSettingsTests
     /// The page is stored and opened again as Android does when the phone is turned. Would notice a page that takes the pair it was started from for the one it was to create, and a pair that is created twice.</summary>
     private static async Task InterruptedCopy(Instrumentation runner,Main main,PairDef saved)
     {
-        foreach(var (section,typed) in new[]{(0,"interrupted copy"),(1,"FileName:interrupted")}) {
+        foreach(var (section,typed) in new[]{(0,"interrupted copy"),(1,"interrupted")}) {
             string[] expected=["",saved.LocalRoot,saved.RemoteRoot,saved.ConnectionId,section==0 ? typed : saved.Name,section==1 ? typed : ""];
             // The test's account cannot be connected, so the page does not get these from the pair itself, as the menu entry does.
             using var like=new Bundle(); like.PutString("local",saved.LocalRoot); like.PutString("remote",saved.RemoteRoot); like.PutString("account",saved.ConnectionId); like.PutString("name",saved.Name);
@@ -1061,7 +1063,7 @@ internal static class FolderSettingsTests
         runner.RunOnMainSync(()=>{
             main.FindViewById<TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(1)!.Select();
             Check.Require(!UiWait.Tree(main.Page).OfType<TextView>().Any(v=>v.IsShown && v.Text!.Contains("Create the pair first",StringComparison.OrdinalIgnoreCase)),"A new pair is told to start before its folders are chosen");
-            main.FindViewById<EditText>(Resource.Id.editor_input)!.Text="FileName:bad/path";
+            main.FindViewById<EditText>(Resource.Id.editor_input)!.Text="bad/path";
             save=editor.Save();
         });
         await UiWait.Rendered(runner,main,()=>save.IsCompleted || WindowInspector.GlobalWindowViews.Any(v=>v.FindViewById<Button>(global::Android.Resource.Id.Button1)?.IsShown==true));
@@ -1069,7 +1071,7 @@ internal static class FolderSettingsTests
         Check.Require(!await StageLimit.Run("Invalid create",token=>save.WaitAsync(token)),"Invalid create succeeded");
         runner.RunOnMainSync(()=>{
             var field=main.FindViewById<EditText>(Resource.Id.editor_input)!;
-            Check.Require(field.Text=="FileName:bad/path" && field.Error==global::SyncShark.Core.Contracts.Text.Get(TextKey.InvalidIgnoreValue),"Create lost the invalid rule or its refusal");
+            Check.Require(field.Text=="bad/path" && field.Error==global::SyncShark.Core.Contracts.Text.Get(TextKey.InvalidIgnoreValue),"Create lost the invalid rule or its refusal");
             field.Text=""; main.FindViewById<TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(0)!.Select();
         });
     }
@@ -1077,27 +1079,58 @@ internal static class FolderSettingsTests
     /// <summary>The name on the page: the one that was typed, which the page stores, or else the pair's own.</summary>
     private static string? NameOnPage(Pair editor,Bundle state) => state.GetString("name") ?? editor.Name;
 
+    /// <summary>Picks the kind of the next rule on the open Exclusions tab. The box then has the name of the kind and its example.</summary>
+    private static void PickKind(Instrumentation runner,Main main,IgnoreRule.KindName kind)
+    {
+        var label=ClientText.Get(kind.ToString());
+        ShellNavigationTests.Pick(runner,()=>Line(main,ClientText.Get(ClientKey.RuleInputHint)),label);
+        runner.RunOnMainSync(()=>CheckKind(main,kind));
+    }
+    private static void CheckKind(Main main,IgnoreRule.KindName kind)
+    {
+        var label=ClientText.Get(kind.ToString()); var row=Line(main,ClientText.Get(ClientKey.RuleInputHint))!;
+        var box=UiWait.Tree(main.FindViewById(Resource.Id.editor_fields)!).OfType<Google.Android.Material.TextField.TextInputLayout>().Single();
+        Check.Require(row.FindViewById<TextView>(Resource.Id.row_detail)!.Text==label && box.Hint==label && box.PlaceholderText==PairDraft.RuleExample(kind),"The page shows another kind or example: "+box.Hint+", "+box.PlaceholderText);
+    }
+    // The button that adds the typed name; the common rules have a sign for it.
+    internal static void AddTyped(ScreenActivity ui) => Check.Require(UiWait.Tree(ui.Page).OfType<Button>().Single(b=>b.Text==ClientText.Get(ClientKey.Add)).PerformClick(),"The typed rule cannot be added");
+
+    private static IEnumerable<View> RemoveSigns(ScreenActivity ui)
+    {
+        var separator=ui.GetString(Resource.String.row_separator);
+        var remove=ClientText.Get(ClientKey.Remove)+separator;
+        var pairOnly=ClientText.Get(ClientKey.RemoveFromPairOnly)+separator;
+        return UiWait.Tree(ui.Page).Where(v=>v.ContentDescription is {} label &&
+            (label.StartsWith(remove,StringComparison.Ordinal) || label.StartsWith(pairOnly,StringComparison.Ordinal)));
+    }
     /// <summary>The rules of the pair on the open Exclusions tab, in the form in which the list is edited. Each of them can be removed, and the rule of every pair stands below them.</summary>
-    private static string RulesOnPage(ScreenActivity ui)
+    internal static string RulesOnPage(ScreenActivity ui)
     {
         ReservedRuleLast(ui);
-        var remove=ClientText.Get(ClientKey.Remove)+ui.GetString(Resource.String.row_separator);
-        return string.Join(';',UiWait.Tree(ui.Page).Select(v=>v.ContentDescription).OfType<string>().Where(s=>s.StartsWith(remove,StringComparison.Ordinal)).SkipLast(1).Select(s=>s[remove.Length..]));
+        return string.Join(';',RemoveSigns(ui).SkipLast(1).Select(sign=>{
+            var row=(View)sign.Parent!.Parent!;
+            var kind=row.FindViewById<TextView>(Resource.Id.row_detail)!.Text;
+            var value=row.FindViewById<TextView>(Resource.Id.row_title)!.Text!;
+            var picked=PairDraft.RuleKinds.Single(k=>k.Value==kind || ClientText.Format(ClientKey.AlsoInSettings,k.Value)==kind);
+            var action=ClientText.Get(picked.Value==kind ? ClientKey.Remove : ClientKey.RemoveFromPairOnly);
+            Check.Require(sign.ContentDescription==string.Join(ui.GetString(Resource.String.row_separator),action,value),"Remove names another rule or scope: "+value);
+            return IgnoreRule.Format(new(picked.Key,value));
+        }));
     }
     /// <summary>The open Exclusions tab shows the rule that holds in every pair once, as the last one and with its reason; its Remove is there and greyed out, and every other one can be tapped.</summary>
     internal static void ReservedRuleLast(ScreenActivity ui)
     {
-        var rule=IgnoreRule.Format(IgnoreRule.Reserved); var remove=ClientText.Get(ClientKey.Remove)+ui.GetString(Resource.String.row_separator);
-        var signs=UiWait.Tree(ui.Page).Where(v=>v.ContentDescription?.StartsWith(remove,StringComparison.Ordinal)==true).ToArray();
+        var rule=IgnoreRule.Reserved.Value; var remove=ClientText.Get(ClientKey.Remove)+ui.GetString(Resource.String.row_separator);
+        var signs=RemoveSigns(ui).ToArray();
         Check.Require(signs.Length!=0 && signs[^1].ContentDescription==remove+rule && signs.Count(v=>v.ContentDescription==remove+rule)==1,"The reserved folder is not the last ignore rule: "+string.Join(" | ",signs.Select(v=>v.ContentDescription)));
         Check.Require(signs[^1] is {Enabled:false,Alpha:<1} && signs[..^1].All(v=>v.Enabled),"The Remove of the reserved folder can be tapped or does not look greyed out, or that of another rule cannot be tapped");
-        Check.Require(Line(ui,rule) is {} row && SaysReserved(row) && row.FindViewById<TextView>(Resource.Id.row_detail)!.MaxLines>1,"The reserved folder is shown without its whole reason or its Remove, or with one line for the reason");
+        Check.Require(InlineTreeTests.Row(ui.Page,rule) is {} row && SaysReserved(row) && row.FindViewById<TextView>(Resource.Id.row_detail)!.MaxLines>1,"The reserved folder is shown without its whole reason or its Remove, or with one line for the reason");
     }
     /// <summary>The row of the rule that holds in every pair shows its reason to the last word, and its own Remove, greyed out. No layout is needed.</summary>
     internal static bool SaysReserved(View row) =>
         row.FindViewById<TextView>(Resource.Id.row_detail) is {IsShown:true} reason && reason.Text==global::SyncShark.Core.Contracts.Text.Get(TextKey.ReservedFolderReason) &&
         row.FindViewById<ViewGroup>(Resource.Id.row_trailing)!.GetChildAt(0) is {IsShown:true,Enabled:false,Alpha:<1} sign &&
-        sign.ContentDescription==string.Join(row.Context!.GetString(Resource.String.row_separator),ClientText.Get(ClientKey.Remove),IgnoreRule.Format(IgnoreRule.Reserved));
+        sign.ContentDescription==string.Join(row.Context!.GetString(Resource.String.row_separator),ClientText.Get(ClientKey.Remove),IgnoreRule.Reserved.Value);
 
     private static async Task IgnoreEdits(Instrumentation runner,Main main,TestHost fixture,string id)
     {
@@ -1115,22 +1148,66 @@ internal static class FolderSettingsTests
             await Open(runner,editor,null,id);
             runner.RunOnMainSync(()=>main.FindViewById<TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(1)!.Select());
             await fixture.Call("pair.update",new PairUpdate(id,[a,c]));
-            const string bad="FileName:b;FileName:bad/path";
+            const string bad="bad/path";
+            runner.RunOnMainSync(()=>CheckKind(main,IgnoreRule.KindName.FolderName));
+            PickKind(runner,main,IgnoreRule.KindName.FileName);
+            runner.RunOnMainSync(()=>{ Field().Text="b"; AddTyped(main); });
             Check.Require(!await Save(bad) && fixture.Definition(id).Rules.Ignores.SequenceEqual([a,c]),"Invalid draft saved a prefix");
             runner.RunOnMainSync(()=>Check.Require(Field().Enabled && Field().Text==bad && Field().Error==global::SyncShark.Core.Contracts.Text.Get(TextKey.InvalidIgnoreValue),"Missing editable ignore field refusal"));
-            Check.Require(await Save("FileName:J\u030C") && Field().Text=="" && PairDraft.IgnoreText(fixture.Definition(id).Rules.Ignores)=="FileName:a;FileName:c;FileName:j\u030C","Lost the independent edit or prepared the value twice");
+            Tap(ClientKey.Remove,"b");
+            Check.Require(await Save("J\u030C") && Field().Text=="" && fixture.Definition(id).Rules.Ignores.SequenceEqual([a,c,a with {Value="j\u030C"}]),"Lost the independent edit or prepared the value twice");
             runner.RunOnMainSync(()=>Check.Require(RulesOnPage(main)=="FileName:a;FileName:c;FileName:j\u030C","Editor did not adopt the saved spelling"));
             void Tap(ClientKey action,string row) => runner.RunOnMainSync(()=>Check.Require(UiWait.Tree(main.Page).Single(v=>v.ContentDescription==string.Join(main.GetString(Resource.String.row_separator),ClientText.Get(action),row)).PerformClick(),row));
-            Tap(ClientKey.Remove,"FileName:j\u030C");
-            Check.Require(await Save("") && fixture.Definition(id).Rules.Ignores.SequenceEqual([a,c]),"Displayed rule was not removable");
+            Tap(ClientKey.Remove,"j\u030C");
+            var warning=await Answer(runner,main,editor,ClientText.Get(ClientKey.RemoveIgnoreRule),false);
+            Check.Require(warning.Contains(fixture.Definition(id).Name) && warning.Contains(ClientText.Get(ClientKey.RemovePairRulesHint)) &&
+                fixture.Definition(id).Rules.Ignores.Count==3,"Cancel removed the rule or the warning did not name the pair");
+            await Answer(runner,main,editor,ClientText.Get(ClientKey.RemoveIgnoreRule),true);
+            Check.Require(fixture.Definition(id).Rules.Ignores.SequenceEqual([a,c]),"Displayed rule was not removable");
             Tap(ClientKey.Add,ClientText.Get(ClientKey.TempRules));
             Check.Require(await Save("") && fixture.Definition(id).Rules.Ignores.Count==4,"The common rules were not added");
-            foreach(var rule in fixture.Definition(id).Rules.Ignores) Tap(ClientKey.Remove,IgnoreRule.Format(rule));
+            foreach(var rule in fixture.Definition(id).Rules.Ignores) Tap(ClientKey.Remove,rule.Value);
             runner.RunOnMainSync(()=>ReservedRuleLast(main));
-            Check.Require(await Save("") && fixture.Definition(id).Rules.Ignores.Count==0,"A pair without rules of its own stored one");
+            await Answer(runner,main,editor,ClientText.Get(ClientKey.RemoveIgnoreRules),true);
+            Check.Require(fixture.Definition(id).Rules.Ignores.Count==0,"A pair without rules of its own stored one");
             foreach(var sigma in new[]{"ΟΣ","Οσ"}) {
-                Check.Require(await Save("FileName:"+sigma) && fixture.Definition(id).Rules.Ignores is [{Value:"οσ"}],"Wrong invariant sigma spelling");
+                Check.Require(await Save(sigma) && fixture.Definition(id).Rules.Ignores is [{Kind:IgnoreRule.KindName.FileName,Value:"οσ"}],"Wrong invariant sigma spelling");
             }
+        } finally { await fixture.Call("pair.update",new PairUpdate(id,before)); }
+    }
+
+    /// <summary>A name with a semicolon is one rule: added, on the page that is made anew, saved, and opened again. The button empties the box and keeps the kind, also on the page made anew; a name typed and not added counts at Save with that kind.
+    /// A name that the host would refuse stays in its box with the reason, and the list stays. A state that an older version stored opens with the list of the pair.</summary>
+    private static async Task RuleWithSemicolon(Instrumentation runner,Main main,TestHost fixture,string id)
+    {
+        const IgnoreRule.KindName kind=IgnoreRule.KindName.FileNamePrefix;
+        var before=fixture.Definition(id).Rules.Ignores.ToArray(); IgnoreRule added=new(kind,"a;b"), typed=new(kind,"c;d");
+        EditText Field()=>main.FindViewById<EditText>(Resource.Id.editor_input)!;
+        async Task<Pair> Opened(Bundle? state) {
+            var editor=new Pair(main); await Open(runner,editor,state,id); runner.RunOnMainSync(()=>Section(main,1)); return editor;
+        }
+        void Shows(params IgnoreRule[] rules)=>runner.RunOnMainSync(()=>Check.Require(RulesOnPage(main)==string.Join(';',rules.Select(IgnoreRule.Format)),"The page shows other rules: "+RulesOnPage(main)));
+        try {
+            await fixture.Call("pair.update",new PairUpdate(id,[]));
+            var editor=await Opened(null); PickKind(runner,main,kind);
+            runner.RunOnMainSync(()=>{
+                Field().Text=added.Value; AddTyped(main);
+                Check.Require(Field().Text=="","The added name is still in the box"); CheckKind(main,kind);
+                foreach(var refused in new[]{"","a:b"}) {
+                    Field().Text=refused; AddTyped(main);
+                    Check.Require(Field().Text==refused && Field().Error==global::SyncShark.Core.Contracts.Text.Get(TextKey.InvalidIgnoreValue),"A refused name has no reason or is gone: "+refused);
+                }
+                Field().Text=typed.Value;
+            });
+            Shows(added);
+            using var stored=new Bundle(); runner.RunOnMainSync(()=>editor.Store(stored));
+            editor=await Opened(stored); Shows(added);
+            Task<bool> save=null!;
+            runner.RunOnMainSync(()=>{ CheckKind(main,kind); Check.Require(Field().Text==typed.Value,"The page made anew lost the typed name"); save=editor.Save(); });
+            Check.Require(await StageLimit.Run("save rules with a semicolon",token=>save.WaitAsync(token)) && fixture.Definition(id).Rules.Ignores.SequenceEqual([added,typed]),"The added rule or the typed one was not saved as it is");
+            await Opened(null); Shows(added,typed);
+            using var older=new Bundle(); older.PutString("ignores","FileName:old");
+            await Opened(older); Shows(added,typed);
         } finally { await fixture.Call("pair.update",new PairUpdate(id,before)); }
     }
 
@@ -1416,7 +1493,7 @@ internal static class FolderSettingsTests
     /// A search in a folder tree ends, because its hits are folders of before: would notice a tree that is kept with them.</summary>
     private static async Task ChangedRoots(Instrumentation runner,Main main,PairDef saved)
     {
-        const string path="kept-tick", name="kept name", typed="FileName:kept";
+        const string path="kept-tick", name="kept name", typed="kept";
         var folder=Path.Combine(Android.Storage.FolderAccess.SharedRoot,nameof(ChangedRoots)); // Only named, never made.
         var renewed=saved with { Roots=saved.Roots! with { LocalRootFileId=nameof(ChangedRoots) } };
         var elsewhere=renewed with { Name="name from elsewhere", LocalRoot=folder, RemoteRoot=saved.RemoteRoot+"-elsewhere", Rules=saved.Rules with { Exclusions=[], Removals=[] } };
@@ -1517,7 +1594,7 @@ internal static class FolderSettingsTests
     /// Would notice a rebuilt page that lays its old folders over the new ones, that takes an old list for an edit, or that keeps the list of before, and a page that stores a name nobody typed or loses a typed one.</summary>
     private static async Task RebuiltWhileRead(Instrumentation runner,Main main,PairDef saved)
     {
-        const string path="rebuilt-tick", edited="FileName:b", own="typed name"; var (opened,renewed,elsewhere)=Changed(saved);
+        const string path="rebuilt-tick", own="typed name"; IgnoreRule[] edited=[new(IgnoreRule.KindName.FileName,"b")]; var (opened,renewed,elsewhere)=Changed(saved);
         var real=main.Host; var present=opened; var edits=new List<PairUpdate>(); TaskCompletionSource? reading=null; var held=new TaskCompletionSource();
         try {
             runner.RunOnMainSync(()=>ScreensTests.Reach(main,new ScreenHost(main.Token,async (method,input,_,progress)=>{
@@ -1533,13 +1610,14 @@ internal static class FolderSettingsTests
             foreach(var (now,ticked,typed,named) in new[]{(renewed,true,false,false),(renewed,false,true,false),(elsewhere,true,true,false),(renewed,true,false,true)}) {
                 using var draft=new Bundle(); using var row=new Bundle(); row.PutString("state",FolderStateChange.NotSynced);
                 if(ticked) { draft.PutStringArray("paths",[path]); draft.PutBundle("folder:"+path,row); }
-                if(typed) draft.PutString("ignores",edited);
+                if(typed) draft.PutString("ignoreRules",System.Text.Json.JsonSerializer.Serialize(edited));
                 if(named) draft.PutString("name",own);
                 present=opened; reading=null; edits.Clear();
                 var editor=new Pair(main); await Open(runner,editor,draft,saved.Id);
                 var begun=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 present=now; reading=begun; held=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 runner.RunOnMainSync(()=>{ main.Message(null); Check.Require(MainAction(main).PerformClick(),"Cannot save"); });
+                if (typed) await Answer(runner,main,ClientKey.RemoveIgnoreRule,global::Android.Resource.Id.Button1);
                 await StageLimit.Run("the page reads the pair again",token=>begun.Task.WaitAsync(token));
                 using var stored=new Bundle(); runner.RunOnMainSync(()=>editor.Store(stored));
                 Check.Require(stored.GetString("name")==(named ? own : null) && !stored.ContainsKey("savedName"),"The page stores a name that was not typed, or not the one that was: "+stored.GetString("name")+", "+stored.GetString("savedName"));
@@ -1550,12 +1628,13 @@ internal static class FolderSettingsTests
                 runner.RunOnMainSync(()=>{
                     Check.Require(main.FindViewById<EditText>(Resource.Id.editor_input)!.Text==(named ? own : now.Name),"The rebuilt page shows an old name, or lost the typed one");
                     main.FindViewById<TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(1)!.Select();
-                    Check.Require(RulesOnPage(main)==(typed ? edited : PairDraft.IgnoreText(now.Rules.Ignores)),"The rebuilt page has an old list, or lost the edited one: "+RulesOnPage(main));
+                    Check.Require(RulesOnPage(main)==string.Join(';',(typed ? edited : now.Rules.Ignores).Select(IgnoreRule.Format)),"The rebuilt page has an old list, or lost the edited one: "+RulesOnPage(main));
                 });
                 if(typed) {
                     Task<bool> save=null!; runner.RunOnMainSync(()=>save=rebuilt.Save());
+                    await Answer(runner,main,ClientKey.RemoveIgnoreRules,global::Android.Resource.Id.Button1);
                     Check.Require(await StageLimit.Run("save the edited list",token=>save.WaitAsync(token)) && edits is [{Ignores:{} sent,OriginalIgnores:{} list}] &&
-                        PairDraft.IgnoreText(sent)==edited && list.SequenceEqual(now.Rules.Ignores),"The edited list was not sent as a change to the present list");
+                        sent.SequenceEqual(edited) && list.SequenceEqual(now.Rules.Ignores),"The edited list was not sent as a change to the present list");
                 }
                 held.SetResult(); // The page of before ends as well, before the next one opens.
                 await UiWait.Rendered(runner,main,()=>SaysChanged(main),"the end of the refused request");

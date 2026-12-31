@@ -80,15 +80,16 @@ public static class CliSyntax
                 if (option.Key == OptionKeys.Rel) problem = Text.Get(TextKey.NoticePathRequired, (TextArg.Value, command.CommandText));
                 return null;
             }
-            if (option.Key == OptionKeys.Confirm) isPreview = true;
+            if (option.Key == OptionKeys.Confirm || command.Key == CommandKeys.SettingsIgnores && option.Key == OptionKeys.Rules)
+                isPreview = true;
         }
         return Accepts(command, values, ref problem) ? new CliInvocation(command.Key, values, flags, isPreview, command.Choices) : null;
     }
 
     private static bool Accepts(Command command, Dictionary<string, string> values, ref string? problem)
     {
-        if (command.Key == CommandKeys.SettingsBinDays && (!int.TryParse(values[OptionKeys.Days], System.Globalization.NumberStyles.None,
-            System.Globalization.CultureInfo.InvariantCulture, out var days) || days < 1)) return false;
+        if (command.Key == CommandKeys.SettingsBinDays && WholeNumber(values[OptionKeys.Days]) == null) return false;
+        if (command.Key == CommandKeys.SettingsBinLimit && values[OptionKeys.Gigabytes] != OptionKeys.NoneValue && WholeNumber(values[OptionKeys.Gigabytes]) == null) return false;
         // The usage brackets each flag on its own, but one of them has to be there, and a folder answers for one pair.
         if (command.Key == CommandKeys.SettingsStartWithWindows && values.Count == 0) return false;
         if (command.Key == CommandKeys.SettingsRestore && values.ContainsKey(OptionKeys.Pair) != values.ContainsKey(OptionKeys.Local)) return false;
@@ -103,6 +104,11 @@ public static class CliSyntax
         }
         return true;
     }
+
+    /// <summary>Reads a whole number of at least 1, written in digits alone; anything else is null.</summary>
+    public static int? WholeNumber(string text) => int.TryParse(text, System.Globalization.NumberStyles.None,
+        System.Globalization.CultureInfo.InvariantCulture, out var number) && number > 0 ? number : null;
+
     internal static string Verb(string key) => Catalog.Commands.First(c => c.Key == key).CommandText;
     internal static string Effect(string key) => Catalog.Commands.First(c => c.Key == key).Effect;
     internal static string Method(string key) => Catalog.Methods[key];

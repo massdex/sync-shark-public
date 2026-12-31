@@ -6,6 +6,11 @@ public sealed partial record IgnoreRule([property: System.Text.Json.Serializatio
     /// <summary>Matches a file extension, file name, folder component or file prefix.</summary>
     public enum KindName { FileExtension, FileName, FolderName, FileNamePrefix }
 
+    /// <summary>Matching ignores case, but editing keeps the exact spelling a user opened.</summary>
+    public static IEqualityComparer<IgnoreRule> ByKindAndValue { get; } = EqualityComparer<IgnoreRule>.Create(
+        (a, b) => a?.Kind == b?.Kind && StringComparer.OrdinalIgnoreCase.Equals(a?.Value, b?.Value),
+        rule => HashCode.Combine(rule.Kind, StringComparer.OrdinalIgnoreCase.GetHashCode(rule.Value)));
+
     private const char Separator = ':';
 
     /// <summary>Parses one 'kind:value;kind:value' rule list as written by 'ignores set'; does not normalize.</summary>

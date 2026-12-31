@@ -29,7 +29,7 @@ internal sealed class HistoryFeed(ScreenHost host,RunLines query,Action<RunLine>
         }
     }
     internal Task Follow(Action publish) =>
-        ActivityReader.FollowLog(query.Pair,query.Log,
+        ActivityClient.FollowLog(query.Pair,query.Log,
             async (w,_)=>ScreenHost.Value<Wake>(await host.Call(ScreenHost.Method(CommandKeys.HostWatch),w)),
             ()=>query.After,async (end,closed)=>{
                 if(end>query.After){

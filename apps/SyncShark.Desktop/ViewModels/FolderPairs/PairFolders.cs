@@ -14,7 +14,7 @@ public sealed class PairFolders : ObservableObject
     internal PairFolders(PairsViewModel page,IStructuredHost host,FolderDraft draft) { this.page=page; this.host=host; this.draft=draft; }
     /// <summary>The drives of this PC, or nothing while no pair is open.</summary>
     public FolderNode[] LocalTree { get; private set; } = [];
-    /// <summary>The root of the pair's Dropbox account, or nothing without an account.</summary>
+    /// <summary>The root of the pair's Dropbox account, or its chosen Google Drive folder; nothing without either.</summary>
     public FolderNode[] RemoteTree { get; private set; } = [];
     internal FolderSelection Selection { get; private set; }=new();
     internal FolderListings Listings { get; private set; }=new();
@@ -23,6 +23,40 @@ public sealed class PairFolders : ObservableObject
     /// <summary>Whether the pair keeps its folders, but one only as the folder around its ticks. The next folder edit or Save lists the rest. All other ticks of a pair that keeps its folders are in its draft.</summary>
     internal bool ProjectUnchanged { get; set; }
     internal void NewListingSnapshot()=>Listings=new();
+    internal (string Id,string Name)? Chosen { get; set; }
+    /// <summary>The pair's cloud folder as shown: its Dropbox path, or the name of its Google Drive folder once it was chosen here or Google told it.</summary>
+    internal string RemoteName(PairDef pair) =>
+        pair.RemoteRootId is not {} id ? pair.RemoteRoot
+        : Chosen is {} folder && folder.Id==id ? folder.Name
+        : ClientText.Get(ClientKey.GoogleDrive);
+    // Questions identify both the folder and the account, even when their names are not unique.
+    internal static PairDef Named(PairDef pair,IReadOnlyDictionary<string,string>? names,PairFolders? folders=null) =>
+        pair.RemoteRootId==null ? pair : pair with {RemoteRoot=Cloud(pair,names,folders)};
+    internal static string Cloud(PairDef pair,IReadOnlyDictionary<string,string>? names,PairFolders? folders=null) =>
+        string.Join(Environment.NewLine,pair.RemoteRootId is {} id
+            ? ClientText.Format(ClientKey.DeviceDetail,folders?.RemoteName(pair) ?? ClientText.Get(ClientKey.GoogleDrive),id)
+            : pair.RemoteRoot,AccountName.Full(names,pair));
+    /// <summary>The service of the account in the editor.</summary>
+    private ClientKey Service => page.Editing is {} pair ? ClientText.Service(pair) : ClientKey.Dropbox;
+    /// <summary>Whether the pair can have online-only files, which is all that the storage tab is about; a Google Drive pair cannot.</summary>
+    public bool OnlineOnly => Service!=ClientKey.GoogleDrive;
+    /// <summary>The heading of the cloud tree.</summary>
+    public string Heading => ClientText.Get(Service);
+    /// <summary>The heading of the larger window of the cloud tree.</summary>
+    public string BrowserTitle => ClientText.Get(Service==ClientKey.GoogleDrive ? ClientKey.ChooseDriveFolder : ClientKey.DropboxFolderBrowserTitle);
+    /// <summary>What the cloud tree and the button of its larger window are for.</summary>
+    public string BrowserLabel => ClientText.Get(Service==ClientKey.GoogleDrive ? ClientKey.ChooseDriveFolder : ClientKey.DropboxFolderBrowser);
+    /// <summary>Takes a folder of the open pair's Google Drive account as its cloud folder. False, with nothing changed, when that account is no longer the chosen one or the folders cannot change now.</summary>
+    internal bool ChooseDriveFolder(string account,string id,string name) {
+        if(page.Editing is not {} def || !page.Editable || def.ConnectionId!=account || Service!=ClientKey.GoogleDrive || !RootsEditable(def,page.Edited)) return false;
+        Chosen=(id,name);
+        SeedChoices();
+        var next=PairDraft.WithDriveFolder(def,id);
+        page.Define(next);
+        if(def.RemoteRootId==id) BuildTrees(next); // The same folder again: only its name can be new.
+        page.TicksChanged();
+        return true;
+    }
     internal void LoadTrees(PairDef? def) {
         Selection=new(); ProjectUnchanged=false; SelectionError=false;
         if(def!=null) { Selection.Replace(OptionKeys.LocalValue,def.LocalRoot); Selection.Replace(SetExclusion.Remote,def.RemoteRoot); }
@@ -33,21 +67,51 @@ public sealed class PairFolders : ObservableObject
     public FolderTreeBrowser? Browser { get; private set; }
     /// <summary>Browse or filter folders already listed on this computer.</summary>
     public FolderTreeBrowser? PcBrowser {get;private set;}
+    /// <summary>The account chooser replaces the tree until a folder is chosen or the user cancels.</summary>
+    public Connections.DriveFolderPicker? Picker { get; private set; }
+    /// <summary>Only one of the tree and the chooser is shown.</summary>
+    public bool Choosing => Picker != null;
+    internal void ClosePicker()
+    {
+        if (Picker == null) return;
+        Picker.Cancel();
+        Picker = null;
+        OnPropertyChanged(nameof(Picker));
+        OnPropertyChanged(nameof(Choosing));
+    }
+    internal void BrowseDrive()
+    {
+        if (Choosing || page.Editing is not { ConnectionId.Length: > 0 } pair || !RootsEditable(pair, page.Edited)) return;
+        Picker = new(host, pair.ConnectionId, ClosePicker, ChooseDriveFolder);
+        OnPropertyChanged(nameof(Picker));
+        OnPropertyChanged(nameof(Choosing));
+        _ = Picker.Load(ClientKey.ChooseDriveFolder);
+    }
     internal void BuildTrees(PairDef? def) {
+        ClosePicker();
         NewListingSnapshot();
         LocalTree=def==null ? [] : DriveInfo.GetDrives().Select(d=>d.Name).Concat(def.LocalRoot.Length>0 && Path.GetPathRoot(def.LocalRoot) is {} volume ? [volume] : Array.Empty<string>()).Distinct(PathNames.Comparer).Select(volume=>new FolderNode(page,def,OptionKeys.LocalValue,volume,volume,true)).ToArray();
-        RemoteTree=def is { ConnectionId.Length:>0 } ? [new(page,def,SetExclusion.Remote,FolderPicker.Location,FolderPicker.Location,true)] : [];
+        foreach(var name in new[] {nameof(OnlineOnly),nameof(Heading),nameof(BrowserTitle),nameof(BrowserLabel)}) OnPropertyChanged(name);
+        var drive=Service==ClientKey.GoogleDrive;
+        RemoteTree=def is not { ConnectionId.Length:>0 } || drive && def.RemoteRootId==null ? [] : [new(page,def,SetExclusion.Remote,FolderPicker.Location,drive ? RemoteName(def) : FolderPicker.Location,true)];
         PcBrowser?.Dispose(); PcBrowser=def==null?null:new(page,host,def,true); OnPropertyChanged(nameof(PcBrowser));
         Browser?.Dispose(); Browser=RemoteTree.Length==0 ? null : new(page,host,def!); OnPropertyChanged(nameof(Browser));
-        OnPropertyChanged(nameof(LocalTree)); OnPropertyChanged(nameof(RemoteTree));
+        OnPropertyChanged(nameof(LocalTree));
+        OnPropertyChanged(nameof(RemoteTree));
+        if (drive && def?.RemoteRootId == null) BrowseDrive();
+        else if (drive && Browser != null && !PairDraft.IsUnsaved(def!) && Chosen?.Id != def!.RemoteRootId) _ = Browser.ReadName();
     }
     internal Action UndoFocusedTicks() {
         var owner=Selection; var before=page.Editing!; var projected=ProjectUnchanged; var invalid=SelectionError; var error=page.ErrorMessage;
         var undoChoices=Selection.UndoPoint(); var staged=draft.Staged.ToDictionary();
+        var choices=page.EditorChoices;
         return ()=>{
             if(!CurrentTree(owner) || page.Account!=before.ConnectionId) return;
             if(!page.Editable) NewListingSnapshot();
-            undoChoices(); draft.RestoreStaged(staged); page.Define(before); ProjectUnchanged=projected; SelectionError=invalid; page.ErrorMessage=error; page.TicksChanged();
+            undoChoices();
+            draft.RestoreStaged(staged);
+            page.Define(before,choices);
+            ProjectUnchanged=projected; SelectionError=invalid; page.ErrorMessage=error; page.TicksChanged();
         };
     }
     private static string Endpoint(PairDef pair,string side) => side==OptionKeys.LocalValue ? pair.LocalRoot : pair.RemoteRoot;
@@ -96,6 +160,7 @@ public sealed class PairFolders : ObservableObject
         var def=page.Editing!; var parent=SavedPath(side,address); var returned=draft.Returned; var listings=Listings;
         FolderChildren request=parent!=null || side==OptionKeys.LocalValue
             ? new(parent!=null ? def.Id : null,side,parent??address,Paged:true,SingleSide:true)
+            : def.RemoteRootId!=null ? new(null,side,address.Trim('/'),Paged:true,Account:def.ConnectionId,SingleSide:true,ParentId:def.RemoteRootId)
             : new(null,null,address.Trim('/'),true,def.ConnectionId);
         var children=new List<FolderChild>();
         void Add(FolderChild[] page) {
@@ -104,7 +169,7 @@ public sealed class PairFolders : ObservableObject
         }
         var reply=await host.Stream(request,Add,default);
         if(!reply.IsOk()) throw new InvalidDataException(HostOutcomeText.Display(reply));
-        if(request.Account==null) Add(ApiExchange.Optional<FolderChild[]>(reply)??throw new InvalidDataException(HostOutcomeText.Display(new(ApiResult.Malformed))));
+        if(request.Side!=null) Add(ApiExchange.Optional<FolderChild[]>(reply)??throw new InvalidDataException(HostOutcomeText.Display(new(ApiResult.Malformed))));
         // Publish only a complete pair listing, against the rules it started under.
         HashSet<string>? removing=null;
         if(parent!=null && ReferenceEquals(Listings,listings)) foreach(var row in children) if(row.IsFolder) {

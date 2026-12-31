@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Dropbox;
@@ -128,7 +127,7 @@ internal sealed class HostDispatch(Host host)
     internal static ApiResult Failed(Exception error) => error switch {
         KeyNotFoundException => Worded(ApiResult.Absent,error),
         ItemFailedException { Cause: TextKey.RequestFailed } => new(ApiResult.Unknown),
-        ItemFailedException => new(ApiResult.Failed,Reason:LogFiles.Report(nameof(HostDispatch),error),Refusal:Sentence(error)),
+        ItemFailedException => Worded(ApiResult.Failed,error),
         InsufficientSpaceException => new(ApiResult.Failed,Reason:error.Message,Refusal:TextKey.FailLocalNoSpace),
         InvalidDataException => Worded(ApiResult.Refused,error),
         ArgumentException => Worded(ApiResult.Invalid,error),
@@ -137,22 +136,16 @@ internal sealed class HostDispatch(Host host)
     };
     // Our own sentence goes to the client; any other text stays in the log.
     private static ApiResult Worded(string status,Exception error) {
-        var ours = LogFiles.Ours(error);
-        var key = ours ? Sentence(error) : null;
-        // Only a whole catalogue sentence, with or without its filled places, is safe to show; a bare word gives the general sentence.
-        if (key == null && (!ours || !SentenceForm(error.Message)))
-            key = TextKey.RequestFailed;
-        if (key == TextKey.RequestFailed || error.InnerException != null)
+        var key = Sentence(error) ?? (Text.Of(error) == error.Message ? null : TextKey.RequestFailed);
+        if (key == TextKey.RequestFailed && error.Message != ApiResult.Stale || error.InnerException != null || error is ItemFailedException)
             LogLine.Result(LogFiles.App, nameof(HostDispatch), error.GetType().Name, error:error);
         // Both apps read the stale code of a Save in Reason and list the folders again; the user reads Refusal.
         return new(status,Reason:key == TextKey.RequestFailed && error.Message != ApiResult.Stale ? Text.Get(TextKey.RequestFailed) : error.Message,Refusal:key);
     }
     /// <summary>The key of a failure whose text is one whole sentence of ours, so that every client can show it.</summary>
     internal static TextKey? Sentence(Exception error) => Text.All.Where(t => t.Value == error.Message).Select(t => (TextKey?)t.Key).FirstOrDefault();
-    private static bool SentenceForm(string message) =>
-        Text.All.Values.Any(template => Regex.IsMatch(message,
-            "^" + string.Join(".*", Regex.Split(template, @"\{[^{}]+\}").Select(Regex.Escape)) + "$", RegexOptions.Singleline));
     private static void Terminal(string key,object? input,ApiResult reply) {
+        var refused = reply.Status == ApiResult.Refused ? input as SetExclusion : null;
         string variant = input switch {
             string local => local, DriveSet d => d.Preference == null ? CommandKeys.DrivesDisable : CommandKeys.DrivesEnable,
             ItemMove {Copy:true} => OptionKeys.CopyFile, SetPaused p => p.Paused ? CommandKeys.Pause : CommandKeys.Resume,
@@ -169,8 +162,19 @@ internal sealed class HostDispatch(Host host)
         var (pair,path) = input switch { ItemPath i => (i.Pair,i.Path), SetIgnored i => (i.Pair,i.Path), Pin i => (i.Pair,i.Path),
             DeleteRefusedVersion i => (i.Pair,i.Path), _ => ("","") };
         if (reply.Status is ApiResult.Invalid or ApiResult.NotReady or ApiResult.Unsupported || !Guid.TryParseExact(pair,ResourceNames.IdFormat,out _)) (pair,path)=("","");
-        else try { path = HostApi.NoticePath(path,input switch { ItemPath i => i.Notice, SetIgnored i => i.Notice, _ => null },input is SetIgnored { Mute:true }); }
-        catch (ArgumentException) { path = ""; }
-        LogFiles.Result(key,reply.Status,path,string.Join(" ", new[]{variant,pair,reply.Refusal?.ToString()}.Where(v=>!string.IsNullOrEmpty(v))));
+        else path = LogPath(path, input switch { ItemPath i => i.Notice, SetIgnored i => i.Notice, _ => null }, input is SetIgnored { Mute:true });
+        var reason = reply.Reason == ApiResult.Stale ? ApiResult.Stale : reply.Refusal?.ToString();
+        if (refused != null) {
+            variant += LogLine.FactSeparator + LogLine.CountFact + CommandText.Count(refused.Rows.Count);
+            reason ??= reply.Reason;
+        }
+        LogFiles.Result(key,reply.Status,path,string.Join(refused == null ? " " : LogLine.FactSeparator, new[]{variant,pair,reason}.Where(v=>!string.IsNullOrEmpty(v))));
+        if (refused == null) return;
+        foreach (var row in refused.Rows)
+            LogFiles.Result(key, LogLine.NotChanged, row == null ? "" : LogPath(row.Path, row.Notice), refused.Id);
+    }
+    private static string LogPath(string path, string? notice, bool mute = false) {
+        try { return HostApi.NoticePath(path, notice, mute); }
+        catch (ArgumentException) { return ""; }
     }
 }

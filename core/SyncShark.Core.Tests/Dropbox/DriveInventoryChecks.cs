@@ -17,12 +17,12 @@ internal static class DriveInventoryChecks
     internal const string Document = "application/vnd.google-apps.document";
     internal static object Item(string id, string name, string mimeType = "text/plain", string parent = "parent", string? hash = null) =>
         new { id, name, mimeType, parents = new[] { parent }, trashed = false, version = "1", size = "4",
-            modifiedTime = "2026-01-01T00:00:01.123Z", sha256Checksum = hash ?? new string('A', 64) };
+            modifiedTime = "2026-01-01T00:00:01.123Z", md5Checksum = hash ?? new string('A', 32) };
     internal static string Page(object[] files, string? next = null) => next == null
         ? JsonSerializer.Serialize(new { files, incompleteSearch = false })
         : JsonSerializer.Serialize(new { files, incompleteSearch = false, nextPageToken = next });
 
-    public static Task Run() => Check.All([new(nameof(Facts), Facts), new(nameof(Walk), Walk), new(nameof(Stopped), Stopped), new(nameof(ListedTwice), ListedTwice),
+    public static Task Run() => Check.All([new(nameof(Facts), Facts), new("MD5 checksum without SHA-256", Checksum), new(nameof(Walk), Walk), new(nameof(Stopped), Stopped), new(nameof(ListedTwice), ListedTwice),
         new("Renamed document", () => Renamed(false, false)), new("Renamed document with a PC file at its old place", () => Renamed(false, true)),
         new("Renamed file without a checksum", () => Renamed(true, true)), new(nameof(StaysIgnored), StaysIgnored), new(nameof(RenamedBeforeTheFirstSyncEnds), RenamedBeforeTheFirstSyncEnds),
         ..from moved in new[] { "B/x", "A/y" } from checksum in new[] { false, true } select new Check($"Retry at the old place of {moved}, {(checksum ? "version" : "checksum")} missing", () => RetryOldPlace(moved, !checksum)),
@@ -34,9 +34,11 @@ internal static class DriveInventoryChecks
         ..from service in new[] { "dropbox", global::SyncShark.Dropbox.Connections.GoogleService } from range in new[] { null, "A" }
           select new Check($"Ignored unread item, another listed at its place: {service}, {range ?? "whole pair"}", () => IgnoredUnread(service, range, false)),
         new("Ignored unread item, the same item with another reason: Google Drive, A", () => IgnoredUnread(global::SyncShark.Dropbox.Connections.GoogleService, "A", true)),
-        .. Unread(),
+        .. Unread(), new(nameof(RefusedContent), RefusedContent),
+        ..from status in new[] { HttpStatusCode.Forbidden, HttpStatusCode.TooManyRequests } select new Check($"Access refused with {status} at the end of a file", () => RefusedAccess(status)),
+        ..from turn in new[] { 1, 2, 3, 5 } select new Check($"Incomplete answer {turn} about the pair's folder", () => IncompleteRoot(turn)),
         new(nameof(FreshAccess), FreshAccess), new("Bad child at root", () => BadChild(true)), new("Bad child below root", () => BadChild(false)),
-        ..from fault in new[] { "network", "service", "rateLimitExceeded", "userRateLimitExceeded", "denied", "missing", "malformed", "twins" }
+        ..from fault in new[] { "network", "service", "rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "denied", "missing", "malformed", "twins" }
           select new Check(fault, () => RepairListing(fault))]);
 
     private static string RequestKey(Uri uri) => uri.Segments.Last() == "files" ? SignInChecks.Query(uri)["q"].Split('\'')[1] : uri.Segments.Last();
@@ -124,17 +126,32 @@ internal static class DriveInventoryChecks
                 new { id = "c", name = "NoSum", parents = new[] { "parent" }, trashed = false, mimeType = "text/plain",
                     size = "4", version = "1", modifiedTime = "2026-01-01T00:00:01Z" },
                 new { id = "d", name = "NoVersion", parents = new[] { "parent" }, trashed = false, mimeType = "text/plain",
-                    size = "4", sha256Checksum = new string('A', 64), modifiedTime = "2026-01-01T00:00:01Z" }]))));
+                    size = "4", md5Checksum = new string('A', 32), modifiedTime = "2026-01-01T00:00:01Z" }]))));
         var pair = Pair() with { Rules = new([], [new(IgnoreRule.KindName.FileExtension, ".tmp")]) };
         var reader = new DriveApi(http).Bind(Account, Access, Settings, Pending, Empty)(pair).Reader;
         var rows = new Dictionary<string, RemoteFacts>();
         await foreach (var page in reader.ChildrenAsync("/", default))
             foreach (var entry in page.Entries) { calls++; rows.Add(entry.Path, entry.Facts!); }
         Check.Require(calls == 6 && rows["/File"] is { Size: 4, Modified: 1767225601, Rev: not null } file &&
-            file.Id == Account + ":x" && file.Hash == new string('a', 64) && rows["/NoSum"].Size == -1 && rows["/Bad"].Size == -1 && rows["/Link"].Size == -1 &&
+            file.Id == Account + ":x" && file.Hash == new string('a', 32) && rows["/NoSum"].Size == -1 && rows["/Bad"].Size == -1 && rows["/Link"].Size == -1 &&
             rows.ContainsKey("/" + RelativePaths.StoredPart("?:a%0041", "b")), "Failed metadata, unsupported kind or escaped leaf");
         Check.Require(new[] { "/NoSum", "/Bad", "/Link" }.All(path => rows[path].Rev == nameof(TextKey.FailDriveUnsupported)) && rows["/NoVersion"] is { Size: -1, Rev: null },
             "What Drive cannot give looks like what could not be read");
+    }
+
+    // A file Google gives an MD5 checksum for, and no SHA-256, is an ordinary file.
+    private static async Task Checksum()
+    {
+        var sum = Convert.ToHexString(System.Security.Cryptography.MD5.HashData("md5"u8));
+        using var http = new HttpClient(new ReplyWire((request, _) => request.RequestUri!.Segments.Last() == "root"
+            ? Json(DriveApiChecks.Root) : Json(Page([new { id = "md5", name = "Md5", parents = new[] { "parent" }, trashed = false, mimeType = "text/plain",
+                size = "3", version = "1", modifiedTime = "2026-01-01T00:00:01Z", md5Checksum = sum }]))));
+        var reader = new DriveApi(http).Bind(Account, Access, Settings, Pending, Empty)(Pair()).Reader;
+        var rows = new Dictionary<string, RemoteFacts>();
+        await foreach (var page in reader.ChildrenAsync("/", default))
+            foreach (var entry in page.Entries) rows.Add(entry.Path, entry.Facts!);
+        Check.Require(rows["/Md5"] is { Size: 3, Id: var id } file && id == Account + ":md5" && file.Hash == sum.ToLowerInvariant() &&
+            file.Rev != nameof(TextKey.FailDriveUnsupported), "A file with an MD5 checksum and no SHA-256 was not an ordinary file");
     }
 
     // One item is listed at two places when it moves during the walk.
@@ -196,7 +213,7 @@ internal static class DriveInventoryChecks
         });
     }
 
-    private static readonly string Sum = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("data"u8));
+    private static readonly string Sum = Convert.ToHexString(System.Security.Cryptography.MD5.HashData("data"u8));
 
     // A pair whose Drive side is the fake wire. A listing gives what files answers for a folder ID; a new Position tells of a change in the Drive.
     private sealed class Wired(Convergence.PcUser pc, PairDef pair, Db db, FakeTimeProvider clock, Func<string, object[]> files) : IAsyncDisposable
@@ -213,6 +230,9 @@ internal static class DriveInventoryChecks
         internal int? Read;
         internal readonly List<string> Loaded = [];
         internal Func<string, (string Parent, string Content)> Content = _ => ("A", "news");
+        internal Func<string, bool> Refuses = _ => false; // The content of a file.
+        internal Func<string> Root = () => DriveApiChecks.Root;
+        internal Func<Task<string>> Opened = () => Access(default);
         internal PairRules Rules => db.Pairs.Find(pair.Id)!.Rules;
         internal string At(string name) => pc.At("pair/" + name);
         internal ItemRow? Find(string name) => db.Pairs.Find(pair.Id, PathNames.Key(name));
@@ -238,8 +258,9 @@ internal static class DriveInventoryChecks
         private void Connect()
         {
             log = new(line => { if (line.Split(LogLine.FieldSeparator) is [LogLine.StageKind, nameof(TextKey.StageRepair), .., LogLine.EndedOutcome]) Scans++; });
-            http = new HttpClient(new ReplyWire((request, _) => Json(Reply(request.RequestUri!))));
-            drive = new DriveApi(http).Bind(Account, Access, Settings, Pending, db.Observed.RemoteRowsAsync)(pair);
+            http = new HttpClient(new ReplyWire((request, _) => request.RequestUri is { Query: "?alt=media" } uri && Refuses(uri.Segments.Last())
+                ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)) : Json(Reply(request.RequestUri!))));
+            drive = new DriveApi(http).Bind(Account, _ => Opened(), Settings, Pending, db.Observed.RemoteRowsAsync)(pair);
             volume = new(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false, Walks = 1 };
         }
 
@@ -269,7 +290,7 @@ internal static class DriveInventoryChecks
         {
             switch (RequestKey(uri))
             {
-                case "root": return DriveApiChecks.Root;
+                case "root": return Root();
                 case "startPageToken": Listed++; Read = Position; return $$"""{"startPageToken":"p{{Position}}"}""";
                 case "changes": return SignInChecks.Query(uri)["pageToken"] == $"p{Position}" ? $$"""{"changes":[],"newStartPageToken":"p{{Position}}"}"""
                     : $$"""{"changes":[{"fileId":"nosum"}],"newStartPageToken":"p{{Position}}"}""";
@@ -306,6 +327,79 @@ internal static class DriveInventoryChecks
             await db.DisposeAsync();
             pc.Dispose();
         }
+    }
+
+    // Google gives the content of one file to nobody: its notice, the growing waits, and the other file comes.
+    private static async Task RefusedContent()
+    {
+        await using var f = await Wired.Open(OneSidePolicy.KeepEverything, _ => [Item("new", "new", hash: Sum), Item("good", "good", hash: Sum)]);
+        f.Content = _ => ("parent", "data");
+        var refused = true;
+        f.Refuses = id => id == "new" && refused;
+        await f.Session(async (_, settle) =>
+        {
+            await settle("the refused file was tried", () => f.Find("new")?.Tries > 0 && f.Find("good")?.Base != null);
+            var told = await f.Db.Notices.NoticesAsync(f.Pair.Id, default).SingleAsync();
+            Check.Require(told is { Path: "new", Error: CannotRead } && told.NextTryMs < long.MaxValue, "Refused content was told as " + told);
+            PressedRetryCheck.PassMonth(f.Clock);
+            await settle("the file was tried again, and its next wait counts that try", () => f.Find("new")?.Tries > told.Tries);
+            refused = false;
+            PressedRetryCheck.PassMonth(f.Clock);
+            await settle("the file came", () => f.Find("new")?.Base != null);
+            Check.Require(File.ReadAllText(f.At("new")) == "data" && !await f.Db.Notices.NoticesAsync(f.Pair.Id, default).AnyAsync(), "The file came with its notice or with other content");
+        });
+    }
+
+    // The content has come, and the renewal of the access for its last look is refused or meets a limit, twice. That is no refusal of the file:
+    // after a limit it only waits, else its download counts as broken until the next try.
+    private static async Task RefusedAccess(HttpStatusCode status)
+    {
+        await using var f = await Wired.Open(OneSidePolicy.KeepEverything, _ => [Item("new", "new", hash: Sum)]);
+        var bodies = 0;
+        var refused = 0;
+        f.Content = _ => ("parent", "data");
+        f.Opened = () =>
+        {
+            if (f.Loaded.Count == bodies || refused == 2) return Access(default);
+            bodies = f.Loaded.Count;
+            refused++;
+            throw new HttpRequestException(Text.Get(TextKey.GoogleUnavailable), null, status);
+        };
+        var told = new HashSet<string>();
+        await f.Session((_, settle) => settle("the file came", () =>
+        {
+            if (f.Db.Pairs.VisibleNotice(f.Pair.Id, "new")?.LastError is { } note) told.Add(SavedNotice.Read(note).Reason!);
+            return f.Find("new")?.Base != null;
+        }));
+        Check.Require(refused == 2 && f.Loaded.Count == 3 && File.ReadAllText(f.At("new")) == "data", $"Setup: {refused} refusals and {f.Loaded.Count} contents");
+        string[] right = status == HttpStatusCode.TooManyRequests ? [] : [nameof(TextKey.DownloadIncomplete)];
+        Check.Require(told.SetEquals(right), "The account's refusal was told as " + string.Join(", ", told));
+    }
+
+    // One answer about the pair's own folder lacks what is needed, or has an odd kind at the check after the listing. The pair goes on.
+    private static async Task IncompleteRoot(int turn)
+    {
+        object[] files = [Item("good", "good", hash: Sum)];
+        await using var f = await Wired.Open(OneSidePolicy.KeepEverything, _ => files);
+        f.Content = _ => ("parent", "data");
+        await f.Session((_, settle) => settle("the pair synced", () => f.Find("good")?.Base != null));
+        files = turn == 5 ? [Item("new", "new", hash: Sum)] : [.. files, Item("new", "new", hash: Sum)];
+        f.Position++;
+        var asked = 0;
+        f.Root = () =>
+        {
+            var call = ++asked;
+            if (call == turn) return turn == 5 ? """{"id":"parent","mimeType":"text/plain","capabilities":{"canListChildren":true}}""" : """{"id":"parent"}""";
+            if (turn == 5 && call == 6)
+                Check.Require(File.Exists(f.At("good")) && f.Find("good")?.Remote != null, "A rejected listing deleted the old file and its row");
+            return DriveApiChecks.Root;
+        };
+        await f.Session((_, settle) => settle("the new file came", () =>
+        {
+            Check.Require(f.Db.Pairs.Find(f.Pair.Id)!.LastError == null, "One incomplete answer stopped the pair: " + f.Db.Pairs.Find(f.Pair.Id)!.LastError);
+            return f.Find("new")?.Base != null;
+        }));
+        Check.Require(asked > turn, $"Setup: Google was asked {asked} times about the folder");
     }
 
     // The PC spells the name of the two items in its own way.
@@ -414,7 +508,7 @@ internal static class DriveInventoryChecks
         f.Position++;
         await f.Session(async (loop, settle) => {
             await settle("the file was held below an unread folder", () => f.Find("B/x")?.Tries > 0 && f.Find("A") is { Remote.Size: -1, Tries: > 0 } && f.Find("A/x") is { Remote.Size: -1 });
-            a = replaced ? [Item("new", "x", parent: "A", hash: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("news"u8)))] : [];
+            a = replaced ? [Item("new", "x", parent: "A", hash: Convert.ToHexString(System.Security.Cryptography.MD5.HashData("news"u8)))] : [];
             var (_, unread) = await f.Db.Pairs.RetryAsync(f.Pair.Id, "A", default);
             var before = readB;
             loop.Retry([unread!]);
@@ -468,7 +562,7 @@ internal static class DriveInventoryChecks
     private static async Task RenamedBeforeTheFirstSyncEnds()
     {
         var name = "Plan";
-        var blocked = new { id = "blocked", name = "Blocked", parents = new[] { "parent" }, trashed = false, mimeType = "text/plain", size = "4", sha256Checksum = Sum };
+        var blocked = new { id = "blocked", name = "Blocked", parents = new[] { "parent" }, trashed = false, mimeType = "text/plain", size = "4", md5Checksum = Sum };
         await using var f = await Wired.Open(OneSidePolicy.MatchExactly, _ => [Item("plan", name, Document), blocked], "Plan", "Blocked");
         await f.Session((_, settle) => settle("both items were tried", () => f.Find("Plan")?.Tries > 0 && f.Find("Blocked")?.Tries > 0));
         Check.Require(f.Rules.FirstSyncs.Count == 1, "Setup: the first sync ended");
@@ -484,7 +578,7 @@ internal static class DriveInventoryChecks
         object[] a = [Item("x", "x", parent: "A", hash: Sum)], b = [];
         await using var f = await SyncedInA(() => a, () => b);
         var (parent, name) = (PathNames.Parent(moved), PathNames.Name(moved));
-        object now = unsupported ? Item("x", name, parent: parent, hash: "") : new { id = "x", name, parents = new[] { parent }, trashed = false, mimeType = "text/plain", size = "4", sha256Checksum = Sum };
+        object now = unsupported ? Item("x", name, parent: parent, hash: "") : new { id = "x", name, parents = new[] { parent }, trashed = false, mimeType = "text/plain", size = "4", md5Checksum = Sum };
         if (parent == "A") a = [now]; else (a, b) = ([], [now]);
         f.Position++;
         await f.Session(async (loop, settle) => {
@@ -525,10 +619,10 @@ internal static class DriveInventoryChecks
 
         private static object Shown(Thing t) => t.Content == null
             ? new { id = t.Id, name = t.Name, parents = new[] { t.Parent }, mimeType = Folder, trashed = false, capabilities = new { canListChildren = t.Fault != Fault.Closed } }
-            : t.Fault == Fault.Version ? new { id = t.Id, name = t.Name, parents = new[] { t.Parent }, mimeType = "text/plain", trashed = false, size = "4", sha256Checksum = SumOf(t.Content) }
+            : t.Fault == Fault.Version ? new { id = t.Id, name = t.Name, parents = new[] { t.Parent }, mimeType = "text/plain", trashed = false, size = "4", md5Checksum = SumOf(t.Content) }
             : Item(t.Id, t.Name, parent: t.Parent, hash: t.Fault == Fault.Checksum ? "" : SumOf(t.Content));
 
-        private static string SumOf(string content) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
+        private static string SumOf(string content) => Convert.ToHexString(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
 
         internal void Change(string id, Func<Thing, Thing> to) { drive[drive.FindIndex(t => t.Id == id)] = to(drive.Single(t => t.Id == id)); f.Position++; }
         internal void Add(Thing thing) { drive.Add(thing); f.Position++; }

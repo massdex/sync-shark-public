@@ -44,7 +44,7 @@ internal static class ModuleEdges
     private static bool Reader(string module, string name, string file = "") => module switch
     {
         "Act" => name is "RootIdAsync" or "ReadOneAsync" or "Clock" or "DownloadAsync" or "LastDeletionAsync" or "NewHash" or "ChildrenAsync" or "WithTransferAsync" || file == "ActivityFolder.cs" && name is "ContinueAsync" or "WaitForChangeAsync",
-        "Repair" => name is "ValidateListing" or "ListAsync" or "ReadOneAsync" or "RootIdAsync" or "ChildrenAsync",
+        "Repair" => name is "For" or "ValidateListing" or "ListAsync" or "ReadOneAsync" or "RootIdAsync" or "ChildrenAsync",
         "Host" => name is "RootIdAsync" or "ChildrenAsync" || (file, name) == ("HostProviders.cs", "ForObserver"),
         "RemoteFeed" => name is "RootIdAsync" or "ContinueAsync" or "WaitForChangeAsync", "Loop" => name is "Clock" or "RootIdAsync" or "ContinueAsync", _ => module is "Dropbox" or "Contracts"
     };
@@ -62,7 +62,7 @@ internal static class ModuleEdges
     // The recorder keeps its open sessions in a field, so it names their type outside its two methods as well.
     private static bool LocalListing(string from, string type, string name, bool member, string file, SyntaxNode? site) =>
         site != null && (from, file, site.FirstAncestorOrSelf<MethodDeclarationSyntax>()?.Identifier.ValueText) switch {
-            ("LocalFeed", "VolumeFeed.cs", "WalkFolders") => true,
+            ("LocalFeed", "PageObserver.cs", "WalkFolders") => true,
             ("Android.Storage", "ObservationRecorder.cs", var method) => !member || (method, name) is ("List", "OpenRepairAsync" or "AddLocalAsync") or ("Record", "AddLocalAsync" or "MergeAsync"),
             _ => false } && (type, name) switch {
             ("IObservedStore", "OpenRepairAsync") => site.Parent?.Parent is InvocationExpressionSyntax { ArgumentList.Arguments: [_, { NameColon: null } first, { NameColon: null } range, ..] } && first.Expression.IsKind(SyntaxKind.FalseLiteralExpression)
@@ -117,13 +117,13 @@ internal static class ModuleEdges
         }
         if (to == "LocalFeed" && type == "CloudFiles") return (from is "Host" or "Loop" or "Repair" or "Act") && (!member || CloudAccess(from, name));
         if (from == "Host" && file == "Render.cs" && to == "LocalFeed" && type == "LocalStat") return !member || name == "Read";
-        if (to == "Store" && type == "IObservedStore") return (from is "Act" or "Loop" or "Repair" or "LocalFeed" or "RemoteFeed") && (!member || Observed(from, name) || LocalListing(from, type, name, member, file, site)) || from == "Host" && (!member || file is ("Render.cs" or "NoticeLists.cs") && name is "SubtreeAsync" or "OnlineOnlyListAsync") || (from, file, name) == ("Act", "Actor.Unread.cs", "ApplyLocalAsync");
+        if (to == "Store" && type == "IObservedStore") return (from is "Act" or "Loop" or "Repair" or "LocalFeed" or "RemoteFeed") && (!member || Observed(from, name) || LocalListing(from, type, name, member, file, site)) || from == "Host" && (!member || file is ("Render.cs" or "NoticeLists.cs") && name is "SubtreeAsync" or "OnlineOnlyListAsync" || (file, name) == ("GoogleAccounts.cs", "RemoteRowsAsync")) || (from, file, name) == ("Act", "Actor.Unread.cs", "ApplyLocalAsync");
         return from switch
         {
             "Act" => to == "Store" && type is "IBaseStore" or "Recorded" or "RecordKind" || to == "LocalFeed" && type is "LocalStat" or "LocalWalk" or "WalkBatch" or "LocalNative" or "HeldInfo" || to == "LocalFeed" && (type == "DriveIdentity" && (!member || name == "ToExtendedWindowsPath") || file == "LocalWrites.cs" && (type, name) is ("DriveIdentity", "Open" or "Read") or ("DirectoryIdentity", "FileId" or "FileIdHigh" or "VolumeSerialNumber")),
             "Repair" => to == "Store" && type == "IRepairSession", "LocalFeed" => to == "Store" && LocalListing(from, type, name, member, file, site),
             "Loop" => to is "Repair" or "RemoteFeed" || to == "Decide" && type is "Decider" or "DecideInput" or "RenameChecks" || to == "Act" && type == "Actor" || to == "Store" && (type is "Db" or "IPairStore" or "DueBatch" or "MoveMatch" or "DirtyKey" or "RecordKind" || type == "IBaseStore" && !member),
-            "Host" => to is "Dropbox" or "Shared" || to == "Decide" && type == "RenameChecks" || to == "Loop" && type is "PairLoop" or "PairStatus" || to == "Act" && (type is "ActivityFolder" or "DeviceStore" || type == "LocalWrites" && file == "Host.cs" && (!member || name == ".ctor") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("NoticeLists.cs", "BoundHash")) || type == "StageSweep" && file == "Host.cs" && (!member || name == "RecycleAsync") || type == "DownloadNote" && file == "Host.cs" && (!member || name == "Clear")) || to == "LocalFeed" && type == "VolumeFeed" || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Notices" or "Observed" or "FixWindowsNames" or "AppSettings" or "SetAppSettingsAsync" or "OpenExistingAsync" || name == "PruneRecoveryAsync" && file is "Host.cs" or "HostApi.cs") || type is "IPairStore" or "Notice"),
+            "Host" => to is "Dropbox" or "Shared" || to == "Decide" && type == "RenameChecks" || to == "Loop" && type is "PairLoop" or "PairStatus" || to == "Act" && (type is "ActivityFolder" or "DeviceStore" || type == "LocalWrites" && file == "Host.cs" && (!member || name == ".ctor") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("NoticeLists.cs", "BoundHash")) || type == "StageSweep" && file == "Host.cs" && (!member || name == "RecycleAsync") || type == "DownloadNote" && file == "Host.cs" && (!member || name == "Clear")) || to == "LocalFeed" && type == "VolumeFeed" || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Notices" or "Observed" or "FixWindowsNames" or "AppSettings" or "OpenExistingAsync" || name == "PruneRecoveryAsync" && file is "Host.cs" or "HostApi.cs") || type is "IPairStore" or "Notice" || type == "AppSettingsEdits" && name == "SetAppSettingsAsync"),
             "Cli" => to == "Shared", _ => false
         };
     }
@@ -180,6 +180,8 @@ internal static class ModuleEdges
             if (!Allowed("Host", "Google", type, member, true, "GoogleAccounts.cs") ||
                 Allowed("Host", "Google", type, member, true, "Commands.cs") || Allowed("Dropbox", "Google", type, member, true, "GoogleAccounts.cs") ||
                 Allowed("Host", "Google", type, "SendAsync", true, "GoogleAccounts.cs")) faults.Add($"Google boundary: {type}.{member}");
+        if (!Allowed("Host", "Store", "IObservedStore", "RemoteRowsAsync", true, "GoogleAccounts.cs") || Allowed("Host", "Store", "IObservedStore", "RemoteRowsAsync", true, "Commands.cs"))
+            faults.Add("Google Drive row lookup ownership");
         if (!CloudAccess("Act", "CfExecute") || CloudAccess("Host", "CfExecute") || CloudAccess("LocalFeed", "CfHydratePlaceholder") ||
             !CloudAccess("Host", "Register") || CloudAccess("Act", "Register") || !CloudAccess("Loop", "Binding") || !CloudAccess("Repair", "Binding") ||
             !Reader("Act", "ReadOneAsync") || Reader("Host", "ReadOneAsync") || !Reader("Host", "ChildrenAsync") || !Observed("Loop", "ForgetLocalCursorAsync") || Observed("Repair", "PinnedAncestorAsync") ||

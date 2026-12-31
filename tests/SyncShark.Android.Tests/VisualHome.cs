@@ -30,7 +30,6 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
         // One line, because a word that is broken in two would still be there to its end.
         await Ready(() => Text(main.GetString(Resource.String.health_title)) is TextView { LineCount: 1 } health && Fits(health) && Id(Resource.Id.home_health_summary) is TextView summary && Fits(summary),
             "the heading of Health Check and what stands beside it");
-        await LongBar();
         await Capture("home-empty", () => Text(ClientText.Get(ClientKey.EmptyPairs)) is TextView advisory &&
             advisory.Id==Resource.Id.home_headline && advisory.ContentDescription==advisory.Text &&
             advisory.Layout is { LineCount: > 0 } layout && Enumerable.Range(0,layout.LineCount).All(i=>layout.GetEllipsisCount(i)==0) &&
@@ -39,24 +38,13 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
             Id(Resource.Id.home_pair_picker)==null && Id(Resource.Id.home_pair_name)==null && Id(Resource.Id.home_health_toggle)!=null);
     }
 
-    // The bar with the title of the folder page: at 1.5 it needs two lines, and both stand inside the bar.
-    private async Task LongBar()
-    {
-        var title = ClientText.Get("DropboxFolderBrowserTitle");
-        string? before = null;
-        runner.RunOnMainSync(() => { before = main.Title; main.Title = title; });
-        try {
-            await Ready(() => Text(title) is TextView line && Fits(line) && Whole(line), "the title is whole");
-        } finally { runner.RunOnMainSync(() => main.Title = before); }
-    }
-
     // Every line of the text is there to its end and inside its view.
     internal static bool Fits(TextView text) => text.Layout is { LineCount: > 0 } layout && layout.GetLineEnd(layout.LineCount-1)==text.Text!.Length &&
         layout.Height<=text.Height-text.CompoundPaddingTop-text.CompoundPaddingBottom && Enumerable.Range(0,layout.LineCount).All(i=>
             layout.GetEllipsisCount(i)==0 && layout.GetLineMax(i)<=text.Width-text.CompoundPaddingLeft-text.CompoundPaddingRight);
 
     // The status card has a fixed height, so a part that does not fit would be cut.
-    private bool Whole(View part)
+    internal static bool Whole(View part)
     {
         using var bounds=new global::Android.Graphics.Rect();
         return part.GetGlobalVisibleRect(bounds) && bounds.Height()==part.Height && bounds.Width()==part.Width;
@@ -118,6 +106,7 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
         await host.Store.Pairs.SetPairErrorAsync(id,nameof(TextKey.FailRootChanged),default);
         await ScreensTests.RefreshPairs(runner,main);
         await Frames("attention", null);
+        await WorkFrames(palette, Seen!);
         foreach(var pair in new[]{id,resting}) {
             await host.Store.Pairs.RemoveAsync(pair,default);
             host.Accounts.Remove(pair);
@@ -125,6 +114,36 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
         File.Delete(target);
         await ScreensTests.RefreshPairs(runner,main);
         await Ready(() => main.Pairs.Count == 0 && Id(Resource.Id.home_pair_picker) == null, "empty after removing both pairs");
+    }
+
+    // A first sync from the reading to the copying, for the chosen pair and beside a second busy pair. With All Pairs the form of a pair that reads both sides fills the card, so the end of the card has a picture of its own.
+    private async Task WorkFrames(ThemeMode palette, PairInfo live)
+    {
+        var reading=PairCardTests.Reading();
+        var one=reading with {RepairLocalRows=251300,RepairLocalComplete=true};
+        var compare=one with {Kind=PairActivityKind.Compare,RepairRemoteRows=1463000,RepairRemoteComplete=true};
+        // Serve supplies the status, but Home still reads each pair's history from the fixture host.
+        var upload=PairCardTests.Busy(main.Pairs.Single(p=>p.Definition.Name==Resting),new(PairActivityKind.Upload,Side.Local,Side.Remote,ItemCount:2));
+        foreach(var (state,activity) in new[]{("read-both",reading),("read-one",one),("compare",compare),
+            ("repair-folder",reading with {RepairFirstSync=null,RepairFolder="Projects"}),
+            ("read-wait",reading with {Kind=PairActivityKind.WaitForDropbox,RetryAtUtc=DateTimeOffset.UtcNow.AddHours(1)}),
+            ("copy",new PairActivityInfo(PairActivityKind.Download,Side.Remote,Side.Local,ItemCount:3,PlannedChanges:251000,ProcessedChanges:2140,RepairStartedAtUtc:reading.RepairStartedAtUtc))})
+            await PairCardTests.Serve(runner,[PairCardTests.Busy(live,activity),upload],null,async()=>{
+                View? Picker()=>main.Page.FindViewById(Resource.Id.home_pair_picker);
+                foreach(var scope in new[]{ClientText.Get(ClientKey.AllPairs),Folder}) {
+                    var name=$"home-{(scope==Folder?"selected":"all")}-{palette}-{state}";
+                    await Ready(()=>Seen?.Activity==activity && Picker()?.IsShown==true,name);
+                    bool other=false; runner.RunOnMainSync(()=>other=Picker()!.TooltipText!=scope);
+                    if(other) ShellNavigationTests.Pick(runner,Picker,scope);
+                    foreach(var end in new[]{false,true}) {
+                        bool Painted()=>main.HasWindowFocus && Top==main.Window!.DecorView && Picker()?.TooltipText==scope && !main.Page.IsLayoutRequested;
+                        await Ready(Painted,name);
+                        runner.RunOnMainSync(()=>{var card=main.Page.FindViewById<ScrollView>(Resource.Id.home_viewport)!;card.ScrollTo(0,end?card.GetChildAt(0)!.Height:0);});
+                        using var shot=await Settled(name+(end?"-end":""),Painted);
+                        Save(shot,name+(end?"-end":""));
+                    }
+                }
+            });
     }
 
     private const string Resting = "Resting";
@@ -180,21 +199,24 @@ internal sealed class VisualHome(Instrumentation runner, Main main, string profi
             expected.Bitmap!.SameAs(mark.Bitmap),"Home fin size and state");
         Check.Require(card.Height==height && main.Page.GetChildAt(1)!.Top==card.Bottom+((ViewGroup.MarginLayoutParams)card.LayoutParameters!).BottomMargin &&
             Id(Resource.Id.home_headline) is TextView { LineCount: 1 } headline && headline.Text==headlineText && headline.ContentDescription==headlineText,"fixed summary bounds and headline");
-        var bar=Id(Resource.Id.home_progress) as ProgressBar;
-        // Both views compare their bar with this name, so without it a missing bar would pass.
+        var bar=Id(Resource.Id.home_line_progress) as ProgressBar;
+        // Both views have a bar only with this name, so without it a missing bar would pass.
         Check.Require(!live || summary?.ProgressName!=null,"an operation with a known total has its progress");
         if(single) {
             Check.Require(Id(Resource.Id.home_line_name)==null && (Id(Resource.Id.home_pair_name) as TextView)?.Text==Folder,"the chosen pair has its own line");
             var side=live?upload?ClientText.Format(ClientKey.HomeNow,phone,ClientText.Get(ClientKey.Dropbox)):ClientText.Get(ClientKey.Dropbox):null;
-            var fact=pair.ProblemText ?? (live?string.Join(main.GetString(Resource.String.row_separator),new[]{side,summary!.ProgressText}.Where(part=>part!=null)):null);
+            var fact=pair.ProblemText ?? (live?string.Join(main.GetString(Resource.String.row_separator),new[]{side,summary!.Note,summary.Reason,summary.ProgressText}.Where(part=>part!=null)):null);
             Check.Require((Id(Resource.Id.home_fact) as TextView)?.Text==fact && (Id(Resource.Id.home_fact_opens)!=null)==(pair.ProblemText!=null),"scoped problem, direction and count");
-            Check.Require(bar?.ContentDescription==summary?.ProgressName && (bar==null || !bar.Indeterminate && bar.Progress==(int)summary!.Percent),"determinate progress");
+            Check.Require((Id(Resource.Id.home_running) as TextView)?.Text==summary?.Running,"the time only of a first sync or a Repair");
+            Check.Require((bar!=null)==(summary?.ProgressName!=null) && (bar==null || !bar.Indeterminate && bar.Progress==(int)summary!.Percent),"determinate progress");
         } else {
-            Check.Require(bar==null && Id(Resource.Id.home_pair_name)==null,"All pairs has one line for each pair");
+            Check.Require(Id(Resource.Id.home_pair_name)==null,"All pairs has one line for each pair");
             var lines=UiWait.Tree(card).Where(v=>v.Id==Resource.Id.home_pairs).Cast<ViewGroup>().Single();
             string? Part(int line,int part)=>lines.GetChildAt(line)!.FindViewById<TextView>(part)!.Text;
-            Check.Require(lines.ChildCount==2 && Part(0,Resource.Id.home_line_name)==Folder && Part(0,Resource.Id.home_line_word)==word &&
+            Check.Require(lines.ChildCount==2 && (live?Part(0,Resource.Id.home_line_name)==summary!.Headline && Part(0,Resource.Id.home_line_pair_name)==Folder:
+                    Part(0,Resource.Id.home_line_name)==Folder && Part(0,Resource.Id.home_line_word)==word) &&
                 Part(1,Resource.Id.home_line_name)==Resting && Part(1,Resource.Id.home_line_word)==ClientText.Get(ClientKey.PausedState),"name and status word of each pair, in order");
+            Check.Require(!live || Part(0,Resource.Id.home_fact)==string.Join(main.GetString(Resource.String.row_separator),new[]{summary!.Note,summary.Reason,summary.ProgressText}.Where(part=>part!=null)),"the item and the count of a line");
             var progress=lines.GetChildAt(0)!.FindViewById<ProgressBar>(Resource.Id.home_line_progress)!;
             Check.Require((progress.Visibility==ViewStates.Visible)==(summary?.ProgressName!=null) && Enumerable.Range(0,lines.ChildCount).All(i=>Whole(lines.GetChildAt(i)!)),"a bar only for a known total, and whole lines");
         }

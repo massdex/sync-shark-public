@@ -42,14 +42,14 @@ internal sealed class VisualTour(Instrumentation runner, Main main, string profi
         await Tap(() => Text(Leaf), "Activity event");
         await Capture("activity-details", () => Text(ClientText.Get(ClientKey.ActivityOutcome)) != null); Back();
         await Tap(() => Id(Resource.Id.tab_settings), "Settings tab");
-        await Capture("settings", () => main.IsSettings && Text(main.GetString(Resource.String.dropbox_accounts)) != null);
+        await Capture("settings", () => main.IsSettings && Text(main.GetString(Resource.String.dropbox_accounts)) != null && Bin(ClientKey.RecoveryBinTitle) != null);
         await CaptureOpened("settings-theme", () => Text(ClientText.Get(ClientKey.ThemeChoice)));
         await CaptureOpened("settings-background", () => Text(main.GetString(Resource.String.background_setup)));
         // The row stands there at once, but opens nothing until it has the saved number.
-        await CaptureOpened("settings-bin-days", () => Text(ClientText.Get(ClientKey.BinDays))?.Parent?.Parent is View { Enabled: true } row ? row : null);
+        await CaptureOpened("settings-bin-days", () => Bin(ClientKey.KeepFilesFor)?.Parent?.Parent as View);
         await Tap(() => Named(ClientText.Get(ClientKey.Notices)), "Notices bell");
         await Capture("notices", () => Id(Resource.Id.notice_filter)?.Enabled == true && Text("blocked")!=null &&
-            Views.OfType<TextView>().Any(v=>v.Id==Resource.Id.row_pair && v.Text=="samples") && Id(Resource.Id.notice_bulk)?.ContentDescription==string.Format(main.GetString(Resource.String.bulk_actions), 1));
+            Views.OfType<TextView>().Any(v=>v.Id==Resource.Id.row_pair && v.Text=="samples") && Id(Resource.Id.notice_bulk)?.ContentDescription==string.Format(main.GetString(Resource.String.bulk_menu), 1));
         await Tap(() => Id(Resource.Id.notice_filter), "Notices filter");
         await Capture("notices-filter", () => Text(ClientText.Get(ClientKey.AllPairs)) != null);
         await Tap(() => Text(ClientText.Get(ClientKey.Pair)), "pair choices");
@@ -113,6 +113,10 @@ internal sealed class VisualTour(Instrumentation runner, Main main, string profi
         // The editor names the account whose folders the next page shows; that page has no line below its title.
         await Ready(() => pair.HasWindowFocus && Chosen() != null, "the pair editor names the chosen account");
         await Tap(() => Named(ClientText.Format(ClientKey.ChangeFolderSpoken, ClientText.Get(ClientKey.Dropbox))), "open selected account");
+        // Only the folder page has this title and its own bar, with Up and the bell instead of Main's logo and device choice.
+        var title = ClientText.Get(ClientKey.DropboxFolderBrowserTitle);
+        await Ready(() => Text(title) is TextView line && line.Parent is View bar && bar.Id == Resource.Id.screen_bar &&
+            line.LineCount == (profile == "large" ? 2 : 1) && VisualHome.Fits(line) && VisualHome.Whole(line), "the title is whole");
         await Capture("account-selected", () => string.IsNullOrEmpty(pair.SupportActionBar!.Subtitle) && Text(Folder) != null && Id(Resource.Id.folder_new)?.Enabled == true);
         runner.RunOnMainSync(() => {
             var primary = Google.Android.Material.Color.MaterialColors.GetColor(page, Resource.Attribute.colorPrimary, nameof(SavedFolder));
@@ -124,12 +128,13 @@ internal sealed class VisualTour(Instrumentation runner, Main main, string profi
         await Ready(() => Id(Resource.Id.folder_new) != null, "the signs of the phone page");
         // A list keeps only the rows on screen, and with large text its last row starts below them: the picture at the end of the list must show it.
         // The signs scroll away with the list, which still finds them.
-        await Capture("phone-folder-page", () => pair.FindViewById(Resource.Id.folder_new)?.Enabled == true && Text(ClientText.Get("LoadingRows")) == null &&
+        // The folder left out here is unticked in Dropbox only: on the phone everything is ticked, and no row says that it is partly ticked.
+        await Capture("phone-folder-page", () => pair.FindViewById(Resource.Id.folder_new)?.Enabled == true && Text(ClientText.Get("LoadingRows")) == null && Text(ClientText.Get(ClientKey.FolderPartlyTicked)) == null &&
             Id(Resource.Id.folder_children) is ListView list && (list.CanScrollVertically(1) || Text(main.GetString(Resource.String.picker_system)) != null));
         await Tap(() => Id(Resource.Id.folder_cancel), "return to editor");
         await Tap(() => Text(ClientText.Get(ClientKey.Exclusions)), "saved rules");
         // The rule that holds in every pair: the last row of its card, its reason laid out to fit and its Remove greyed out.
-        View? Reserved() => Text(IgnoreRule.Format(IgnoreRule.Reserved))?.Parent?.Parent is View { Parent: ViewGroup card } row &&
+        View? Reserved() => Text(IgnoreRule.Reserved.Value)?.Parent?.Parent is View { Parent: ViewGroup card } row &&
             card.GetChildAt(card.ChildCount - 1) == row && FolderSettingsTests.SaysReserved(row) &&
             row.FindViewById<TextView>(Resource.Id.row_detail) is {} reason && VisualHome.Fits(reason) ? row : null;
         await CaptureWhole("reserved-folder", Reserved);
@@ -244,7 +249,7 @@ internal sealed class VisualTour(Instrumentation runner, Main main, string profi
             Role(Resource.Attribute.colorSurfaceContainer), name + " navigation fill"));
         await Tap(() => Id(Resource.Id.tab_settings), "Settings tab");
         await CaptureWhole(name + "-theme", () => Id(Resource.Id.account_menu) != null ? Text(main.Appearance.Label(palette)) : null);
-        await CaptureOpened(name + "-confirmation", () => Text(ClientText.Get(ClientKey.EmptyBinNow)),
+        await CaptureOpened(name + "-confirmation", () => Bin(ClientKey.EmptyBinNow),
             () => Check.Require(BackgroundPixel(Id(Resource.Id.design_bottom_sheet)!) == Role(Resource.Attribute.colorSurfaceContainerHigh), name + " confirmation fill"));
         await Tap(() => Named(ClientText.Get(ClientKey.Notices)), "Notices bell");
         await Capture(name + "-notices", () => Id(Resource.Id.notice_filter)?.Enabled == true && Text("blocked") != null);
@@ -253,6 +258,10 @@ internal sealed class VisualTour(Instrumentation runner, Main main, string profi
         Back();
         await Ready(() => main.HasWindowFocus, "notices closed");
     }
+
+    // A text of the bin's group once the group has its days and its size, so that nothing moves any more.
+    private View? Bin(ClientKey key) => Whole(ClientKey.KeepFilesFor) && Whole(ClientKey.FilesSize) ? Text(ClientText.Get(key)) : null;
+    private bool Whole(ClientKey row) => Text(ClientText.Get(row))?.Parent?.Parent is View { Enabled: true };
 
     private async Task Home()
     {

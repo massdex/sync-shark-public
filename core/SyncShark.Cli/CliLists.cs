@@ -6,7 +6,7 @@ using static SyncShark.Cli.Shared.CommandKeys;
 
 namespace SyncShark.Cli;
 
-/// <summary>Prints what a read command lists: pairs and their rules, status, notices, online-only items, drives, other devices and Dropbox routes.</summary>
+/// <summary>Prints what a read command lists: pairs and their rules, status, notices, online-only items, accounts, drives, other devices and Dropbox routes.</summary>
 internal sealed class CliLists(CliCalls calls, CliInvocation cmd, TextWriter output, CancellationToken ct)
 {
     private string Key => cmd.CommandKey;
@@ -20,6 +20,9 @@ internal sealed class CliLists(CliCalls calls, CliInvocation cmd, TextWriter out
                 break;
             case FailedSaveNotices:
                 await WriteJson(new Empty());
+                break;
+            case AccountsList:
+                await WriteJson(new AccountList());
                 break;
             case DevicesList:
                 await WriteDevices();

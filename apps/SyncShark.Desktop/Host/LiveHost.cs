@@ -21,14 +21,12 @@ internal sealed class LiveHost : IHostClient, IStructuredHost, IDisposable
     private volatile HostInfo? fullInfo;
 
     internal LiveHost(string? setupClaimPath = null, string? hostPipe = null,
-        Func<string, EngineSettings, CancellationToken, Task>? writeDiagnostic = null, EngineSettings? loaded = null, bool startedWithHost = false)
+        Func<string, EngineSettings, CancellationToken, Task>? writeDiagnostic = null, EngineSettings? loaded = null)
     {
         settings = loaded ?? SettingsParser.Load();
         this.writeDiagnostic = writeDiagnostic;
         setupClaim = setupClaimPath ?? ResourceNames.SetupLockPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
         pipeName = hostPipe ?? PipeName.Name;
-        // Windows starts the host beside this app and may be later with it: the first look then counts like one after a lost session.
-        if (startedWithHost) reconnectAttempt = 0;
         Logs = new(this);
     }
 
@@ -165,11 +163,10 @@ internal sealed class LiveHost : IHostClient, IStructuredHost, IDisposable
                 return StatusRead.Installing;
             }
 
-            var reconnecting = info != null || reconnectAttempt.HasValue;
             var host = answer.IsOk() ? ApiExchange.Required<HostInfo>(answer) : null;
             info = host?.Version == ApiWire.Version ? host : null;
             if (info?.Instance != fullInfo?.Instance) fullInfo = null;
-            if (answer.Status == ApiResult.Unknown || reconnecting && answer.Status == ApiResult.NotRunning ||
+            if (answer.Status == ApiResult.Unknown || answer.Status == ApiResult.NotRunning ||
                 info?.State is HostInfo.Starting or HostInfo.Stopping)
             {
                 Reconnect();

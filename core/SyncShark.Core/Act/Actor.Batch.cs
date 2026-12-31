@@ -9,8 +9,9 @@ public sealed partial class Actor
 {
     private static Side Destination(Op op) => op is Op.Upload or Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote or Op.DeleteRemote or Op.CreateRemoteFolder ? Side.Remote : Side.Local;
     private static int Phase(Op op) => op switch {
-        Op.CreateLocalFolder or Op.CreateRemoteFolder=>1,Op.Upload=>2,_ when op.IsMove()=>3,
-        Op.DeleteLocal or Op.DeleteRemote=>4,Op.Download or Op.Release or Op.PlaceOnline=>5,_=>0 };
+        // An upload or folder creation at the final spelling could recreate a parent still at its intermediate name.
+        Op.RenameCaseRemote=>1,Op.CreateLocalFolder or Op.CreateRemoteFolder=>2,Op.Upload=>3,_ when op.IsMove()=>4,
+        Op.DeleteLocal or Op.DeleteRemote=>5,Op.Download or Op.Release or Op.PlaceOnline=>6,_=>0 };
 
     private static ILookup<Op?,Step> Partition(IReadOnlyList<Step> steps, HashSet<Step> owned)
     {
@@ -22,7 +23,7 @@ public sealed partial class Actor
         }
         foreach(var key in endpoints) foreach(var ancestor in PathNames.Ancestors(key))
             if(endpoints.Contains(ancestor)) { dependent.Add(key); dependent.Add(ancestor); }
-        return steps.Where(s=>!owned.Contains(s)).ToLookup(s=>Phase(s.Op)==5 && !dependent.Contains(s.Row.Key) ? (Op?)s.Op : null);
+        return steps.Where(s=>!owned.Contains(s)).ToLookup(s=>Phase(s.Op)==6 && !dependent.Contains(s.Row.Key) ? (Op?)s.Op : null);
     }
 
     // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
@@ -38,10 +39,10 @@ public sealed partial class Actor
         var owned=steps.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>owners.Contains((s.Op,a))) && Matches(s.Row,Destination(s.Op))).ToHashSet();
         var parts=Partition(steps,owned);
         Exception? full=null; using var stop=new CancellationTokenSource();
-        // The first full disk, or the answer that the account has moved, cancels downloads still waiting to open; callbacks run off the throwing thread.
+        // The first full disk, or the answer that stops the pair, cancels downloads still waiting to open; callbacks run off the throwing thread.
         Func<Exception,bool> diskFull=e=>
         {
-            if(!InsufficientSpaceException.IsDiskFull(e) && !RemoteReadStoppedException.IsAccountMoved(e)) return false;
+            if(!InsufficientSpaceException.IsDiskFull(e) && !RemoteReadStoppedException.StopsPair(e)) return false;
             if(Interlocked.CompareExchange(ref full,e,null)==null) _=stop.CancelAsync();
             return true;
         };
@@ -52,14 +53,15 @@ public sealed partial class Actor
             foreach(var kind in Interlocked.Exchange(ref unticked,new()).GroupBy(f=>(f.Error.GetType(),f.Error.HResult)))
                 appLog.Result(nameof(ExplorerMarks.Badge),nameof(RecordKind.Failed),kind.First().Path,pair.Id+" "+Text.Get(TextKey.NoticeGroupNotDone,(TextArg.Count,kind.Count().ToString(InvariantCulture)),(TextArg.Reason,kind.First().Path)),kind.First().Error);
 #endif
-            if(full!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(full); }
+            if(full!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(full);
+        }
 
         async Task<bool> RunPart(IGrouping<Op?,Step> part)
         {
             await Task.Yield();
             bool beside=part.Key.HasValue, held=false;
             var failed=beside ? null : new Dictionary<(Side,string),string?>(); var ensured=beside ? null : new HashSet<string>();
-            var groups=part.GroupBy(s=>(phase:Phase(s.Op),depth:Phase(s.Op) switch {1=>s.Row.Path.Count(c=>c=='/'),4=>-s.Row.Path.Count(c=>c=='/'),_=>0},s.Op));
+            var groups=part.GroupBy(s=>(phase:Phase(s.Op),depth:Phase(s.Op) switch {2=>s.Row.Path.Count(c=>c=='/'),5=>-s.Row.Path.Count(c=>c=='/'),_=>0},s.Op));
             try
             {
                 foreach(var group in groups.OrderBy(g=>g.Key.phase).ThenBy(g=>g.Key.depth))
@@ -76,7 +78,7 @@ public sealed partial class Actor
         }
     }
 
-    // One function: the steps of a group fill the same lists of results and of placements still running, and those have ended before the results are recorded together,
+    // One function: the steps of a group fill the same lists of results and of placements still running, and those have ended before the results not saved yet are recorded together,
     // however the group ends. At a stop only what is done is recorded.
     private async Task<(bool held,bool stopped)> RunGroup(IGrouping<(int phase,int depth,Op Op),Step> group,
         Dictionary<(Side,string),string?>? failed,HashSet<string>? ensured,bool feedsCaughtUp,HashSet<string>? known,bool ownedRoot,TimeSpan? unreadDelay,
@@ -118,8 +120,7 @@ public sealed partial class Actor
                 catch(Exception e) when(diskFull(e)) {stopped=true; break;}
                 catch(Exception e) when(!ct.IsCancellationRequested) { error=e; completed=Error(s,e,side); }
                 if(completed==null) continue;
-                results.Add(Report(s,side,completed,error));
-                Advance(1);
+                if(await Completed(s,side,completed,error,ownedRoot) is {} unsaved) results.Add(unsaved);
             }
             if(op==Op.Record) {
                 var settled=new Recorded?[matching.Count]; // As many at once as the PC has processors, the default of ForEachAsync.
@@ -189,9 +190,23 @@ public sealed partial class Actor
         }
         catch(Exception e) when(diskFull(e)) {return null;}
         catch(Exception e) when(!ct.IsCancellationRequested) { error=e; completed=Error(s,e,side); }
+        return await Completed(s,side,completed,error,ownedRoot);
+    }
+
+    // Tells and counts a finished step and returns what its group still has to save. The notice of a replaced copy is saved at once, so that a crash
+    // while the others run does not lose it. When that fails, the group saves it, and tells a failure that lasts.
+    private async ValueTask<Recorded?> Completed(Step s,Side side,Recorded completed,Exception? error,bool ownedRoot)
+    {
         var reported=Report(s,side,completed,error);
         Advance(1);
-        return reported;
+        if(!Confirmed(reported) || !NoticeKeys.ReplacedLocal(reported.Note)) return reported;
+        try { await RecordGroup([reported],ownedRoot,CancellationToken.None); }
+        catch(Exception e)
+        {
+            log.Line(LogLine.Of(LogLine.StageKind,nameof(store.RecordAsync),s.Row.Path,"",nameof(RecordKind.Failed),e));
+            return reported;
+        }
+        return null;
     }
 
     // A Save invalidates decisions that take a copy away, even if the path is back in scope by now.
@@ -223,7 +238,9 @@ public sealed partial class Actor
     private Recorded RemoteError(Step s,WriteResult w) => w.Outcome switch {
         Outcome.Changed=>Status(s,RecordKind.Refused),Outcome.Lost=>Status(s,RecordKind.Lost),
         Outcome.Transient=>Status(s,RecordKind.Waiting,Limited(w) || w == WriteResult.Cancelled ? null : s.Op.ToString(),w.Wait),
-        Outcome.Permanent when s.Op==Op.MoveRemote && w.Error is nameof(TextKey.FailDropboxTooManyFiles)=>Status(s,RecordKind.Split),_=>Status(s,RecordKind.Failed,w.Error ?? nameof(TextKey.FailRemoteUnreadable)) };
+        Outcome.Permanent when s.Op==Op.MoveRemote && w.Error is nameof(TextKey.FailDropboxTooManyFiles)=>Status(s,RecordKind.Split),
+        // A move is refused for its new name, so its notice names that one, as in Error.
+        _=>Status(s,RecordKind.Failed,w.Error==nameof(TextKey.FailDropboxNameRejected) ? SavedNotice.Of(w.Error,s.Target) : w.Error ?? nameof(TextKey.FailRemoteUnreadable)) };
 
     // Joins the started placements once: their results go to the group record, also when a stop ended others, and the list is emptied. A Keep
     // holds its file while it transfers, so it waits here for the downloads already started, and a full disk they find stops it.
@@ -253,8 +270,8 @@ public sealed partial class Actor
                 return refused!=null && s.Op is Op.CreateRemoteFolder or Op.Upload ? Status(s,RecordKind.Failed,refused) : Status(s,RecordKind.Waiting);
         return null;
     }
-    // Why nothing below this folder can go to the cloud: this device or Dropbox refused its name, or the service takes no writes. Null for any other failure, which can pass.
-    private static string? NameRefused(string? note) => note is nameof(TextKey.FailNameForbidden) or nameof(TextKey.FailDropboxNameRejected) or nameof(TextKey.FailDriveReadOnly) ? note : null;
+    // Why nothing below this folder can go to the cloud: this device or Dropbox refused its name, or the service takes no writes. Null for any other failure, which can pass. Only the reason: a name behind it is the folder's own.
+    private static string? NameRefused(string? note) => SavedNotice.Read(note).Reason is (nameof(TextKey.FailNameForbidden) or nameof(TextKey.FailDropboxNameRejected) or nameof(TextKey.FailDriveReadOnly)) and var reason ? reason : null;
 
     private static void MarkDependencies(List<Recorded> results,Op op,Side side,HashSet<string> ensured,Dictionary<(Side,string),string?> failed)
     {

@@ -9,26 +9,10 @@ internal sealed class RateLimit
     private sealed class Floor
     {
         internal readonly SemaphoreSlim Commit = new(1, 1);
-        private long start;
-        private TimeSpan duration;
-        internal TimeSpan Left(TimeProvider clock)
-        {
-            lock (this)
-                return duration == default ? default : duration - clock.GetElapsedTime(start);
-        }
-        // Whether the pause is longer than the one it takes the place of, whose length was told.
-        internal bool Extend(TimeProvider clock, TimeSpan wait)
-        {
-            lock (this)
-            {
-                if (wait <= Left(clock))
-                    return false;
-                bool longer = wait > duration;
-                start = clock.GetTimestamp();
-                duration = wait;
-                return longer;
-            }
-        }
+        internal long Start;
+        internal TimeSpan Duration;
+        internal CancellationTokenSource? Moved;
+        internal TimeSpan Left(TimeProvider clock) => Duration == default ? default : Duration - clock.GetElapsedTime(Start);
     }
     /// <summary>The account's file transfers in progress; a busy period of the account slows them
     /// down.</summary>
@@ -51,14 +35,21 @@ internal sealed class RateLimit
     {
         var wait = providerWait ?? backoff.RetryDelay(failures);
         var floor = writesOnly ? For(ns) : authorization;
+        CancellationTokenSource? wake;
         bool told;
         lock (floor)
         {
-            bool fresh = floor.Left(clock) <= TimeSpan.Zero;
-            if (fresh && !writesOnly)
-                Transfers.SlowDown();
-            told = floor.Extend(clock, wait) || fresh;
+            var left = floor.Left(clock);
+            bool fresh = left <= TimeSpan.Zero;
+            if (fresh && !writesOnly) Transfers.SlowDown();
+            if (wait <= left) return wait;
+            told = fresh || wait > floor.Duration;
+            floor.Start = clock.GetTimestamp();
+            floor.Duration = wait;
+            wake = floor.Moved;
+            floor.Moved = null;
         }
+        wake?.Cancel();
         if (told && log != null)
             log.Line(LogLine.Of("Wait", "", "", writesOnly ? Text.Get(TextKey.WaitTooManyWrites) :
             Text.Get(TextKey.WaitTooManyRequests,
@@ -66,59 +57,73 @@ internal sealed class RateLimit
                 CultureInfo.InvariantCulture))), ""));
         return wait;
     }
-    public TimeSpan Remaining(string ns, bool write)
+    public TimeSpan Remaining(string ns, bool write) => Remaining(ns, write, out _, out _);
+    private TimeSpan Remaining(string ns, bool write, out CancellationToken account, out CancellationToken folder)
     {
-        var wait = authorization.Left(clock);
-        if (write && namespaces.TryGetValue(ns, out var floor))
-            wait = TimeSpan.FromTicks(Math.Max(wait.Ticks, floor.Left(clock).Ticks));
-        return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
+        var space = write ? For(ns) : null;
+        lock (authorization)
+        {
+            var wait = authorization.Left(clock);
+            folder = default;
+            if (space != null) lock (space)
+            {
+                wait = TimeSpan.FromTicks(Math.Max(wait.Ticks, space.Left(clock).Ticks));
+                if (wait > TimeSpan.Zero) folder = (space.Moved ??= new()).Token;
+            }
+            account = wait > TimeSpan.Zero ? (authorization.Moved ??= new()).Token : default;
+            return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
+        }
     }
-    internal async Task WaitAsync(string ns, bool write, CancellationToken ct,
-        string? itemPath = null)
-    {
-        while (Remaining(ns, write) is var wait && wait > TimeSpan.Zero)
-            await Wait(wait, PairActivityKind.WaitForDropbox, ct, itemPath).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-    }
+    /// <summary>Waits out the pauses that hold the request. Only sends tells whether a change waits, not
+    /// which pauses count.</summary>
+    internal Task WaitAsync(string ns, bool write, CancellationToken ct, string? itemPath = null,
+        bool sends = false) =>
+        Wait(default, PairActivityKind.WaitForDropbox, ct, itemPath, sends, ns, write);
     internal Task WaitForRetryAsync(int failures, TimeSpan? wait, CancellationToken ct,
-        bool limited = false, string? itemPath = null) =>
+        bool limited = false, string? itemPath = null, bool sends = false) =>
         Wait(wait ?? backoff.RetryDelay(failures), limited ? PairActivityKind.WaitForDropbox
-            : PairActivityKind.WaitForRetry, ct, itemPath);
+            : PairActivityKind.WaitForRetry, ct, itemPath, sends);
     private async Task Wait(TimeSpan duration, PairActivityKind kind, CancellationToken ct,
-        string? itemPath)
+        string? itemPath, bool sends, string? ns = null, bool write = false)
     {
         var slot = PairActivitySlot.Current.Value;
-        PairActivityInfo? fact = null;
-        if (slot == null || duration <= TimeSpan.Zero)
-        {
-            await ClockWait.WaitAsync(duration, clock, ct).ConfigureAwait(false);
-            return;
-        }
-        bool limited = kind == PairActivityKind.WaitForDropbox;
-        lock (slot)
-        {
-            if (limited)
-                slot.DropboxWaits.WaitToken++;
-            if (slot.Wait == null || limited
-                && (slot.Wait.Kind != kind || slot.Wait.RetryAtUtc == null))
-            {
-                var now = clock.GetUtcNow();
-                slot.Wait = fact = new(kind, ReadPath: itemPath,
-                    RetryAtUtc: DateTimeOffset.MaxValue - now >= duration ? now + duration : null);
-            }
-        }
+        Action? end = null;
+        CancellationToken account = default, folder = default;
         try
         {
-            await ClockWait.WaitAsync(duration, clock, ct).ConfigureAwait(false);
+            while (ns == null || (duration = Remaining(ns, write, out account, out folder)) > TimeSpan.Zero)
+            {
+                if (slot != null && duration > TimeSpan.Zero)
+                {
+                    var now = clock.GetUtcNow();
+                    Tell(slot, ref end, new(kind, WriteSide: sends ? Side.Remote : null, ReadPath: itemPath,
+                        RetryAtUtc: DateTimeOffset.MaxValue - now >= duration ? now + duration : null));
+                }
+                if (ns == null)
+                {
+                    await ClockWait.WaitAsync(duration, clock, ct).ConfigureAwait(false);
+                    return;
+                }
+                using var delay = folder.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct, account, folder)
+                    : CancellationTokenSource.CreateLinkedTokenSource(ct, account);
+                try { await ClockWait.WaitAsync(duration, clock, delay.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && delay.IsCancellationRequested) { }
+            }
+            ct.ThrowIfCancellationRequested();
         }
         finally
         {
-            lock (slot)
-            {
-                if (limited && --slot.DropboxWaits.WaitToken == 0 || fact != null
-                    && ReferenceEquals(slot.Wait, fact))
-                    slot.Wait = slot.DropboxWaits.WaitToken > 0 ? new(PairActivityKind.WaitForDropbox) : null;
-            }
+            if (slot != null && end != null)
+                Tell(slot, ref end, null);
+        }
+    }
+    private static void Tell(PairActivitySlot slot, ref Action? end, PairActivityInfo? begun)
+    {
+        lock (slot)
+        {
+            end?.Invoke();
+            end = begun == null ? null : slot.DropboxWaits.Begin(begun);
+            slot.Wait = slot.DropboxWaits.Shown;
         }
     }
     internal SemaphoreSlim Commit(string ns) => For(ns).Commit;

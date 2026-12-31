@@ -35,8 +35,9 @@ internal sealed class DriveMedia(Stream source, Func<CancellationToken, Task> ve
             {
                 // The caller may be retrying a failed final check. Reject stale data before fetching the body.
                 await VerifyAsync(api, currentAccess, path, rev, ct, transfer);
-                response = await api.RequestAsync($"{url}?{Route("media")}", await currentAccess(ct), ct,
-                    transfer: transfer);
+                var access = await currentAccess(ct);
+                try { response = await api.RequestAsync($"{url}?{Route("media")}", access, ct, transfer: transfer); }
+                catch (HttpRequestException e) when (OfItem(path, e) is { } answer) { throw answer; }
                 var body = new DriveMedia(await response.Content.ReadAsStreamAsync(ct),
                     token => VerifyAsync(api, currentAccess, path, rev, token, transfer));
                 return ResponseStream.Open(response, body, ct, outcome =>
@@ -45,32 +46,37 @@ internal sealed class DriveMedia(Stream source, Func<CancellationToken, Task> ve
                     slot.Dispose();
                 });
             }
-            catch (Exception error)
+            catch
             {
                 slot.Dispose();
                 response?.Dispose();
-                if (error is HttpRequestException { StatusCode: HttpStatusCode.NotFound }) throw new ChangedUnderneathException(path);
                 throw;
             }
         }
     }
 
+    // What Drive answered about the item itself: it is gone, or its content is not given. Null for a failure that says nothing about it.
+    private static Exception? OfItem(string path, HttpRequestException error) => error.StatusCode switch
+    {
+        HttpStatusCode.NotFound => new ChangedUnderneathException(path),
+        HttpStatusCode.Forbidden => new ItemFailedException(path, TextKey.FailRemoteUnreadable, null),
+        _ => null
+    };
+
     internal static async Task VerifyAsync(DriveApi api, Func<CancellationToken, Task<string>> currentAccess, string path,
         (string Id, string Parent, string Version, string? Head) rev, CancellationToken ct,
         (Action SlowDown, int Limit)? transfer)
     {
+        var access = await currentAccess(ct); // Outside the try: a refused sign-in says nothing about the item.
         try
         {
-            using var reply = await api.SendAsync($"{FileUrl(rev.Id)}?fields={Route("revisionFields")}", await currentAccess(ct), ct, transfer: transfer);
+            using var reply = await api.SendAsync($"{FileUrl(rev.Id)}?fields={Route("revisionFields")}", access, ct, transfer: transfer);
             var file = reply.RootElement;
             if (!Available(file) || Value(file, "id") != rev.Id || Parent(file) != rev.Parent ||
                 Value(file, "version") != rev.Version || Value(file, "headRevisionId") != rev.Head)
                 throw new ChangedUnderneathException(path);
         }
-        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound)
-        {
-            throw new ChangedUnderneathException(path);
-        }
+        catch (HttpRequestException e) when (OfItem(path, e) is { } answer) { throw answer; }
     }
 
     private Task? verification;

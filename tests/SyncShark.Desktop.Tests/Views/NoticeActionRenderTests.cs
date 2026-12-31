@@ -54,7 +54,7 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
         Picture(vm,theme,"ongoing","1 queued for retry",true); host.Release.SetResult();
         await pending; await vm.Load; Picture(vm,theme,"success","2 queued for retry");
         host.Outcome = NoticeActionResult.Changed;
-        await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load; Picture(vm,theme,"mixed","1 skipped");
+        await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load; Picture(vm,theme,"mixed","Skipped because the notice changed: 1");
         host.Outcome = ApiResult.Unknown;
         await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load; Picture(vm,theme,"unknown","may have been saved");
         inner.Present = true; vm.ApplyPairs(true); await vm.Load; Picture(vm,theme,"reconnected","2 current notices");

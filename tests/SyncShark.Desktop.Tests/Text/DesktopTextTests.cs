@@ -35,7 +35,7 @@ public sealed class DesktopTextTests
         { "Wait", "files/list_folder/longpoll", "Transient", "Reading from Dropbox was interrupted" },
         { "Wait", "", "", "Dropbox was busy" },
         { "Wait", "PairLoop", "Transient", "Was waiting to retry" },
-        { "Wait", "Apply", "Transient", "Retrying PC change scan" },
+        { "Wait", "Apply", "Transient", "Checking for changes on this PC was interrupted" },
     };
 
     [Theory]

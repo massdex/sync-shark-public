@@ -105,7 +105,8 @@ internal sealed class FolderStatesSave(Host host)
     }
     private async Task<IReadOnlyList<string>> ScopeChildren(PairDef pair,string folder,bool preview,IReadOnlyDictionary<string,string[]>? siblings,CancellationToken ct) {
         var expected=siblings?.GetValueOrDefault(folder);
-        if(preview && expected!=null) return expected;
+        // A client's tree leaves out the names that several Google Drive items share, so for such a pair the preview lists what the Save will compare with.
+        if(preview && expected!=null && pair.Provider!=PairDef.GoogleDrive) return expected;
         var names=await Children(pair,folder,ct);
         if(!preview && siblings!=null && (expected==null || !names.ToHashSet(PathNames.Comparer).SetEquals(expected))) throw new InvalidDataException(ApiResult.Stale);
         return names;
@@ -113,7 +114,7 @@ internal sealed class FolderStatesSave(Host host)
     private async Task<IReadOnlyList<string>> Children(PairDef pair, string folder, CancellationToken ct) {
         async Task<List<string>> Read(string side,string path) {
             var buffer=new FolderChildPage(false,_=>Task.CompletedTask);
-            var result = await PairChildren.ListChildren(host.RootReader,side,path,pair,buffer,(name,folder)=>buffer.Add(new(name,folder)),ct,retry:false,files:host.LocalFiles);
+            var result = await PairChildren.ListChildren(host.RootReader,side,path,pair,buffer,(name,folder)=>buffer.Add(new(name,folder)),ct,retry:false,files:host.LocalFiles,shared:true);
             if(!result.IsOk()) throw new InvalidDataException(result.Reason ?? result.Status);
             return buffer.Rows.Select(r=>r.Name).ToList();
         }

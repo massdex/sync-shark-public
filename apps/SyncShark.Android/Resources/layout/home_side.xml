@@ -1,0 +1,9 @@
+<!-- One side while a first sync or a Repair reads and compares: its sign, what is done, below that what was found, and a tick once it was read to its end. It is read out as one sentence. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:paddingTop="@dimen/row_text_gap" android:screenReaderFocusable="true">
+  <ImageView android:id="@+id/home_side_sign" android:layout_width="@dimen/shell_icon_size" android:layout_height="@dimen/shell_icon_size" android:layout_marginEnd="@dimen/shell_gap" android:importantForAccessibility="no"/>
+  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
+    <TextView android:id="@+id/home_side_words" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/RowTitle"/>
+    <TextView android:id="@+id/home_side_found" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/RowText"/>
+  </LinearLayout>
+  <ImageView android:id="@+id/home_side_complete" android:layout_width="@dimen/shell_icon_size" android:layout_height="@dimen/shell_icon_size" android:layout_marginStart="@dimen/shell_gap" android:importantForAccessibility="no"/>
+</LinearLayout>

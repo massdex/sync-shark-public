@@ -33,7 +33,7 @@ public sealed class FailureWordingTests
         browser.Search = "Documents";
         await Fails(() => browser.SubmitSearch.ExecuteAsync());
         Assert.Equal(shown, browser.ErrorMessage);
-        page.Draft = "FileName:pending.txt";
+        page.Draft = IgnoreRule.Parse("FileName:pending.txt");
         await Fails(() => page.Save.ExecuteAsync());
         Assert.Equal(shown, page.ErrorMessage);
     }
@@ -151,7 +151,7 @@ public sealed class FailureWordingTests
         Assert.Contains(logged, Assert.Single(FailureLog.Of(() => Assert.Equal(0, row.Value))).Text);
         Assert.Equal(shown, row.ErrorMessage);
 
-        var empty = new EmptyBin(false);
+        var empty = new EmptyBin(false, Folder: RecoveryBin.Folder, Shown: RecoveryBin.Folder);
         var host = new BrokenHost(new([pair]));
         host.Fail = _ => { if (empty.Equals(host.Sent[^1])) FailureLog.Fail(ours); };
         var bin = new RecoveryBin(host, new RecordingDialogService { ConfirmResult = true });

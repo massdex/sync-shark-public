@@ -11,7 +11,7 @@
   "DefaultFirstRunPolicy": "NewestWins",
   "DefaultOneSidePolicy": "RespectDeletes",
   "InitialLimiterLevel": 1,
-  "DefaultIgnoreRules": "FileName:.ds_store;FileName:.dropbox;FileName:.dropbox.attr;FileName:desktop.ini;FileName:thumbs.db;FileNamePrefix:~$;FileNamePrefix:.~",
+  "DefaultIgnoreRules": "FileName:.ds_store;FileName:.dropbox;FileName:.dropbox.attr;FileName:desktop.ini;FileName:thumbs.db;FileNamePrefix:~$;FileNamePrefix:.~;FolderName:node_modules;FolderName:__pycache__",
   "InitialBackoffSeconds": 1,
   "BackoffMultiplier": 1.6,
   "BackoffJitter": 0.2,
@@ -22,6 +22,7 @@
   "HostPipeConnectTimeoutMilliseconds": 300,
   "TokenRefreshMarginMinutes": 5,
   "RecycleBinTrimDays": 30,
+  "RecycleBinMaxGigabytes": 100,
   "DeviceHistoryPieceBytes": 262144,
   "DeviceHistorySendMinutes": 5
 }

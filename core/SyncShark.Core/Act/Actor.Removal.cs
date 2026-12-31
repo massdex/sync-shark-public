@@ -13,6 +13,12 @@ public sealed partial class Actor
     {
         var key = PathNames.Key(removal.Path);
         var root = await At(key, ct);
+        // One activity for the whole pass: its items show none of their own.
+        using var removing = PairActivitySlot.Show(new(PairActivityKind.Delete, WriteSide: removal.Side, WritePath: removal.Path)
+        {
+            IsFolder = root?.Base?.IsFolder,
+            Reason = Text.Get(TextKey.ReasonSelection)
+        });
         if (proven && root != null && pending() && await OneStep(removal, root, pending, ct) == true) return 0;
         int left = 0; bool unanswered = false;
         bool Gone(bool? removed) { if (removed == false) left++; unanswered |= removed == null; return removed == true; }
@@ -51,10 +57,13 @@ public sealed partial class Actor
         if (side == Side.Local)
         {
             if (!await Unchanged(root, side, ct, removal: true)) return false;
-            if (files.Read(pair, removal.Path) is not { IsFolder: true } now || IdText(now.FileId) != id || !pending()) return false;
-            try { await files.Recycle(pair, removal.Path, now, ct); }
-            // One locked file keeps the whole folder from moving; item by item everything else still goes.
-            catch (Exception error) when (error is ChangedUnderneathException or ItemFailedException or IOException or UnauthorizedAccessException) { return Removal(removal.Path,error.GetType().Name,false); }
+            try
+            {
+                if (files.Read(pair, removal.Path) is not { IsFolder: true } now || IdText(now.FileId) != id || !pending()) return false;
+                await files.Recycle(pair, removal.Path, now, ct);
+            }
+            // One locked file keeps the whole folder from moving, and so does a refused look at it; item by item everything else still goes. A lost pair folder ends the pass instead.
+            catch (Exception error) when (LocalErrors.RootStop(error) == null && error is ChangedUnderneathException or ItemFailedException or IOException or UnauthorizedAccessException) { return Removal(removal.Path,error.GetType().Name,false); }
             return Removal(removal.Path,nameof(files.Recycle),true);
         }
         return await RemoveRemote(removal.Path, id, null, token => Unchanged(root, side, token, removal: true), pending, ct);
@@ -85,7 +94,7 @@ public sealed partial class Actor
     // it empty. With known, the row says what Dropbox keeps; the PC is always read.
     private async Task<bool?> RemoveItem(ItemRow row, Side side, string? id, string? version, bool known, Func<bool> pending, CancellationToken ct)
     {
-        var at = side; // The side being read: an item the PC cannot read stays, while a failed Dropbox read ends the pass.
+        var at = side; // The side being read: an item the PC cannot read stays, while a failed Dropbox read or a lost pair folder ends the pass.
         async Task<bool> Kept(CancellationToken token)
         {
             at = side == Side.Local ? Side.Remote : Side.Local;
@@ -107,7 +116,7 @@ public sealed partial class Actor
         }
         // Already gone, a parent included. Only the local files' own read decides absence: an item it cannot read stays.
         catch (Exception e) when (side == Side.Local && at == Side.Local && (e is DirectoryNotFoundException or FileNotFoundException || e is IOException io && LocalErrors.Missing(io.HResult))) { return Removal(row.Path,Absent,true); }
-        catch (Exception e) when (!ct.IsCancellationRequested && at == Side.Local && e is ChangedUnderneathException or ItemFailedException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (!ct.IsCancellationRequested && at == Side.Local && LocalErrors.RootStop(e) == null && e is ChangedUnderneathException or ItemFailedException or IOException or UnauthorizedAccessException)
         {
             log.Line(LogLine.Of(nameof(RecordKind.Failed), nameof(RemoveAsync), row.Path, "", nameof(Outcome.Transient), e));
             return false;

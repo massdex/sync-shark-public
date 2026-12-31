@@ -59,6 +59,8 @@ public sealed class PairActivity : ScreenActivity
         Run(async () => { await editor.Open(state, Intent!.GetStringExtra(nameof(PairId.Id)), state == null ? Intent.GetStringExtra(nameof(FolderStateChange.Path)) : null, Intent.GetStringExtra(nameof(PairDraft))); pending = null; });
     }
 
+    /// <summary>Returning from Settings changes only the inherited list.</summary>
+    protected override void OnResume() { base.OnResume(); editor?.RefreshInherited(); }
     internal override void PairsChanged() { base.PairsChanged(); editor?.ObserveRules(); }
 
     protected override void OnSaveInstanceState(Bundle state) { base.OnSaveInstanceState(state); if (pending != null) state.PutAll(pending); editor?.Store(state); }
