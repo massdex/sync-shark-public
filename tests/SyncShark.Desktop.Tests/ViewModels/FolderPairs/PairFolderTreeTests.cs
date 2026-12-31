@@ -35,6 +35,31 @@ public sealed class PairFolderTreeTests
         Assert.Equal("newest",row.Differs); Assert.Equal(FolderStateChange.Respect,row.OneSide); Assert.Equal(!confirm,host.Batches.Last().Preview);
     }
 
+    /// <summary>Ticking a left-out Drive folder again offers and sends only a policy that Drive supports.</summary>
+    [Fact]
+    public async Task A_Drive_folder_ticked_again_offers_no_Respect_Deletes()
+    {
+        var pair = Views.PairsPageTests.ServicePair(true).Definition;
+        var host = new SelectionHost(pair with { Rules = pair.Rules with { Exclusions = [new("Photos")] } }, ApiResult.Ok, ApiResult.Ok);
+        var dialogs = new RecordingDialogService();
+        var page = Page(host, dialogs);
+        await Click(page, "local", "Photos");
+        await Click(page, "remote", "Photos");
+        FolderChangeRow? shown = null;
+        dialogs.EditFolders = form =>
+        {
+            shown = form.Rows.Single();
+            return true;
+        };
+        await page.Save.ExecuteAsync();
+        Assert.False(page.HasError, page.ErrorMessage);
+        Assert.NotNull(shown);
+        Assert.True(shown.ShowChoices);
+        Assert.Equal([FolderStateChange.Keep, FolderStateChange.Match], shown.Choices.OneSideOptions.Select(o => o.Value).Order());
+        Assert.Equal([true, false], host.Batches.Select(batch => batch.Preview));
+        Assert.All(host.Batches, batch => Assert.Equal(FolderStateChange.Keep, Assert.Single(batch.Rows).OneSide));
+    }
+
     /// <summary>Checks this case: Pc only save failure shows the requirement and host reason and keeps the draft.</summary>
     [Theory, InlineData(ApiResult.Refused), InlineData(ApiResult.Failed)]
     public async Task Pc_only_save_failure_shows_the_host_reason_and_keeps_the_draft(string status)
@@ -74,7 +99,7 @@ public sealed class PairFolderTreeTests
         var vm=Page(host,new RecordingDialogService());
         await vm.LoadExclusions(); await Assert.Single(vm.ExcludedPaths).PrimaryCommand.ExecuteAsync(); Assert.Empty(host.Batches);
         await vm.Discard.ExecuteAsync(); await vm.Save.ExecuteAsync(); Assert.Empty(host.Batches);
-        vm.RuleInput="FileName:test"; await vm.AddRule.ExecuteAsync(); await Assert.Single(vm.IgnoreRows.SkipLast(1)).PrimaryCommand.ExecuteAsync(); Assert.Empty(vm.IgnoreRows.SkipLast(1)); Assert.Empty(host.Updates);
+        Views.IgnoreEditorTests.Type(vm, new(IgnoreRule.KindName.FileName, "test")); await vm.AddRule.ExecuteAsync(); await Assert.Single(vm.IgnoreRows).PrimaryCommand.ExecuteAsync(); Assert.Empty(vm.IgnoreRows); Assert.Empty(host.Updates);
     }
 
     /// <summary>Checks this case: pair tree groups by kind and sorts numbers like Explorer.</summary>
@@ -299,7 +324,7 @@ public sealed class PairFolderTreeTests
         Assert.True(offered); Assert.True(bound);
         page.NameDraft="Renamed"; await page.Rename.ExecuteAsync(); page.Refresh();
         Assert.Equal("Renamed",Assert.Single(host.Updates).Name); Assert.False(file.Included);
-        page.RuleInput="FileName:skip"; await page.AddRule.ExecuteAsync(); Assert.Equal("FileName:skip",page.Draft);
+        Views.IgnoreEditorTests.Type(page, new(IgnoreRule.KindName.FileName, "skip")); await page.AddRule.ExecuteAsync(); Assert.Equal(IgnoreRule.Parse("FileName:skip"),page.Draft);
         await file.Toggle.ExecuteAsync(); Assert.True(file.Included); Assert.Empty(host.Batches);
         await page.Save.ExecuteAsync(); Assert.Equal("skip",Assert.Single(host.Updates.Last().Ignores!).Value);
         Assert.Empty(host.Batches);
@@ -643,7 +668,7 @@ public sealed class PairFolderTreeTests
     [Fact]
     public async Task A_click_on_the_top_row_beside_another_edit_keeps_the_ticks_below_it() {
         var page=Page(new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account")]),new RecordingDialogService()); var top=Top(page,"local");
-        await Click(page,"local","Photos"); page.Draft="FileName:pending"; await top.Toggle.ExecuteAsync();
+        await Click(page,"local","Photos"); page.Draft=IgnoreRule.Parse("FileName:pending"); await top.Toggle.ExecuteAsync();
         Assert.Equal(ClientText.Get(ClientKey.SaveOrDiscardFirst),page.ErrorMessage); Assert.Null(top.Included); Assert.False(page.Tick(page.Selected!.Definition,"Photos","local"));
     }
 

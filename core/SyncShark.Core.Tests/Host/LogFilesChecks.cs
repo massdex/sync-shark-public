@@ -39,7 +39,7 @@ internal static class LogFilesChecks
             File.WriteAllText(path, ""); File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch);
         }
         var lines = new List<string>();
-        SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
+        SyncShark.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
         using (File.OpenRead(locked)) await f.Start();
         Check.Require(f.Host.StartupState == SyncShark.Cli.Shared.Api.HostInfo.Ready && File.Exists(locked) && !File.Exists(sibling) &&
             lines.Count == 1 && lines[0].StartsWith(nameof(IOException) + "; ", StringComparison.Ordinal) && !lines[0].Contains(locked),
@@ -54,7 +54,7 @@ internal static class LogFilesChecks
         File.SetAttributes(denied,FileAttributes.ReadOnly);
         var errors=new List<Exception>();
         try {
-            logs.Prune(f.LogFolder,TimeSpan.FromDays(1),DateTimeOffset.UtcNow,errors.Add);
+            LogRetention.Prune(f.LogFolder,TimeSpan.FromDays(1),DateTimeOffset.UtcNow,errors.Add);
             Check.Require(errors is [UnauthorizedAccessException] && File.Exists(denied+ResourceNames.ActivitySuffix),"Access denied was treated as absence");
         } finally { File.SetAttributes(denied,FileAttributes.Normal); }
     }
@@ -64,7 +64,7 @@ internal static class LogFilesChecks
         var dir = Directory.CreateTempSubdirectory();
         try {
             var root = dir.FullName; var logs = ResourceNames.LogDirectory(root);
-            var path = Path.Combine(root,LogFiles.ExportName);
+            var path = Path.Combine(root,LogRetention.ExportName);
             using var app = LogFiles.OpenApp(root);
             Check.Require(!Directory.Exists(logs),"Opening an idle client created state");
             ((ILog)app).Result("request","answer","a\nb");
@@ -76,13 +76,13 @@ internal static class LogFilesChecks
             foreach (var invalid in new[] { "", "bad.id", "extra-part" })
                 File.WriteAllText(Path.Combine(logs,ResourceNames.LogFileName(invalid+ResourceNames.LogNameSeparator+ResourceNames.NewId())),"private");
             File.WriteAllText(new LogFiles().Resolve(logs,pair,"invalid")!,"private");
-            await LogFiles.ExportAsync(logs,path,3,default);
+            await LogRetention.ExportAsync(logs,path,3,default);
             var original = File.ReadAllBytes(path); var text = Encoding.UTF8.GetString(original);
             Check.Require(original.AsSpan().IndexOf(tail) >= 0 && text.Contains(Path.GetFileName(run)) && !text.Contains("private") &&
                 text.Contains(LogLine.Of("Issue","request","a\nb","","answer")),"Export lost the torn tail, app line or retained detail, or included non-logs");
-            try { await LogFiles.ExportAsync(logs,path,3,default); throw new InvalidDataException("Existing export replaced"); } catch(IOException) { }
+            try { await LogRetention.ExportAsync(logs,path,3,default); throw new InvalidDataException("Existing export replaced"); } catch(IOException) { }
             Check.Require(File.ReadAllBytes(path).SequenceEqual(original),"Collision changed the previous export");
-            try { await LogFiles.ExportAsync(logs,path+"-cancel",3,new CancellationToken(true)); throw new InvalidDataException("Cancelled export succeeded"); } catch(OperationCanceledException) { }
+            try { await LogRetention.ExportAsync(logs,path+"-cancel",3,new CancellationToken(true)); throw new InvalidDataException("Cancelled export succeeded"); } catch(OperationCanceledException) { }
             var downloads = Directory.CreateDirectory(Path.Combine(root,"downloads")).FullName;
             using (var output = new StringWriter()) using (var error = new StringWriter()) {
                 Check.Require(await cli::SyncShark.Cli.DiagnosticsCommand.RunAsync(root,downloads,output,error,default) == CliSyntax.SuccessExitCode && error.ToString().Length == 0 &&
@@ -93,7 +93,7 @@ internal static class LogFilesChecks
                 Check.Require(await Client.RunAsync(["diagnostics","export"],new LogFiles(),output,error,new(true)) == CliSyntax.TransientExitCode,"The export command is not run by the command line itself");
             }
             using var held = File.Open(run,FileMode.Open,FileAccess.Read,FileShare.None);
-            try { await LogFiles.ExportAsync(logs,path+"-locked",3,default); throw new InvalidDataException("Unreadable source skipped"); } catch(IOException) { }
+            try { await LogRetention.ExportAsync(logs,path+"-locked",3,default); throw new InvalidDataException("Unreadable source skipped"); } catch(IOException) { }
         } finally { dir.Delete(true); }
     }
 

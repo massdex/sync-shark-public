@@ -19,7 +19,7 @@ internal static class FileWrites
             ("ReleaseUpdates", "CreateDirectory") or ("FileSystemAclExtensions", "SetAccessControl");
         var setupWrite = installer && type.ToDisplayString() == "SetupFileSystem" &&
             name is "MarkDeleted" or "Delete" or "DeleteIfEmpty" or "Rename";
-        if (!(setupWrite || updateWrite || FileWrite(model, node, m)) || DriveWrite(module, file, m) || StoreFolder(module, file, node, m) || UpdaterWrite(model, module, node, m)) yield break;
+        if (!(setupWrite || updateWrite || FileWrite(model, node, m)) || DriveWrite(module, file, m) || StoreFolder(module, file, node, m) || UpdaterWrite(model, module, node, m) || RetentionWrite(model, module, node, m)) yield break;
         var effect = node is BaseObjectCreationExpressionSyntax ? node : node.FirstAncestorOrSelf<InvocationExpressionSyntax>();
         if (installer && file == Path.GetFileName(InstallerCalls.SetupFiles) && effect is not null && InstallerCalls.Write(model, effect, m)) yield break;
         yield return $"C3 file write {m}";
@@ -39,6 +39,18 @@ internal static class FileWrites
             ("DownloadAndLaunchAsync", "FileStream", ".ctor") => Constant(model, node, nameof(FileMode), (int)FileMode.CreateNew) && Constant(model, node, nameof(FileShare), (int)FileShare.None),
             ("DownloadAndLaunchAsync", "ReleaseUpdates", "CreateDirectory") or ("SealLaunchDirectory", "FileSystemAclExtensions", "SetAccessControl") or
                 ("DeleteAttemptEntry" or "CleanCompleted", "SetupFileSystem", "Delete") => true,
+            _ => false
+        };
+
+    // Log retention removes only expired logs and their activity companions, and only from this one method, not from another Prune beside it.
+    private static bool RetentionWrite(SemanticModel model, string module, SyntaxNode node, IMethodSymbol m) => module == "Shared" &&
+        Path.GetRelativePath(CoreLayoutChecks.Arguments.Root, model.SyntaxTree.FilePath).Replace('\\', '/') == "core/SyncShark.Cli/Shared/LogRetention.cs" &&
+        model.GetEnclosingSymbol(node.SpanStart)?.ToDisplayString() == "SyncShark.Cli.Shared.LogRetention.Prune(string, System.TimeSpan, System.DateTimeOffset, " +
+            "System.Action<System.Exception>, SyncShark.Core.Contracts.ILog?)" &&
+        (m.ContainingType.Name, m.Name) switch
+        {
+            ("FileInfo", "Delete") => m.Parameters.Length == 0,
+            ("File", "Delete") => m.Parameters is [{ Type.SpecialType: SpecialType.System_String }],
             _ => false
         };
 

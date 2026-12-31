@@ -46,6 +46,10 @@ public static class DecideCases
         yield return new("touched needs hash", touched, NeedHash);
         yield return new("touched hash base", touched with { LocalHash = "base" }, Record);
         yield return new("touched hash edited", touched with { LocalHash = "edited" }, Upload);
+        var missed = Input(row with { Base = row.Base! with { Missed = true } });
+        yield return new("a missed file with its old size and time asks for its content", missed, NeedHash);
+        yield return new("a missed file with its old size, time and content is unchanged", missed with { LocalHash = "base" }, Record);
+        yield return new("a missed file with its old size and time and other content waits for a choice", missed with { LocalHash = "edited" }, Fail, FailChooseVersion);
         var again = touched with { First = Whole(FirstRunPolicy.DropboxWins) };
         yield return new("touched, dropbox wins, needs hash", again, NeedHash);
         yield return new("touched, dropbox wins, hash edited", again with { LocalHash = "edited" }, Upload);

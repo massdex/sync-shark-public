@@ -111,7 +111,7 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
         await CopyAssetAsync(sumsStream,manifest,offer.SumsBytes,ct).ConfigureAwait(false);
         return Checksum(System.Text.Encoding.ASCII.GetString(manifest.GetBuffer(),0,(int)manifest.Length),offer.Setup);
     }
-    internal async Task DownloadAndLaunchAsync(ReleaseUpdate offer, CancellationToken ct = default)
+    internal async Task<bool> DownloadAndLaunchAsync(ReleaseUpdate offer, CancellationToken ct = default, Func<Task<bool>>? ask = null)
     {
         var name = SetupName(offer.Version,RuntimeInformation.OSArchitecture); if (name != offer.Setup) throw Invalid();
         var digest = await DownloadChecksumAsync(offer,ct).ConfigureAwait(false);
@@ -144,8 +144,16 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
                 DeleteAttemptEntry(folder, attempt.Identity, SetupFileSystem.OpenMutableDirectory, failure);
                 throw;
             }
-            Launch(path,exe,held); LogFiles.Result(CommandKeys.Update, LogFiles.Requested);
+            return await AskAndLaunchAsync(path,exe,held,ask).ConfigureAwait(false);
         } finally { foreach (var item in held) item.Dispose(); }
+    }
+    /// <summary>Starts the verified setup unless the question, where there is one, is answered with no; says whether it was started.</summary>
+    internal static async Task<bool> AskAndLaunchAsync(string path, SetupFileSystem image, List<SetupFileSystem> held, Func<Task<bool>>? ask)
+    {
+        var start = ask == null || await ask().ConfigureAwait(false);
+        if (start) Launch(path,image,held);
+        LogFiles.Result(CommandKeys.Update, start ? LogFiles.Requested : LogFiles.Stopped);
+        return start;
     }
     private static void DeleteAttemptEntry(string path, string identity, Func<string, SetupFileSystem> open, Exception failure)
     {
@@ -233,15 +241,15 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
     }
     private static void Launch(string path, SetupFileSystem image, List<SetupFileSystem> held)
     {
-        // WMI detaches from the packaged Desktop. Suspend until the child itself holds loader inputs.
-        dynamic locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator",true)!)!;
-        dynamic services = locator.ConnectServer(".","root\\cimv2");
-        dynamic startup = services.Get("Win32_ProcessStartup").SpawnInstance_(); startup.CreateFlags = CreateSuspended;
+        // WMI detaches from the packaged Desktop. Suspend until the child itself holds loader inputs. Values go through Properties_: a second object refuses the property number that .NET keeps from the first.
+        dynamic services = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator",true)!)!).ConnectServer(".","root\\cimv2");
+        dynamic startup = services.Get("Win32_ProcessStartup").SpawnInstance_();
         dynamic process = services.Get("Win32_Process"); dynamic input = process.Methods_.Item("Create").InParameters.SpawnInstance_();
-        input.CommandLine = "\"" + path + "\""; input.CurrentDirectory = Path.GetDirectoryName(path); input.ProcessStartupInformation = startup;
-        dynamic result = services.ExecMethod_("Win32_Process","Create",input);
-        if ((uint)result.ReturnValue != 0 || (uint)result.ProcessId == 0) throw new IOException(Text.Get(TextKey.UpdateHandoff));
-        using var child = Process.GetProcessById(checked((int)result.ProcessId));
+        foreach (var (target, name, value) in new (dynamic, string, object)[] { (startup, "CreateFlags", CreateSuspended), (input, "CommandLine", "\"" + path + "\""), (input, "CurrentDirectory", Path.GetDirectoryName(path)!), (input, "ProcessStartupInformation", startup) })
+            target.Properties_.Item(name).Value = value;
+        dynamic result = services.ExecMethod("Win32_Process","Create",input).Properties_;
+        if ((uint)result.Item("ReturnValue").Value != 0 || (uint)result.Item("ProcessId").Value == 0) throw new IOException(Text.Get(TextKey.UpdateHandoff));
+        using var child = Process.GetProcessById(checked((int)result.Item("ProcessId").Value));
         try {
             if (!image.IsProcessImage(child.SafeHandle)) throw new IOException(Text.Get(TextKey.UpdateHandoff));
             using var self = Process.GetCurrentProcess();

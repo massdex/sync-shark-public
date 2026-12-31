@@ -95,7 +95,8 @@ internal sealed class FilesActions(ScreenActivity ui,View root,DropboxBrowser? w
         if(bound) {
             if(items.Length==1) offers.Add((ClientKey.Rename,()=>Rename(account,items[0])));
             offers.Add((ClientKey.FilesMove,()=>Wait(account,items,false))); offers.Add((ClientKey.Copy,()=>Wait(account,items,true)));
-            offers.Add((ClientKey.FilesDelete,()=>Start(account,ClientKey.FilesDelete,new ItemDelete(account,Operands(items)))));
+            // Without its version a file would be deleted also when a newer one has arrived; a folder has none.
+            if(items.All(i=>i.Item.IsFolder || !string.IsNullOrEmpty(i.Item.Rev))) offers.Add((ClientKey.FilesDelete,()=>Start(account,ClientKey.FilesDelete,new ItemDelete(account,Operands(items)))));
         }
         Versions();
         if(items is [{ Item.Preview:true } shown]) offers.Add((ClientKey.FilesPreview,()=>FilePreviewSheet.Show(ui,call,account,shown)));
@@ -128,7 +129,7 @@ internal sealed class FilesActions(ScreenActivity ui,View root,DropboxBrowser? w
             // Another app answers for each name, so the screen does not wait for it.
             UploadEntry[] items=await Task.Run(()=>picked.Select(Named).OfType<UploadEntry>().ToArray());
             Begin(account,ClientKey.FilesUpload,items.Length!=0 ? new ItemUpload(account,items) : null);
-            if(refused.Count!=0) Main.Shown?.Message(string.Join(System.Environment.NewLine,refused));
+            if(refused.Count!=0 && Main.Shown is {} main) main.Tell(string.Join(System.Environment.NewLine,refused),here:main.Navigation.SelectedItemId==Resource.Id.tab_files);
             UploadEntry? Named(string address)
             {
                 // The host refuses the whole request for one place that Dropbox cannot have.

@@ -84,7 +84,7 @@ public sealed class ReleaseUpdatesTests : IDisposable
         using var stalled = new Feed { Body = new StreamContent(new StalledBody()) };
         using var client = new HttpClient(stalled) { Timeout = TimeSpan.FromSeconds(1) };
         var service = new ReleaseUpdates(client, scratch.FullName);
-        var operation = download ? service.DownloadAndLaunchAsync(offer) : service.CheckAsync(RuntimeInformation.OSArchitecture);
+        Task operation = download ? service.DownloadAndLaunchAsync(offer) : service.CheckAsync(RuntimeInformation.OSArchitecture);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation.WaitAsync(http.Timeout));
     }
     /// <summary>Invalid checksums and body lengths fail before the setup request.</summary>
@@ -274,6 +274,47 @@ public sealed class ReleaseUpdatesTests : IDisposable
         using var feed = new Feed { SizeDelta = sizeDelta, CancelSetup = sizeDelta == 0 ? cancel : null };
         await Download(scratch.FullName, feed);
         Assert.Equal("download.lock", Assert.Single(scratch.EnumerateFileSystemInfos()).Name);
+    }
+
+    /// <summary>A no starts nothing and leaves one line in the log. A yes, or no question at all, goes straight on to the start, which Windows refuses here: the file is text and no program.</summary>
+    [Theory][InlineData(false)][InlineData(true)][InlineData(null)]
+    public async Task Setup_starts_unless_the_answer_is_no(bool? answer)
+    {
+        var file = Path.Combine(scratch.FullName, "setup.exe");
+        File.WriteAllBytes(file, new Feed().Image);
+        using var image = SetupFileSystem.OpenFile(file);
+        using var log = new FailureLog();
+        var asked = 0;
+        Task<bool> Ask()
+        {
+            asked++;
+            return Task.FromResult(answer!.Value);
+        }
+        var start = ReleaseUpdates.AskAndLaunchAsync(file, image, [image], answer == null ? null : Ask);
+        if (answer == false) Assert.False(await start);
+        else Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.UpdateHandoff), (await Assert.ThrowsAsync<IOException>(() => start)).Message);
+        Assert.Equal(answer == null ? 0 : 1, asked);
+        string[] logged = answer == false ? [CommandKeys.Update + " " + LogFiles.Stopped] : [];
+        Assert.Equal(logged, log.Lines().Select(line => line.Split('\t')).Select(fields => fields[2] + " " + fields[5]));
+    }
+
+    /// <summary>The last step starts a program and lets it run, twice in one process. After its end its files are free and nothing of it is left. The program is the copy of a Windows tool that prints its help.</summary>
+    [Fact]
+    public async Task The_last_step_starts_a_program_that_runs_to_its_end()
+    {
+        for (var round = 0; round < 2; round++)
+        {
+            var name = Guid.NewGuid().ToString("N");
+            var folder = scratch.CreateSubdirectory(name).FullName;
+            var file = Path.Combine(folder, name + ".exe");
+            File.Copy(Path.Combine(Environment.SystemDirectory, "where.exe"), file);
+            using (var held = SetupFileSystem.OpenDirectory(folder))
+            using (var image = SetupFileSystem.OpenFile(file))
+                Assert.True(await ReleaseUpdates.AskAndLaunchAsync(file, image, [held, image], null));
+            foreach (var child in Process.GetProcessesByName(name)) child.WaitForExit();
+            Directory.Delete(folder, true);
+            Assert.False(Directory.Exists(folder));
+        }
     }
 
     internal sealed class BrokenBody : MemoryStream

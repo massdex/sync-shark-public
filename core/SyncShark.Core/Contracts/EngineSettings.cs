@@ -5,7 +5,7 @@ namespace SyncShark.Core.Contracts;
 /// <param name="LogRetentionDays">Days a run log is kept. Source: owner decision, 30 days.</param>
 /// <param name="DefaultFirstRunPolicy">How the app default first sync treats files that differ.</param>
 /// <param name="InitialLimiterLevel">Dropbox transfers admitted at once before the first result raises the level. Source: 1, the lowest level that admits any.</param>
-/// <param name="DefaultIgnoreRules">The ignore rules a new pair starts with.</param>
+/// <param name="DefaultIgnoreRules">The global ignore rules a new settings file starts with.</param>
 /// <param name="LogBufferCharacters">Characters of routine log lines held before a write. No source is recorded for the value.</param>
 /// <param name="StoreBatchRows">Rows per scan save transaction, which is also the scan queue's bounded in-flight
 /// window. It is the store's write batch size: a listing-sized queue is committed in chunks, never held whole.
@@ -63,6 +63,8 @@ public sealed record EngineSettings(string CaseRenameSuffix,
     public int TokenRefreshMarginMinutes { get; init; }
     /// <summary>Days the recovery bin keeps an item unless the user chooses otherwise. Source: owner decision, 30 days.</summary>
     public int RecycleBinTrimDays { get; init; }
+    /// <summary>Gigabytes the recovery bins of all drives hold together unless the user chooses otherwise. Source: owner decision, 100 GB.</summary>
+    public int RecycleBinMaxGigabytes { get; init; }
     /// <summary>Bytes of a run log that one piece in the device history covers. Every device numbers pieces by it, so pieces already sent keep their meaning only while it stays. Source: the approved design of the device history, 256 KB, chosen from a replay of 16 days of logs.</summary>
     public int DeviceHistoryPieceBytes { get; init; }
     /// <summary>Minutes between two tries to send this device's history to one account when no device asks for it. Source: the approved design of the device history, 5 minutes, chosen from the same replay.</summary>

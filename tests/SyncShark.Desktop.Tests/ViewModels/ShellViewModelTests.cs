@@ -198,7 +198,7 @@ public sealed class ShellViewModelTests
         DevicePair Pair(string id, bool paused, bool attention) => new(id, id, "/", paused, attention, 0, []);
         foreach (var (first, second, words, state) in new[] {
             (Pair("a", true, true), Pair("b", false, false), "Needs attention", TrayState.NeedsAttention), (Pair("a", true, false), Pair("b", true, false), "Paused", TrayState.Paused),
-            (Pair("a", true, false), Pair("b", false, false), "No open notices.", TrayState.Off), (Pair("a", false, false), Pair("b", false, false), "No open notices.", TrayState.Off) }) {
+            (Pair("a", true, false), Pair("b", false, false), "No current notices.", TrayState.Off), (Pair("a", false, false), Pair("b", false, false), "No current notices.", TrayState.Off) }) {
             await host.Arrive(DeviceHost.Laptop, null, first, second);
             Assert.Equal((string.Empty, words, state), (home.SelectedPairId, home.PairState, home.State));
         }
@@ -211,7 +211,7 @@ public sealed class ShellViewModelTests
         Assert.Equal((nameof(PairPhase.DiskFull), "Waiting for disk space"), (row.Facts.Phase, OtherDevices.Word(row.Facts)));
         await host.Arrive(DeviceHost.Laptop, null, Pair("a", false, false));
         row = Assert.Single(shell.PairsPage.Pairs);
-        Assert.Equal((null, "No open notices."), (row.Facts.Phase, OtherDevices.Word(row.Facts)));
+        Assert.Equal((null, "No current notices."), (row.Facts.Phase, OtherDevices.Word(row.Facts)));
     }
 
     /// <summary>A device without a report is not one without pairs, changes or notices.</summary>
@@ -224,12 +224,12 @@ public sealed class ShellViewModelTests
         var notices = (Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel)Page(shell, ClientKey.Notices).ViewModel;
         shell.Runs.Devices.Selected = Laptop;
         await host.Arrive(DeviceHost.Laptop, null, null);
-        Assert.Equal(("Not reported", "Not reported", "Not reported", null), (home.PairState, home.EmptyText, home.Notices.EmptyText, home.NoticeCountText));
+        Assert.Equal(("No report yet", "No report yet", "No report yet", null), (home.PairState, home.EmptyText, home.Notices.EmptyText, home.NoticeCountText));
         Assert.All(home.Counts, c => Assert.Null(c.Count));
         shell.SelectedNavigation = Page(shell, ClientKey.Pairs);
-        Assert.Equal("Not reported", shell.PairsPage.EmptyText);
+        Assert.Equal("No report yet", shell.PairsPage.EmptyText);
         shell.SelectedNavigation = Page(shell, ClientKey.Notices);
-        Assert.Equal(("Not reported", "Not reported"), (notices.EmptyText, notices.HeaderStatus));
+        Assert.Equal(("No report yet", "No report yet"), (notices.EmptyText, notices.HeaderStatus));
         await host.Arrive(DeviceHost.Laptop);
         Assert.Equal((ClientText.Get(ClientKey.EmptyNotices), ClientText.Get(ClientKey.EmptyPairs)), (notices.EmptyText, shell.PairsPage.EmptyText));
         shell.SelectedNavigation = Page(shell, ClientKey.HomePage);
@@ -286,7 +286,168 @@ public sealed class ShellViewModelTests
         Assert.Equal((2, DateTime.Today.AddDays(-29), false), (host.Follows.Count, host.Follows[^1].Since, host.Follows[^1].Ask));
     }
 
-    /// <summary>One arrival is one refresh of Home: one list of logs for each pair and one read of its first notices, also when pairs came or changed their names.</summary>
+    /// <summary>A local list failure survives a device message and Retry asks only for the local rows.</summary>
+    [Fact]
+    public async Task Home_retries_its_own_unreadable_history()
+    {
+        var logs = new HomeLogs { Status = ApiResult.Unavailable };
+        var (shell, host, home) = await LaptopHome(logs);
+        using var window = shell;
+        await host.Arrive(DeviceHost.Laptop, null, DeviceHost.Reported());
+        await host.Tell(null, DeviceHost.Laptop with { Problem = TextKey.DeviceHistoryOffline }, null, null, DeviceHost.Reported());
+        Assert.Equal(ClientText.Get(ClientKey.ActivityUnreadable), home.ErrorMessage);
+        Assert.Empty(home.EmptyText);
+        Assert.Null(home.PartialStatus);
+        logs.Status = ApiResult.Ok;
+        await home.RetryHistory.ExecuteAsync();
+        Assert.Null(home.ErrorMessage);
+        Assert.Equal(["Report.txt"], Files(home));
+        Assert.Single(host.Follows);
+        Assert.NotNull(shell.Runs.Devices.Message);
+    }
+
+    /// <summary>The newest time alone cannot identify the history used by a held count.</summary>
+    [Fact]
+    public async Task Home_reads_one_replacement_for_older_pieces_with_the_same_latest_time()
+    {
+        var logs = new HomeLogs();
+        var (shell, host, home) = await LaptopHome(logs);
+        using var window = shell;
+        var latest = DateTimeOffset.UtcNow;
+        var held = logs.Held = new();
+        var report = DeviceHost.Reported();
+        var first = host.Arrive(DeviceHost.Laptop, latest, report);
+        Assert.True(first.IsCompletedSuccessfully);
+        Assert.True(home.Reading);
+        var before = logs.Lists.Count;
+        await host.Arrive(DeviceHost.Laptop, latest, report);
+        await host.Arrive(DeviceHost.Laptop, latest, report);
+        Assert.Equal(before, logs.Lists.Count);
+        var replaced = new TaskCompletionSource();
+        home.PropertyChanged += (_, e) => {
+            if (e.PropertyName == nameof(home.Reading) && !home.Reading && logs.Lists.Count > before) replaced.TrySetResult();
+        };
+        logs.Held = null;
+        held.SetResult(logs.Logs);
+        await replaced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(before + 1, logs.Lists.Count);
+    }
+
+    /// <summary>What a look costs the window: nothing is read or counted again for what is there already or for a wait; only a changed history requires new counts on Home.</summary>
+    [Fact]
+    public async Task Only_what_is_new_is_read_and_counted_again()
+    {
+        var logs = new HomeLogs();
+        var (shell, host, home) = await LaptopHome(logs);
+        using var _1 = shell;
+        var latest = DateTimeOffset.Now;
+        var report = DeviceHost.Reported(new DeviceNotice("One.txt", nameof(TextKey.FailSkipped)));
+        var partly = DeviceHost.Laptop with { Problem = TextKey.DeviceHistoryIncomplete };
+        List<string> costs = [];
+        async Task Costs(string what, Func<Task> tell)
+        {
+            var (counts, reads) = (logs.Lists.Count, host.Reads.Count);
+            await tell();
+            costs.Add($"{what}: {logs.Lists.Count - counts} counts, {host.Reads.Count - reads} reads");
+        }
+        await host.Arrive(DeviceHost.Laptop, latest, report);
+        await Costs("an unchanged look", async () => {
+            await shell.Runs.Devices.Refresh.ExecuteAsync();
+            await host.Tell(true, null, latest, null, report);
+            await host.Tell(null, null, latest, null, report);
+        });
+        await Costs("ten waits", async () => {
+            await shell.Runs.Devices.Refresh.ExecuteAsync();
+            for (int wait = 1; wait <= 10; wait++) {
+                await host.Tell(true, null, latest, DateTimeOffset.UtcNow.AddMinutes(wait), report);
+                await host.Tell(true, null, latest, null, report);
+            }
+            await host.Tell(null, null, latest, null, report);
+        });
+        await Costs("a pause behind the rows", async () => {
+            await host.Tell(null, null, latest, DateTimeOffset.UtcNow.AddMinutes(1), report);
+            await host.Tell(null, null, latest, null, report);
+        });
+        await Costs("a new report", async () => {
+            await host.Tell(true, null, latest, null, DeviceHost.Reported());
+            await host.Tell(null, null, latest, null, DeviceHost.Reported());
+        });
+        await Costs("a new line", () => host.Arrive(DeviceHost.Laptop, latest.AddSeconds(1), DeviceHost.Reported()));
+        logs.Status = ApiResult.Partial;
+        await Costs("earlier history", () => host.Arrive(partly, latest.AddSeconds(1), DeviceHost.Reported()));
+        Assert.NotNull(shell.Runs.Devices.Message);
+        await Costs("a part that was missing", async () => {
+            await shell.Runs.Devices.Refresh.ExecuteAsync();
+            await host.Tell(true, partly, latest.AddSeconds(1), null, DeviceHost.Reported());
+            logs.Status = ApiResult.Ok;
+            await host.Tell(null, null, latest.AddSeconds(1), null, DeviceHost.Reported());
+            Assert.Null(home.PartialStatus);
+        });
+        Assert.Equal(["an unchanged look: 0 counts, 0 reads", "ten waits: 0 counts, 0 reads", "a pause behind the rows: 0 counts, 0 reads", "a new report: 0 counts, 0 reads",
+            "a new line: 1 counts, 0 reads", "earlier history: 1 counts, 0 reads", "a part that was missing: 1 counts, 0 reads"], costs);
+    }
+
+    /// <summary>A list, a replacement report with the same pairs or an offline retry can complete the period without a new piece.</summary>
+    [Theory, InlineData(false, false), InlineData(true, false), InlineData(false, true)]
+    public async Task Missing_history_clears_once_without_a_new_piece(bool changedReport, bool retry)
+    {
+        var logs = new HomeLogs { Status = ApiResult.Partial };
+        var (shell, host, home) = await LaptopHome(logs);
+        using var window = shell;
+        var report = DeviceHost.Reported();
+        var missing = DeviceHost.Laptop with { Problem = retry ? TextKey.DeviceHistoryOffline : TextKey.DeviceHistoryIncomplete };
+        await host.Tell(!retry, missing, null, null, report);
+        if (retry) {
+            host.End(new(ApiResult.Partial, Refusal: missing.Problem));
+            home.Period = ActivityFilter.SevenDays;
+            await shell.Runs.Devices.Refresh.ExecuteAsync();
+        }
+        Assert.NotEmpty(logs.Lists);
+        var before = logs.Lists.Count;
+        if (changedReport) host.ReportedAt = DateTimeOffset.Now;
+        logs.Status = ApiResult.Ok;
+        await host.Tell(changedReport, null, null, null, report);
+        await host.Tell(false, null, null, null, report);
+        Assert.Equal(before + 1, logs.Lists.Count);
+        Assert.Null(home.PartialStatus);
+    }
+
+    /// <summary>The clock of Home counts the wait down on every page that shows the device, and stops with the wait.</summary>
+    [Fact]
+    public async Task The_wait_for_Dropbox_counts_down_on_every_page()
+    {
+        var (shell, host, _) = await WithDevices();
+        using var _1 = shell;
+        var home = HomeOf(shell);
+        var devices = shell.Runs.Devices;
+        var busy = ClientText.Format(ClientKey.DeviceWait, DeviceHost.Laptop.Name);
+        devices.Selected = Laptop;
+        foreach (var page in new[] { ClientKey.HomePage, ClientKey.Pairs, ClientKey.Notices, ClientKey.ActivityTab }) {
+            shell.SelectedNavigation = Page(shell, page);
+            var due = DateTimeOffset.UtcNow.AddMinutes(5);
+            await host.Tell(true, retryAt: due);
+            Assert.True(home.CountdownEnabled);
+            home.UpdateActivity(due.AddSeconds(-2));
+            Assert.Equal(busy + " Retrying in 2 s.", devices.WaitReason);
+            home.UpdateActivity(due.AddSeconds(-1));
+            Assert.Equal(busy + " Retrying in 1 s.", devices.WaitReason);
+            Assert.StartsWith(devices.WaitReason!, devices.Tip);
+            home.UpdateActivity(due); // The next message says how it goes on.
+            Assert.Equal((busy, false), (devices.WaitReason, home.CountdownEnabled));
+            await host.Tell(true, retryAt: due.AddMinutes(1)); // Dropbox asked for more.
+            Assert.True(home.CountdownEnabled);
+            await host.Tell(true);
+            Assert.Null(devices.WaitReason);
+            home.UpdateActivity();
+            Assert.False(home.CountdownEnabled);
+        }
+        await host.Tell(true, retryAt: DateTimeOffset.UtcNow.AddMinutes(5));
+        shell.WindowShown(false);
+        home.UpdateActivity();
+        Assert.Equal((null, false), (devices.WaitReason, home.CountdownEnabled));
+    }
+
+    /// <summary>One arrival is one refresh of Home: one list of logs for each pair and one read of its first notices, also when pairs came or changed their names. The same report is not taken over again.</summary>
     [Fact]
     public async Task An_arrival_reads_Home_once()
     {
@@ -295,8 +456,10 @@ public sealed class ShellViewModelTests
         using var _1 = shell;
         IStructuredHost pages = shell.Runs.Host;
         int previews = 0;
-        home.Notices.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(home.Notices.EmptyText)) previews++; };
-        foreach (var name in new[] { "First", "Renamed", "Renamed" }) {
+        home.Notices.PropertyChanged += (_, e) => {
+            if (e.PropertyName == nameof(home.Notices.Reading) && home.Notices.Reading) previews++;
+        };
+        foreach (var (name, same) in new[] { ("First", false), ("Renamed", false), ("Renamed", true) }) {
             logs.Lists.Clear();
             previews = 0;
             var before = pages.Pairs;
@@ -304,7 +467,7 @@ public sealed class ShellViewModelTests
                 DeviceHost.Reported(new DeviceNotice("One.txt", nameof(TextKey.FailSkipped))), new DevicePair("other", "Other", "/", false, false, 0, []));
             Assert.Equal([DeviceHost.PairId, "other"], logs.Lists.Select(q => q.Pair));
             Assert.Equal(1, previews);
-            Assert.NotSame(before, pages.Pairs);
+            Assert.Equal(same, ReferenceEquals(before, pages.Pairs));
             Assert.Same(pages.Pairs, pages.Pairs);
         }
     }
@@ -319,10 +482,10 @@ public sealed class ShellViewModelTests
         await host.Arrive(DeviceHost.Laptop, null, DeviceHost.Reported([.. Enum.GetNames<TextKey>().Append("ReasonOfANewerApp").Select(code => new DeviceNotice("One.txt", code))]));
         await notices.Load;
         string Words(string code) => notices.ActivityRows.Single(r => r.Target.Item.Code == code).Target.Item.Text!;
-        Assert.Equal(["Not read on this notebook", "Invalid name", "Notices", "Notices", "Notices"],
+        Assert.Equal(["Unreadable on this notebook", "Invalid name", "Notices", "Notices", "Notices"],
             new[] { nameof(TextKey.FailLocalUnreadable), nameof(TextKey.FailNameForbidden), nameof(TextKey.FailNameForbiddenRenamed), nameof(TextKey.RootLocalIdentityChanged), "ReasonOfANewerApp" }.Select(Words));
         var words = notices.ActivityRows.Select(r => r.Target.Item.Text!).Concat(notices.Choices.Reasons.Select(r => r.Label)).ToArray();
-        Assert.Contains("Not read on this notebook (1)", words);
+        Assert.Contains("Unreadable on this notebook (1)", words);
         Assert.Contains("Notices (1)", words);
         Assert.All(words, w => Assert.False(w.Contains('{') || w.Split(' ').Contains(Massdex.SyncShark.Desktop.Text.DesktopText.Device), w));
     }
@@ -370,7 +533,7 @@ public sealed class ShellViewModelTests
         var (shell, host, home) = await LaptopHome(logs);
         using var _1 = shell;
         var arrival = host.Arrive(DeviceHost.Laptop, null, DeviceHost.Reported());
-        Assert.False(arrival.IsCompleted); // The next arrival waits for this page.
+        Assert.True(arrival.IsCompletedSuccessfully); // A page read never holds the next message.
         Assert.NotEmpty(logs.Lists);
         shell.Runs.Devices.Selected = (string.Empty, string.Empty);
         logs.Held.SetResult(logs.Logs);
@@ -457,13 +620,14 @@ public sealed class ShellViewModelTests
         shell.SelectedAccountId = DeviceHost.Account;
         shell.SelectedNavigation = Page(shell, ClientKey.Pairs);
         shell.PairsPage.Selected = shell.PairsPage.Pairs.First().Facts;
-        shell.PairsPage.Draft = "FileName:pending.txt";
+        shell.PairsPage.Draft = IgnoreRule.Parse("FileName:pending.txt");
         shell.PairsPage.ErrorMessage = "old";
         var picker = 0;
         shell.Runs.Devices.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DeviceChoice.Selected)) picker++; };
         shell.Runs.Devices.Selected = Laptop;
         Assert.Equal((1, 1, false), (dialogs.DraftQuestions, picker, shell.Runs.Devices.Away));
-        Assert.Equal(("FileName:pending.txt", "old"), (shell.PairsPage.Draft, shell.PairsPage.ErrorMessage));
+        Assert.Equal(IgnoreRule.Parse("FileName:pending.txt"), shell.PairsPage.Draft);
+        Assert.Equal("old", shell.PairsPage.ErrorMessage);
         Assert.Empty(host.Follows);
         dialogs.DraftAnswer = DraftChoice.Discard;
         string? named = null;
@@ -471,6 +635,22 @@ public sealed class ShellViewModelTests
         shell.Runs.Devices.Selected = Laptop;
         Assert.True(shell.Runs.Devices.Away);
         Assert.Equal("0", named); // Everything of this device was gone before the new name.
+    }
+
+    /// <summary>A tray question still opens while a page that shows another device is in front.</summary>
+    [Fact]
+    public async Task A_tray_question_opens_over_another_devices_page()
+    {
+        var (shell, host, dialogs) = await WithDevices();
+        using var _1 = shell;
+        int pauses = 0;
+        host.Answer = (method, input) => input is SetPaused && ++pauses == 1 ? new(ApiResult.Failed, Refusal: TextKey.SettingsSaveFailed) : null;
+        shell.Runs.Devices.Selected = Laptop;
+        await host.Arrive(DeviceHost.Laptop, null, DeviceHost.Reported());
+        await shell.Tray.PauseResumeCommand.ExecuteAsync(null);
+        Assert.True(shell.Runs.Devices.Away);
+        Assert.Single(dialogs.Confirmations);
+        Assert.Equal(2, pauses);
     }
 
     /// <summary>Two devices of one name, picked right after each other: only the last one's answers count, also late and lost ones.</summary>
@@ -547,6 +727,27 @@ public sealed class ShellViewModelTests
         Assert.Equal((10, true, false), (host.Follows.Count, host.Follows[^1].Ask, host.Follows[^1].Once));
         shell.Dispose();
         Assert.Equal((10, true), (host.Follows.Count, host.Following.IsCancellationRequested));
+    }
+
+    /// <summary>A look that was begun on a page without the device tells its wait to the page opened meanwhile; refused, it stays an error with Retry and does not begin again by itself.</summary>
+    [Theory, InlineData(TextKey.OutcomeBusy), InlineData(TextKey.DeviceHistoryOffline), InlineData(TextKey.DeviceHistoryIncomplete)]
+    public async Task A_look_that_fails_after_its_page_was_opened_stays_an_error(TextKey problem)
+    {
+        var (shell, host, _) = await WithDevices();
+        using var _1 = shell;
+        var devices = shell.Runs.Devices;
+        shell.SelectedNavigation = Page(shell, ClientKey.FilesTab);
+        devices.Selected = Laptop;
+        Assert.True(Assert.Single(host.Follows).Once);
+        shell.SelectedNavigation = Page(shell, ClientKey.Pairs);
+        await host.Tell(true, retryAt: DateTimeOffset.UtcNow.AddMinutes(5));
+        Assert.StartsWith(ClientText.Format(ClientKey.DeviceWait, DeviceHost.Laptop.Name), devices.WaitReason);
+        await host.Tell(null, DeviceHost.Laptop with { Problem = problem }, null, null, DeviceHost.Reported());
+        host.End(new(ApiResult.Partial, Refusal: problem));
+        Assert.Equal((1, false, null), (host.Follows.Count, devices.Loading, devices.WaitReason));
+        Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(problem), devices.Message);
+        await shell.Runs.Retry.ExecuteAsync();
+        Assert.Equal((2, true, false), (host.Follows.Count, host.Follows[^1].Ask, host.Follows[^1].Once));
     }
 
     /// <summary>The links of Home keep the device; a pair opened from the tray is one of this device.</summary>
@@ -677,7 +878,7 @@ public sealed class ShellViewModelTests
         Assert.Equal(["Account "],await Lines(()=>Choose(TestHost.WorkAccountId))); Assert.Equal(TestHost.WorkAccountId,shell.SelectedAccountId);
         Assert.Empty(await Lines(()=>Choose(TestHost.WorkAccountId)));
         shell.PairsPage.SelectPair(host.Commands.Pairs.First(p => p.Definition.ConnectionId == TestHost.WorkAccountId).Definition.Id);
-        shell.PairsPage.Draft = "FileName:pending.txt";
+        shell.PairsPage.Draft = IgnoreRule.Parse("FileName:pending.txt");
         Assert.Empty(await Lines(()=>Choose(""))); Assert.Equal(TestHost.WorkAccountId,shell.SelectedAccountId); Assert.Equal(1,dialogs.DraftQuestions);
         await shell.PairsPage.Discard.ExecuteAsync();
         Assert.Equal(["Account "],await Lines(()=>files.Go.ExecuteAsync(files.AccountsRoot))); Assert.Empty(shell.SelectedAccountId);
@@ -750,7 +951,7 @@ public sealed class ShellViewModelTests
         shell.SelectedAccountId = TestHost.WorkAccountId;
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage);
         shell.PairsPage.SelectPair(work);
-        shell.PairsPage.Draft = "FileName:pending.txt";
+        shell.PairsPage.Draft = IgnoreRule.Parse("FileName:pending.txt");
         var asked = dialogs.DraftQuestions; var hold = new TaskCompletionSource(); host.Commands.HoldReplies = hold.Task; reader.ActivityCalls.Clear();
         var opening = shell.ShowItemHistory(personal, "notes.txt", false);
         Assert.Equal(TestHost.WorkAccountId, shell.SelectedAccountId); Assert.Same(shell.PairsPage, shell.CurrentViewModel); Assert.Empty(reader.ActivityCalls); // nothing moves while Save is held
@@ -770,12 +971,12 @@ public sealed class ShellViewModelTests
         var row = shell.Runs.Runs.First(r => r.OpenPairCommand != null);
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage);
         shell.PairsPage.SelectPair(host.Commands.Pairs.First(p => p.Definition.Id != row.Line.Pair).Definition.Id);
-        shell.PairsPage.Draft = "FileName:pending.txt";
+        shell.PairsPage.Draft = IgnoreRule.Parse("FileName:pending.txt");
         released.Fail = true;
         await row.OpenPairCommand!.ExecuteAsync();
         Assert.Same(shell.PairsPage, shell.CurrentViewModel);
         Assert.Equal("pipe closed", shell.PairsPage.ErrorMessage);
-        Assert.Equal("FileName:pending.txt", shell.PairsPage.Draft);
+        Assert.Equal(IgnoreRule.Parse("FileName:pending.txt"), shell.PairsPage.Draft);
     }
 
     /// <summary>An unchanged status refresh must not reopen Activity.</summary>
@@ -1063,7 +1264,7 @@ public sealed class ShellViewModelTests
         await shell.LoadAsync();
 
         Assert.True(shell.ShowConnectionPanel);
-        Assert.Equal("Sync Shark Can't Be Used by This Desktop", shell.ConnectionTitle);
+        Assert.Equal("Incompatible Versions", shell.ConnectionTitle);
         Assert.Equal("Version mismatch.", shell.ConnectionDetail);
         Assert.False(shell.IsInteractionEnabled);
     }

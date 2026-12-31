@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
@@ -22,14 +23,17 @@ internal sealed partial class HomePage(Main ui,Bundle? state)
     // Null while the page shows no pairs: before it opens, after it stops, and while the host gives no list.
     private IReadOnlyList<PairInfo>? shown;
     // The Build methods set every view and row list below before the page is painted.
-    private TextView status=null!,fact=null!,periodPicker=null!,changesTitle=null!;
+    private TextView status=null!,periodPicker=null!,changesTitle=null!;
     private View recentEmpty=null!;
     private bool? paintedPause;
     private string? recentNote;
     private Google.Android.Material.Button.MaterialButton pause=null!,notices=null!,picker=null!;
     private ImageView mark=null!;
-    private StableRows<string,(string Id,string Name,TrayState State,StatusIconStyle Badges,string Word,int? Percent)> pairLines=null!;
     private ScrollView viewport=null!;
+    // Another device's page only: why something is missing.
+    private FrameLayout? note;
+    /// <summary>The read of what last arrived of another device.</summary>
+    internal Task Arriving { get; private set; }=Task.CompletedTask;
     private Action? factAction;
     private Java.Lang.Runnable? nextSecond;
     // Null while Home is not on the screen, so that a visit asks anew and an answer to an earlier question counts for nothing.
@@ -66,10 +70,13 @@ internal sealed partial class HomePage(Main ui,Bundle? state)
         }
         var (since,until)=ActivityFilter.Bounds(day,ActivityFilter.Days(period));
         var selection=new ActivityRequest(ActivityRead.Open,new(since,until,ActivityFilter.FileChanges,"",[],[]),Pair:selected);
-        _=ActivityProgress.FollowProgress(ref sampling,ui.Token,()=> (selection,shown,PreviewCapacity,0,PreviewCapacity,display,null,moreWork==true),
-            (method,q,ct)=>new ScreenHost(ct).Request(method,q),(work,_,more)=>ShowRows(work,more),()=>{moreWork=null;PaintEmpty();});
-        if(sampling is {IsCancellationRequested:true})moreWork??=false; // Nothing runs that could be read.
-        HomeHistoryReader.Sync(this,ui,histories,shown.Where(p=>selected==null || p.Definition.Id==selected),day,period,reset);
+        _=ActivityProgress.FollowProgress(ref sampling,ui.Token,()=> (selection,shown,PreviewCapacity,0,PreviewCapacity,moreWork==null?null:display,null,moreWork==true),
+            (method,q,ct)=>ui.Host.With(ct).Request(method,q),
+            (work,_,more)=>{ShowRows(work,more);PaintLines();},()=>{moreWork=null;PaintEmpty();PaintLines();});
+        var read=HomeHistoryReader.Sync(this,ui,histories,shown.Where(p=>selected==null || p.Definition.Id==selected),day,period,reset);
+        if(read.IsCompletedSuccessfully)return;
+        Arriving=read;
+        ui.Run(()=>read);
     }
     internal Bundle Store(){var b=new Bundle();b.PutString(nameof(selected),selected);b.PutString(nameof(period),period);b.PutInt(nameof(top),Position);b.PutBoolean(nameof(healthHidden),healthHidden);return b;}
     private int Position=>shown!=null && ui.Page?.Parent is ScrollView scroll?scroll.ScrollY:top;
@@ -80,19 +87,30 @@ internal sealed partial class HomePage(Main ui,Bundle? state)
         HomeHistoryReader.Cancel(histories);
         shown=null;asked=null;
     }
+    /// <summary>Drops all that belongs to the source that was shown; the next update builds the page anew.</summary>
+    internal void Forget(){Stop();selected=null;top=0;}
     internal void Open(){Stop();Update();}
     internal void Update()
     {
-        var before=shown; var pairs=ui.Snapshot.Items;
+        var before=shown; var pairs=ui.Viewed;
         if(pairs==null){
-            Stop();ui.StartPage(T(ClientKey.HomePage)); BuildHealth(); PaintHealth();
+            Stop();ui.StartPage(T(ClientKey.HomePage));
+            if(ui.Snapshot.Items!=null){BuildNote();Follow();return;} // The device has not reported.
+            if(ui.Away==null){BuildHealth(); PaintHealth();}
             ui.Label(Runtime.SyncService.StorageReason ?? (ui.Snapshot.Failed?T(ClientKey.Unavailable):ui.GetString(Resource.String.loading_pairs)));
             if(ui.Snapshot.Failed)ui.Button(T(ClientKey.Refresh),()=>{LogFiles.Result(LogFiles.Navigate,LogFiles.Requested,nameof(ClientKey.Refresh));Runtime.SyncService.Status.Refresh();});return;
         }
         var previous=selected; shown=pairs; if(shown.All(p=>p.Definition.Id!=selected)) selected=null;
         if(before==null) Build();
         else Reload(instance!=ui.Snapshot.Instance || previous!=selected || day!=DateTime.Today);
-        PaintStatus(); PaintHealth();
+        PaintStatus(); if(ui.Away==null)PaintHealth();
+        Follow();
+    }
+    private void Follow()=>ui.Follow(ActivityFilter.Bounds(DateTime.Today,ActivityFilter.Days(period)).Since);
+    private void BuildNote()
+    {
+        ui.Page.AddView(note=new FrameLayout(ui));
+        ui.Note(note);
     }
     private void BuildHealth()
     {
@@ -147,7 +165,9 @@ internal sealed partial class HomePage(Main ui,Bundle? state)
     {
         ui.StartPage(T(ClientKey.HomePage));
         int inset=Px(Resource.Dimension.shell_gutter);ui.Page.SetPadding(inset,0,inset,inset);
-        paintedMark=null;paintedPause=null;BuildStatus(); BuildRecent(); BuildChanges(); BuildHealth();
+        note=null;paintedMark=null;paintedPause=null;
+        if(ui.Away!=null)BuildNote();
+        BuildStatus(); BuildRecent(); BuildChanges(); if(ui.Away==null)BuildHealth();
         Reload();if(ui.Page.Parent is ScrollView scroll)scroll.Post(()=>scroll.ScrollTo(0,top));
     }
     private void Select(string? id){if(selected==id)return;selected=id;viewport.ScrollTo(0,0);Reload();PaintStatus();}
@@ -157,7 +177,7 @@ internal sealed partial class HomePage(Main ui,Bundle? state)
         NamePicker(periodPicker,ClientKey.ActivityPeriod,name);
         Say(changesTitle,period==ActivityFilter.Today?T(ClientKey.HomeChangesToday):ClientText.Format(ClientKey.HomeDetailPair,T(ClientKey.HomeChanges),name));
     }
-    private void SelectPeriod(string value){if(period==value)return;period=value;NamePeriod();Reload();}
+    private void SelectPeriod(string value){if(period==value)return;period=value;NamePeriod();Reload();Follow();}
     internal void Publish((int Key,string Label,string Value)[] values,HistoryRow[] rows,string? fallback)
     {
         totals.Update(values);
@@ -174,6 +194,8 @@ internal sealed partial class HomePage(Main ui,Bundle? state)
     private void PaintEmpty()
     {
         var text=moreWork==null?T(ClientKey.ActivityUnreadable):display.Length!=0?null:recentNote ?? (
+            // Of another device only what was downloaded is known.
+            ui.Away is {} away?away.Problem!=null?null:T(ClientKey.DeviceNoMatch):
             shown?.Any(p=>(selected==null || p.Definition.Id==selected) && FirstSyncRuns(p))==true?T(ClientKey.HomeFirstSyncRunning):
             period==ActivityFilter.Today?T(ClientKey.EmptyFileChangesToday):ui.GetString(Resource.String.no_recorded_activity));
         Say(recentEmpty.FindViewById<TextView>(Resource.Id.empty_text)!,text);

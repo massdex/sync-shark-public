@@ -51,7 +51,7 @@ public sealed class ThemeServiceTests(WpfTestApp wpf)
         var loaded = new SettingsViewModel(restarted, new RecordingExternalActions(), host);
         loaded.ApplyStatus(Status(ThemeMode.Dark, StatusIconStyle.Combined, 7));
         Assert.Equal(ThemeMode.Dark, restarted.Preference); Assert.Equal(StatusIconStyle.Combined, restarted.IconStyle);
-        Assert.Equal(7, loaded.BinDays.Value); Assert.Equal(ClientText.Format(ClientKey.BinLocation, 7), loaded.BinHint);
+        Assert.Equal(7, loaded.BinDays.Value); Assert.Equal(ClientText.Format(ClientKey.BinLocation, 7, RecoveryBin.Folder), loaded.BinHint);
         Assert.Equal(7, host.SettingsChanges.Count); Assert.Equal(nameof(ThemeMode.Amoled), File.ReadAllText(path));
     });
 

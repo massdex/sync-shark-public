@@ -86,10 +86,20 @@ internal static class SyncAgainCheck
             var late = filled + "/late"; var taken = false;
             f.Files = new TestDoubles.BinInOtherStorage(Convergence.PcUser.Device(), path => { if (taken || path != filled) return; taken = true; File.WriteAllBytes(f.At(late), [2, 3]); });
             f.cloud.User.Delete("/Parent/Big"); await f.ObserveDropbox();
+            await f.HoldClock(); // The next try comes only after the PC has told of the new file, as the app waits for its journal.
             await f.Turns();
             Check.Require(taken && File.Exists(f.At(late)), $"The file that came into {filled} went into the bin unsent: {string.Join(", ", f.sent)}");
             await f.Observe(f.Seen("Big/Sub"), f.Seen(late)); // The inner folder may have gone before the outer one was filled.
-            await f.Settled();
+            await Check.Within("nothing is due", async ct =>
+            {
+                while (await f.db.Observed.NextDueAsync(f.pair.Id, ct) is not (null or long.MaxValue))
+                {
+                    f.TimePasses(f.cloud.RetryAfter);
+                    await f.Turns();
+                    ct.ThrowIfCancellationRequested();
+                }
+            }, state: () => "Something is still due: " + string.Join(", ",
+                DueBatch.Read(f.db, f.pair.Id, long.MaxValue - 1, f.TurnSize, default).Batch.Rows.Select(row => row.Path)));
             Check.Require(File.ReadAllBytes(f.At(late)) is [2, 3] && await f.InDropbox(late) is { Size: 2 }, $"The file that came into {filled} did not sync: {string.Join(", ", f.sent)}");
         }
     }
@@ -117,15 +127,29 @@ internal static class SyncAgainCheck
     private static async Task MovedOut(bool together)
     {
         await using var f = await SyncedPair.Synced("A/f");
+        await f.HoldClock();
         var original = (await f.InDropbox("A/f"))!;
         f.cloud.Faults.Add(new(nameof(IRemoteWriter.MoveAsync), 0, 1, FaultKind.RateLimited));
         File.Move(f.At("A/f"), f.At("moved")); var moved = f.Seen("moved");
-        if (!together) { await f.Observe(new("A/f", null), moved); await f.Turns(); }
-        Directory.Delete(f.At("A")); await f.Observe(new("A/f", null), moved, new("A", null)); await f.Turns();
-        // On a slow PC the refused move's one-second wait is over before these turns, so the move is already done.
-        Check.Require(await f.InDropbox("A/f") == original || (await f.InDropbox("moved"))?.Id == original.Id, "The waiting file was deleted in Dropbox with its old folder: " + string.Join(", ", f.sent));
+        if (!together)
+        {
+            await f.Observe(new("A/f", null), moved);
+            await f.BusyTurns();
+        }
+        Directory.Delete(f.At("A"));
+        await f.Observe(new("A/f", null), moved, new("A", null));
+        await f.BusyTurns();
+        Check.Require(await f.InDropbox("A/f") == original, "The waiting file was deleted in Dropbox with its old folder: " + string.Join(", ", f.sent));
+        await f.NamedWaitPasses("A/f");
+        await f.Turns();
+        Check.Require(await f.InDropbox("moved") != null, "The move was not tried again after its wait: " + string.Join(", ", f.sent));
         var end = DateTime.UtcNow + Check.HangLimit;
-        while (await f.InDropbox("moved") == null || await f.InDropbox("A") != null) { Check.Require(DateTime.UtcNow < end, "The move did not finish: " + string.Join(", ", f.sent)); await Task.Yield(); await f.Turns(); }
+        while (await f.InDropbox("A") != null)
+        {
+            Check.Require(DateTime.UtcNow < end, "The old folder was not deleted: " + string.Join(", ", f.sent));
+            f.TimePasses(f.cloud.RetryAfter);
+            await f.Turns();
+        }
         Check.Require((await f.InDropbox("moved"))!.Id == original.Id, "The moved file lost its history in Dropbox");
     }
 

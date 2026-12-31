@@ -15,9 +15,14 @@ public sealed class DriveFolderPicker : ViewModelBase
     private FolderChild? selected;
     private bool complete, closed;
     internal string Account { get; }
-    internal DriveFolderPicker(IStructuredHost host, string account, Action close)
+    /// <summary>The pair editor uses the tree's loading row; Accounts keeps its own feedback.</summary>
+    public bool Loading => choose != null && active != null;
+    private readonly Func<string, string, string, bool>? choose;
+    internal DriveFolderPicker(IStructuredHost host, string account, Action close, Func<string, string, string, bool>? choose = null)
     {
-        this.host = host; Account = account;
+        this.host = host;
+        Account = account;
+        this.choose = choose;
         Open = new(_ => { parents.Push(Current); Current = Selected!; return Load(ClientKey.OpenFolderAction); },
             _ => complete && Selected != null, e => Status = Report(e), restarts: true);
         Back = new(_ => { Current = parents.Pop(); return Load(ClientKey.FilesBack); },
@@ -25,7 +30,13 @@ public sealed class DriveFolderPicker : ViewModelBase
         Refresh = Restarting(() => Load(ClientKey.Refresh, Selected?.Id));
         Choose = Command(() => {
             LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, nameof(ClientKey.ChooseAction));
-            Status = ClientText.Format(ClientKey.ChosenFolder, Current.Name, Current.Id); OnPropertyChanged(nameof(FolderStatus));
+            if (this.choose != null)
+            {
+                this.choose(Account, Current.Id!, Current.Name);
+                return;
+            }
+            Status = ClientText.Format(ClientKey.ChosenFolder, Current.Name, Current.Id);
+            OnPropertyChanged(nameof(FolderStatus));
         }, () => complete);
         Close = Command(() => { LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, ClientKey.Cancel.ToString()); close(); }, () => !closed);
     }
@@ -39,14 +50,14 @@ public sealed class DriveFolderPicker : ViewModelBase
     /// <summary>Loading, failure or the unsaved choice.</summary>
     public string? Status { get; private set; }
     /// <summary>The message bound to the folder chooser.</summary>
-    public string? FolderStatus => Status;
+    public string? FolderStatus => Loading ? null : Status;
     /// <summary>Descend into the selected folder.</summary>
     public AsyncRelayCommand Open { get; }
     /// <summary>List the previous folder again.</summary>
     public AsyncRelayCommand Back { get; }
     /// <summary>Replace the current list.</summary>
     public AsyncRelayCommand Refresh { get; }
-    /// <summary>Show the current folder without saving it.</summary>
+    /// <summary>Choose the current folder for the draft or show its name in Accounts.</summary>
     public AsyncRelayCommand Choose { get; }
     /// <summary>Forget this account's choice.</summary>
     public AsyncRelayCommand Close { get; }
@@ -89,7 +100,9 @@ public sealed class DriveFolderPicker : ViewModelBase
     }
     private void Changed()
     {
-        OnPropertyChanged(nameof(Current)); OnPropertyChanged(nameof(FolderStatus));
+        OnPropertyChanged(nameof(Current));
+        OnPropertyChanged(nameof(Loading));
+        OnPropertyChanged(nameof(FolderStatus));
         if (!complete) OnPropertyChanged(nameof(Rows));
         Choose.RaiseCanExecuteChanged(); Back.RaiseCanExecuteChanged(); Open.RaiseCanExecuteChanged();
     }

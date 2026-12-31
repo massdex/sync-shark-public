@@ -12,7 +12,7 @@ public sealed class CommandTargetTests
     private static readonly ApiResult Ok = new(ApiResult.Ok), Download = new(ApiResult.Choice, Reason: "1 file"), NotSaved = new(ApiResult.Failed, Refusal: TextKey.SettingsSaveFailed),
         Done = new(ApiResult.Ok, NoticeActionResult.Of([NoticeActionResult.Done])), Missing = new(ApiResult.Refused, Reason: "Folder missing");
 
-    private sealed class Rig(ShellViewModel shell, DeviceHost host) : IDisposable
+    private sealed class Rig(ShellViewModel shell, DeviceHost host, RecordingDialogService dialogs) : IDisposable
     {
         internal ShellViewModel Shell => shell;
         internal DeviceHost Host => host;
@@ -22,12 +22,17 @@ public sealed class CommandTargetTests
         internal NoticesViewModel Notices => shell.Navigation.Select(n => n.ViewModel).OfType<NoticesViewModel>().Single();
         /// <summary>The pair of each step that reached this device's host.</summary>
         internal List<string?> Steps { get; } = [];
+        internal RecordingDialogService Dialogs => dialogs;
+        /// <summary>The page opened after the pick; null stays.</summary>
+        internal ClientKey? Then { get; set; }
+        /// <summary>How many questions had opened when the laptop was picked.</summary>
+        internal int AskedBefore { get; private set; }
 
         internal static async Task<Rig> Open()
         {
             var (shell, host, dialogs) = await ShellViewModelTests.WithDevices(TestHost.CreateHost(), Desk);
             dialogs.Choice = true;
-            return new(shell, host);
+            return new(shell, host, dialogs);
         }
 
         /// <summary>Gives the steps these answers in turn, null for the sample host's own; the laptop is picked while the first is on its way.</summary>
@@ -35,9 +40,16 @@ public sealed class CommandTargetTests
             if (!HostMethods.Changing.Contains(method)) return null;
             var pair = input switch { RemovePair i => i.Id, AcceptRoots i => i.Id, SetPaused i => i.Id, SetExclusion i => i.Id, ItemRename i => i.Pair, ItemList i => i.Pair, _ => null };
             Steps.Add(pair);
-            if (Steps.Count == 1) shell.Runs.Devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
+            if (Steps.Count == 1 && input is not ItemRename) PickLaptop();
             return answers[Math.Min(Steps.Count, answers.Length) - 1];
         };
+
+        internal void PickLaptop()
+        {
+            AskedBefore = dialogs.Confirmations.Count;
+            shell.Runs.Devices.Selected = (DeviceHost.Account, DeviceHost.LaptopId);
+            if (Then is { } page) shell.SelectedNavigation = shell.Navigation.Single(n => n.Title == ClientText.Get(page));
+        }
 
         internal async Task Show(ClientKey page)
         {
@@ -67,18 +79,22 @@ public sealed class CommandTargetTests
 
     private static NoticeTarget Notice(string pair, string? path, string code, params string[] actions) => new(pair, "Pair", new(path, code, Actions: actions), false);
 
-    /// <summary>Every step of a command goes to the pairs of this device, though the laptop is picked during the first step, and leaves no word on the pages of either.</summary>
+    /// <summary>The laptop is picked while the first answer is on its way: a question that would come after it stays closed and ends as Cancel, so nothing more is sent. Only a question that was open before sends its answer.</summary>
     [Theory]
-    [InlineData("remove", ClientKey.Pairs, 2), InlineData("remove, not saved", ClientKey.Pairs, 2), InlineData("keep", ClientKey.Pairs, 2), InlineData("reset", ClientKey.Pairs, 2), InlineData("pause", ClientKey.Pairs, 2), InlineData("pause on Home", ClientKey.HomePage, 2)]
-    [InlineData("keep on its notice", ClientKey.Notices, 2), InlineData("reset on its notice", ClientKey.Notices, 2), InlineData("reset on Home", ClientKey.HomePage, 2), InlineData("exclude one", ClientKey.Notices, 2), InlineData("rename one", ClientKey.Notices, 2), InlineData("exclude a set", ClientKey.Notices, 4)]
-    public async Task Every_step_goes_to_the_device_of_the_first(string command, ClientKey where, int steps)
+    [InlineData("remove", ClientKey.Pairs), InlineData("remove, not saved", ClientKey.Pairs, true), InlineData("keep", ClientKey.Pairs), InlineData("reset", ClientKey.Pairs), InlineData("pause", ClientKey.Pairs, true), InlineData("pause on Home", ClientKey.HomePage, true)]
+    [InlineData("keep on its notice", ClientKey.Notices), InlineData("reset on its notice", ClientKey.Notices), InlineData("reset on Home", ClientKey.HomePage), InlineData("exclude one", ClientKey.Notices), InlineData("rename one", ClientKey.Notices), InlineData("exclude a set", ClientKey.Notices)]
+    [InlineData("exclude a set, then Accounts", ClientKey.Notices)]
+    public async Task Every_step_goes_to_the_device_of_the_first_and_no_late_question_opens(string command, ClientKey where, bool told = false)
     {
         using var rig = await Rig.Open();
         var page = rig.Shell.PairsPage;
         await rig.Show(where);
         PairInfo Here(string id) => rig.Host.Pairs.Single(p => p.Definition.Id == id);
         var changed = Notice(Team, null, nameof(TextKey.FailRootChanged)); // The pair is stopped, which Reset looks up again after its question.
-        string[] expected = [.. Enumerable.Repeat(command.StartsWith("keep") || command.StartsWith("reset") ? Team : Design, steps)];
+        string[] expected = [command.StartsWith("keep") || command.StartsWith("reset") ? Team : Design];
+        var folders = 0;
+        rig.Dialogs.EditFolders = _ => { folders++; return true; };
+        if (command.EndsWith("then Accounts")) rig.Then = ClientKey.ConnectionsPage;
         switch (command) {
             case "remove":
                 rig.Script(new(ApiResult.Choice, new Removal(Removal.NeedsChoice, ["download", "now"])), Ok);
@@ -115,6 +131,8 @@ public sealed class CommandTargetTests
                 break;
             case "rename one":
                 rig.Script(new(ApiResult.Ok, new Page<RenameLine>([new("a:", nameof(TextKey.FailNameForbidden), "a:", "id:a", "a_")], null)), Done);
+                rig.Dialogs.EditRename = _ => { rig.PickLaptop(); return true; }; // Its box opens at the click.
+                expected = [Design, Design];
                 await rig.Notices.Rename.ExecuteAsync(Notice(Design, "a:", nameof(TextKey.FailNameForbidden), NoticeOffer.Rename));
                 break;
             default:
@@ -123,13 +141,16 @@ public sealed class CommandTargetTests
                 ApiResult preview = new(ApiResult.Ok, new Page<FolderStateOutcome>([new("Folder", "synced", "synced", false, "both", "stopSync", null, null, "notKnown", [], [])], null));
                 rig.Script(preview, preview, Done);
                 await rig.Notices.Exclude.ExecuteAsync(rig.Notices.Choices);
-                expected = [Design, Team, Design, Team];
+                expected = [Design, Team]; // The previews.
                 break;
         }
+        Assert.Equal((0, rig.AskedBefore), (folders, rig.Dialogs.Confirmations.Count));
         Assert.Equal(expected, rig.Steps);
+        if (rig.Then != null) await rig.Show(where); // Accounts does not follow the laptop.
         await rig.ShowsOnlyTheLaptop();
         await rig.Return();
-        Assert.Equal((false, false, false, null, string.Empty), (page.HasError, rig.Notices.HasError, rig.Home.Notices.HasError, rig.Notices.ActionText, rig.Home.Output));
+        Assert.Equal((false, false, null), (rig.Notices.HasError, rig.Home.Notices.HasError, rig.Notices.ActionText));
+        Assert.Equal((told && where == ClientKey.Pairs, told && where == ClientKey.HomePage), (page.HasError, rig.Home.Output.Length != 0));
         Assert.Contains(rig.Shell.Runs.Host.Pairs, p => p.Definition.Id == Design);
     }
 
@@ -141,16 +162,16 @@ public sealed class CommandTargetTests
         Func<string?> told;
         if (command == "remove") {
             await rig.Show(ClientKey.Pairs);
-            rig.Script(new(ApiResult.Choice, new Removal(Removal.NeedsChoice, ["download", "now"])), Missing);
+            rig.Script(Missing);
             await rig.Shell.PairsPage.Remove.ExecuteAsync(rig.Host.Pairs.Single(p => p.Definition.Id == Design));
             told = () => rig.Shell.PairsPage.ErrorMessage;
         } else if (command == "pause on Home") {
-            rig.Script(NotSaved, Missing);
+            rig.Script(Missing);
             rig.Home.SelectedPairId = Design;
             await rig.Home.TogglePause.ExecuteAsync(null);
             told = () => rig.Home.Output is { Length: > 0 } text ? text : null;
         } else if (command == "keep on Home") {
-            rig.Script(Download, Missing);
+            rig.Script(Missing);
             await rig.Home.Notices.KeepRoots.ExecuteAsync(Notice(Team, null, nameof(TextKey.FailRootChanged)));
             told = () => rig.Home.Notices.ErrorMessage;
         } else {
@@ -159,7 +180,7 @@ public sealed class CommandTargetTests
             await rig.Notices.Ignore.ExecuteAsync(rig.Notices.Choices);
             told = () => rig.Notices.ErrorMessage;
         }
-        Assert.Equal(2, rig.Steps.Count);
+        Assert.Equal(command == "ignore a set" ? 2 : 1, rig.Steps.Count);
         await rig.ShowsOnlyTheLaptop();
         rig.PickDesk();
         Assert.Equal((null, null, string.Empty), (rig.Notices.ErrorMessage, rig.Home.Notices.ErrorMessage, rig.Home.Output));

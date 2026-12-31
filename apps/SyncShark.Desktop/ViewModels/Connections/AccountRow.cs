@@ -8,7 +8,7 @@ public sealed record AccountRow(string Id, AccountInfo? Facts, int PairCount)
 {
     /// <summary>The account's readable name, or general words while none is known.</summary>
     public string Title => AccountName.Readable(Facts ?? new(Id));
-    /// <summary>Drive is browse-only and never participates in file or pair selectors.</summary>
+    /// <summary>Whether this connection is a Google Drive account.</summary>
     public bool IsGoogle => Google(Facts);
     internal static bool Google(AccountInfo? account) => account?.Provider == CliSyntax.GoogleService;
     /// <summary>Only the open account owns a chooser.</summary>

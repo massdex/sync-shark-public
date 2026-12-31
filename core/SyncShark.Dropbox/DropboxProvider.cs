@@ -1,3 +1,4 @@
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using static SyncShark.Dropbox.DropboxProtocol;
@@ -50,12 +51,7 @@ public sealed class DropboxProvider(DropboxApi scope, Dispatcher dispatcher) : I
         if (RelativePaths.IsRespelled(remotePath)) return new(remotePath, new(false, "", null, null, -1, 0));
         try
         {
-            var metadata = await scope.CallJsonAsync(GetMetadata, JsonSerializer.Serialize(new
-            {
-                path = remotePath,
-                include_deleted = true
-            }), ct, remotePath);
-            var seen = DropboxEntries.Parse(metadata);
+            var seen = await LookUpAsync(remotePath, ct);
             // Dropbox names no ID for a deleted item: asked by its ID, the item itself is gone.
             bool matches = remotePath.StartsWith(IdPrefix, StringComparison.Ordinal)
                 ? seen.Facts is null || seen.Facts.Id == remotePath
@@ -71,6 +67,13 @@ public sealed class DropboxProvider(DropboxApi scope, Dispatcher dispatcher) : I
             return new(remotePath, null);
         }
     }
+    // The item that Dropbox finds there, whatever its name.
+    private async Task<RemoteSeen> LookUpAsync(string remotePath, CancellationToken ct) =>
+        DropboxEntries.Parse(await scope.CallJsonAsync(GetMetadata, JsonSerializer.Serialize(new
+        {
+            path = remotePath,
+            include_deleted = true
+        }), ct, remotePath));
     /// <summary>Lists a folder with everything below it.</summary>
     public IAsyncEnumerable<RemotePage> ListAsync(string remotePath, bool includeDeleted,
         CancellationToken ct) => DropboxListing.List(scope, remotePath, includeDeleted, ct);
@@ -109,15 +112,51 @@ public sealed class DropboxProvider(DropboxApi scope, Dispatcher dispatcher) : I
     }
     /// <summary>A digest comparable with Dropbox's content_hash.</summary>
     public IContentHash NewHash() => new ContentHash();
+    // Dropbox refuses a taken name in the same words when another device was first and when it takes
+    // our name for the different name of another item. Only the item it has there tells which: the
+    // second refusal does not pass by itself, so it is that of a name that cannot be used.
+    private async Task<IReadOnlyList<WriteResult>> NamesTold(Task<IReadOnlyList<WriteResult>> sent,
+        Func<int, string> path, CancellationToken ct)
+    {
+        var replies = (await sent).ToArray();
+        var taken = Enumerable.Range(0, replies.Length).Where(i => replies[i] is
+            { Outcome: Outcome.Changed, Error: nameof(TextKey.ClashNameTaken) }).ToArray();
+        if (taken.Length == 0)
+            return replies;
+        // As many at once as the device has processors, the default of ForEachAsync.
+        await Parallel.ForEachAsync(taken, async (i, _) =>
+        {
+            try
+            {
+                if (await LookUpAsync(path(i), ct) is { Facts: not null } there
+                    && !PathNames.Same(PathNames.Name(there.Path), PathNames.Name(path(i))))
+                    replies[i] = DropboxErrors.Failure(Outcome.Permanent,
+                        TextKey.FailDropboxNameRejected);
+            }
+            // Without an answer, also after a stop, the refusal stays as Dropbox gave it, and what
+            // the other writes of the batch did is still told. A moved account ends the call.
+            catch (Exception e) when (e is not OutOfMemoryException
+                && !RemoteReadStoppedException.StopsPair(e))
+            {
+                // That nothing is there any more is an answer too, and a pause has its own line.
+                if (!ct.IsCancellationRequested && e is not (FileNotFoundException
+                    or HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests }))
+                    scope.Unclear(GetMetadata, DropboxErrors.Answer(e));
+            }
+        });
+        return replies;
+    }
     /// <summary>Creates folders, with one result each.</summary>
     public Task<IReadOnlyList<WriteResult>> CreateFoldersAsync(IReadOnlyList<string> remotePaths,
-        CancellationToken ct) => dispatcher.Folders(remotePaths, ct);
+        CancellationToken ct) =>
+        NamesTold(dispatcher.Folders(remotePaths, ct), i => remotePaths[i], ct);
     /// <summary>Uploads files conditionally, with one result each.</summary>
     public Task<IReadOnlyList<WriteResult>> UploadAsync(IReadOnlyList<UploadItem> items,
-        CancellationToken ct) => UploadContent.Send(scope, items, ct);
+        CancellationToken ct) =>
+        NamesTold(UploadContent.Send(scope, items, ct), i => items[i].RemotePath, ct);
     /// <summary>Moves or renames items, with one result each.</summary>
     public Task<IReadOnlyList<WriteResult>> MoveAsync(IReadOnlyList<MoveItem> items,
-        CancellationToken ct) => dispatcher.Moves(items, ct);
+        CancellationToken ct) => Relocate(items, false, ct);
     /// <summary>Deletes items recoverably, with one result each.</summary>
     public Task<IReadOnlyList<WriteResult>> DeleteAsync(IReadOnlyList<DeleteItem> items,
         CancellationToken ct) => dispatcher.Deletes(items, ct);
@@ -157,7 +196,7 @@ public sealed class DropboxProvider(DropboxApi scope, Dispatcher dispatcher) : I
     /// <summary>Submits a Dropbox move or copy batch.</summary>
     public Task<IReadOnlyList<WriteResult>> Relocate(IReadOnlyList<MoveItem> moves, bool copy,
         CancellationToken ct, Func<CancellationToken, Task<bool>>? confirm = null) =>
-        dispatcher.Moves(moves, ct, copy, confirm);
+        NamesTold(dispatcher.Moves(moves, ct, copy, confirm), i => moves[i].ToPath, ct);
     /// <summary>Reads available revisions and deletion state for a Dropbox path.</summary>
     public Task<RevisionList> Revisions(string path, CancellationToken ct) =>
         DeletedHistory.List(scope, path, ct);

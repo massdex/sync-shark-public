@@ -46,9 +46,9 @@ public static class LocalErrors
     public static ChangedUnderneathException RootFailure(string path, TextKey cause, Exception? error = null) =>
         new(path, new ItemFailedException(path, cause, error));
 
-    /// <summary>Only a missing or replaced configured root stops observation, not an ordinary item change.</summary>
+    /// <summary>A missing, replaced or unwatchable configured root stops observation, not an ordinary item change.</summary>
     public static TextKey? RootStop(Exception? error) =>
-        error is ChangedUnderneathException { InnerException: ItemFailedException { Cause: TextKey.FailRootChanged or TextKey.LocalRootMissing } reason } ? reason.Cause : null;
+        error is ChangedUnderneathException { InnerException: ItemFailedException { Cause: TextKey.FailRootChanged or TextKey.LocalRootMissing or TextKey.RootLocalNoWatchLeft } reason } ? reason.Cause : null;
 
     /// <summary>The root-read cause for a classified local filesystem failure, or null when the error is not one.</summary>
     public static TextKey? RootReadCause(Exception error)

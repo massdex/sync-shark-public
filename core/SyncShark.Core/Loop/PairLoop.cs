@@ -14,9 +14,12 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     public Action? ActivityChanged { private get; init; }
     /// <summary>The change reader of the drive the pair's folder is on now, asked once a session has opened the folder.</summary>
     public Func<ILocalObserver>? Observer { private get; init; }
+    /// <summary>The loop this pair had before a pause: the start of a first sync or a Repair goes on with its copying.</summary>
+    public PairLoop? Before { init => activity.Attempt = value?.activity.Attempt; }
     /// <summary>Executing files in this pair's current session.</summary>
     public PairActivitySlot.WorkingFile[] Files => activity.Files;
     private volatile PairActivitySlot activity = new() { Phase = new(PairActivityKind.Starting) };
+    private (Task Work, CancellationTokenSource? Stop) counting = (Task.CompletedTask, null);
     private volatile Func<Task<bool>>? cancelRepair; // Set and claimed under the lock of the session's activity slot.
     public PairActivityInfo? Activity => activity.Read();
     private readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
@@ -48,7 +51,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     }
     private Actor ActorFor((IRemoteReader Reader, IRemoteWriter Writer) account, Action relist, Action<Exception>? activityFailed = null) =>
         new(current, () => Volatile.Read(ref scope), db.Observed, db.Base, files, account.Reader, account.Writer, settings, log, clock, relist, appLog,
-            () => new(db.Pairs.Find(current.Id) ?? throw new ChangedUnderneathException(current.LocalRoot)), activityFailed);
+            () => new(db.Pairs.Find(current.Id) ?? throw new ChangedUnderneathException(current.LocalRoot)), activityFailed, storing);
 #if WINDOWS
     public async Task RestoreAsync(CancellationToken ct) => await ActorFor(await provider(ct), Signal).RestoreAsync(ct);
     /// <summary>Downloads every online-only file of the pair's folder; without <paramref name="download"/> it only counts them and their size.</summary>
@@ -152,7 +155,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             ct.ThrowIfCancellationRequested();
             using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cancelRepair = null;
-            PairActivitySlot.Current.Value = activity = new(ActivityChanged);
+            PairActivitySlot.Current.Value = activity = new(ActivityChanged, activity.Attempt);
             activity.SetPhase(PairActivityKind.Starting);
             Task? feed = null;
             try
@@ -173,13 +176,14 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             }
             catch (OperationCanceledException) when(session.IsCancellationRequested && !ct.IsCancellationRequested && (feed == null || failure == null)) { }
             catch (Exception e) when (LocalErrors.RootStop(e) is {} reason) { observationLost = (reason.ToString(), null); }
-            catch (RemoteReadStoppedException e) when (!ct.IsCancellationRequested)
+            catch (RemoteReadStoppedException e)
             {
+                ct.ThrowIfCancellationRequested();
                 await db.Pairs.SetPairErrorAsync(current.Id, e.Cause.ToString(), ct);
                 log.Line(LogLine.Of("Failed", nameof(TextKey.ReadDropboxFailed), current.RemoteRoot, "", nameof(Outcome.Permanent), e));
                 return;
             }
-            catch (Exception e) when (e is not RemoteReadStoppedException) {
+            catch (Exception e) {
                 ct.ThrowIfCancellationRequested();
                 if (feed == null || failure == null) failure = e;
                 SessionFailed(failure); retries.Failed();
@@ -187,6 +191,9 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             finally
             {
                 SetObservationSession(null); journalDiskFull = null; volume.Detach(current.Id); session.Cancel(); EndRename();
+                await counting.Work;
+                counting.Stop?.Dispose();
+                counting = (Task.CompletedTask, null);
                 if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
             }
             (var ended, failure) = await FinishSessionAsync(failure, feed, ct);
@@ -291,6 +298,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         if (!full && e is ListingCursorResetException) RequestRepair(requested:false, reason:e.GetType().Name); // A reset cursor lost continuity.
         var detail = WriteResult.LogRefusal(log, nameof(PairLoop), current.LocalRoot, e) ? Text.Get(TextKey.WaitItemRetry) : e.Message;
         log.Line(LogLine.Of("Wait", nameof(PairLoop), current.LocalRoot, detail, nameof(Outcome.Transient)));
+        var cause = e.GetBaseException(); // Its kind and the method it came from, never its text, which can name a file.
+        appLog.Result(nameof(SessionFailed), cause.GetType().Name, detail: current.Id + " " + cause.TargetSite?.DeclaringType?.Name + " " + cause.TargetSite?.Name);
     }
     private async Task RefuseRoot(CancellationToken ct,TextKey reason=TextKey.OnlineOnlyForeignRoot) {
         await db.Pairs.SetPairErrorAsync(current.Id, reason.ToString(), ct);
@@ -299,7 +308,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     // The notices of a folder on this device that could not be read. A new reading replaces one of them, never a notice about Dropbox.
     private static bool IsLocalRead(string? error) => error is nameof(TextKey.LocalRootMissing) or nameof(TextKey.RootLocalIdentityChanged)
         or nameof(TextKey.RootLocalAccessDenied) or nameof(TextKey.RootLocalIdentityUnavailable)
-        or nameof(TextKey.RootLocalNetworkUnsupported) or nameof(TextKey.RootLocalFormatUnsupported);
+        or nameof(TextKey.RootLocalNetworkUnsupported) or nameof(TextKey.RootLocalFormatUnsupported) or nameof(TextKey.RootLocalNoWatchLeft);
     private Task ClearAttachedRootNotice(bool owned, CancellationToken ct)
     {
         if (current.Roots != null && (IsLocalRead(current.LastError) || current.LastError is nameof(TextKey.DriveImagesInsidePair)
@@ -310,7 +319,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         return UpdateRootNotice(null, ct);
     }
     private Task<bool> UpdateRootNotice(string? error, CancellationToken ct) =>
-        current.LastError is null or nameof(TextKey.LocalRootMissing) or nameof(TextKey.RootLocalIdentityChanged)
+        current.LastError is null or nameof(TextKey.LocalRootMissing) or nameof(TextKey.RootLocalIdentityChanged) or nameof(TextKey.RootLocalNoWatchLeft)
             ? ReplaceRootNotice(current.LastError, error, ct) : Task.FromResult(false);
     private async Task<bool> ReplaceRootNotice(string? expected, string? error, CancellationToken ct)
     {
@@ -324,17 +333,41 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     private static string NotRead(TextKey sentence, string path) => Text.Get(sentence, (TextArg.Path, path), (TextArg.Message, "")).TrimEnd();
     private Task RetrySession(Exception? failure, CancellationToken ct)
     {
+        var reason = failure == null ? null : Text.Of(failure); // The log has the exact text already.
 #if WINDOWS
         if (observationLost is (nameof(LocalFeed.CloudFiles.Binding), var native))
         {
             observationLost = null;
             SessionFailed(new IOException(Cause(nameof(LocalFeed.CloudFiles.Binding), native))); // The log keeps the cause; Home shows a sentence as the reason of the wait.
-            failure = new IOException(NotRead(TextKey.ReadLocalFailed, current.LocalRoot));
+            (failure, reason) = (null, NotRead(TextKey.ReadLocalFailed, current.LocalRoot));
             retries.Failed();
         }
 #endif
-        return retries.WaitAsync(failures => { var delay=settings.Backoff.RetryDelay(failures); activity.SetPhase(PairActivityKind.WaitForRetry,due:clock.GetUtcNow()+delay,reason:failure?.Message,path:failure switch {ItemFailedException e=>e.Path,FileNotFoundException e=>e.FileName,_=>null});
+        return retries.WaitAsync(failures => { var delay=settings.Backoff.RetryDelay(failures); activity.SetPhase(PairActivityKind.WaitForRetry,due:clock.GetUtcNow()+delay,reason:reason,path:failure switch {ItemFailedException e=>e.Path,FileNotFoundException e=>e.FileName,_=>null});
             return delay; }, clock, ct);
+    }
+
+    private async Task CountChanges(PairDef pair, CancellationTokenSource stop)
+    {
+        var ct = stop.Token;
+        var slot = activity;
+        var done = slot.Phase?.ProcessedChanges ?? 0;
+        try
+        {
+            var left = await DueBatch.CountWaiting(db, pair, db.NowMs, ct);
+            lock (slot)
+            {
+                if (ct.IsCancellationRequested || slot.Phase is not { } phase) return;
+                var floor = phase.Kind == PairActivityKind.Apply ? phase.ItemCount : phase.ProcessedChanges;
+                slot.Phase = phase with { PlannedChanges = Math.Max(done + left, floor ?? done), ProcessedChanges = phase.ProcessedChanges ?? done };
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            if (ct.IsCancellationRequested) return;
+            stop.Cancel(); // A failed count leaves the total as it was, known or not; the next portion counts again.
+            (appLog ?? log).Result(nameof(CountChanges), e.GetType().Name, detail: pair.Id, error: e);
+        }
     }
 
     // An end of the change journal serves one turn, and only for the rows that were read before it was asked for and are still the same: what the reader stored later can be the middle of a move.
@@ -359,7 +392,11 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 wait.Cancel(); wake.Reader.TryRead(out _); continue;
             }
             var reading = Volatile.Read(ref scope);
-            if (reading != ruled) head = null; // Rules were saved since: a folder may have changed between the end and the Save, whatever the Save says.
+            if (reading != ruled)
+            {
+                head = null; // A folder may have changed between the end and the Save, whatever the Save says.
+                counting.Stop?.Cancel();
+            }
             var now = clock.GetUtcNow();
             var caught = head != null && volume.CaughtUp(current.Id, head);
             var (batch, nextDueMs) = DueBatch.Read(db, current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct);
@@ -385,6 +422,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             var actor = ActorFor((reader, writer), session.Cancel, activityFailed);
             // The feed can commit a tombstone page during the snapshot and finish its rename before we return.
             if (cursor != remote.CompletedCursor || await RunRemoval(actor, sessionToken) || await RunRename(actor, sessionToken)) continue;
+            // A Repair wanted since this turn began comes before the rows it read; they stay due.
+            if (Volatile.Read(ref repair) != null) continue;
             // A scan is stored over what the observer told, so it starts only once every move reported up to that boundary is stored.
             if (caught && await ObserveRanges(reader, owned, session)) { head = null; continue; } // The scan saw the disk later than that boundary.
             var (judged, held) = (false, false);
@@ -392,9 +431,19 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             {
                 var acting = status with { Phase = PairPhase.Acting };
                 if (status.Phase != PairPhase.DiskFull) Published = acting;
+                activity.SetPhase(PairActivityKind.Compare, batch.Rows.Count);
+                if (counting.Work.IsCompleted && (counting.Stop is not { IsCancellationRequested: false } ||
+                    activity.Phase is not { PlannedChanges: { } total, ProcessedChanges: { } done } || done + batch.Rows.Count > total))
+                {
+                    counting.Stop?.Dispose();
+                    var stop = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+                    counting = (CountChanges(batch.Pair, stop), stop);
+                }
                 (judged, held) = await BatchPlanner.Turn(this, actor, batch,
                     reader, remote, caught, owned, now, db, settings, log, activity, sessionToken,
                     unreadHead is { } unread ? settings.Backoff.RetryDelay(unread.Count) : null, [.. before.Select(r => r.Key)]);
+                // A folder leaving either side can take its descendants out of the queue in one step.
+                if (judged && before.Any(r => r.Base?.IsFolder == true && (r.Local?.IsFolder != true || r.Remote?.IsFolder != true))) counting.Stop?.Cancel();
                 Published = acting;
             }
             // One press between two batches: the rest of the pair syncs meanwhile, and no batch decided before a scan acts after it.

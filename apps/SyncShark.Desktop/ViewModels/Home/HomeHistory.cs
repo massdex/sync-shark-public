@@ -19,7 +19,7 @@ internal sealed class HomeHistory : ObservableObject
     private readonly DeviceChoice? devices;
     private CancellationTokenSource? sampling;
     private HistoryRow[] display=[];
-    private bool moreWork, samplingFailed, hasCounts;
+    private bool samplingFailed, hasCounts;
     private RunLineRowViewModel[] recorded=[];
     private int previewCapacity;
     private (string? Pair,string Show,string Period,DateTime Day) shown;
@@ -40,8 +40,12 @@ internal sealed class HomeHistory : ObservableObject
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
     private DateTime Today => Clock.GetLocalNow().Date;
     internal DateTime Since => DateTime.SpecifyKind(ActivityFilter.Bounds(Today,ActivityFilter.Days(scope().Period)).Since,DateTimeKind.Local);
-    /// <summary>The running or last read.</summary>
-    internal Task Load { get; private set; } = Task.CompletedTask;
+    private (long Pieces, TextKey? Missing)? history;
+    private bool Behind => history != devices?.History;
+    /// <summary>Raised once for each reading of the running files, when all its rows are shown.</summary>
+    internal event Action? WorkRead;
+    internal bool MoreWork { get; private set; }
+    internal bool SamplingFailed => samplingFailed;
     /// <summary>The newest rows that fit, working files first.</summary>
     internal IReadOnlyList<object> Recent { get; private set; } = [];
     /// <summary>The period's completed changes by category, in category order.</summary>
@@ -55,7 +59,8 @@ internal sealed class HomeHistory : ObservableObject
         foreach(var name in new[]{nameof(HomeViewModel.Progress),nameof(Reading),nameof(LoadingCounts),nameof(RefreshingCounts),nameof(HomeViewModel.PartialStatus)}) OnPropertyChanged(name);
     } }
     /// <summary>Whether a new day began, or a part of the history could not be read: the next status read then reads again.</summary>
-    internal bool Outdated => shown.Day!=default && shown.Day!=Today || ReadState==HomeReadState.Partial && resume==null;
+    internal bool Outdated => shown.Day!=default && shown.Day!=Today ||
+        (devices?.Away == true ? !Reading && Behind : ReadState==HomeReadState.Partial && resume==null);
     // Rows already read still cover a smaller list; only a list the old capacity may have cut short needs a read, and a running read has kept only the old capacity.
     internal int PreviewCapacity { get => previewCapacity; set {
         var old=previewCapacity;
@@ -75,7 +80,7 @@ internal sealed class HomeHistory : ObservableObject
     internal void Stop() { Pause(); resume=null; }
     /// <summary>Follows the logs again from their last position; false when only a new read can.</summary>
     internal bool Resume() {
-        if(resume==null || shown.Day!=Today) return false;
+        if(resume==null || shown.Day!=Today || Behind) return false;
         resume();
         FollowFiles();
         return true;
@@ -89,16 +94,16 @@ internal sealed class HomeHistory : ObservableObject
             shown=next;
             recorded=[];
             display=[];
-            moreWork=false;
+            MoreWork=false;
             Recent=[];
             OnPropertyChanged(nameof(Recent));
         }
         SetProperty(ref streamCounts,!hasCounts,nameof(RefreshingCounts)); ReadState=HomeReadState.Reading;
-        samplingFailed=false;
         FollowFiles();
-        Load=Task.CompletedTask;
-        if (reader != null && now.Pairs.Count!=0) Load=Read(reader,now,gate.Generation);
+        history = devices?.History;
+        if (reader != null && now.Pairs.Count!=0) _ = Read(reader,now,gate.Generation);
         else {
+            if (devices?.Away == true) fail(null);
             if (devices is { Away:true, LastReport:null }) ShowCounts(null,none:null); // Not reported is not zero.
             ReadState=HomeReadState.Settled;
         }
@@ -149,7 +154,13 @@ internal sealed class HomeHistory : ObservableObject
                 if(stopped!=null) { partial=true; unread|=stopped.Status!=ApiResult.Faults.Partial; }
             } catch(Exception ex) { if(!gate.IsCurrent(generation)) return; partial=unread=true; fail(global::SyncShark.Cli.Shared.LogFiles.Report(nameof(HomeHistory),ex)); }
         }
-        await gate.FinishReadAsync(generation,()=>Finish(partial,unread,answered,streamRows,counts,rows,other!=null,()=>{ generation=gate.Generation; Follow(source,logs); }));
+        await gate.FinishReadAsync(generation, () => {
+            Finish(partial, unread, answered, streamRows, counts, rows, other != null, () => {
+                generation = gate.Generation;
+                Follow(source, logs);
+            });
+            if (Behind) NeedsReload?.Invoke();
+        });
     }
     private void Follow(IHostClient source,List<LogReader> logs) {
         if(scope().Peer is not {} peer || !peer.Methods.Contains(HostMethods.HostWatch)) return;
@@ -169,6 +180,7 @@ internal sealed class HomeHistory : ObservableObject
     private void Finish(bool partial,bool unread,bool answered,bool streamRows,HomeChanges counts,List<RunLineRowViewModel> rows,bool away,Action follow) {
         if(partial && !answered && !hasCounts) ShowCounts(null,none:null); // Nothing was read and nothing is shown: the numbers are not known.
         else Publish(!unread,streamRows,counts,rows);
+        if (away) fail(unread ? ClientText.Get(ClientKey.ActivityUnreadable) : null);
         ReadState=partial ? HomeReadState.Partial : HomeReadState.Settled;
         if(!partial || away && !unread) resume=follow; // The status listener reads a partial catch-up again; a whole one is only resumed. What another device lacks here comes with its next arrival.
         // The tail adds its lines to what is shown, so an unread catch-up keeps following without showing a lower prefix.
@@ -190,20 +202,25 @@ internal sealed class HomeHistory : ObservableObject
         if(devices?.Away==true) return; // Another device's files in progress are not known.
         var now=scope(); var (since,until)=ActivityFilter.Bounds(Today,ActivityFilter.Days(now.Period));
         var selection=new ActivityRequest(ActivityRead.Open,new(since,until,now.Show,"",[],[]),now.Account is {Length:>0} account?account:null,now.Selected is {Length:>0} pair?pair:null);
-        _=ActivityProgress.FollowProgress(ref sampling,gate.Token,()=> { var current=scope(); return (current.Usable?selection:null,current.Pairs,PreviewCapacity,0,PreviewCapacity,display,null,moreWork); },
+        _=ActivityProgress.FollowProgress(ref sampling,gate.Token,()=> { var current=scope(); return (current.Usable?selection:null,current.Pairs,PreviewCapacity,0,PreviewCapacity,samplingFailed?null:display,null,MoreWork); },
             host.Call,(work,_,more)=>{
                 if(samplingFailed) { samplingFailed=false; fail(null); }
                 ShowRows(recorded,work,more);
-            },()=>{ samplingFailed=true; fail(ClientText.Get(ClientKey.ActivityUnreadable)); });
+            },()=>{
+                samplingFailed=true;
+                fail(ClientText.Get(ClientKey.ActivityUnreadable));
+                WorkRead?.Invoke();
+            });
     }
     private void ShowRows(IEnumerable<RunLineRowViewModel> rows,HistoryRow[]? work=null,bool more=false) {
-        if(work!=null) moreWork=more;
+        if(work!=null) MoreWork=more;
         recorded=rows as RunLineRowViewModel[] ?? rows.ToArray();
-        var next=RunLineRowViewModel.Preview(ref display,work,moreWork,PreviewCapacity,
+        var next=RunLineRowViewModel.Preview(ref display,work,MoreWork,PreviewCapacity,
             Recent.Cast<RunLineRowViewModel>(),recorded);
         if(!next.SequenceEqual(Recent)) {
             Recent=next;
             OnPropertyChanged(nameof(Recent));
         }
+        if(work!=null) WorkRead?.Invoke();
     }
 }

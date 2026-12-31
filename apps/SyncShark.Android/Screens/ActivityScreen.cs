@@ -19,7 +19,7 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
     private readonly Dictionary<(string Pair, string Log), CancellationTokenSource> watches = [];
     private bool shown;
     private ActivityPage? page=>queryState.memory.Reading.Page;
-    private ActivityRequest? retryRequest=>ActivityReader.RetryRequest(page,queryState.memory.Reading.Retry);
+    private ActivityRequest? retryRequest=>ActivityClient.RetryRequest(page,queryState.memory.Reading.Retry);
 
     internal void Saved()
     {
@@ -70,19 +70,25 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
                 list.IsLayoutRequested || list.CanScrollVertically(Math.Sign(delta))) return false;
             bool down = delta > 0;
             var saved=queryState.memory.Reading;
-            if (list.GetChildAt(0) is not {Height: > 0} row || !ActivityReader.CanScroll(page,display,moreWork,saved.Before,saved.Above.Count,down)) return false;
+            if (list.GetChildAt(0) is not {Height: > 0} row || !ActivityClient.CanScroll(page,display,moreWork,saved.Before,saved.Above.Count,down)) return false;
             int offscreen = down ? list.FirstVisiblePosition : adapter.Count - list.LastVisiblePosition - 1;
             int stride = row.Height;
             int leaving = offscreen > 0 ? offscreen : Math.Min(AllButOne(adapter.Count), (int)Math.Ceiling(Math.Abs(delta) / stride));
             // A joined row leaves with all its waits, but one read row stays to join the next window.
             int demand = Math.Min(adapter.Reads(leaving, down), AllButOne(display.Length));
+            // Nothing here tells of new logs of another device, so the way back to its newest rows opens the page anew.
+            bool newest = !down && ui.Away != null && demand >= saved.Above.Count;
             moving = false;
             busy = true;
             ui.Run(async () => {
                 try {
                     sampling?.Cancel();
-                    await ReadPage(()=>ActivityReader.CanScroll(page,display,moreWork,saved.Before,saved.Above.Count,down)
-                        ? ActivityReader.ScrollRequest(page.Next,down?ActivityRead.Older:ActivityRead.Newer,demand,saved.Above,display,saved.Before):null,token);
+                    await ReadPage(()=>{
+                        // A read that ended while this one waited can have opened the page anew.
+                        var place=queryState.memory.Reading;
+                        return !ActivityClient.CanScroll(page,display,moreWork,place.Before,place.Above.Count,down) ? null
+                            : newest ? queryState.Selection : ActivityClient.ScrollRequest(page.Next,down?ActivityRead.Older:ActivityRead.Newer,demand,place.Above,display,place.Before);
+                    },token,newest);
                 } finally { busy = false; }
             }, token);
             return true;
@@ -101,35 +107,49 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
             token.ThrowIfCancellationRequested();
             Paint(page==null?null:page.Next with {Action=ActivityRead.Open});
         },token);
-        else if(page!=null && queryState.memory.Pending?.IsCompleted!=false) Paint();
+        else if(queryState.memory.Pending?.IsCompleted!=false) Paint();
     }
-    private async Task ReadPage(Func<ActivityRequest?> build,CancellationToken ct) {
+    /// <summary>Reads the newest rows again when something of another device arrived; older rows on screen stay until the way back up.</summary>
+    internal Task Arrived()
+    {
+        var read=ReadPage(()=>queryState.memory.Reading.Above is {Count:>0}?null:queryState.Selection,token,true);
+        ShowStatus();
+        return read;
+    }
+    // A page that is opened anew in place is painted like one that grew: the row on top keeps its place.
+    private async Task ReadPage(Func<ActivityRequest?> build,CancellationToken ct,bool inPlace=false) {
         reading=true;
+        bool failed=false;
         try {
-            var sent=await queryState.memory.Read(build,ct,Progress);
+            var sent=await queryState.memory.Read(()=>{failed=retryRequest!=null; return build();},ct,Progress);
             ct.ThrowIfCancellationRequested();
-            if(sent?.Action!=ActivityRead.Progress) Paint(sent);
+            reading=false;
+            if(sent?.Action==ActivityRead.Progress) return;
+            if(failed && retryRequest==null) sampling?.Cancel(); // Retry hid whether the working files can be read, so the paint asks for them anew once nothing has failed any more.
+            Paint(inPlace && sent!=null?sent with {Action=ActivityRead.Newer}:sent);
         } finally {reading=false;}
     }
-    private void Retry() {
+    internal void Retry() {
         if(!reading && !token.IsCancellationRequested) ui.Run(()=>ReadPage(()=>retryRequest,token),token);
     }
     private Task<bool> Progress(ActivityRequest? move=null) => ActivityProgress.FollowProgress(ref sampling,token,()=>{
         int first=list.FirstVisiblePosition;
         return (page is {} read && queryState.memory.Reading.Above.Count==0?read.Next:null,queryState.Pairs,ScreenHost.PageSize,first,
-            first<adapter.Count ? Math.Min(adapter.Count-first,list.ChildCount) : 0,display,queryState.memory.Reading.Before,moreWork);
+            first<adapter.Count ? Math.Min(adapter.Count-first,list.ChildCount) : 0,
+            WorkUnread ? null : display,queryState.memory.Reading.Before,moreWork);
     },(method,q,ct)=>new ScreenHost(ct).Request(method,q),(work,before,more)=>{
         queryState.memory.Reading.Before=before;
         moreWork=more;
         Paint(move??page?.Next,work);
         move=null;
     },()=>{
-        ShowStatus(page,true,retryRequest==null?null:Retry);
+        ShowStatus(true);
         move=null;
     },move);
 
     private void Followed(ActivityPage page)
     {
+        if (ui.Away != null) return; // Its logs are not written here: a pair of this phone can have the same ID.
         if (queryState.memory.Reading.Above.Count != 0 || queryState.memory.Reading.Before!=null) return;
         if (page.Next.Query.Span is {} span) {
             if (span.Outcome == RunHistory.Running && page.Next is { Pair: {} pair, DetailLog: {} log }) Watch(pair, log);
@@ -161,18 +181,18 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
                     if (Position(pair, log) is not { Closed: false, Fault: null }) return;
                 }
                 try {
-                    await ActivityReader.FollowLog(pair, log,
+                    await ActivityClient.FollowLog(pair, log,
                         async (w, t) => ScreenHost.Value<Wake>(await new ScreenHost(t).Call(ScreenHost.Method(CommandKeys.HostWatch), w)),
                         () => Position(pair, log)?.Forward ?? 0, (end, closed) => Through(pair, log, end, closed, ct), _ => failed = true, ct);
                 } catch (Exception ex) when (InlineFolderLoad.Expected(ex)) {
                     ct.ThrowIfCancellationRequested();
-                    LogFiles.Report(nameof(ActivityReader.FollowLog), ex);
+                    LogFiles.Report(nameof(ActivityClient.FollowLog), ex);
                     failed = true;
                 }
                 // Between two pages: a page asked for before the failure would take the mark away.
                 if (failed) await ReadPage(() => {
                     if (page is {} read) {
-                        ActivityReader.MarkFailed(ref read, ref queryState.memory.Reading.Retry, pair, log);
+                        ActivityClient.MarkFailed(ref read, ref queryState.memory.Reading.Retry, pair, log);
                         queryState.memory.Reading.Page = read;
                     }
                     return null;
@@ -185,7 +205,7 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
         }, ct);
     }
 
-    private HistoryPosition? Position(string pair, string log) => page is {} read ? ActivityReader.Position(read, pair, log) : null;
+    private HistoryPosition? Position(string pair, string log) => page is {} read ? ActivityClient.Position(read, pair, log) : null;
 
     private async Task<bool> Through(string pair, string log, long end, bool closed, CancellationToken ct)
     {
@@ -193,7 +213,7 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
             ? read.Next with { Action = ActivityRead.Newer, Growth = new(pair, log, end) } : null, ct);
         if (closed) await ReadPage(() => {
             if (page is {} read) {
-                ActivityReader.MarkClosed(ref read, pair, log, end);
+                ActivityClient.MarkClosed(ref read, pair, log, end);
                 queryState.memory.Reading.Page = read;
             }
             return null;
@@ -206,6 +226,8 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
     {
         token.ThrowIfCancellationRequested();
         var names = queryState.Pairs.ToDictionary(p => p.Definition.Id, p => p.Definition.Name);
+        // An opened or moved window is built without live progress.
+        bool still=page!=null && (queryState.memory.Reading.Above.Count!=0 || sent?.Action==ActivityRead.Open);
         if (page != null) {
             bool renamed = false;
             for (int i = 0; i < page.Rows.Length; i++) {
@@ -216,8 +238,6 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
                 }
             }
             ref var saved = ref queryState.memory.Reading;
-            // An opened or moved window is built without live progress.
-            bool still=saved.Above.Count!=0 || sent?.Action==ActivityRead.Open;
             if(still) {
                 sampling?.Cancel();
                 moreWork=false;
@@ -231,8 +251,10 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
                 watches.Clear();
             }
             Followed(page);
-            if(work==null && saved.Above.Count==0) _=Progress();
         }
-        ShowStatus(page==null?null:page with {Rows=display},retryRequest!=null,retryRequest==null?null:Retry);
+        ShowStatus(work==null && !still && WorkUnread); // The warning of the working files stands until they are read or need not be.
+        if(work==null && page!=null && queryState.memory.Reading.Above.Count==0) _=Progress();
     }
+    // While what arrived is read, another device's empty list proves nothing yet.
+    private void ShowStatus(bool unread=false)=>ShowStatus(page==null || reading && display.Length==0 && ui.Away!=null?null:page with {Rows=display},unread || retryRequest!=null,retryRequest==null?null:Retry);
 }

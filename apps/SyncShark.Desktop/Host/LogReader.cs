@@ -104,7 +104,7 @@ internal sealed class LogReader
     {
         void Tell(IEnumerable<LogReader> displays,string error) { foreach(var display in displays) display.Deliver?.Invoke(new(target.Log,[],error)); }
         try {
-            await ActivityReader.FollowLog(target.Pair,target.Log,async (watch,token)=>{
+            await ActivityClient.FollowLog(target.Pair,target.Log,async (watch,token)=>{
                 var wake=await Wait(host,watch,token);
                 if(!wake.Available && watch.Position!=null) Tell(readers,wake.Fault??ApiResult.Unavailable);
                 return wake;

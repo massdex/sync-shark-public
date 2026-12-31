@@ -19,10 +19,10 @@ internal sealed class ActivityIndexCases
     // Rows the last read judged from the index and from the raw log.
     private int judged, parsed;
 
-    internal ActivityIndexCases(string folder)
+    internal ActivityIndexCases(string folder, ILocalFiles local)
     {
         this.folder = folder;
-        host = new(_ => throw new InvalidOperationException(), null!, (_, _) => throw new InvalidOperationException(), settings) { PublishTopology = _ => { } };
+        host = new(_ => throw new InvalidOperationException(), local, (_, _) => throw new InvalidOperationException(), settings) { PublishTopology = _ => { } };
         host.Attach(null, null, "", folder, () => { });
         index = new(files, settings);
         definition = new(pair, "Pair A", "", "", "", "account", new([], []), null, null);
@@ -90,9 +90,9 @@ internal sealed class ActivityIndexCases
         await Same(open with { Query = open.Query with { Show = ActivityFilter.AllActivity } }, state);
     }
 
-    internal static async Task Replies(string folder)
+    internal static async Task Replies(string folder, ILocalFiles local)
     {
-        var cases = new ActivityIndexCases(folder);
+        var cases = new ActivityIndexCases(folder, local);
         var path = cases.NewLog();
         var copy = path + ResourceNames.ActivitySuffix;
         // Whole seconds survive every file system and .NET's own time resolution.
@@ -119,7 +119,7 @@ internal sealed class ActivityIndexCases
         await File.AppendAllTextAsync(path, cases.Rows("selected-later", 2));
         await cases.SameEverywhere("log grew past the index");
         await cases.Build();
-        var older = ActivityReader.ScrollRequest(page.Next, ActivityRead.Older, 1, []);
+        var older = ActivityClient.ScrollRequest(page.Next, ActivityRead.Older, 1, []);
         await cases.Same(older, "older page across growth");
 
         async Task Rebuilt(string state)
@@ -161,9 +161,9 @@ internal sealed class ActivityIndexCases
     }
 
     /// <summary>A copy that could not be written stays unwritten until a restart, however often Activity asks.</summary>
-    internal static async Task FailedCopy(string folder)
+    internal static async Task FailedCopy(string folder, ILocalFiles local)
     {
-        var cases = new ActivityIndexCases(folder);
+        var cases = new ActivityIndexCases(folder, local);
         using var limit = new CancellationTokenSource(Check.HangLimit);
         async Task Indexed(string path)
         {

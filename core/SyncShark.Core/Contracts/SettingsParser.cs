@@ -63,6 +63,7 @@ public static class SettingsParser
             HostPipeConnectTimeoutMilliseconds = ReadInt(root,nameof(EngineSettings.HostPipeConnectTimeoutMilliseconds)),
             TokenRefreshMarginMinutes = ReadInt(root,nameof(EngineSettings.TokenRefreshMarginMinutes)),
             RecycleBinTrimDays = ReadInt(root,nameof(EngineSettings.RecycleBinTrimDays)),
+            RecycleBinMaxGigabytes = ReadInt(root,nameof(EngineSettings.RecycleBinMaxGigabytes)),
             DeviceHistoryPieceBytes = ReadInt(root,nameof(EngineSettings.DeviceHistoryPieceBytes)),
             DeviceHistorySendMinutes = ReadInt(root,nameof(EngineSettings.DeviceHistorySendMinutes))
         };

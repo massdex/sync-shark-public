@@ -4,6 +4,12 @@ namespace SyncShark.Host;
 
 public static class Program
 {
+    /// <summary>Builds the Windows API with the providers available for folder pairs.</summary>
+    internal static HostApi CreateApi(Host host, Commands commands)
+    {
+        host.Providers.DrivesFor = id => commands.Google.Pairs(commands, host, id);
+        return new HostApi(host, commands);
+    }
     // One function: the host's whole life in order; each step must be undone by the ends below when a later one fails.
     public static async Task<int> Main(string[] args)
     {
@@ -34,7 +40,7 @@ public static class Program
             host.Sender = new(host, new(commands.ProductRoot), () =>
                 commands.Connections.Read(commands.ProductRoot).Where(id => !Dropbox.Connections.IsGoogle(id)).ToArray());
             await host.AttachAsync(root, RequestStop, lifetime.Token);
-            var api = new HostApi(host,commands);
+            var api = CreateApi(host, commands);
             host.Drives.AttachDrives(api);
             var serving = server.ServeAsync(api, host.StopAsync, lifetime.Token);
             try {

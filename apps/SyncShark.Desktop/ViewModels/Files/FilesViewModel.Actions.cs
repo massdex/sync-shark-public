@@ -103,7 +103,7 @@ public sealed partial class FilesViewModel
             Entry(ClientKey.FilesLink, "copy", Command(() => RunAction(new ItemLink(Current.Account, Selected.Select(x => x.Path).ToArray()), ClientKey.FilesLink), () => Bound)),
             Entry(ClientKey.FilesDownload, "save", Command(() => Download(null), () => Live)),
             Entry(ClientKey.Rename, "edit", RenameFile),
-            Entry(ClientKey.FilesMove, "move", Command(() => PickDestination(false), () => Bound)),
+            Entry(ClientKey.FilesMove, nameof(ClientKey.FilterMove), Command(() => PickDestination(false), () => Bound)),
             Entry(ClientKey.Copy, "copy", Command(() => PickDestination(true), () => Bound)),
             Entry(ClientKey.FilesDelete, "delete", DeleteFiles),
             Entry(ClientKey.FilesRestore, "history", Command(() => Restore(null), () => Deleted)),

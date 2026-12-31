@@ -57,8 +57,9 @@ internal static class FolderNavigation
         }
         if(!here && bar.ChildCount!=0) Arrow(); // It leads to the first row.
         frame.Visibility=bar.ChildCount==0?ViewStates.Invisible:ViewStates.Visible; // Without a path it still holds the signs at the end of the row.
-        // The last part is where the user is; it is brought into view once the path has its width.
-        OneShotPreDrawListener.Add(bar,new Java.Lang.Runnable(()=>frame.ScrollTo(bar.LayoutDirection==LayoutDirection.Rtl ? 0 : bar.Width,0)));
+        // The last part is where the user is; it is brought into view once the path has its width. A root alone shows its first word, which stands where its own words begin, not where the row does.
+        bool alone=above==null && parts.Length==(here?0:1);
+        OneShotPreDrawListener.Add(bar,new Java.Lang.Runnable(()=>frame.ScrollTo(alone==(alone ? (bar.GetChildAt(0) as TextView)?.Layout?.GetParagraphDirection(0)==global::Android.Text.TextLayoutDirection.RightToLeft : bar.LayoutDirection==LayoutDirection.Rtl) ? bar.Width : 0,0)));
         void Add(string text,string address,bool current) {
             if(bar.ChildCount!=0) Arrow();
             var part=new MaterialButton(ui,null,Resource.Attribute.shellPathPart){Text=text,Enabled=!current};

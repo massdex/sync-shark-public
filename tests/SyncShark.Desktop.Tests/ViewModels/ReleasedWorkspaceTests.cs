@@ -18,8 +18,8 @@ public class ReleasedWorkspaceTests
     public void Tray_quit_respects_dirty_editor_cancellation()
     {
         using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(TestHost.CreateHost(), new SynchronousDispatcher(), dialogs, new RecordingExternalActions(), new ReleasedCommandHost(new[] {pair}));
-        var quits = 0; shell.QuitRequested += () => quits++; shell.PairsPage!.Draft = "FileName:pending";
-        shell.Tray.QuitCommand.Execute(null); Assert.Equal(0,quits); Assert.Equal("FileName:pending",shell.PairsPage.Draft);
+        var quits = 0; shell.QuitRequested += () => quits++; shell.PairsPage!.Draft = IgnoreRule.Parse("FileName:pending");
+        shell.Tray.QuitCommand.Execute(null); Assert.Equal(0,quits); Assert.Equal(IgnoreRule.Parse("FileName:pending"),shell.PairsPage.Draft);
         dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard; shell.Tray.QuitCommand.Execute(null); Assert.Equal(1,quits);
     }
 
@@ -32,16 +32,16 @@ public class ReleasedWorkspaceTests
         var editor = shell.PairsPage;
         var a = editor.Selected!;
         var b = shell.Tray.Pairs.First(row => row.PairId != a.Definition.Id && !row.Status.Definition.Rules.Paused);
-        editor.Draft = "FileName:pending.txt";
+        editor.Draft = IgnoreRule.Parse("FileName:pending.txt");
         var sends = host.Commands.Sends;
         editor.Selected = host.Commands.Pairs.Single(row => row.Definition.Id == b.PairId);
         editor.Search = b.Name;
         shell.Tray.SyncNowPair.Execute(b); shell.Tray.SyncAllCommand.Execute(null);
         Assert.Equal(sends, host.Commands.Sends); Assert.Equal(a.Definition.Id,editor.Selected?.Definition.Id); Assert.Empty(editor.Search);
-        Assert.Equal("FileName:pending.txt", editor.Draft);
+        Assert.Equal(IgnoreRule.Parse("FileName:pending.txt"), editor.Draft);
         dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Save;
         shell.Tray.SyncNowPair.Execute(b); Assert.Equal("pending.txt",Assert.Single(host.Commands.Pairs.Single(p=>p.Definition.Id==a.Definition.Id).Definition.Rules.Ignores).Value); Assert.NotNull(shell.Tray.LastOutcome);
-        editor.Draft = "FileName:discard.txt"; dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard;
+        editor.Draft = IgnoreRule.Parse("FileName:discard.txt"); dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard;
         shell.Tray.SyncAllCommand.Execute(null); Assert.Equal("pending.txt",Assert.Single(host.Commands.Pairs.Single(p=>p.Definition.Id==a.Definition.Id).Definition.Rules.Ignores).Value);
     }
 
@@ -56,7 +56,7 @@ public class ReleasedWorkspaceTests
         shell.SelectedAccountId = personal.Definition.ConnectionId;
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage);
         shell.PairsPage.SelectPair(personal.Definition.Id);
-        shell.PairsPage.Draft = "FileName:pending.txt";
+        shell.PairsPage.Draft = IgnoreRule.Parse("FileName:pending.txt");
 
         var asked = dialogs.DraftQuestions;
         await shell.ShowItemHistory(work.Definition.Id, "", false);

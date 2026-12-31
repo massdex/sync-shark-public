@@ -103,8 +103,22 @@ internal sealed partial class AccountFileActions(Host host, AccountBrowser brows
             return [new(Outcome.Permanent,null,nameof(TextKey.InfoFolderKept),null)];
         }
         var ops=p.Items.Select(x=>new DeleteItem(AccountBrowser.FilePath(x.Path),x.Rev,x.Id,p.OnlyEmpty ? StillEmpty : null)).ToArray();
+        // While the deletion waits, another device can move the folder, and its ID would lead there. A no stops the whole call, so each item has its own.
+        async Task<ItemOutcome> Folder(DeleteItem x,CancellationToken token){
+            bool file=false;
+            async Task<bool> StillThere(CancellationToken last){
+                var seen=await writer.Stat(x.Id!,last);
+                file=seen.Facts is { IsFolder:false };
+                return seen.Facts is { IsFolder:true } && PathNames.Same(seen.Path,x.RemotePath);
+            }
+            var results=await writer.Delete([x with { Confirm=StillThere }],token);
+            var path=AccountBrowser.AccountPath(x.RemotePath);
+            return file ? new(path,ApiResult.Failed,Text.Get(TextKey.FilesDeleteNeedsVersion,(TextArg.Path,path))) : Settled(path,results.Single());
+        }
+        var folders=ops.Where(x=>x.ParentRev==null && !p.OnlyEmpty).ToArray();
         bool ok=true;
-        foreach(var group in ops.Chunk(writer.Files.DeleteMaximum))ok &= (await Batch(group,x=>AccountBrowser.AccountPath(x.RemotePath),Submit,send,ct)).IsOk();
+        foreach(var group in ops.Where(x=>x.ParentRev!=null || p.OnlyEmpty).Chunk(writer.Files.DeleteMaximum))ok &= (await Batch(group,x=>AccountBrowser.AccountPath(x.RemotePath),Submit,send,ct)).IsOk();
+        if(folders.Length!=0)ok &= (await Each(folders,x=>AccountBrowser.AccountPath(x.RemotePath),Folder,send,ct)).IsOk();
         return new(ok?ApiResult.Ok:ApiResult.Partial);
     }
     // One function: the items keep their order, and each group with one destination is resolved, sent and answered item by item before the next one starts.

@@ -13,7 +13,8 @@ internal static class ExplorerMarks
         try
         {
             using var t=new HeldTarget(pair,path);
-            using var read=t.Open(LocalNative.ReadAttributes,FileShare.Read);
+            bool pointer=LocalFacts.IsPointer(local); // Opening one to read data downloads it.
+            using var read=t.Open(pointer ? LocalNative.ReadAttributes|LocalNative.ChangePermissions : LocalNative.ReadAttributes,FileShare.Read);
             var info=LocalNative.Info(read);
             bool linked=LocalNative.IsReparsePoint(info.Attributes);
             // Only an agreement record adopts a resident file observed with foreign pin intent masked.
@@ -21,9 +22,16 @@ internal static class ExplorerMarks
             bool synced=false, ownedFolder=false;
             var previous=linked ? CloudFiles.CfGetPlaceholderInfo(read,out synced,out ownedFolder).Version : null;
             if(linked && local.IsFolder && !ownedFolder) return local;
-            FileVersion? version=clear!=null || local.IsFolder ? null : Actor.Version(remote,path);
-            if(clear!=null ? !synced || previous is not {} old || old.Hash!=clear.RemoteHash || old.Size!=clear.RemoteSize :
-                synced && previous==version) return local;
+            FileVersion? version=clear!=null ? ("",clear.RemoteHash!,clear.RemoteSize.GetValueOrDefault()) : local.IsFolder ? null : Actor.Version(remote,path);
+            // A move gives a file a new revision in Dropbox while an online-only file keeps its label: there, and to take a sign away, hash and size decide.
+            if((pointer || clear!=null) && previous is {} label && version is {} recorded) version=recorded with { Rev=label.Rev };
+            bool agreed=previous==version;
+            if((synced && agreed)==(clear==null)) return local; // The sign to set stands already, or there is none to take away.
+            if(pointer)
+            {
+                if(agreed && LocalNative.Facts(read,info)==local) CloudFiles.CfSetInSyncState(read,clear==null);
+                return local;
+            }
             using var h=LocalWrites.Hold(t.Full,LocalNative.MarkAccess,local);
             if(clear!=null) CloudFiles.CfSetInSyncState(h,false);
             else if(!linked) CloudFiles.CfConvertToPlaceholder(h,version,dehydrate:false);

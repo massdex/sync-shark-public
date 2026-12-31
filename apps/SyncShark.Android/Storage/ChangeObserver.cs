@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Android.Systems;
 using SyncShark.Core.Store;
+using Report = (ulong First, bool Arrival, bool Left, bool? IsFolder);
 
 namespace SyncShark.Android.Storage;
 
@@ -24,13 +26,12 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         lock (pairs)
         {
             // Draining can synchronously restart a pair through its repair callback.
-            foreach (var member in pairs.Values.ToArray())
-            {
-                if (Drain(member) && member.Pending.Count != 0 && member.CanRecord) member.Queue.Wake();
-            }
+            foreach (var member in pairs.Values.ToArray()) ReadAndWake(member);
             return new(generation, position);
         }
     }
+
+    private void ReadAndWake(PairObservation m) { if (Drain(m) && m.Pending.Count != 0 && m.CanRecord) m.Queue.Wake(); }
 
     public bool CaughtUp(string pairId, JournalPosition head)
     {
@@ -86,7 +87,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             scope.Range(PathNames.Key(start)) is not { Scanned: false } &&
             (await store.UnreadFoldersAsync(pair.Id, ct).ConfigureAwait(false)).Any(folder => PathNames.IsSelfOrUnderKey(PathNames.Key(folder), PathNames.Key(start))))
         {
-            lock (pairs) m.Pending[start] = (0, true);
+            lock (pairs) Merge(m.Pending, start, (0, true, false, true));
             yield return new([rangeRoot with { Facts = LocalFacts.Unread(true) }], []);
             yield break;
         }
@@ -104,7 +105,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
                         if (await store.LocalAsync(pair.Id, RelativePaths.StoredPath(seen[at].Path), ct).ConfigureAwait(false) is { } known && known.FileId != seen[at].Facts!.FileId)
                         {
                             seen[at] = seen[at] with { Facts = LocalFacts.Unread(true, listedId: seen[at].Facts!.FileId) };
-                            lock (pairs) m.Pending[seen[at].Path] = (0, true);
+                            lock (pairs) Merge(m.Pending, seen[at].Path, (0, true, false, true));
                         }
                     yield return batch with { Seen = seen };
                 }
@@ -127,6 +128,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             if (pairs.TryGetValue(pair.Id, out var existing)) return existing;
             var m = new PairObservation(pair, settings.JournalPageBufferBytes);
             if (pairs.Count == 0) writes.BeforeDirectoryMove += WatchDestination;
+            if (pairs.Count == 0) writes.FolderCaseRename += FollowCaseRename;
             pairs.Add(pair.Id, m);
             return m;
         }
@@ -139,20 +141,38 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         {
             if (!pairs.TryGetValue(pair.Id, out var m)) return;
             try { Watch(m, parent); }
-            catch (IOException) { } // Watch already requested repair; observation must not abort the move.
+            catch (Exception e) when (e is IOException or ItemFailedException) { } // Watch told a loss or a refusal; observation must not abort the move.
+        }
+    }
+
+    // Each queue with the folder knows the app's own rename until its reports are read. Each forgets it also when reading fails, but never a later rename's.
+    private void FollowCaseRename(string hop, string final, bool running)
+    {
+        lock (pairs)
+        {
+            var members = pairs.Values.Where(m => PathNames.RelativeUnderLocalRoot(m.Pair.LocalRoot, hop) != null).ToArray();
+            if (running) foreach (var m in members) m.Queue.OwnRename = (hop, final);
+            else try { foreach (var m in members) ReadAndWake(m); }
+            finally { foreach (var m in members) if (m.Queue.OwnRename == (hop, final)) m.Queue.OwnRename = null; }
         }
     }
 
     // AttachAsync refuses a walk that lost its observation, so nothing after the loss is worth reading.
     private bool WatchWalked(PairObservation m, string folder)
     {
-        var watched = Watch(m, folder);
+        bool watched;
+        try { watched = Watch(m, folder); }
+        catch (IOException e) when (LocalErrors.NativeError(e) == OsConstants.Enospc)
+        {
+            throw LocalErrors.RootFailure(m.Pair.LocalRoot, TextKey.RootLocalNoWatchLeft, e);
+        }
         if (!m.Lost) return watched;
         LocalInventory.CheckRoot(m.Pair);
         throw new IOException(nameof(ObservationLost));
     }
 
-    // False when the system refuses this one folder: it is unread like one that cannot be listed, and the pair stays observed.
+    // False when the system refuses this one folder: it is unread like one that cannot be listed, and the pair stays observed. At the limit of watches it fails
+    // with that cause, for the folder's notice.
     private bool Watch(PairObservation m, string folder)
     {
         lock (pairs)
@@ -164,7 +184,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
                 if (!m.Queue.Watch(folder, out var wd, out var refused) && Drain(m) && !m.Queue.Maps(wd, folder)) Lose(m);
                 if (refused == null) return true;
                 appLog.Result(nameof(Watch), nameof(RecordKind.Failed), folder, m.Pair.Id, refused);
-                return false;
+                return refused.NativeErrorCode == OsConstants.Enospc ? throw new ItemFailedException(folder, TextKey.RootLocalNoWatchLeft, refused) : false;
             }
             catch (IOException e) { Lose(m, failure: e); throw; }
         }
@@ -199,17 +219,23 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             if (bytes.IsEmpty) return true;
             while (!bytes.IsEmpty)
             {
-                if (m.Queue.Decode(ref bytes, out var folder, out var leaf, out var arrival) is { } reason) { Lose(m, reason); return false; }
+                if (m.Queue.Decode(ref bytes, out var folder, out var leaf, out var isFolder, out var arrival, out var left) is { } reason) { Lose(m, reason); return false; }
                 if (leaf == null || StageNames.IsStage(leaf)) continue;
                 var path = PathNames.Child(folder, leaf);
                 ++position;
-                m.Pending[path] = m.Pending.TryGetValue(path, out var prior)
-                    ? (prior.First, prior.Arrival || arrival) : (position, arrival);
+                Merge(m.Pending, path, (position, arrival, left, isFolder));
                 if (m.Pending.Count >= settings.StoreBatchRows) { Lose(m, nameof(PairObservation.Pending)); return false; }
             }
         }
         return false;
     }
+
+    private static void Merge(Dictionary<string, Report> reports, string name, Report later) =>
+        reports[name] = reports.TryGetValue(name, out var older) ? Joined(older, later) : later;
+
+    // The last report that knows it tells the kind of what has the name now.
+    private static Report Joined(Report older, Report later) =>
+        (Math.Min(older.First, later.First), older.Arrival || later.Arrival, older.Left || later.Left, later.IsFolder ?? older.IsFolder);
 
     /// <inheritdoc/>
     public async Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start,
@@ -233,20 +259,54 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         finally { m.Writer.Release(); }
     }
 
+    // One method: ReadOn, Reported, Left and GiveBack share the reports this round has taken, and their earliest position is kept until ApplyAsync
+    // returns, so the moves left for a later round and the pulse at the end belong to one round.
     private async Task Record(PairObservation m, CancellationToken ct, JournalPosition? start = null)
     {
-        (string Path, bool Arrival)[] paths; JournalPosition end;
+        JournalPosition end;
+        var taken = new Dictionary<string, Report>(StringComparer.Ordinal);
+        var last = taken;
+        var looks = 0;
         lock (pairs)
         {
-            if (!Drain(m) || !m.CanRecord || m.Pending.Count == 0 && start == null) return;
-            paths = m.Pending.Select(p => (p.Key, p.Value.Arrival)).ToArray();
-            m.Recording = paths.Length == 0 ? null : m.Pending.Values.Min(p => p.First);
-            m.Pending.Clear();
+            if (!ReadOn() && (start == null || !m.CanRecord || m.Lost)) return;
             end = new(generation, position);
         }
+        // After the first read only while the last one brought the first half of a move or one waits: a look at the old name ends after the whole move is queued.
+        // While a watched folder's second half is missing, a read that brings nothing is no proof that it left, so none is made. A scan or a full round only takes no
+        // new reports: a read that brings none still ends the one before it. What may not be read waits for a later round.
+        bool ReadOn()
+        {
+            lock (pairs)
+            {
+                if (Left(all: false).Length == 0 && (looks != 0 || m.Pending.Count == 0) || m.Lost) return false;
+                if (m.Queue.AwaitingDestination || m.Pending.Count != 0 && (m.Walking || looks >= settings.StoreBatchRows)) return false;
+                last = new(m.Pending);
+                foreach (var (name, report) in last) Merge(taken, name, report);
+                m.Recording = last.Values.Select(p => (ulong?)p.First).Append(m.Recording).Min();
+                m.Pending.Clear();
+                looks += last.Count;
+                return true;
+            }
+        }
+        IEnumerable<(string Path, bool Arrival, bool IsFolder)> Reported()
+        {
+            do
+                foreach (var (name, report) in last) yield return (name, report.Arrival, taken[name].IsFolder == true);
+            while (ReadOn());
+        }
+        // The names that something was moved from without a read after it, or all those of this round.
+        string[] Left(bool all) { lock (pairs) { Drain(m); return [.. (all ? taken : last).Concat(m.Pending).Where(p => p.Value.Left).Select(p => p.Key)]; } }
+        // These names, or all of the round, are decided by a later round: each waits from its own first report on.
+        void GiveBack(IEnumerable<string>? names)
+        {
+            lock (pairs)
+                foreach (var name in names ?? taken.Keys)
+                    m.Pending[name] = m.Pending.TryGetValue(name, out var later) ? Joined(taken[name], later) : taken[name];
+        }
         LocalInventory.CheckRoot(m.Pair);
-        await ObservationRecorder.ApplyAsync(store, settings.StoreBatchRows, m.Pair, m.Scope!(), paths, end, writes, folder => Watch(m, folder), ct,
-            (folder, reason) => LogUnlisted(m, folder, reason)).ConfigureAwait(false);
+        await ObservationRecorder.ApplyAsync(store, settings.StoreBatchRows, m.Pair, m.Scope!(), Reported(), end, writes, folder => Watch(m, folder), ct,
+            (folder, reason) => LogUnlisted(m, folder, reason), (Left, GiveBack)).ConfigureAwait(false);
         lock (pairs)
         {
             m.Recording = null;
@@ -261,6 +321,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         {
             if (!pairs.Remove(pairId, out var m)) return;
             if (pairs.Count == 0) writes.BeforeDirectoryMove -= WatchDestination;
+            if (pairs.Count == 0) writes.FolderCaseRename -= FollowCaseRename;
             m.Lost = true;
             m.Stop.Cancel();
             m.Pulse();

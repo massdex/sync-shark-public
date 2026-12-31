@@ -54,6 +54,9 @@ internal static class FolderPickerTests
         Tap(Resource.Id.folder_new);
         const string child="picker-child", reason="the host's reason", lost="picker-lost";
         void Name(string name) => runner.RunOnMainSync(()=>Find<EditText>(Resource.Id.picker_child_name).Text=name);
+        var rejected=UpdateCheckTests.Results(nameof(ClientKey.NewFolderAction),action:true);
+        Name("bad/name"); Tap(global::Android.Resource.Id.Button1);
+        Check.Require(sent.Count==0 && rejected().SequenceEqual([ApiResult.Invalid+"||"]),"Invalid folder name sent, exposed or not logged once");
         Name(child); Tap(global::Android.Resource.Id.Button1);
         var target=Path.Combine(disk.Root,child);
         Check.Require(sent.SequenceEqual([(root,child)]) && Directory.Exists(target),"New folder did not go through the host's command once");

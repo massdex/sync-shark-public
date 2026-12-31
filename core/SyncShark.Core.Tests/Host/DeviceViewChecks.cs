@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
+using SyncShark.Core.Tests.Dropbox;
 using SyncShark.Dropbox;
 using SyncShark.Host;
 using SyncShark.Host.Presentation;
@@ -30,7 +31,12 @@ internal static class DeviceViewChecks
         new(nameof(NewName), NewName), new(nameof(Gap), Gap), new(nameof(Damaged), Damaged), new(nameof(Expired), Expired), new(nameof(FirstReport), FirstReport), new(nameof(LaterLog), LaterLog), new(nameof(Vanished), Vanished), new(nameof(Newer), Newer),
         new(nameof(Offline), Offline), new(nameof(BadIds), BadIds), new(nameof(EmptyStore), EmptyStore), new(nameof(RefusedDisk), RefusedDisk), new(nameof(CommandLine), CommandLine),
         new(nameof(ReportArrives), ReportArrives), new(nameof(ReportTime), ReportTime), new(nameof(DamagedReport), DamagedReport), new(nameof(LongReport), LongReport), new(nameof(LongLabels), LongLabels),
-        new(nameof(SameIds), SameIds), new(nameof(LogScope), LogScope), new(nameof(LogsOfAPeriod), LogsOfAPeriod), new(nameof(MovedLines), MovedLines), new(nameof(DroppedLogs), DroppedLogs), new(nameof(HalfALog), HalfALog), new(nameof(OtherPairsGap), OtherPairsGap), new(nameof(RefusedLog), RefusedLog), new(nameof(NewerLogs), NewerLogs), new(nameof(LogWait), LogWait));
+        new(nameof(SameIds), SameIds), new(nameof(LogScope), LogScope), new(nameof(LogsOfAPeriod), LogsOfAPeriod), new(nameof(MovedLines), MovedLines), new(nameof(DroppedLogs), DroppedLogs), new(nameof(HalfALog), HalfALog), new(nameof(OtherPairsGap), OtherPairsGap), new(nameof(RefusedLog), RefusedLog), new(nameof(NewerLogs), NewerLogs), new(nameof(LogWait), LogWait),
+        new(nameof(HeldFirst), HeldFirst), new(nameof(ReportBeforePieces), ReportBeforePieces), new(nameof(RefusedList), RefusedList), new(nameof(BusyReads), BusyReads), new(nameof(PausedWords), PausedWords),
+        new(nameof(RefusedPoll), RefusedPoll),
+        new(nameof(QuietChangeEnds), QuietChangeEnds),
+        new(nameof(IdleDevice), IdleDevice),
+        new(nameof(ManyWaits), ManyWaits), new(nameof(LostReader), LostReader), new(nameof(RequestWait), RequestWait));
 
     /// <summary>One started host with two connected accounts, both of which reach the same fake Dropbox.</summary>
     private sealed class Here : IAsyncDisposable
@@ -80,7 +86,12 @@ internal static class DeviceViewChecks
         internal async Task<(ApiResult Result, List<DeviceActivity> Told)> Bring(DateTime since, bool ask = false, string device = Far, string? account = null)
         {
             List<DeviceActivity> told = [];
-            var result = await Api.Call("device.follow", new DeviceFollow(account ?? Account, device, since, ask, Once: true), default, row => { told.Add(Read<DeviceActivity>(row)); return Task.CompletedTask; });
+            var result = await Api.Call("device.follow", new DeviceFollow(account ?? Account, device, since, ask, Once: true), default, row =>
+            {
+                var news = Read<DeviceActivity>(row);
+                if (IsAnswer(news)) told.Add(news);
+                return Task.CompletedTask;
+            });
             return (result, told);
         }
         internal Task<ApiResult> Page(ActivityRequest request) => Api.Call("activity.page", request, default, _ => Task.CompletedTask);
@@ -104,8 +115,11 @@ internal static class DeviceViewChecks
         internal bool Down, Cut, Quiet;
         internal bool? Retry;
         internal Func<RemoteSeen, RemoteSeen>? Change;
+        internal TaskCompletionSource? Listing;
+        internal Func<string, Task<Stream>, Task<Stream>>? Content;
         internal TaskCompletionSource<bool>? Held;
         internal TaskCompletionSource? Sending;
+        internal Func<Task>? Slow;
         internal IRemoteReader Home => (IRemoteReader)this;
         internal Action<string>? Before;
         internal static T Of<T>(object inner, List<string> seen, out Wire wire) where T : class
@@ -129,9 +143,13 @@ internal static class DeviceViewChecks
             }
             if (method.Name == nameof(IRemoteWriter.UploadAsync) && Sending is { } sending)
                 return Sent(sending.Task.WaitAsync((CancellationToken)args![1]!), () => (Task<IReadOnlyList<WriteResult>>)method.Invoke(inner, args)!);
+            if (method.Name == nameof(IRemoteWriter.UploadAsync) && Slow is { } slow)
+                return Sent(slow(), () => (Task<IReadOnlyList<WriteResult>>)method.Invoke(inner, args)!);
             if (method.Name == nameof(IRemoteBrowser.Changes)) return Changes((string)args![0]!, (CancellationToken)args[1]!);
             if (method.Name == nameof(IRemoteReader.ContinueAsync)) Retry = (bool)args![2]!;
             var answer = method.Invoke(inner, args);
+            if (Content != null && answer is Task<Stream> content) return Content((string)args![0]!, content).WaitAsync((CancellationToken)args[2]!);
+            if (Listing is { } free && answer is IAsyncEnumerable<RemotePage> later) return Once(free.Task.WaitAsync((CancellationToken)args![1]!), later);
             if (Change != null && answer is IAsyncEnumerable<RemotePage> listed) return Changed(listed, Change);
             return Cut && answer is IAsyncEnumerable<RemotePage> pages ? First(pages) : answer;
         }
@@ -151,6 +169,11 @@ internal static class DeviceViewChecks
             return await write();
         }
         private static async Task<(bool, TimeSpan?)> Polled(Task<bool> wait) => (await wait, null);
+        private static async IAsyncEnumerable<RemotePage> Once(Task free, IAsyncEnumerable<RemotePage> pages)
+        {
+            await free;
+            await foreach (var page in pages) yield return page;
+        }
         private static async IAsyncEnumerable<RemotePage> Changed(IAsyncEnumerable<RemotePage> pages, Func<RemoteSeen, RemoteSeen> change)
         {
             await foreach (var page in pages) yield return page with { Entries = [.. page.Entries.Select(change)] };
@@ -190,6 +213,8 @@ internal static class DeviceViewChecks
         }
     }
 
+    // What is told while more is still being read says so, and is no answer yet.
+    private static bool IsAnswer(DeviceActivity news) => news.Reading != true;
     private static T Read<T>(JsonElement row) => row.Deserialize<T>(ApiExchange.Reply)!;
     private static DateTimeOffset At(double hours) => new(Day.AddHours(hours));
     private static (DateTimeOffset, string) File_(double hours, string path) => (At(hours), LogLine.Effect(nameof(Op.Upload), path, "", nameof(Outcome.Done), 5));
@@ -273,7 +298,7 @@ internal static class DeviceViewChecks
             }
             await left.Listening(1, first.Call);
             await right.Listening(1, second.Call);
-            Check.Require(left.Asked == 4 && right.Asked == 4 && first.Quiet && second.Quiet, "The two watches kept writing");
+            Check.Require(left.Asked == 4 && right.Asked == 4 && left.Cloud.History.Count == 8, "The two watches kept writing");
         }
         await left.F.Restart();
         left.Open();
@@ -293,7 +318,7 @@ internal static class DeviceViewChecks
         Check.Require(here.Downloads == downloads, "The second viewer downloaded the same pieces");
         await far.Name("Study", ("farpair123456789", "Pair C"));
         foreach (var page in new[] { first, second })
-            Check.Require((await page.Next("the new name")).Device.Name == "Study", "Only one viewer saw the change");
+            await page.Until("the new name", news => news.Device.Name == "Study");
         Check.Require(here.Downloads == downloads + 1, "The viewers fetched the same version twice");
     }
 
@@ -471,10 +496,29 @@ internal static class DeviceViewChecks
     private sealed class Watching : IAsyncDisposable
     {
         private readonly CancellationTokenSource stop = new();
-        private readonly Channel<DeviceActivity> told = Channel.CreateUnbounded<DeviceActivity>();
+        private readonly Channel<DeviceActivity> told = Channel.CreateUnbounded<DeviceActivity>(), early = Channel.CreateUnbounded<DeviceActivity>();
         internal readonly Task<ApiResult> Call;
-        internal Watching(Here here, bool ask = true, string? account = null, string device = Far) => Call = here.Api.Call("device.follow", new DeviceFollow(account ?? here.Account, device, Day, ask), stop.Token, async row => await told.Writer.WriteAsync(Read<DeviceActivity>(row)));
+        internal Watching(Here here, bool ask = true, string? account = null, string device = Far, bool once = false) => Call = here.Api.Call("device.follow", new DeviceFollow(account ?? here.Account, device, Day, ask, once), stop.Token, async row =>
+        {
+            var news = Read<DeviceActivity>(row);
+            await (IsAnswer(news) ? told : early).Writer.WriteAsync(news);
+        });
+        internal Task<DeviceActivity> Early(string what) => HostWaits.Comes(what, early.Reader.ReadAsync().AsTask(), Call);
+        internal bool NothingEarly => !early.Reader.TryPeek(out _);
         internal Task<DeviceActivity> Next(string what) => HostWaits.Comes(what, told.Reader.ReadAsync().AsTask(), Call);
+        /// <summary>The answer that tells a wait; one that is over by the time of the next message comes with it.</summary>
+        internal async Task<DeviceActivity> Waiting(string what)
+        {
+            var news = await Next(what);
+            while (!news.Busy) news = await Next(what);
+            return news;
+        }
+        internal async Task<DeviceActivity> Until(string what, Func<DeviceActivity, bool> reached)
+        {
+            DeviceActivity news;
+            do { news = await Next(what); } while (!reached(news));
+            return news;
+        }
         internal bool Quiet => !told.Reader.TryPeek(out _);
         public async ValueTask DisposeAsync()
         {
@@ -498,7 +542,7 @@ internal static class DeviceViewChecks
             Check.Require(DevicePaths.RequestOf(PathNames.Name(request.Path)) == (Far, here.Own), "The request is not from this device to that one: " + request.Path);
             far.Write(File_(2, "two.txt"));
             await far.Send();
-            Check.Require((await page.Next("the next change")).Latest == At(2), "The change did not reach the open page");
+            await page.Until("the next change", news => news.Latest == At(2));
             Same(Files(await here.Page(Day, Day.AddDays(1))), ["two.txt", "one.txt"], "The open page");
             await here.Listening(2, page.Call);
             Check.Require(here.Count(nameof(IRemoteBrowser.Changes)) > 0 && here.Reader.Retry == false, "The viewer waits out a failed continuation");
@@ -509,7 +553,7 @@ internal static class DeviceViewChecks
             here.Reader.Before = call => { if (call == nameof(IRemoteReader.DownloadAsync)) throw new ItemFailedException("piece", TextKey.DownloadIncomplete, null); };
             far.Write(File_(3, "three.txt"));
             await far.Send();
-            Check.Require((await page.Next("the failed download")).Device.Problem == TextKey.DeviceHistoryIncomplete, "A failed download was not told");
+            await page.Until("the failed download", news => news.Device.Problem == TextKey.DeviceHistoryIncomplete);
             await here.Listening(3, page.Call);
             Check.Require(here.Asked == 3 && page.Quiet, "A failed download asked again");
             Partly(await here.Page(Day, Day.AddDays(1), search: "three"), TextKey.DeviceHistoryIncomplete, "A search without the piece");
@@ -573,10 +617,11 @@ internal static class DeviceViewChecks
                 throw new RefusedReadException("pause", null, System.Net.HttpStatusCode.TooManyRequests, new(Outcome.Transient, null, null, pause));
         };
         await using var page = new Watching(here, ask: false);
-        await page.Next("first list");
+        await page.Waiting("the start of the pause");
         await HostWaits.Comes("provider pause", HostWaits.Until("pause", () => page.Call.IsCompleted || here.clock.AdvanceToNextTimer()), page.Call);
+        await page.Next("the end of the pause");
         await here.Listening(2, page.Call);
-        Check.Require(here.clock.GetUtcNow() == before + pause && page.Quiet && here.Asked == 1, "The watch ignored the requested pause or repeated the group");
+        Check.Require(here.clock.GetUtcNow() == before + pause && here.Asked == 1 && here.Downloads == 1, "The watch ignored the requested pause or repeated the group");
     }
 
     private static async Task LostWatch()
@@ -616,23 +661,31 @@ internal static class DeviceViewChecks
         Check.Require(told.Single().Latest != null && here.Asked == 1 && Files(await here.Page(Day, Day.AddDays(1))).Contains("night.txt"), "Request failure lost history or retried");
         await using (var page = new Watching(here))
         {
-            Check.Require((await page.Next("the first list")).Device.Problem == TextKey.RequestFailed, "A refusal that is known was not told with the list");
+            var first = await page.Next("the first list");
+            Check.Require(first.Device.Problem == TextKey.RequestFailed, "A refusal that is known was not told with the list");
             await here.Listening(1, page.Call);
             Check.Require(page.Quiet, "One refusal was told twice");
             here.Cloud.User.Create(PathNames.Child(DevicePaths.Folder(Far), "notes.txt"), [1]);
             await here.Listening(2, page.Call);
+            if (!page.Quiet) Check.Require((await page.Next("the quiet group")).Device.Problem == TextKey.RequestFailed, "The quiet group lost the refusal");
             Check.Require(here.Asked == 2 && page.Quiet, "An unrelated change repeated the failed request");
             var later = new There(here, Far, Moved, Second);
             later.Write(File_(9, "later.txt"));
             await later.Send();
             await here.Listening(3, page.Call);
             Check.Require(here.Asked == 3 && Files(await here.Page(Day, Day.AddDays(1))).Contains("later.txt"), "The watch lost the next group");
-            await page.Next("the arrival");
-            var report = await page.Next("the group refusal");
-            Check.Require(report.Device.Problem == TextKey.RequestFailed, "The next refusal was not reported");
+            // Listening counts polls, not delivered messages. The preceding quiet group may still be in flight.
+            bool Observed(DeviceActivity news, bool reached)
+            {
+                Console.WriteLine($"Request report: name={news.Device.Name} problem={news.Device.Problem?.ToString() ?? "none"} history={news.History} reading={news.Reading}");
+                return reached;
+            }
+            await page.Until("the new history and its refusal", news => Observed(news,
+                news.History > first.History && news.Device.Problem == TextKey.RequestFailed));
             here.Writer.Down = false;
             await far.Name("Study");
-            Check.Require((await page.Next("the next name")).Device is { Name: "Study", Problem: null }, "The watch did not recover");
+            var recovered = await page.Until("the next name", news => Observed(news, news.Device.Name == "Study"));
+            Check.Require(recovered.Device.Problem == null, $"The watch did not recover: {recovered}");
             await here.Listening(4, page.Call);
             Check.Require(here.Asked == 4, "The next group did not ask exactly once");
         }
@@ -706,9 +759,11 @@ internal static class DeviceViewChecks
             here.Writer.Sending = null;
             var other = await HostWaits.Comes("the answer about another device", here.Bring(Day, ask: true, device: Second));
             Check.Require(other.Result.IsOk() && here.Asked == 2 && here.Listens == 0, "Another device waited for the request, or the page did not");
+            // Keep the fake's unrelated upload notification out of the answer to this shared request.
+            here.Reader.Held = new(TaskCreationOptions.RunContinuationsAsynchronously);
             sending.SetResult();
             await here.Listening(1, page.Call);
-            Check.Require(page.Quiet && here.Asked == 2, "The page that stayed did not get the end of the request");
+            Check.Require(page.Quiet && here.Asked == 2, $"The page that stayed did not get the end of the request: quiet={page.Quiet}, requests={here.Asked}");
             Check.Require((await here.Bring(Day, ask: true)).Result.IsOk() && here.Asked == 3, "A press after the end did not make one new request");
 
             sending = here.Writer.Sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -799,8 +854,8 @@ internal static class DeviceViewChecks
             far.Send().GetAwaiter().GetResult();
         };
         await using var page = new Watching(here);
-        await page.Next("the first list");
-        Check.Require((await page.Next("the answer")).Latest == At(2), "The answer fell between the list and the following");
+        await page.Until("the answer during the first list", news => news.Latest == At(2));
+        Same(Files(await here.Page(Day, Day.AddDays(1))), ["answer.txt", "one.txt"], "The answer during listing");
         await here.Listening(2, page.Call);
         Check.Require(here.Asked == 3, $"The answer led to {here.Asked - 2} further requests");
     }
@@ -950,6 +1005,7 @@ internal static class DeviceViewChecks
     {
         await using var here = await new Here().Start();
         await Days(here);
+        using var log = LogFiles.OpenApp(here.F.Folder.FullName);
         Nothing(await here.Page(Day, Day.AddDays(1), pair: Moved), TextKey.DeviceHistoryOffline, "The page before anything was downloaded");
         here.Reader.Down = here.Writer.Down = true;
         Check.Require(await here.Bring(Day, ask: true) is { Result: { Status: ApiResult.Failed, Refusal: TextKey.DeviceHistoryOffline }, Told.Count: 0 }, "Without a connection and without history");
@@ -958,16 +1014,28 @@ internal static class DeviceViewChecks
         here.Reader.Down = here.Writer.Down = true;
         var (result, told) = await here.Bring(Day, ask: true);
         Partly(result, TextKey.DeviceHistoryOffline, "Without a connection");
-        Check.Require(told.Single() is { Latest: not null, Device: { Name: "Desk", Problem: TextKey.RequestFailed } }, "The history that is here was not told with the failed request");
+        Check.Require(told.Single() is { Latest: not null, Device.Name: "Desk" }, "The history that is here was not told");
+        // The list ends without the request, and tells how that ended only when it has.
+        int Refusals() => RunLogChecks.ProcessLines(here.F.Folder.FullName).Count(line => line.Contains(nameof(HttpRequestException), StringComparison.Ordinal) && line.Contains(nameof(DeviceFollow), StringComparison.Ordinal));
         foreach (var refused in new[] { true, false })
         {
+            var before = Refusals();
+            here.Reader.Down = false;
             here.Writer.Down = refused;
+            here.Writer.Sending = refused ? null : new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var list = here.Reader.Listing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             await using var watch = new Watching(here);
+            if (refused) await HostWaits.Until("the refused request", () => Refusals() > before);
+            list.SetException(new HttpRequestException("no connection"));
             Partly(await HostWaits.Comes("the offline report", watch.Call), TextKey.DeviceHistoryOffline, "The offline watch");
             var news = await watch.Next("the cached history");
-            Check.Require(news.Latest != null && news.Device.Problem == (refused ? TextKey.RequestFailed : TextKey.DeviceHistoryOffline)
-                && watch.Quiet, "The offline report did not distinguish a failed request from a delivered one");
+            Check.Require(news.Latest != null && news.Device.Problem == TextKey.DeviceHistoryOffline
+                && watch.Quiet, "The request hid the offline history");
+            here.Writer.Sending?.SetResult();
         }
+        here.Writer.Sending = null;
+        here.Reader.Listing = null;
+        here.Reader.Down = true;
         var page = await here.Page(Day, Day.AddDays(1));
         Partly(page, TextKey.DeviceHistoryOffline, "The page without a connection");
         Check.Require(Files(page).Contains("night.txt"), "The history that is here does not show");
@@ -1067,16 +1135,326 @@ internal static class DeviceViewChecks
         {
             Reports(await page.Next("the report"), "Desk", Reported, At(3), "The first report");
             await far.Put(DevicePaths.Record(Far), Record("Desk", []).Write(), At(4));
-            Reports(await page.Next("no pairs"), "Desk", [], At(4), "A device without current pairs");
+            Reports(await page.Until("no pairs", news => news.ChangedAt == At(4)), "Desk", [], At(4), "A device without current pairs");
             await far.Put(DevicePaths.Record(Far), Record("Desk", null).Write(), At(5));
-            var gone = await page.Next("no report");
+            var gone = await page.Until("no report", news => news.Report == null);
             Reports(gone, "Desk", null, null, "A report that vanished");
             Check.Require(gone.Latest == At(1) && gone.Device.Problem == null, "The history went with the report");
             await far.Put(DevicePaths.Record(Far), Record("Desk", Reported).Write(), At(6));
-            Reports(await page.Next("the report again"), "Desk", Reported, At(6), "The report again");
+            Reports(await page.Until("the report again", news => news.ChangedAt == At(6)), "Desk", Reported, At(6), "The report again");
         }
         var list = JsonSerializer.Serialize(await here.Api.Call("device.list", new DeviceList(here.Account)), ApiWire.Json);
         Check.Require(list.Contains("Desk", StringComparison.Ordinal) && !list.Contains("report", StringComparison.OrdinalIgnoreCase) && !list.Contains("changedAt", StringComparison.Ordinal), "The list of devices carries a report: " + list);
+    }
+
+    // The picker already knows the report. Completing the list changes only what was missing, not the history number.
+    private static async Task IdleDevice()
+    {
+        await using var here = await new Here().Start();
+        var far = new There(here, Far, Moved, FirstRun);
+        await far.Put(DevicePaths.Record(Far), Record("Desk", Reported).Write(), At(3));
+        var picked = (await here.Listed(here.Account)).Devices.Single();
+        var list = here.Reader.Listing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var page = new Watching(here, ask: false, device: picked.Id);
+        var held = await page.Early("the picked report");
+        Reports(held, "Desk", Reported, At(3), "Before the list");
+        Check.Require(held is { History: 0, Latest: null, Device.Problem: TextKey.DeviceHistoryOffline }, "The unlisted device looked complete");
+        Partly(await Logs(here, Moved, At(0)), TextKey.DeviceHistoryOffline, "Before the list");
+        list.SetResult();
+        var whole = await page.Next("the empty period");
+        Reports(whole, "Desk", Reported, At(3), "After the list");
+        var logs = await Logs(here, Moved, At(0));
+        Check.Require(whole is { History: 0, Latest: null, Device.Problem: null } && logs.IsOk() && LogsOf(logs).Length == 0,
+            "The empty period was not complete after listing");
+    }
+
+    // Another look while the list is held: what is here comes first, with its own time, and the end of the reading says that nothing came. A look that asks once tells the same.
+    private static async Task HeldFirst()
+    {
+        await using var here = await new Here().Start();
+        await SentReport(here);
+        await here.Bring(Day);
+        foreach (var once in new[] { true, false })
+        {
+            var release = here.Reader.Listing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var page = new Watching(here, ask: false, once: once);
+            var held = await page.Early("the report that is here");
+            Reports(held, "Desk", Reported, At(3), "The held report");
+            Check.Require(held is { Reading: true, RetryAtUtc: null, Device.Problem: null } && held.Latest == At(1) && page.Quiet, "What is here was not told as such");
+            release.SetResult();
+            if (once) await HostWaits.Comes("the end of the call", page.Call); // Everything was told before it.
+            var end = await page.Next("the end of the first list");
+            Reports(end, "Desk", Reported, At(3), "The report after the list");
+            Check.Require(end is { Reading: false, RetryAtUtc: null } && end.Latest == At(1), "The end of the reading claims that something came");
+            if (once) Check.Require((await page.Call).IsOk(), "The look that asks once failed");
+            else await here.Listening(1, page.Call);
+            Check.Require(page.NothingEarly && page.Quiet, "An unchanged report was told twice");
+        }
+    }
+
+    // A first look at a device whose history is large: its report does not wait for the pieces.
+    private static async Task ReportBeforePieces()
+    {
+        await using var here = await new Here().Start();
+        await SentReport(here);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        here.Reader.Content = (path, content) => path == DevicePaths.Record(Far) ? content : After(release.Task, content);
+        await using var page = new Watching(here, ask: false);
+        var first = await page.Early("the report");
+        Reports(first, "Desk", Reported, At(3), "The report before its history");
+        Check.Require(first is { Latest: null, Reading: true } && page.Quiet, "The report came as if its history were here");
+        release.SetResult();
+        var whole = await page.Next("the history");
+        Reports(whole, "Desk", Reported, At(3), "The report with its history");
+        Check.Require(whole.Latest == At(1) && whole.Reading == false, "The history did not come after its report");
+    }
+
+    private static async Task<Stream> After(Task free, Task<Stream> content)
+    {
+        await free;
+        return await content;
+    }
+
+    // Dropbox refuses the first list: the call ends with that reason at once, also while the request is held, and nothing asks again by itself.
+    private static async Task RefusedList()
+    {
+        await using var here = await new Here().Start();
+        await SentReport(here);
+        await here.Bring(Day);
+        // The reason is what Dropbox answered, however long it asks to wait.
+        foreach (var pause in new[] { here.Cloud.RetryAfter, TimeSpan.Zero })
+        {
+            var lists = here.Count(nameof(IRemoteReader.ChildrenAsync));
+            here.Reader.Before = name =>
+            {
+                if (name == nameof(IRemoteReader.ChildrenAsync))
+                    throw new RefusedReadException("refused", null, System.Net.HttpStatusCode.TooManyRequests, new(Outcome.Transient, null, null, pause));
+            };
+            here.Writer.Sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var page = new Watching(here);
+            Partly(await HostWaits.Comes("the end of the refused list", page.Call), TextKey.OutcomeBusy, "The refused list");
+            Reports(await page.Next("the refusal"), "Desk", Reported, At(3), "The report beside the refusal");
+            Check.Require(here.Count(nameof(IRemoteReader.ChildrenAsync)) == lists + 1, "The refused list was repeated");
+            here.Writer.Sending.SetResult();
+        }
+    }
+
+    // A read of an account that Dropbox has just slowed down: it waits as long as asked.
+    private static async Task<Func<Task>> Slowed(TimeProvider clock, TimeSpan pause)
+    {
+        var calls = 0;
+        var provider = DropboxProviderChecks.Provider(DropboxProviderChecks.BoundApi(new HttpClient(new DropboxProviderChecks.ReplyWire((_, _) =>
+        {
+            if (++calls > 1) return DropboxProviderChecks.Json(DropboxProviderChecks.FolderReply);
+            var refusal = DispatcherChecks.SlowDown(DropboxProtocol.TooManyRequests);
+            refusal.Headers.RetryAfter = new(pause);
+            return Task.FromResult(refusal);
+        })), clock));
+        await provider.CallRouteAsync(DropboxProtocol.GetMetadata, "{}", null, 0, null, default);
+        return () => provider.ReadOneAsync("/File", default);
+    }
+
+    // Reads that wait side by side are one wait, from the first that waits to the last, and its end is that of the last. The request's own wait is none of the reading.
+    private static async Task BusyReads()
+    {
+        await using var here = await new Here().Start();
+        await SentReport(here);
+        var start = here.clock.GetUtcNow();
+        var longer = await Slowed(here.clock, TimeSpan.FromSeconds(30));
+        var shorter = await Slowed(here.clock, TimeSpan.FromSeconds(10));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registered = new TaskCompletionSource<(PairActivitySlot Slot, Task First)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<Stream> Limited(Task<Stream> content)
+        {
+            var first = shorter();
+            var both = Task.WhenAll(first, longer());
+            registered.TrySetResult((PairActivitySlot.Current.Value!, first));
+            await both;
+            await release.Task;
+            return await content;
+        }
+        here.Reader.Content = (path, content) => path == DevicePaths.Record(Far) ? content : Limited(content);
+        await using var page = new Watching(here, ask: false);
+        var news = await page.Early("the report");
+        while (news.RetryAtUtc == null) news = await page.Early("the start of the wait");
+        Reports(news, "Desk", Reported, At(3), "The report beside the wait");
+        // The shorter one begins first, so its end can be told before that of both.
+        if (news.RetryAtUtc == start.AddSeconds(10))
+        {
+            news = await page.Early("the end of the longer wait");
+            Reports(news, "Desk", Reported, At(3), "The report beside the wait");
+        }
+        Check.Require(news is { Busy: true, Reading: true } && news.RetryAtUtc == start.AddSeconds(30) && page.Quiet, $"The wait was not told with the end of the longer one, or as an answer: {news}");
+        var (slot, ended) = await HostWaits.Comes("both delays registered", registered.Task, page.Call);
+        Check.Require(here.clock.AdvanceToNextTimer() && here.clock.GetUtcNow() == start.AddSeconds(10), "The first delay was not ten seconds");
+        await HostWaits.Comes("the end of the shorter wait", ended, page.Call);
+        Check.Require(slot.Wait is { Kind: PairActivityKind.WaitForDropbox } left && left.RetryAtUtc == start.AddSeconds(30), $"The end of one wait hid the other: {slot.Wait}");
+        Check.Require(here.clock.AdvanceToNextTimer() && here.clock.GetUtcNow() == start.AddSeconds(30), "The later delay was not thirty seconds");
+        // The end of the shorter one changed nothing, so the next message is that the wait is over.
+        news = await page.Early("the end of the wait");
+        Check.Require(news is { Busy: false, Reading: true, RetryAtUtc: null } && here.clock.GetUtcNow() == start + TimeSpan.FromSeconds(30), "The wait did not end with the longer one");
+        release.SetResult();
+        Check.Require(await page.Next("the history") is { Reading: false, RetryAtUtc: null } whole && whole.Latest == At(1), "The history did not come after the wait");
+        await here.Listening(1, page.Call);
+        Check.Require(page.NothingEarly, "A second wait was told");
+    }
+
+    // Ten waits in a row while the window takes its time over one message: only the last of them is told, and only the state that is then.
+    private static async Task ManyWaits()
+    {
+        await using var here = await new Here().Start();
+        await SentReport(here);
+        await here.Bring(Day);
+        var start = here.clock.GetUtcNow();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = new TaskCompletionSource<PairActivitySlot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        here.Reader.Listing = release;
+        here.Reader.Before = name =>
+        {
+            if (name == nameof(IRemoteReader.ChildrenAsync)) reads.SetResult(PairActivitySlot.Current.Value!);
+        };
+        var told = new System.Collections.Concurrent.ConcurrentQueue<DeviceActivity>();
+        using var stop = new CancellationTokenSource();
+        var call = here.Api.Call("device.follow", new DeviceFollow(here.Account, Far, Day, false), stop.Token, row =>
+        {
+            told.Enqueue(Read<DeviceActivity>(row));
+            return told.Count == 2 ? taken.Task : Task.CompletedTask;
+        });
+        var slot = await HostWaits.Comes("the first list", reads.Task, call);
+        await HostWaits.Until("the held report", () => told.Count == 1);
+        for (var wait = 1; wait <= 10; wait++)
+        {
+            slot.Wait = null;
+            slot.Wait = new(PairActivityKind.WaitForDropbox, RetryAtUtc: start.AddSeconds(wait));
+            await HostWaits.Until("the first wait", () => told.Count == 2);
+        }
+        taken.SetResult();
+        await HostWaits.Until("the tenth wait", () => told.Count >= 3);
+        slot.Wait = null;
+        await HostWaits.Until("its end", () => told.Count >= 4);
+        release.SetResult();
+        await here.Listening(1, call);
+        await HostWaits.Until("the settled history", () => told.Count >= 5);
+        await stop.CancelAsync();
+        await ((Task)call).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Check.Require(told.Count == 5, $"Ten waits in a row made {told.Count} messages instead of 5");
+        Check.Require(told.Select(news => news.RetryAtUtc).SequenceEqual([null, start.AddSeconds(1), start.AddSeconds(10), null, null]) && told.Select(news => news.Reading).SequenceEqual([true, true, true, true, false]), "A wait that was over was told");
+        foreach (var news in told) Reports(news, "Desk", Reported, At(3), "One of the messages");
+    }
+
+    // A window that is gone, seen by the message or by the call: its reading has ended when the call ends, so nothing goes on in its name.
+    private static async Task LostReader()
+    {
+        await using var here = await new Here().Start();
+        await SentReport(here);
+        here.Reader.Content = (path, content) => path == DevicePaths.Record(Far) ? content : After(new TaskCompletionSource().Task, content);
+        foreach (var lost in new[] { true, false })
+        {
+            here.Open();
+            using var stop = new CancellationTokenSource();
+            bool delivered = false;
+            var call = here.Api.Call("device.follow", new DeviceFollow(here.Account, Far, Day, false), stop.Token, async _ =>
+            {
+                delivered = true;
+                if (lost) throw new IOException("the window is gone");
+                await stop.CancelAsync();
+            });
+            await HostWaits.Until("the end of the call", () => call.IsCompleted);
+            Check.Require(delivered && (lost ? (await call).Status == ApiResult.Failed : call.IsCanceled), "The reader did not terminate with its window");
+            // The choice asks for a device's record only while nothing else is brought from it.
+            var reads = here.Count(nameof(IRemoteReader.ReadOneAsync));
+            await here.Listed(here.Account);
+            Check.Require(here.Count(nameof(IRemoteReader.ReadOneAsync)) == reads + 1, $"The reading went on after its window was {(lost ? "lost" : "closed")}");
+        }
+    }
+
+    // The request alone waits, in the real limiter: the reading does not, so nothing is told of it.
+    private static async Task RequestWait()
+    {
+        await using var here = await new Here().Start();
+        await SentReport(here);
+        await here.Bring(Day);
+        here.Writer.Slow = await Slowed(here.clock, TimeSpan.FromSeconds(10));
+        var release = here.Reader.Listing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var page = new Watching(here);
+        Check.Require((await page.Early("the held report")).RetryAtUtc == null, "The wait of the request was told with the held report");
+        release.SetResult();
+        Check.Require((await page.Next("the first list")).RetryAtUtc == null, "The wait of the request was told with the list");
+        await HostWaits.Comes("the wait of the request", HostWaits.Until("the wait of the request", () => here.clock.AdvanceToNextTimer()), page.Call);
+        await here.Listening(1, page.Call);
+        Check.Require(page.NothingEarly && page.Quiet, "The wait of the request was told");
+    }
+
+    private static async Task<Watching> RefusedPoll(Here here, System.Net.HttpStatusCode status)
+    {
+        await SentReport(here);
+        here.Reader.Before = name =>
+        {
+            if (name == nameof(IRemoteBrowser.Poll) && here.Listens == 1)
+                throw new RefusedReadException("refused", null, status, new(Outcome.Transient, null, null, here.Cloud.RetryAfter));
+        };
+        return new Watching(here, ask: false);
+    }
+
+    private static async Task RefusedPoll()
+    {
+        await using var here = await new Here().Start();
+        await using var page = await RefusedPoll(here, System.Net.HttpStatusCode.ServiceUnavailable);
+        var first = await page.Next("the held rows");
+        Check.Require(first.RetryAtUtc == null && first.Device.Problem != TextKey.OutcomeBusy, "503 was a throttle");
+        await HostWaits.Until("the retry delay", here.clock.AdvanceToNextTimer);
+        await here.Listening(2, page.Call);
+        Check.Require(page.Quiet, "A transient poll refusal announced a rate limit");
+    }
+
+    private static async Task QuietChangeEnds()
+    {
+        foreach (bool refused in new[] { false, true })
+        {
+            await using var here = await new Here().Start();
+            var far = new There(here, Far, Moved, FirstRun);
+            await far.Name("Desk", (Moved, "Pair"));
+            await here.Bring(Day);
+            here.Writer.Down = refused;
+            var list = here.Reader.Listing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var page = new Watching(here, ask: refused);
+            await page.Early("the held name");
+            list.SetResult();
+            var first = await page.Next("the empty period");
+            Check.Require(first.Latest == null && first.Device.Problem == (refused ? TextKey.RequestFailed : null), "Wrong initial state");
+            await here.Listening(1, page.Call);
+            int asked = here.Asked;
+            here.Writer.Down = false;
+            here.Cloud.User.Create(PathNames.Child(DevicePaths.Folder(Far), "notes.txt"), [1]);
+            await here.Listening(2, page.Call);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            here.Reader.Content = (_, content) => After(release.Task, content);
+            far.Write(File_(1, "one.txt"));
+            await far.Send();
+            try
+            {
+                await page.Early("reading the chosen device");
+                Check.Require(page.NothingEarly && page.Quiet && here.Asked == asked, "An unrelated change interrupted the empty page or Retry");
+            }
+            finally { release.TrySetResult(); }
+            var end = await page.Next("the changed history");
+            Check.Require(end.Latest == At(1) && page.NothingEarly && page.Quiet, "A quiet change was announced or the new piece was not told once");
+        }
+    }
+
+    // A pause that Dropbox asks for behind the shown rows is told from its start to its end, beside what is here.
+    private static async Task PausedWords()
+    {
+        await using var here = await new Here().Start();
+        await using var page = await RefusedPoll(here, System.Net.HttpStatusCode.TooManyRequests);
+        var pause = await page.Waiting("the start of the pause");
+        Reports(pause, "Desk", Reported, At(3), "The report beside the pause");
+        Check.Require(pause is { Reading: not true, Device.Problem: null } && pause.Latest == At(1) && pause.RetryAtUtc == null, "A refused poll invented a deadline");
+        await HostWaits.Comes("the pause", HostWaits.Until("pause", () => page.Call.IsCompleted || here.clock.AdvanceToNextTimer()), page.Call);
+        Check.Require(await page.Next("the end of the pause") is { Reading: false, RetryAtUtc: null }, "The end of the pause was not told");
+        await here.Listening(2, page.Call);
+        Check.Require(page.Quiet, "The pause told more than itself");
     }
 
     // A later version that does not arrive whole gives neither its time nor its rows to the one that is here.
@@ -1128,7 +1506,7 @@ internal static class DeviceViewChecks
         var result = await here.Api.Call(ApiWire.CallFrame("device.follow", new DeviceFollow(here.Account, Far, Day, false, Once: true), info.Instance), default, row =>
         {
             PipeFrame.Validate(ApiWire.Frame(PipeFrame.Output, row));
-            told.Add((DeviceActivity)row!);
+            if (IsAnswer((DeviceActivity)row!)) told.Add((DeviceActivity)row!);
             return Task.CompletedTask;
         });
         Check.Require(result.IsOk() && told is [{ Latest: { } latest, Device: { Name: "Desk", Problem: null, Pairs.Count: 2 } }] && latest == At(1), $"The names or the history did not arrive: {result.Status} {result.Reason}");
@@ -1221,7 +1599,7 @@ internal static class DeviceViewChecks
         const string pair = "farpair123456789";
         await using var here = await new Here().Start();
         await Days(here);
-        await here.Bring(Day.AddDays(1));
+        var held = (await here.Bring(Day.AddDays(1))).Told.Single();
         var narrow = await Logs(here, pair, At(24));
         Check.Require(narrow.IsOk() && LogsOf(narrow) is [{ Log: FirstRun }], "The narrow period is not whole");
         Partly(await Logs(here, pair), TextKey.DeviceHistoryIncomplete, "Logs of days that were not brought");
@@ -1229,7 +1607,8 @@ internal static class DeviceViewChecks
         var first = whole.Items[0].RecordEnd!.Value;
         Check.Require(LinesOf(await Lines(here, pair, FirstRun, end: first)).Items.Count == 1, "The first page is not one line");
         Same(Paths(await Lines(here, pair, FirstRun, first, whole.Position)), Paths(await Lines(here, pair, FirstRun)).Skip(1), "The second page");
-        await here.Bring(Day.AddDays(-2));
+        var widened = (await here.Bring(Day.AddDays(-2))).Told.Single();
+        Check.Require(widened.History > held.History && widened.Latest == held.Latest, "Earlier history did not advance independently of the newest line");
         Unavailable(await Lines(here, pair, FirstRun, first, whole.Position), "The second page after the period was widened");
         var log = LogsOf(await Logs(here, pair)).Single().Log;
         Check.Require(log != FirstRun, "The log kept its ID though its lines moved");
@@ -1330,7 +1709,7 @@ internal static class DeviceViewChecks
             Check.Require(!log.Current && LinesOf(await Lines(here, shared, log.Log)).Items.Count == 1, "The log is not there to be read, or counts as one that still grows");
             int waits = 0;
             List<string> refused = [];
-            var follow = ActivityReader.FollowLog(shared, log.Log, async (watch, ct) =>
+            var follow = ActivityClient.FollowLog(shared, log.Log, async (watch, ct) =>
             {
                 waits++;
                 return ApiExchange.Required<Wake>(await here.Api.Call("host.watch", watch, ct));

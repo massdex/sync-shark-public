@@ -63,7 +63,7 @@ internal static class StorageStartChecks
             Check.Require(!work.IsCompleted && attempts > 0 && pairs.All(p => host.Progress(p.Id) == null) &&
                 (release ? host.HoldReason == "offline" : status is { State: HostInfo.Starting, Reason: not null }),
                 $"No wait: {status.State} {status.Reason}");
-            Check.Require(status.Reason == "Storage unavailable. Check free space. Retrying.", "Wrong storage reason");
+            Check.Require(status.Reason == "Storage unavailable. Check the free space. Sync Shark will retry automatically.", "Wrong storage reason");
             if (!release) Check.Require((await f.Call(0, "status")).TrimEnd() == status.Reason, "Status lost the wait");
             var before = attempts;
             Check.Require(clock.AdvanceToNextTimer(), "Missing first wait");

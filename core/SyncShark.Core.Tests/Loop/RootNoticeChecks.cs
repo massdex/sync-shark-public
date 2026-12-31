@@ -20,7 +20,7 @@ internal static class RootNoticeChecks
             new(nameof(RestoredDriveNotice), RestoredDriveNotice));
         await JournalResume();
         foreach (var reason in new[] { TextKey.RootLocalIdentityUnavailable, TextKey.RootLocalNetworkUnsupported,
-            TextKey.RootLocalFormatUnsupported, TextKey.DriveImagesInsidePair, TextKey.LocalRootMissing, TextKey.RootLocalIdentityChanged })
+            TextKey.RootLocalFormatUnsupported, TextKey.DriveImagesInsidePair, TextKey.LocalRootMissing, TextKey.RootLocalIdentityChanged, TextKey.RootLocalNoWatchLeft })
             await Attach(reason.ToString(), null);
         await Attach(nameof(TextKey.OnlineOnlyForeignRoot), null, owned: true);
         await Attach(nameof(TextKey.OnlineOnlyForeignRoot), nameof(TextKey.OnlineOnlyForeignRoot));

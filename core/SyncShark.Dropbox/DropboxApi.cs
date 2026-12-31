@@ -62,7 +62,7 @@ public sealed class DropboxApi
         var gate = Limiter.Commit(ns);
         while (true)
         {
-            await Limiter.WaitAsync(ns, false, ct).ConfigureAwait(false);
+            await Limiter.WaitAsync(ns, false, ct, sends: true).ConfigureAwait(false);
             await gate.WaitAsync(ct).ConfigureAwait(false);
             if (Limiter.Remaining(ns, false) == TimeSpan.Zero)
                 break;
@@ -78,7 +78,8 @@ public sealed class DropboxApi
         }
     }
     internal static bool IsStaging(string route) =>
-        route is DropboxProtocol.UploadSessionStart or DropboxProtocol.UploadSessionAppend;
+        route is DropboxProtocol.UploadSessionStart or DropboxProtocol.UploadSessionAppend
+            or DropboxProtocol.UploadSessionStartBatch or DropboxProtocol.UploadSessionAppendBatch;
 
     /// <summary>Logs the step and the answer that leave a sent job without a confirmed outcome. A
     /// staged part commits nothing, and a local read failure is reported as itself. Activity does not
@@ -236,7 +237,7 @@ public sealed class DropboxApi
             var bearer = Routes.IsNoAuth(route) ? null : source == null ? fixedToken
                 : await source.GetAccessTokenAsync(ct).ConfigureAwait(false);
             DropboxHttp.Bind(request, route, home ? string.Empty : ns, bearer);
-            await Limiter.WaitAsync(ns, write, ct, itemPath).ConfigureAwait(false);
+            await Limiter.WaitAsync(ns, write, ct, itemPath, sends: write).ConfigureAwait(false);
             if (confirm != null && !await confirm(ct).ConfigureAwait(false))
                 return (null, DropboxErrors.Failure(Outcome.Changed, TextKey.FailChanged));
             var sentAt = Clock.GetUtcNow();

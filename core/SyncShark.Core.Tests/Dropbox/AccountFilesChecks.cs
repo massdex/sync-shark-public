@@ -383,7 +383,7 @@ internal static class AccountFilesChecks
         {
             var ahead = new TaskCompletionSource<HttpResponseMessage>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-            int sent = 0, listed = 0;
+            int sent = 0, listed = 0, metadata = 0;
             bool created = false, early = false;
             var other = filled ? "/Parent/Folder/Child" : "/Parent/Other";
             async Task<HttpResponseMessage> Create()
@@ -399,6 +399,8 @@ internal static class AccountFilesChecks
                     return Create();
                 if (route == DropboxProtocol.Delete)
                     sent++;
+                if (route == DropboxProtocol.GetMetadata)
+                    metadata++;
                 if (route == DropboxProtocol.ListFolder)
                 {
                     listed++;
@@ -421,23 +423,21 @@ internal static class AccountFilesChecks
                     _ => throw new InvalidOperationException(route)
                 });
             }));
-            var scope = BoundApi(http, TimeProvider.System).CreateAccountScope(
-                new Loop.RepairChecks.Log(), null, "42");
-            var provider = new DropboxProvider(scope, new Dispatcher(scope));
-            await using var fixture = new HostContractChecks.Fixture(_ => provider,
-                accountFiles: provider, writer: provider);
-            await fixture.Start();
-            var (api, _, account) = fixture.Connected(scope);
+            var (fixture, provider, api, _, account) = await HostContractChecks.OverWire(http, writes: true);
+            await using var host = fixture;
             var rows = new List<ItemOutcome>();
             // The account is open now, so the deletion asks all it asks before its wait at once.
             Check.Require((await api.Call("item.stat", new ItemStat(account, Id: "id:folder"))).IsOk(),
                 "The folder was not found");
+            var metadataBefore = metadata;
             var change = provider.CreateFoldersAsync([other], default);
             var deletion = api.Call(ApiWire.CallFrame("item.delete",
                 new ItemDelete(account, [new("Parent/Folder", "id:folder")], drive), api.instance),
                 default, row => { rows.Add((ItemOutcome)row!); return Task.CompletedTask; });
             Check.Require(!change.IsCompleted && !deletion.IsCompleted,
                 "The deletion did not wait behind the other change");
+            if (metadata != metadataBefore)
+                failures.Add($"drive {drive}, filled {filled}: looked up the folder before the change ahead ended");
             ahead.SetResult(await Json(
                 $$$"""{"metadata":{".tag":"folder","id":"id:child","path_display":"{{{other}}}"}}"""));
             if (await change.WaitAsync(Check.HangLimit) is not [{ Outcome: Outcome.Done }])
@@ -447,18 +447,78 @@ internal static class AccountFilesChecks
                 failures.Add($"drive {drive}, filled {filled}: listed {listed} times, "
                     + (early ? "before" : "after") + " the change ahead ended");
             var keeps = drive && filled;
-            if (sent != (keeps ? 0 : 1) || rows is not [{ Path: "Parent/Folder" } row]
+            var lookedUp = metadata - metadataBefore;
+            if (sent != (keeps ? 0 : 1) || lookedUp != 1 || rows is not [{ Path: "Parent/Folder" } row]
                 || row.IsOk() == keeps
                 || row.Reason != (keeps ? Text.Get(TextKey.InfoFolderKept) : null))
-                failures.Add($"drive {drive}, filled {filled}: {sent} deletions sent, "
+                failures.Add($"drive {drive}, filled {filled}: {sent} deletions sent, {lookedUp} look-ups, "
                     + string.Join(" | ", rows));
+        }
+        Check.Require(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    // Another device can move a folder for as long as the question stands, and a deletion by its ID would follow it there.
+    private static async Task MovedWhileAsked()
+    {
+        // Each item as the question named it and where its ID is now: null is not found, "" is outside the account, "deleted" keeps the shown path.
+        (string Shown, string? Now, bool File)[] items = [];
+        var calls = new List<(bool Look, bool Done, string Shown)>();
+        using var http = new HttpClient(new ReplyWire(async (request, ct) =>
+        {
+            var route = Routes.NameOf(request.RequestUri);
+            using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var answers = (route == DropboxProtocol.DeleteBatch ? doc.RootElement.GetProperty("entries").EnumerateArray().ToArray() : new[] { doc.RootElement }).Select(entry =>
+            {
+                var id = entry.GetProperty("path").GetString()!;
+                var (shown, now, file) = items[int.Parse(id[3..], System.Globalization.CultureInfo.InvariantCulture)];
+                // A file goes only in the version that was shown, and a move gives it a new one.
+                var refusal = now == null ? "not_found" : now != "/" + shown && entry.TryGetProperty("parent_rev", out _) ? "incorrect_rev" : null;
+                calls.Add((route == DropboxProtocol.GetMetadata, refusal == null, shown));
+                return (Refused: refusal != null, Body: refusal != null
+                    ? $$$"""{".tag":"path","path":{".tag":"{{{refusal}}}"}}"""
+                    : now == "deleted" && route == DropboxProtocol.GetMetadata
+                        ? $$$"""{".tag":"deleted","path_display":"/{{{shown}}}"}"""
+                        : $$$"""{".tag":"{{{(file ? "file" : "folder")}}}","id":"{{{id}}}","path_display":{{{(now == "" ? "null" : $"\"{now}\"")}}}}""");
+            }).ToArray();
+            if (route == DropboxProtocol.DeleteBatch)
+                return await Json($$$"""{".tag":"complete","entries":[{{{string.Join(',', answers.Select(a => a.Refused
+                    ? $$$"""{".tag":"failure","failure":{{{a.Body}}}}""" : $$$"""{".tag":"success","metadata":{{{a.Body}}}}"""))}}}]}""");
+            var (refused, body) = answers.Single();
+            return refused
+                ? new(System.Net.HttpStatusCode.Conflict) { Content = new StringContent($$$"""{"error":{{{body}}}}""") }
+                : await Json(route == DropboxProtocol.GetMetadata ? body : $$$"""{"metadata":{{{body}}}}""");
+        }));
+        var (fixture, _, api, _, account) = await HostContractChecks.OverWire(http, writes: true);
+        await using var host = fixture;
+        var failures = new List<string>();
+        foreach (var selection in new (string Shown, string? Now, bool File)[][] {
+            [("Parent/Folder", "/Parent/Folder", false)], [("Parent/Folder", "/parent/FOLDER", false)], [("Parent/Folder", "/Other/Folder", false)],
+            [("Parent/Folder", "/Other/Parent/Folder", false)], [("Parent/Folder", null, false)], [("Parent/Folder", "deleted", false)],
+            [("File", "/File", true)], [("File", "/Other/File", true)],
+            [("A", "/A", true), ("B", "/Other/B", true), ("C", "/C", true)], [("A", "/A", false), ("B", "/B", false), ("C", "/C", true)],
+            [("A", "/A", false), ("B", "/Other/B", false), ("C", "", false), ("D", "/D", false), ("E", "/E", true)] })
+        {
+            items = selection;
+            calls.Clear();
+            ItemOutcome[] rows = [];
+            await api.Call("item.delete", new ItemDelete(account, [.. items.Select((x, i) => new LiveItem(x.Shown, $"id:{i}", x.File ? "shown" : null))]),
+                default, row => Task.FromResult(rows = [.. rows, row.Deserialize<ItemOutcome>(ApiWire.Json)!]));
+            var deleted = calls.Where(x => !x.Look && x.Done).Select(x => x.Shown).Order().ToArray();
+            var stay = items.Where(x => !PathNames.Same("/" + x.Shown, x.Now)).ToArray();
+            if (!deleted.SequenceEqual(items.Except(stay).Select(x => x.Shown)) || calls.Count(x => x.Look) > items.Count(x => !x.File)
+                || !rows.Select(x => x.Path).Order().SequenceEqual(items.Select(x => x.Shown)) || rows.Count(x => x.IsOk()) != deleted.Length
+                || stay.Any(x => x.Now != "" && rows.Single(r => r.Path == x.Shown).Reason != Text.Get(TextKey.FilesItemChanged, (TextArg.Path, x.Shown))))
+                failures.Add($"{string.Join(", ", items)}: {string.Join(' ', calls)}, {string.Join(" | ", rows)}");
         }
         Check.Require(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
     internal static async Task Run()
     {
+        await FolderCreateReplies();
+        await DeleteNeedsVersion();
         await FullDropbox();
+        await MovedWhileAsked();
         CancellationTokenSource? stopAfterReply = null;
         await FolderFilledWhileWaiting();
         var calls = new List<string>();
@@ -648,7 +708,7 @@ internal static class AccountFilesChecks
             { outcomes.Add(row.Deserialize<ItemOutcome>(ApiWire.Json)!); return Task.CompletedTask; });
         Check.Require(mixed.Status == ApiResult.Partial && outcomes.Count == 2 && outcomes[0].IsOk()
             && outcomes[1] is { Path: "Current", Status: ApiResult.Failed,
-                Reason: "An item cannot be moved or copied onto or into itself." }
+                Reason: "You can't move or copy an item to itself or inside itself." }
             && calls.TakeLast(3).SequenceEqual(new[] { DropboxProtocol.ListRevisions,
                 DropboxProtocol.Move, DropboxProtocol.GetMetadata }),
             "A move that was not sent did not count as failed beside the one that was done");
@@ -681,7 +741,7 @@ internal static class AccountFilesChecks
             ("""{"error":{".tag":"to","to":{".tag":"disallowed_name"}}}""",
                 "Dropbox does not allow the name Current/Leaf. Rename the item before retrying."),
             ("""{"error":{".tag":"from_lookup","from_lookup":{".tag":"not_found"}}}""",
-                "File was changed, moved or removed in Dropbox in the meantime.") })
+                "File has changed, moved or been removed in Dropbox.") })
         {
             relocationRefusal = body;
             outcomes.Clear();
@@ -698,8 +758,8 @@ internal static class AccountFilesChecks
             { outcomes.Add(row.Deserialize<ItemOutcome>(ApiWire.Json)!); return Task.CompletedTask; });
         Check.Require(outcomes.All(o => o.Status == ApiResult.Failed)
             && outcomes.Select(o => o.Reason).SequenceEqual([
-                "This file is live. Open its version history to restore a specific version.",
-                "No retained file version. For folders, use Dropbox deleted files."])
+                "This file isn't deleted. Open Version History to restore a specific version.",
+                "No saved file version is available. For folders, check Deleted files on dropbox.com."])
             && calls.SequenceEqual([DropboxProtocol.ListRevisions, DropboxProtocol.ListRevisions]),
             "A refused restore: " + string.Join(" | ", outcomes.Select(o => o.Reason)));
         // A single file that Dropbox does not give out: the user reads our words, the log keeps the request.
@@ -733,5 +793,186 @@ internal static class AccountFilesChecks
         }
         Check.Require(failures.Count == 0, "A refused download was not shown in our words or not "
             + "logged once with its cause: " + string.Join(Environment.NewLine, failures));
+    }
+
+    // A folder made by hand says why Dropbox refuses its name, and keeps its other replies.
+    private static async Task FolderCreateReplies()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        var writer = new AccountWriter(cloud, path => path switch {
+            "/Elsewhere/Refused" => new WriteResult(Outcome.Permanent, null, nameof(TextKey.FailDropboxNameRejected), null),
+            "/Elsewhere/Cancelled" => WriteResult.Cancelled,
+            "/Elsewhere/Unknown" => new WriteResult(Outcome.Lost, null, "lost", null),
+            _ => null });
+        await using var f = new HostContractChecks.Fixture(_ => cloud, cloud: cloud, writer: writer);
+        await f.Start();
+        var (api, _, account) = f.Connected(f.Commands.Api);
+        cloud.User.CreateFolder("/Elsewhere");
+        cloud.User.Create("/Elsewhere/Taken", [1]);
+        var created = await api.Call("folder.create", new CreateFolder(account, "/Elsewhere", "Child"));
+        var refused = await api.Call("folder.create", new CreateFolder(account, "/Elsewhere", "Refused"));
+        var taken = await api.Call("folder.create", new CreateFolder(account, "/Elsewhere", "Taken"));
+        var cancelled = await api.Call("folder.create", new CreateFolder(account, "/Elsewhere", "Cancelled"));
+        var unknown = await api.Call("folder.create", new CreateFolder(account, "/Elsewhere", "Unknown"));
+        var invalid = await api.Call("folder.create", new CreateFolder(account, "/Elsewhere", "../Bad"));
+        Check.Require(created.IsOk() && ((JsonElement)created.Value!).GetString() == "/Elsewhere/Child"
+            && (await cloud.ReadOneAsync("/Elsewhere/Child", default)).Facts is { IsFolder: true },
+            $"A new folder answered {created}");
+        Check.Require(refused is { Status: ApiResult.Failed, Refusal: null }
+            && refused.Reason == Text.Get(TextKey.FailDropboxNameRejected, (TextArg.Path, "/Elsewhere/Refused"))
+            && (await cloud.ReadOneAsync("/Elsewhere/Refused", default)).Facts == null,
+            $"A name Dropbox refuses answered {refused}");
+        Check.Require(taken is { Status: ApiResult.Conflict, Refusal: null }
+            && taken.Reason == Text.Get(TextKey.ClashNameTaken, (TextArg.Path, "/Elsewhere/Taken")),
+            $"A taken name answered {taken}");
+        Check.Require(cancelled is { Status: ApiResult.Cancelled, Reason: null },
+            $"A cancelled create answered {cancelled}");
+        Check.Require(unknown is { Status: ApiResult.Unknown, Reason: "lost", Refusal: TextKey.RequestFailed },
+            $"An unknown create answered {unknown}");
+        Check.Require(invalid.Status == ApiResult.Invalid, $"An invalid child name answered {invalid}");
+    }
+
+    private sealed class AccountWriter(FakeDropbox cloud, Func<string, WriteResult?>? special = null) : IRemoteWriter
+    {
+        internal int Deletes;
+        public int UploadBatchMaximum => cloud.UploadBatchMaximum;
+        public Task<IReadOnlyList<WriteResult>> CreateFoldersAsync(IReadOnlyList<string> remotePaths, CancellationToken ct) =>
+            remotePaths.Count == 1 && special?.Invoke(remotePaths[0]) is { } answer
+                ? Task.FromResult<IReadOnlyList<WriteResult>>([answer])
+                : cloud.CreateFoldersAsync(remotePaths, ct);
+        public Task<IReadOnlyList<WriteResult>> UploadAsync(IReadOnlyList<UploadItem> items, CancellationToken ct) => cloud.UploadAsync(items, ct);
+        public Task<IReadOnlyList<WriteResult>> MoveAsync(IReadOnlyList<MoveItem> items, CancellationToken ct) => cloud.MoveAsync(items, ct);
+        public async Task<IReadOnlyList<WriteResult>> DeleteAsync(IReadOnlyList<DeleteItem> items, CancellationToken ct)
+        {
+            var results = await cloud.DeleteAsync(items, ct);
+            Deletes += results.Count(result => result.Outcome == Outcome.Done);
+            return results;
+        }
+    }
+
+    // A file in Dropbox goes only in the version that was seen; a folder goes without one.
+    private static async Task DeleteNeedsVersion()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        var reader = new Loop.PairLoopChecks.Reader(cloud);
+        var writer = new AccountWriter(cloud);
+        await using var f = new HostContractChecks.Fixture(_ => reader, cloud: cloud, writer: writer, accountFiles: new HomeSpace(deleteMaximum: 3));
+        await f.Start();
+        using var app = LogFiles.OpenApp(f.Folder.FullName);
+        var (api, _, account) = f.Connected(f.Commands.Api);
+        var rows = new List<ItemOutcome>();
+        long Lookups() => reader.Calls[nameof(IRemoteReader.ReadOneAsync)];
+        var failures = new List<string>();
+        void Verify(bool ok, string message)
+        {
+            if (!ok) failures.Add(message);
+        }
+        Task<ApiResult> Delete(params LiveItem[] items) {
+            rows.Clear();
+            return api.Call("item.delete", new ItemDelete(account, items), default, row => {
+                rows.Add(row.Deserialize<ItemOutcome>(ApiWire.Json)!);
+                return Task.CompletedTask;
+            });
+        }
+        // A file without its version, with a newer copy there: nothing is deleted and the row names what is missing.
+        var file = cloud.User.Create("/File.txt", [1]);
+        var newer = cloud.User.Edit("/File.txt", [1, 2]);
+        var before = writer.Deletes;
+        var unversioned = await Delete(new LiveItem("File.txt", file.Id));
+        Verify(unversioned.Status == ApiResult.Partial && rows is [{ Path: "File.txt", Status: ApiResult.Failed } missingRow]
+            && missingRow.Reason == "File.txt was not deleted because its version is missing."
+            && writer.Deletes == before && (await cloud.ReadOneAsync("/File.txt", default)).Facts?.Rev == newer.Rev,
+            $"A file without its version answered {unversioned}: {string.Join(" | ", rows)}");
+        // A file with its version goes as before and needs no look-up.
+        var versioned = cloud.User.Create("/Versioned.txt", [1]);
+        var lookupsBefore = Lookups();
+        before = writer.Deletes;
+        var withVersion = await Delete(new LiveItem("Versioned.txt", versioned.Id, versioned.Rev));
+        Verify(withVersion.IsOk() && rows is [{ Path: "Versioned.txt", Status: ApiResult.Ok }]
+            && writer.Deletes == before + 1 && Lookups() == lookupsBefore
+            && (await cloud.ReadOneAsync("/Versioned.txt", default)).Facts == null,
+            $"A file with its version answered {withVersion}: {string.Join(" | ", rows)}");
+        // A folder without a version is looked up by ID and deleted as before.
+        var folder = cloud.User.CreateFolder("/Folder");
+        cloud.User.Create("/Folder/Child.txt", [1]);
+        before = writer.Deletes;
+        lookupsBefore = Lookups();
+        var bareFolder = await Delete(new LiveItem("Folder", folder.Id));
+        Verify(bareFolder.IsOk() && rows is [{ Path: "Folder", Status: ApiResult.Ok }]
+            && writer.Deletes == before + 1 && Lookups() == lookupsBefore + 1
+            && (await cloud.ReadOneAsync("/Folder", default)).Facts == null,
+            $"A folder without a version answered {bareFolder}: {string.Join(" | ", rows)}");
+        // A mixed list answers the rows with a version first and the refused row last.
+        var mixVersioned = cloud.User.Create("/Mix/A.txt", [1]);
+        var mixFolder = cloud.User.CreateFolder("/Mix/Folder");
+        var mixBare = cloud.User.Create("/Mix/Old.txt", [1]);
+        before = writer.Deletes;
+        lookupsBefore = Lookups();
+        var mixed = await Delete(new LiveItem("Mix/A.txt", mixVersioned.Id, mixVersioned.Rev),
+            new LiveItem("Mix/Folder", mixFolder.Id), new LiveItem("Mix/Old.txt", mixBare.Id));
+        Verify(mixed.Status == ApiResult.Partial && rows.Count == 3
+            && rows[0] is { Path: "Mix/A.txt", Status: ApiResult.Ok }
+            && rows[1] is { Path: "Mix/Folder", Status: ApiResult.Ok }
+            && rows[2] is { Path: "Mix/Old.txt", Status: ApiResult.Failed } refusedRow
+            && refusedRow.Reason == "Mix/Old.txt was not deleted because its version is missing."
+            && writer.Deletes == before + 2 && Lookups() == lookupsBefore + 2
+            && (await cloud.ReadOneAsync("/Mix/A.txt", default)).Facts == null
+            && (await cloud.ReadOneAsync("/Mix/Folder", default)).Facts == null
+            && (await cloud.ReadOneAsync("/Mix/Old.txt", default)).Facts != null,
+            $"A mixed list answered {mixed}: {string.Join(" | ", rows)}");
+        // An item gone meanwhile is not sent and says it went meanwhile.
+        var gone = cloud.User.Create("/Gone.txt", [1]);
+        cloud.User.Delete("/Gone.txt");
+        before = writer.Deletes;
+        lookupsBefore = Lookups();
+        var absent = await Delete(new LiveItem("Gone.txt", gone.Id));
+        Verify(absent.Status == ApiResult.Partial && rows is [{ Path: "Gone.txt", Status: ApiResult.Failed } goneRow]
+            && goneRow.Reason == Text.Get(TextKey.FilesItemChanged, (TextArg.Path, "Gone.txt"))
+            && writer.Deletes == before && Lookups() == lookupsBefore + 1,
+            $"A gone item answered {absent}: {string.Join(" | ", rows)}");
+        // A failed look-up deletes nothing and reports the failure on the row.
+        var failed = cloud.User.Create("/Fails.txt", [1]);
+        cloud.Faults.Add(new(nameof(IRemoteReader.ReadOneAsync), 0, 1, FaultKind.CursorReset));
+        before = writer.Deletes;
+        lookupsBefore = Lookups();
+        var unread = await Delete(new LiveItem("Fails.txt", failed.Id));
+        Verify(unread.Status == ApiResult.Partial && rows is [{ Path: "Fails.txt", Status: ApiResult.Failed } failedRow]
+            && !string.IsNullOrEmpty(failedRow.Reason) && writer.Deletes == before
+            && Lookups() == lookupsBefore + 1
+            && (await cloud.ReadOneAsync("/Fails.txt", default)).Facts != null,
+            $"A failed look-up answered {unread}: {string.Join(" | ", rows)}");
+        // A full group followed by a bad path deletes nothing, as when all paths are checked first.
+        var groupA = cloud.User.Create("/Group/A.txt", [1]);
+        var groupB = cloud.User.Create("/Group/B.txt", [1]);
+        var groupC = cloud.User.Create("/Group/C.txt", [1]);
+        before = writer.Deletes;
+        var bad = await Delete(new LiveItem("Group/A.txt", groupA.Id, groupA.Rev),
+            new LiveItem("Group/B.txt", groupB.Id, groupB.Rev),
+            new LiveItem("Group/C.txt", groupC.Id, groupC.Rev),
+            new LiveItem("Group/Bad//Path.txt", "id:bad"));
+        Verify(bad is { Status: ApiResult.Invalid, Refusal: TextKey.InvalidInventoryPath }
+            && writer.Deletes == before
+            && (await cloud.ReadOneAsync("/Group/A.txt", default)).Facts != null
+            && (await cloud.ReadOneAsync("/Group/B.txt", default)).Facts != null
+            && (await cloud.ReadOneAsync("/Group/C.txt", default)).Facts != null,
+            $"A full group with a later bad path answered {bad} and deleted {writer.Deletes - before} items");
+        // A client that goes at the first row after a group settled leaves every settled row in the log.
+        var closedA = cloud.User.Create("/Closed/A.txt", [1]);
+        var closedB = cloud.User.Create("/Closed/B.txt", [1]);
+        rows.Clear();
+        var broken = await api.Call("item.delete", new ItemDelete(account,
+            [new("Closed/A.txt", closedA.Id, closedA.Rev), new("Closed/B.txt", closedB.Id, closedB.Rev)]), default, row => {
+                rows.Add(row.Deserialize<ItemOutcome>(ApiWire.Json)!);
+                if (rows.Count == 1) throw new IOException("client gone");
+                return Task.CompletedTask;
+            });
+        var logged = RunLogChecks.ProcessLines(f.Folder.FullName);
+        Verify(broken.Status == ApiResult.Failed
+            && logged.Any(line => line.Contains("\tItemDelete\tClosed/A.txt\t", StringComparison.Ordinal) && line.EndsWith("\tok", StringComparison.Ordinal))
+            && logged.Any(line => line.Contains("\tItemDelete\tClosed/B.txt\t", StringComparison.Ordinal) && line.EndsWith("\tok", StringComparison.Ordinal))
+            && (await cloud.ReadOneAsync("/Closed/A.txt", default)).Facts == null
+            && (await cloud.ReadOneAsync("/Closed/B.txt", default)).Facts == null,
+            $"A client that went after one settled row left the log with: {string.Join(" | ", logged)}");
+        Check.Require(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 }

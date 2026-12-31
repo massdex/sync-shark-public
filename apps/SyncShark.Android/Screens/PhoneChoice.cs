@@ -8,7 +8,7 @@ using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
-/// <summary>Asks for a folder of the phone. An open question belongs to no page: it is asked again on the page that Android builds when the phone is turned.</summary>
+/// <summary>Asks for a folder of the phone. An open question belongs to no page: it is asked again on the page that Android builds when the phone is turned, and it waits while a page is in front whose device button could change the source beneath it.</summary>
 internal static class PhoneChoice
 {
     private static Action? asking; // every question without an answer
@@ -79,7 +79,7 @@ internal static class PhoneChoice
 
         void Again()
         {
-            if (Main.Shown is not { IsFinishing: false } page || page == asked && visible()) return;
+            if (Main.Shown is not { IsFinishing: false } page || Main.ShowsDevice(page.peer) || page == asked && visible()) return;
             asked = page;
             visible = show(page, value => { if (page == Main.Shown && answer.TrySetResult(value)) asking -= Again; });
         }

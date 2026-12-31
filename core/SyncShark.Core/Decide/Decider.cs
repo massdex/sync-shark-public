@@ -40,9 +40,18 @@ public static class Decider
         var localChanged = LocalChanged(local, saved, input.LocalHash);
         if (localChanged is null) return new(Op.NeedHash, row);
         var remoteChanged = RemoteChanged(remote, saved);
-        if (!localChanged.Value && !remoteChanged) return Spelling(input, unchanged: true);
-        if (missed || localChanged.Value && remoteChanged) return CompareBoth(input, local, remote, missed);
-        return localChanged.Value ? FromLocal(row) : FromRemote(input);
+        // An edit can keep the size and put the old time back, so a file that the first scan missed is read once before it counts as unchanged.
+        if (!localChanged.Value && !remoteChanged) return missed && input.LocalHash is null ? new(Op.NeedHash, row) : Spelling(input, unchanged: true);
+        var both = localChanged.Value && remoteChanged;
+        var step = missed || both ? CompareBoth(input, local, remote, missed) : localChanged.Value ? FromLocal(row) : FromRemote(input);
+        if (missed) return step; // A scan that missed the file leaves no side to name.
+        var edited = !saved.IsFolder && !local.IsFolder && !remote.IsFolder;
+        return step with
+        {
+            Reason = both ? edited ? TextKey.ReasonEditedBoth : TextKey.ReasonChangedBoth
+                : localChanged.Value ? edited ? TextKey.ReasonEditedLocal : TextKey.ReasonChangedLocal
+                : edited ? TextKey.ReasonEditedRemote : TextKey.ReasonChangedRemote
+        };
     }
 
     /// <summary>Mirrors a matched move only while the other side holds the original and its destination is free.</summary>

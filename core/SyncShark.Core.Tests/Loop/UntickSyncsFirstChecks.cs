@@ -15,7 +15,7 @@ internal static class UntickSyncsFirstChecks
 {
     private static readonly byte[] Newer = [4, 5, 6, 7];
 
-    public static Task Run() => Check.All([.. new Func<Task>[] { InSync, EditOnEitherSide, EditDuringTheCheck, OpenFile, OpenSharedFile, NewOpenFile, OpenInDeletedFolder, NewInDeletedFolder, ClosedBeforeItIsRead,
+    public static Task Run() => Check.All([.. new Func<Task>[] { InSync, ToldWhileItLeaves, EditOnEitherSide, EditDuringTheCheck, OpenFile, OpenSharedFile, NewOpenFile, OpenInDeletedFolder, NewInDeletedFolder, ClosedBeforeItIsRead,
         FileThatCannotSync, AfterRestart, NewPair, AnotherFolder, Above, OtherCopyAbsent, MissingOnEmptiedSide, FolderAboveDeleted, OnlineOnly }.Select(check => new Check(check.Method.Name, check))]);
 
     // In sync: the rule and the removal are there with the Save. One check at Dropbox, one removal.
@@ -30,6 +30,24 @@ internal static class UntickSyncsFirstChecks
         Check.Require(c.Reader.Calls[PairLoopChecks.Reader.OneShotContinue] == probes + 1, c.State + ": the removal started twice");
     });
 
+    // While the folder leaves, the running pair says so.
+    private static Task ToldWhileItLeaves() => UntickChecks.BothWays(async c =>
+    {
+        await c.Start("F/a.txt", "F/b.txt");
+        c.Reader.ProbeFails = true; // The removal goes item by item, and the last file waits at the gate.
+        await c.Pause(true);
+        await c.Save("F");
+        var last = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        c.Reader.ReadGate = ($"/{UntickChecks.Case.Name}/F/a.txt", last);
+        await c.Pause(false);
+        await c.Reader.ReadEntered.Task.WaitAsync(Check.HangLimit);
+        var shown = c.F.Host.Loop(c.Id)?.Activity;
+        last.SetResult();
+        Check.Require(shown is { Kind: PairActivityKind.Delete, WritePath: "F", IsFolder: true, Reason: "Folder selection changed" } && shown.WriteSide == (c.PcEmptied ? Side.Local : Side.Remote),
+            $"{c.State}: while the folder leaves the pair says {shown}, {shown?.Reason}");
+        await c.LeftOut("F");
+    });
+
     private static Task EditOnEitherSide() => UntickChecks.BothWays(async c =>
     {
         await c.Start("E/edit.txt", "E/same.txt", "K/edit.txt", "K/same.txt");
@@ -38,6 +56,7 @@ internal static class UntickSyncsFirstChecks
         c.Change(false, "K/edit.txt", Newer); await c.Seen(false, "K/edit.txt", 4);
         await c.Save("E", "K");
         Check.Require(Pair(c.F, c.Id).Rules is { Exclusions.Count: 0, Removals: [{ Started: false }, { Started: false }] }, c.State + ": a folder with an unsent edit does not wait");
+        Check.Require(c.F.Host.Loop(c.Id)?.Activity is { Kind: not PairActivityKind.Delete }, c.State + ": a folder that only waits is told as leaving");
         c.Release();
         await c.Removed();
         foreach (var folder in new[] { "E", "K" })

@@ -46,7 +46,7 @@ public sealed partial class Actor
                     ready.Add((s,path,new MoveItem(from,to,id),version));
                 }
             }
-            catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.IsAccountMoved(e))
+            catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.StopsPair(e))
             {
                 // A lookup that breaks off or cannot be read is no answer about the file.
                 results.Add(asking && e is not RefusedReadException {Reply.Outcome:Outcome.Permanent} ? Waiting(s,e) : Report(s,Side.Local,Error(s,e,Side.Local),e));
@@ -80,14 +80,14 @@ public sealed partial class Actor
                 if(!Holds(file,versions[i])) answers[i]=copies[i]; // RecordReplies distinguishes a different hash from missing proof.
                 else if(Excluded(s) || Label(On(s.Row,Side.Local),s.Row.Local)!=versions[i]) answers[i]=new(Outcome.Changed,null,null,null);
                 else { remove.Add(i); continue; }
-            } catch(Exception e) when(!RemoteReadStoppedException.IsAccountMoved(e)) { answers[i]=new(Outcome.Changed,null,null,null); log.Result(nameof(Op.Upload),nameof(Outcome.Changed),s.Row.Path,error:e); }
+            } catch(Exception e) when(!RemoteReadStoppedException.StopsPair(e)) { answers[i]=new(Outcome.Changed,null,null,null); log.Result(nameof(Op.Upload),nameof(Outcome.Changed),s.Row.Path,error:e); }
             discard.Add(i);
         }
         async Task Apply(List<int> rows,Func<Task<IReadOnlyList<WriteResult>>> send,Action<int,WriteResult> accept) {
             if(rows.Count==0 || ct.IsCancellationRequested) return;
             IReadOnlyList<WriteResult> replies;
             try { replies=await send(); }
-            catch(Exception e) when(!RemoteReadStoppedException.IsAccountMoved(e)) { log.Result(nameof(SendCopies),nameof(Outcome.Lost),error:e); replies=[]; }
+            catch(Exception e) when(!RemoteReadStoppedException.StopsPair(e)) { log.Result(nameof(SendCopies),nameof(Outcome.Lost),error:e); replies=[]; }
             for(int j=0;j<rows.Count;j++) accept(rows[j],replies.Count==rows.Count ? replies[j] : lost);
         }
         await Apply(remove,()=>writer.DeleteAsync(remove.ConvertAll(i=>new DeleteItem(AddressOf(i),sent[i].Row.Remote!.Rev)),ct),(i,r)=>{

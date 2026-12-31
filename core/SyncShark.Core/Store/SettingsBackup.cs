@@ -23,17 +23,19 @@ public static class SettingsBackup
             await using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             var saved = await SettingsFile.ReadAsync(file, path, ct).ConfigureAwait(false);
             var app = saved.App();
-            return (app, Checked(app, [.. saved.Pairs.Select(p => p.Value.Pair(p.Key, new([], [])))]));
+            return (app, Checked(app, [.. saved.Pairs.Select(p => p.Value.Pair(p.Key, new([], []) { GlobalIgnores = app.Ignores }))]));
         }
         catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is JsonException or NotSupportedException or ArgumentException) { throw SettingsFile.Unreadable(path, e); }
     }
 
     /// <summary>The pairs as a settings file holds them: what the user chose, without any sync state they carry. Throws when a drive or the path of an exclusion cannot be used.</summary>
     public static IReadOnlyList<PairDef> Validate(AppSettings app, IReadOnlyList<PairDef> pairs) =>
-        [.. Checked(app, pairs).Select(p => PairSettings.Definition(p).Pair(p.Id, new([], [])))];
+        [.. Checked(app, pairs).Select(p => PairSettings.Definition(p).Pair(p.Id, new([], []) { GlobalIgnores = app.Ignores }))];
 
     private static IReadOnlyList<PairDef> Checked(AppSettings app, IReadOnlyList<PairDef> pairs)
     {
+        if (app.Ignores == null || app.Ignores.Any(rule => rule?.Value == null) || IgnoreRule.Edit([], null, app.Ignores, out _) != null)
+            throw new ArgumentException(nameof(app.Ignores));
         foreach (var drive in app.Drives?.Values ?? []) (drive ?? throw new ArgumentException(nameof(app.Drives))).Validate();
         foreach (var rule in pairs.SelectMany(p => p.Rules.Exclusions)) PathNames.NormalizeInventoryPath(rule.Path);
         return pairs;

@@ -41,6 +41,7 @@ public sealed record NoticeActionDisplay(NoticeAction Action, string Icon, Func<
     public static WorkspaceMenuItem[] RowMenu => All.Select(action => {
         var item = WorkspaceMenuItem.Entry(action.Label, action.Icon);
         item.SetResourceReference(FrameworkElement.StyleProperty, AvailableNoticeAction);
+        if (action == ChooseDropbox) item.SetBinding(HeaderedItemsControl.HeaderProperty, new Binding(nameof(NoticeRow.Service)) { Converter = action, FallbackValue = action.Label });
         if (action == MuteFile) item.SetBinding(HeaderedItemsControl.HeaderProperty, new Binding(nameof(NoticeRow.Mute)) { Converter = action, FallbackValue = action.Label });
         if (action == Retry) item.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(NoticeRow.RetryVisibility)) { FallbackValue = Visibility.Collapsed });
         if (action == Delete) ((CommandGlyph)item.Icon).SetResourceReference(Control.ForegroundProperty, AttentionBrush);
@@ -51,7 +52,7 @@ public sealed record NoticeActionDisplay(NoticeAction Action, string Icon, Func<
 
     /// <summary>For a binding: this action's command on the row's view model, or the label the row gives an action.</summary>
     object? IValueConverter.Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is NoticesViewModel view ? Command(view) : (value as NoticeActionDisplay)?.Label;
+        value is NoticesViewModel view ? Command(view) : value is ClientKey service ? ClientText.Get(Action.Label, service) : (value as NoticeActionDisplay)?.Label;
 
     object? IValueConverter.ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
 }

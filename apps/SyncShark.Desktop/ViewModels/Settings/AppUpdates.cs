@@ -9,6 +9,7 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 public sealed class AppUpdates : ViewModelBase
 {
     private readonly ReleaseUpdates updates;
+    internal Func<Task<bool>>? ResolveDrafts { get; init; }
     private ReleaseUpdate? offer;
 
     internal AppUpdates(ReleaseUpdates updates)
@@ -16,7 +17,7 @@ public sealed class AppUpdates : ViewModelBase
         this.updates = updates;
         // Keep the button parameter null: foreground events pass EventArgs so failed automatic checks stay silent.
         Check = Bind(parameter => CheckAsync(parameter is EventArgs), _ => !Busy);
-        Install = Command(InstallAsync, () => !Busy && offer != null);
+        Install = Command(() => InstallAsync(() => updates.DownloadAndLaunchAsync(offer!, ask: ResolveDrafts)), () => !Busy && offer != null);
     }
 
     /// <summary>Looks for a newer release.</summary>
@@ -25,7 +26,7 @@ public sealed class AppUpdates : ViewModelBase
     /// <summary>Downloads and starts the offered release's setup.</summary>
     public AsyncRelayCommand Install { get; }
 
-    /// <summary>Whether a check or a download is running.</summary>
+    /// <summary>Whether a check or an installation is running; from its press to its end no check replaces the offer.</summary>
     public bool Busy { get; private set; }
 
     /// <summary>Whether a newer release was found.</summary>
@@ -34,14 +35,13 @@ public sealed class AppUpdates : ViewModelBase
     /// <summary>What the last check or installation said.</summary>
     public string? Text { get; private set; }
 
-    private async Task InstallAsync()
+    internal async Task InstallAsync(Func<Task<bool>> install)
     {
-        if (offer == null) return;
+        var before = Text;
         Begin(ClientKey.UpdateDownloading);
         try
         {
-            await updates.DownloadAndLaunchAsync(offer);
-            Text = ClientText.Format(ClientKey.UpdateLaunchedFormat, EngineText.Get(TextKey.UpdateLaunched));
+            Text = await install() ? ClientText.Format(ClientKey.UpdateLaunchedFormat, EngineText.Get(TextKey.UpdateLaunched)) : before;
         }
         catch (Exception ex)
         {

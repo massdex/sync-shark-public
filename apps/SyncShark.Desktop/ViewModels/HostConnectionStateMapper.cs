@@ -20,9 +20,10 @@ public static class HostConnectionStateMapper
         return state == HostConnectionState.Connected;
     }
 
-    /// <summary>Whether a start answer still explains an unusable reread: neither it nor the reread is a definite host state.</summary>
-    public static bool StartAnswerStands(HostStartStatus start, HostConnectionState state) =>
+    /// <summary>Whether a start answer still explains an unusable reread: neither it nor the reread is a definite host state, and a failed answer yields to a host that answers.</summary>
+    public static bool StartAnswerStands(HostStartStatus start, StatusRead status) =>
         start is not (HostStartStatus.Ready or HostStartStatus.Updating) &&
-        state is not (HostConnectionState.Connected or HostConnectionState.Incompatible or HostConnectionState.StartupRefused or
-            HostConnectionState.NotTrusted or HostConnectionState.Updating);
+        Map(status) is not (HostConnectionState.Connected or HostConnectionState.Incompatible or HostConnectionState.StartupRefused or
+            HostConnectionState.NotTrusted or HostConnectionState.Updating) &&
+        (start != HostStartStatus.Failed || !(status.Reply.IsOk() && status.Host is not null));
 }

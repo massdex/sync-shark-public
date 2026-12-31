@@ -296,8 +296,11 @@ internal static class DropboxApiChecks
 
     private static async Task StagingAllowsCommit()
     {
-        foreach (var route in new[] { DropboxProtocol.UploadSessionStart,
-            DropboxProtocol.UploadSessionAppend })
+        foreach (var (route, bytes) in new (string, byte[]?)[] {
+            (DropboxProtocol.UploadSessionStart, []),
+            (DropboxProtocol.UploadSessionAppend, []),
+            ("files/upload_session/start_batch", null),
+            ("files/upload_session/append_batch", [1]) })
         {
             var pending = new TaskCompletionSource<HttpResponseMessage>();
             using var wire = new HttpClient(
@@ -305,15 +308,16 @@ internal static class DropboxApiChecks
                 ? pending.Task
                     : Json("""{"metadata":{".tag":"folder","id":"id:f","path_display":"/Folder"}}""")));
             var provider = Provider(wire);
-            using var source = new MemoryStream();
-            var staging = provider.CallRouteAsync(route, "{}", source, 0, null, default);
+            using var source = bytes == null ? null : new MemoryStream(bytes);
+            var staging = provider.CallRouteAsync(route, "{}", source, bytes?.Length ?? 0, null,
+                default);
             var commit = provider.CreateFoldersAsync(["/Folder"], default);
             var concurrent = commit.IsCompleted && !staging.IsCompleted;
             pending.SetResult(await Json("{}"));
             Check.Require((await Arrived("the staged part", staging)).Outcome == Outcome.Done
                 && (await Arrived("the folder", commit)).Single().Outcome == Outcome.Done
                 && concurrent,
-                "Upload staging held the namespace commit slot");
+                route + " held the namespace commit slot");
         }
     }
 

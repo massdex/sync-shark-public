@@ -14,7 +14,7 @@ internal static class CommandsChecks
     {
         const string secret = "fixture-secret";
         var lines = new List<string>();
-        SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
+        SyncShark.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
         using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((_, _) =>
             Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest) { Content = new StringContent(secret) })));
         var browser = new LoopbackBrowser();
@@ -86,6 +86,15 @@ internal static class CommandsChecks
         Check.Require(!(await db.Pairs.ListAsync(default)).Single().Rules.NewFilesOnlineOnly, "Download did not clear online-only arrivals");
         await f.Call(2, "ignores", "set", "--pair", id, "--rules", "bad");
         await f.Call(0, "ignores", "set", "--pair", id, "--rules", "none");
+        var defaults = await f.Call(0, "settings", "ignores");
+        Check.Require(defaults.Contains("FolderName:node_modules") && defaults.Contains("FolderName:__pycache__"), "Missing global defaults");
+        await f.Call(0, "settings", "ignores", "--rules", "FolderName:Cache");
+        await f.Call(2, "settings", "ignores", "--rules", "bad");
+        var inherited = await f.Call(0, "ignores", "list", "--pair", id);
+        Check.Require(inherited.Contains("FolderName:cache") && inherited.Contains("settings ignores") &&
+            (await f.Call(0, "settings", "ignores")).Trim() == "FolderName:cache", "The pair did not identify inherited rules");
+        await f.Call(0, "settings", "ignores", "--rules", "none");
+        Check.Require((await f.Call(0, "settings", "ignores")).Trim() == "", "An empty global list was not kept");
         string reserved = IgnoreRule.Reserved.Value;
         Check.Require((await f.Call(0, "ignores", "list", "--pair", id)).TrimEnd() == Text.Get(TextKey.ResultIgnoreRulesHeader, (TextArg.Pair, pair.Name)) + Environment.NewLine +
             Text.Get(TextKey.ResultIgnoreRuleLine, (TextArg.Value, "FolderName:" + reserved + "  " + Text.Get(TextKey.ReservedFolderReason))) &&
@@ -191,6 +200,10 @@ internal static class CommandsChecks
         await Watching(f, enabled);
         await f.Call(0, "accounts", "disconnect", "--account", id);
         Check.Require(f.Host.Progress(enabled.Id) == null, "Disconnect left the pair running");
+        var globals = IgnoreRule.Defaults.Select(IgnoreRule.Format);
+        await f.Call(0, "settings", "ignores", "--rules", string.Join(';', globals.Append("FileName:away")));
+        Check.Require(f.Host.Store!.Pairs.RepairOwed(enabled.Id) == null && new PathScope(f.Host.Store.Pairs.Find(enabled.Id)!).Hides("away", null, false),
+            "An addition while signed out was missed or requested a scan");
         f.Cloud.User.Create(enabled.RemoteRoot + "/item", [1]);
         await f.Call(0, "accounts", "connect");
         await Watching(f, enabled);
@@ -223,7 +236,7 @@ internal static class CommandsChecks
         Stage(stages, typed, new RemoteReadStoppedException(TextKey.FailRootChanged, "fixture detail"));
         Stage(stages, untyped, new InvalidOperationException("fixture detail"));
         var lines = new List<string>();
-        SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
+        SyncShark.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
         if (rejectedColumn != null) {
             Store.SettingsFileChecks.Raw(f.Host.Store!, $"CREATE TRIGGER refuse BEFORE UPDATE OF {rejectedColumn} ON pair WHEN OLD.id='{typed.Id}' BEGIN SELECT RAISE(ABORT,'store detail'); END");
         }
