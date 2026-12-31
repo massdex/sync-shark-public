@@ -1229,7 +1229,7 @@ internal static class ScreensTests
         var logId = ResourceNames.NewId();
         var names = SeedActivity(fixture, first, logId: logId);
         await fixture.Call(ScreenHost.Method(CommandKeys.Pause),new SetPaused(false,first));
-        await UiWait.Rendered(runner,main,()=>main.Pairs.Count(p=>p.CurrentLog!=null)==2);
+        await UiWait.Rendered(runner, main, () => main.Pairs.Count(p => p.CurrentLog != null && p.Phase == nameof(PairPhase.Idle)) == 2);
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
         ActivityRows? Rows()=>UiWait.Tree(main.Page).OfType<ListView>().Select(list=>list.Adapter)
             .OfType<ActivityRows>().FirstOrDefault();
@@ -1237,40 +1237,56 @@ internal static class ScreensTests
         await UiWait.Rendered(runner,main,()=> (initial=Rows()) is { Count: >0 } && initial.Count==names.Length-1 && initial[0].Line.Log == logId &&
             initial[0].Line.Event.Path==names[0] && initial[initial.Count-1].Line.Event.Path==names[^2] && !List().IsLayoutRequested && List().ChildCount>0);
         ListView List() => UiWait.Tree(main.Page).OfType<ListView>().Single(v => v.Adapter is ActivityRows);
-        bool Unreadable() => UiWait.Tree(main.Page).OfType<TextView>().Any(v => v.IsShown && v.Text == ClientText.Get(ClientKey.ActivityUnreadable));
+        HistoryMemory memory = null!;
+        runner.RunOnMainSync(() => memory = ShellNavigationTests.History(main).memory);
+        var real = memory.Request;
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         runner.SetInTouchMode(false);
-        runner.RunOnMainSync(() => {
-            var list = List();
-            Check.Require(list.RequestFocus(), nameof(View.RequestFocus));
-            list.SetSelectionFromTop(names.Length - 2, 0);
-        });
-        await UiWait.Rendered(runner, main, () => List().FirstVisiblePosition > 0 && !List().CanScrollVertically(1));
-        // Temporarily shorten only the synthetic, closed seed log to fail an overlapping Older read.
-        var path = new LogFiles().Resolve(fixture.Disk.State, first, logId)!;
-        var seed = File.ReadAllBytes(path);
         try {
-            File.WriteAllBytes(path, Array.Empty<byte>());
-            runner.RunOnMainSync(() => {
-                using var key = new KeyEvent(KeyEventActions.Down, Keycode.DpadDown);
-                Check.Require(List().DispatchKeyEvent(key), "Older edge not handled");
+            runner.RunOnMainSync(() => memory.Request = async (method, input, token, progress) => {
+                // Only the overlapping move loses its seed. Both live logs still read the intact file.
+                if (input is ActivityRequest { Action: ActivityRead.Older, Prefix.Length: > 0, Anchor.Length: > 0 } move)
+                    return await ActivityReader.ReadPage(move, main.Pairs, (_, _) => throw new InvalidDataException(),
+                        (_, _, _) => Task.FromResult(new ApiResult(ApiResult.Unreadable)), ScreenHost.PageSize,
+                        DeviceWords.Device, DeviceWords.Bin, _ => Task.CompletedTask, token);
+                // A queued growth could otherwise clear Retry before the first frame that checks it.
+                if (memory.Reading.Retry?.Action == ActivityRead.Older) await observed.Task.WaitAsync(token);
+                return await real(method, input, token, progress);
             });
-            await UiWait.Rendered(runner, main, Unreadable, "failed movement offers retry");
-            runner.RunOnMainSync(() => Check.Require(initial![0].Line.Event.Path == names[0], "failed movement shifted the list"));
-        } finally { File.WriteAllBytes(path, seed); runner.SetInTouchMode(true); }
+            await HistoryMemoryTests.Press(runner, main, Keycode.DpadDown, names.Length - 2);
+            await UiWait.Rendered(runner, main, () => memory.Reading.Retry is { Action: ActivityRead.Older, Prefix.Length: > 0, Anchor.Length: > 0 } &&
+                Shows(main.Page, ClientText.Get(ClientKey.ActivityUnreadable)) && Shows(main.Page, ClientText.Get(ClientKey.Retry)), "failed movement offers retry");
+            runner.RunOnMainSync(() => Check.Require(ReferenceEquals(initial, Rows()) && List().FirstVisiblePosition > 0 && initial![0].Line.Event.Path == names[0] &&
+                memory.Reading.Page!.Next.Positions!.All(p => p.Fault == null), "failed movement shifted the list or marked a log"));
+        } finally {
+            runner.RunOnMainSync(() => memory.Request = real);
+            observed.TrySetResult();
+            runner.SetInTouchMode(true);
+        }
         // Append only after the initial snapshot was painted. A reopened view must not satisfy the test.
         fixture.Accounts[second].User.Create(fixture.Definition(second).RemoteRoot+"/"+leaf,[1]);
-        bool unreadable = false;
+        int SettledRow() => Enumerable.Range(0, initial!.Count).FirstOrDefault(i =>
+            initial[i].Line is { Pair: second, Event.Path: leaf, IsPerFile: true, RecordEnd: not null }, -1);
         await UiWait.Rendered(runner, main, () => {
-            if (!ReferenceEquals(initial, Rows()) || !Enumerable.Range(0, initial!.Count).Any(i =>
-                initial[i].Line is { Pair: second, Event.Path: leaf, IsPerFile: true, RecordEnd: not null })) return false;
-            unreadable = Unreadable();
+            if (!ReferenceEquals(initial, Rows()) || SettledRow() < 0) return false;
+            var retry = ActivityClient.RetryRequest(memory.Reading.Page, memory.Reading.Retry)?.Action;
+            Check.Require(retry == null && !Shows(main.Page, ClientText.Get(ClientKey.Retry)) && !Shows(main.Page, ClientText.Get(ClientKey.ActivityUnreadable)),
+                "Warning on the new live page: " + (retry switch { ActivityRead.Older => "stale movement retry", ActivityRead.Retry => "marked log",
+                    null => "working files", _ => retry.ToString() }));
             return true;
         });
-        Check.Require(!unreadable, "A stale movement retry survived a newer live page");
-        // Renaming a followed pair while Activity is open relabels its rows in the same view. The list has kept its place below the new row, so that row is brought on the screen first.
+        // A live update can restore the old position during layout. Select only after it finishes.
         const string renamed="renamed pair";
-        bool Names(string name)=>UiWait.Tree(main.Page).OfType<TextView>().Any(v=>v.IsShown && v.Id==Resource.Id.row_pair && v.Text==name);
-        runner.RunOnMainSync(()=>List().SetSelection(Enumerable.Range(0,initial!.Count).First(i=>initial[i].Line.Pair==second)));
+        bool Names(string name)
+        {
+            if (!ReferenceEquals(initial, Rows()) || List() is not { IsLayoutRequested: false } list) return false;
+            int row = SettledRow();
+            if (row < 0) return false;
+            if (list.GetChildAt(row - list.FirstVisiblePosition)?.FindViewById<TextView>(Resource.Id.row_pair) is { IsShown: true } label)
+                return label.Text == name;
+            list.SetSelection(row);
+            return false;
+        }
         await UiWait.Rendered(runner,main,()=>Names(second),"the row of the second pair on the screen");
         await fixture.Call("pair.update",new PairUpdate(second,Name:renamed));
         await UiWait.Rendered(runner,main,()=>ReferenceEquals(initial,Rows()) &&

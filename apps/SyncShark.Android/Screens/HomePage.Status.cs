@@ -51,8 +51,10 @@ internal sealed partial class HomePage
         var add=body.FindViewById<MaterialButton>(Resource.Id.home_add_pair)!;
         add.Text=T(ClientKey.AddPair);add.Click+=(_,_)=>PairActivity.Open(ui);
         var pairs=body.FindViewById<LinearLayout>(Resource.Id.home_pairs)!;
-        pairLines=new(pairs,x=>x.Id,_=>NewLine(pairs),BindLine);
-        FixHeight(body,NewLine(pairs));
+        bool large=ui.Resources!.Configuration!.FontScale>=ListRow.LargeText;
+        pairLines=new(pairs,x=>x.Id,_=>NewLine(pairs,large),BindLine);
+        // Keep the same height budget even when trailing labels get their own lines.
+        FixHeight(body,NewLine(pairs,false));
 
         viewport.ScrollChange+=(_,_)=>nextSecond?.Run();
         if(ui.Page.Parent is ScrollView page)page.ScrollChange+=(_,_)=>nextSecond?.Run();
@@ -131,14 +133,27 @@ internal sealed partial class HomePage
             live==null?null:live with {Headline=headline,Operation=null,Note=null,Contents=null,Reason=null,ProgressText=null,Percent=(int)live.Percent});
     }
     private StableRows<string,PairLine> pairLines=null!;
-    private View NewLine(LinearLayout column)
+    private View NewLine(LinearLayout column,bool large)
     {
-        var row=ui.LayoutInflater.Inflate(Resource.Layout.home_pair_line,column,false)!;
+        var row=(LinearLayout)ui.LayoutInflater.Inflate(Resource.Layout.home_pair_line,column,false)!;
         foreach(var id in new[]{Resource.Id.home_pair_name,Resource.Id.home_line_pair_name})
             row.FindViewById<TextView>(id)!.SetCompoundDrawablesRelativeWithIntrinsicBounds(ActivityIcon.Sign(ui,GlyphPaths.Link),null,null,null);
-        // The action has the rest of the row, and a second line when that is not enough.
-        int width=ui.Resources!.DisplayMetrics!.WidthPixels-2*(Px(Resource.Dimension.shell_gutter)+Px(Resource.Dimension.shell_card_pad));
-        row.FindViewById<TextView>(Resource.Id.home_line_pair_name)!.SetMaxWidth(width/ui.Resources.GetInteger(Resource.Integer.home_name_width_divisor));
+        if(large) {
+            // Give each trailing label its own line without separating the signs from the action or the arrow from the fact.
+            foreach(var id in new[]{Resource.Id.home_line_pair_name,Resource.Id.home_running,Resource.Id.home_line_time}) {
+                var label=row.FindViewById<TextView>(id)!;
+                var beside=(LinearLayout)label.Parent!;
+                beside.RemoveView(label);
+                bool pair=id==Resource.Id.home_line_pair_name;
+                ((LinearLayout.LayoutParams)label.LayoutParameters!).MarginStart=pair?0:Px(Resource.Dimension.home_indent);
+                if(pair)label.CompoundDrawablePadding=Px(Resource.Dimension.shell_gap);
+                else label.SetSingleLine(false);
+                row.AddView(label,row.IndexOfChild(beside)+1);
+            }
+        } else {
+            int width=ui.Resources!.DisplayMetrics!.WidthPixels-2*(Px(Resource.Dimension.shell_gutter)+Px(Resource.Dimension.shell_card_pad));
+            row.FindViewById<TextView>(Resource.Id.home_line_pair_name)!.SetMaxWidth(width/ui.Resources.GetInteger(Resource.Integer.home_name_width_divisor));
+        }
         row.FindViewById<ImageView>(Resource.Id.home_line_arrow)!.SetImageDrawable(ActivityIcon.Sign(ui,GlyphPaths.ForChange(RunHistory.Upload)));
         row.FindViewById<ImageView>(Resource.Id.home_fact_opens)!.SetImageDrawable(ActivityIcon.Sign(ui,GlyphPaths.Next));
         row.Click+=(_,_)=>factAction?.Invoke();
@@ -158,11 +173,11 @@ internal sealed partial class HomePage
         var title=Text(Resource.Id.home_line_name,live?.Headline??line.Name,true);
         if(title.MaxLines==1!=(live==null))title.SetSingleLine(live==null);
         Text(Resource.Id.home_line_word,line.Word,live==null);
-        Text(Resource.Id.home_line_pair_name,line.Name,live!=null);
+        Text(Resource.Id.home_line_pair_name,line.Name,!line.Chosen && live!=null);
         var bar=row.FindViewById<ProgressBar>(Resource.Id.home_line_progress)!;
         bar.Visibility=live?.ProgressName==null?ViewStates.Invisible:ViewStates.Visible;
         bar.Progress=(int)(live?.Percent??0);
-        // The time is read out with the text beside it and not on its own.
+        // The time is read out with its text and not on its own.
         var name=Text(Resource.Id.home_pair_name,line.Name,line.Chosen);
         name.TooltipText=line.Name;name.ContentDescription=Sentence(line.Name,live?.Running);
         Text(Resource.Id.home_running,live?.Running,line.Chosen && live?.Running!=null);
@@ -170,10 +185,14 @@ internal sealed partial class HomePage
         BindSide(row,Resource.Id.home_side_remote,live?.Remote);
         BindSide(row,Resource.Id.home_side_both,live?.Both);
         var time=line.Chosen?null:live?.Running;
-        Text(Resource.Id.home_line_time,time,time!=null);
+        var elapsed=Text(Resource.Id.home_line_time,time,time!=null);
         var said=Sentence(line.Text,time);
         Text(Resource.Id.home_fact,line.Text,true).ContentDescription=said;
-        Show(row.FindViewById(Resource.Id.home_line_detail)!,said.Length!=0);
+        var detail=row.FindViewById(Resource.Id.home_line_detail)!;
+        bool separate=elapsed.Parent==row;
+        Show(detail,separate?line.Opens || !string.IsNullOrEmpty(line.Text):said.Length!=0);
+        // With no fact to speak the time, the detached label speaks for itself.
+        if(separate)elapsed.ImportantForAccessibility=detail.Visibility==ViewStates.Gone?ImportantForAccessibility.Yes:ImportantForAccessibility.No;
         Show(row.FindViewById(Resource.Id.home_fact_opens)!,line.Opens);
         row.Clickable=row.Focusable=line.Opens;
     }
