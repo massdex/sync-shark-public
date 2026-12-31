@@ -2,6 +2,7 @@ extern alias cli;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using SyncShark.Host.Presentation;
 using cli::SyncShark.Cli;
 using cli::SyncShark.Cli.Shared;
 using cli::SyncShark.Cli.Shared.Api;
@@ -42,6 +43,18 @@ internal static class CliAnswerChecks
             Expect(stopping.Exit == (CliSyntax.TransientExitCode, true) && stopping.Error == Text.Get(TextKey.RequestFailed), $"Not ready, {words[0]}: {stopping}");
         }
 
+        var folder = ClientText.Format(ClientKey.DeviceDetail, ClientText.Get(ClientKey.GoogleDrive), "FolderId");
+        foreach (var paused in new[] { false, true })
+        {
+            var drive = new PairDef("p", "Pair A", "P", "/", PairDef.GoogleDrive, "a", new([], [], Paused: paused), null, null) { RemoteRootId = "FolderId" };
+            var line = CommandText.Pair(drive);
+            var dropbox = drive with { Provider = OptionKeys.DropboxValue, RemoteRootId = null };
+            var expected = Text.Get(TextKey.ResultPairLine, (TextArg.Pair, dropbox.Id), (TextArg.Name, dropbox.Name),
+                (TextArg.LocalRoot, dropbox.LocalRoot), (TextArg.DropboxRoot, dropbox.RemoteRoot), (TextArg.Account, dropbox.ConnectionId), (TextArg.FirstRun, string.Empty));
+            if (paused) expected = Text.Get(TextKey.ResultPairLinePaused, (TextArg.Value, expected));
+            Expect(CommandText.Pair(dropbox) == expected, $"Dropbox pair (paused: {paused}): {expected}");
+            Expect(line == expected.Replace($"<-> {drive.RemoteRoot}", $"<- {folder}", StringComparison.Ordinal), $"Drive pair (paused: {paused}): {line}");
+        }
         await LostPreview(failures);
         await OddNames(failures);
         await Input(failures);

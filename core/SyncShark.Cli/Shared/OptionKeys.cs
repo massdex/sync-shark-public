@@ -13,6 +13,7 @@ public static class OptionKeys
     public const string NowValue = "now";
     public const string OnlineOnlyValue = "online-only";
     public const string LocalValue = "local";
+    public const string NoneValue = "none";
     /// <summary>Catalog name of the Dropbox route.</summary>
     public const string Route = nameof(Route);
     /// <summary>JSON argument or an absolute file prefixed with @.</summary>
@@ -30,6 +31,8 @@ public static class OptionKeys
     public const string Device = nameof(Device);
     /// <summary>Whole days to retain recovery entries.</summary>
     public const string Days = nameof(Days);
+    /// <summary>The largest size of the recovery bin in whole gigabytes, or the word for no limit.</summary>
+    public const string Gigabytes = nameof(Gigabytes);
     public const string Choice = nameof(Choice);
     /// <summary>What Windows starts at sign-in.</summary>
     public const string Sync = nameof(Sync), Tray = nameof(Tray);

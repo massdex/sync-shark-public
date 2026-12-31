@@ -20,7 +20,7 @@ internal sealed record PairSettings(string Name, string LocalRoot, string Remote
         var id = (string)r["id"];
         if (!settings.Pairs.TryGetValue(id, out var d)) return null;
         var state = JsonSerializer.Deserialize<PairRules>((string)r["state_json"], PairStore.Json) ?? throw new InvalidDataException(id);
-        return d.Pair(id, state, StoreConnection.Num(r, "local_volume_serial") is long serial
+        return d.Pair(id, state with { GlobalIgnores = settings.Ignores }, StoreConnection.Num(r, "local_volume_serial") is long serial
                 ? new(serial, (string)r["local_root_file_id"], (string)r["remote_root_id"], (string)r["remote_namespace_id"]) : null,
             StoreConnection.Str(r, "last_error"), (DriveType?)StoreConnection.Num(r, "local_drive_type"));
     }

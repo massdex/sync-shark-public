@@ -29,9 +29,11 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         var page=shown && !_disposed ? CurrentViewModel : null;
         homePage.ShowActivity(page==homePage);
         Runs.SetVisible(page==Runs);
-        Runs.Devices.SetVisible(page!=null && (page==homePage || page==PairsPage || page==noticesPage || page==Runs));
+        Runs.Devices.SetVisible(ShowsDevice(page));
         filesPage.SetVisible(page==filesPage && filesItem.IsEnabled);
     }
+    // The pages that change with the device; Files, Accounts and Settings do not.
+    private bool ShowsDevice(object? page) => page!=null && (page==homePage || page==PairsPage || page==noticesPage || page==Runs);
     private readonly Notices.NoticesViewModel noticesPage;
     private readonly IHostClient _host;
     private readonly IStructuredHost releaseHost;
@@ -56,8 +58,8 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
 
     /// <summary>Creates the shell with its services and builds the workspace and tray.</summary>
     // One construction: the pages refer to each other and to this shell, so they are made, wired and listed in the one order in which each has what it needs.
-    public ShellViewModel(IHostClient host, IUiDispatcher dispatcher, IDialogService dialogs,
-        IExternalActions external, IStructuredHost released, ThemeService? themes = null, EngineSettings? settings=null)
+    internal ShellViewModel(IHostClient host, IUiDispatcher dispatcher, IDialogService dialogs,
+        IExternalActions external, IStructuredHost released, ThemeService? themes = null, EngineSettings? settings=null, global::SyncShark.Cli.Shared.ReleaseUpdates? updates = null)
     {
         _host = host;
         releaseHost = released;
@@ -65,24 +67,33 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         settings ??= SettingsParser.Load();
         _statusFreshness = new FreshnessGate(dispatcher);
         Runs = new RunsViewModel(dispatcher, released,external,settings) { Account = () => SelectedAccountId, AccountNames = () => Accounts?.Names };
-        Runs.Devices.ResolveDraft = () => PairsPage!.ResolveDraft();
+        Runs.Devices.ResolveDraft = ResolveDrafts;
         Runs.Devices.Switched = SwitchDevice;
-        Runs.Devices.ReportArrived = () => { ShowPages(home: false); return homePage!.ShowArrived(); };
+        Runs.Devices.ReportArrived = reported => {
+            if (reported) ShowPages(home: false);
+            homePage!.Refresh(refreshNotices: reported);
+        };
         Runs.Devices.HomeSince = () => CurrentViewModel == homePage ? homePage!.Since : null;
         Runs.Devices.AccountMissing = account => Accounts!.LoadAccounts(account);
         Runs.SetVisible(false);
         Runs.Devices.SetVisible(false);
         var runsItem = new NavigationItem(ClientText.Get(ClientKey.ActivityTab), "activity", Runs);
         var scoped = Runs.Host;
-        var connections = Accounts = new Connections.ConnectionsViewModel(released, external, () => SelectedAccountId, dialogs);
-        var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external, accounts: connections, settings: settings) { Devices = Runs.Devices, IsShown = () => _hostUsable && CurrentViewModel == noticesPage && releaseHost.UnavailableReason == null };
-        filesPage=new(released,Accounts,external,()=>SelectView(connections),()=>SelectedAccountId=string.Empty,dialogs);
+        var deviceDialogs = new DeviceDialogs(dialogs, Runs.Devices);
+        var ownDialogs = new DeviceDialogs(dialogs, Runs.Devices, () => ShowsDevice(CurrentViewModel));
+        var connections = Accounts = new Connections.ConnectionsViewModel(released, external, () => SelectedAccountId, ownDialogs);
+        var notices = noticesPage = new Notices.NoticesViewModel(scoped, deviceDialogs, external, accounts: connections, settings: settings) { Devices = Runs.Devices, IsShown = () => _hostUsable && CurrentViewModel == noticesPage && releaseHost.UnavailableReason == null };
+        filesPage=new(released,Accounts,external,()=>SelectView(connections),()=>SelectedAccountId=string.Empty,ownDialogs);
         filesItem=new(ClientText.Get(ClientKey.FilesTab),"folder",filesPage);
         Accounts.PropertyChanged += AccountsChanged;
-        var pairs = new PairsViewModel(scoped, dialogs, external, connections, () => released.Pairs) { Devices = Runs.Devices };
+        var pairs = new PairsViewModel(scoped, deviceDialogs, external, connections, () => released.Pairs) { Devices = Runs.Devices, EditInSettings = Command(async () => {
+            if (!await ResolveDrafts()) return;
+            Settings!.SelectedTab = 1;
+            await Navigate(Navigation!.First(item => ReferenceEquals(item.ViewModel, Settings)), null, null, draftResolved: true);
+        }) };
         PairsPage = pairs;
         Tray = new TrayViewModel(host, dispatcher, released, () => ShowWindowRequested?.Invoke(), OpenPairFromTray,
-            () => QuitRequested?.Invoke(), dialogs, external, PairsPage.ResolveDraft, settings) {Account=() => SelectedAccountId.Length == 0 ? null : AccountName.Label(Accounts.Names, SelectedAccountId)};
+            () => QuitRequested?.Invoke(), dialogs, external, ResolveDrafts, settings) {Account=() => SelectedAccountId.Length == 0 ? null : AccountName.Label(Accounts.Names, SelectedAccountId)};
         Navigation = new() { runsItem, new(ClientText.Get(ClientKey.Pairs), NavGlyph.link.ToString(), pairs) };
         Runs.OpenPair = id => OpenPair(id);
         filesPage.SearchActivity = name => {
@@ -90,25 +101,35 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
             Runs.Detail = null;
             SelectView(Runs, PairOption.All.PairId);
         };
-        var home = homePage = CreateHome(scoped,notices,external,host,released,dialogs,settings);
+        var home = homePage = CreateHome(scoped,notices,external,host,released,deviceDialogs,settings);
         Navigation.Insert(0, new(ClientText.Get(ClientKey.HomePage), NavGlyph.home.ToString(), home));
         Navigation.Add(new(ClientText.Get(ClientKey.Notices), NavGlyph.attention.ToString(), notices));
         var accountPage = new NavigationItem(ClientText.Get(ClientKey.ConnectionsPage), NavGlyph.cloud.ToString(), connections);
         Navigation.Add(accountPage);
         Accounts.EnterConnections = async () => {
             ShowWindowRequested?.Invoke();
-            return await pairs.ResolveDraft() && await Navigate(accountPage, null, null, draftResolved: true);
+            return await ResolveDrafts() && await Navigate(accountPage, null, null, draftResolved: true);
         };
         Accounts.AllAccounts = () => ApplyAccount(string.Empty, readActivity: true);
-        if (themes != null) Navigation.Add(new(ClientText.Get(ClientKey.SettingsPage), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, external, released, connections, dialogs, settings)));
+        if (themes != null) Navigation.Add(new(ClientText.Get(ClientKey.SettingsPage), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, external, released, connections, ownDialogs, settings, updates: updates, resolveDrafts: ResolveDraftsOnWindow)));
         _selectedNavigation = Navigation[0];
         _currentViewModel = home;
         home.Refresh();
         navigate = Bind(NavigateItem,item => item is NavigationItem or ValueTuple<NavigationItem,string>);
-        HideWindow = Bind(async hide => { if (await PairsPage.ResolveDraft()) { Accounts.Leave(); ((Action)hide!)(); } },hide=>hide is Action);
+        HideWindow = Bind(async hide => { if (await ResolveDrafts()) { Accounts.Leave(); ((Action)hide!)(); } },hide=>hide is Action);
         StartHostCommand = Command(StartHostAsync,
             () => !IsStarting && ShowStartButton);
         ListenToHost();
+    }
+
+    // Every way out asks here: about the open pair, then about the ignore rules for all pairs.
+    private async Task<bool> ResolveDrafts() => await PairsPage.ResolveDraft() && (Settings?.Rules is not { } rules || await rules.ResolveList());
+    // The update asks from the thread of its download; the question belongs on the window's.
+    private async Task<bool> ResolveDraftsOnWindow()
+    {
+        var asked = new TaskCompletionSource<Task<bool>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dispatcher.Invoke(() => asked.SetResult(ResolveDrafts()));
+        return await await asked.Task;
     }
 
     private async Task NavigateItem(object? item)
@@ -180,7 +201,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
     // The log keeps that an account was chosen, never which one; an account that is gone is left without a choice.
     private async Task<bool> ChangeAccount(string value, bool chosen = true)
     {
-        if (!await PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedAccountId)); return false; }
+        if (!await ResolveDrafts()) { OnPropertyChanged(nameof(SelectedAccountId)); return false; }
         if (chosen) global::SyncShark.Cli.Shared.LogFiles.Result(global::SyncShark.Cli.Shared.LogFiles.Navigate, global::SyncShark.Cli.Shared.LogFiles.Requested, ClientKey.Account.ToString());
         ApplyAccount(value, readActivity: true);
         return true;
@@ -212,13 +233,15 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         WindowShown(windowShown);
         return moves;
     }
-    // The tray and Explorer ask for a pair of this device.
-    private void ReturnHere()
+    // The tray and Explorer ask for a pair of this device; the question comes before the return to this device.
+    private async Task<bool> ReturnHere()
     {
         ShowWindowRequested?.Invoke();
-        if (!Runs.Devices.Away) return;
+        if (!await ResolveDrafts()) return false;
+        if (!Runs.Devices.Away) return true;
         Runs.Devices.Leave();
         _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting);
+        return true;
     }
     // The tray shows the chosen account's pairs.
     private void ApplyTrayStatus(StatusRead status, bool hostUsable) => Tray.ApplyStatus(status, IsStarting, hostUsable, ScopedPairs);
@@ -437,14 +460,16 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         if (_hostUsable) noticesPage.ApplyPairs(CurrentViewModel == noticesPage, force: !wasUsable);
         Accounts.Refresh();
         Settings?.ApplyStatus(status);
+        if (status.Host?.Settings is { } saved) PairsPage.Inherited = saved.Ignores;
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
         ApplyTrayStatus(status with { Pairs = StatusPairs }, _hostUsable);
         _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,replace:replaced);
 
-        if (_pendingStartResult is { } pending && HostConnectionStateMapper.StartAnswerStands(pending.Status, connection)) {
+        if (_pendingStartResult is { } pending && HostConnectionStateMapper.StartAnswerStands(pending.Status, status)) {
             ApplyStartResult(pending);
             return;
         }
+        _pendingStartResult = null;
 
         if (connection == HostConnectionState.Incompatible) {
             ShowConnectionProblem(ClientText.Get(ClientKey.HostIncompatibleHeading), (status.Host?.Reason??status.Reply.Reason) ?? ClientText.Get(ClientKey.ConnectionVersionMismatchText), start: false);
@@ -473,7 +498,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         var detail = connection switch
         {
             HostConnectionState.NotRunning => ClientText.Get(ClientKey.ConnectionNotRunningDetail),
-            HostConnectionState.NoAnswer => status.Host?.State == HostInfo.Starting ? status.Host.Reason ?? ClientText.Get(ClientKey.StartingHint) : ClientText.Get(ClientKey.ConnectionNoAnswerDetail),
+            HostConnectionState.NoAnswer => status.Host?.Reason ?? (status.Host?.State == HostInfo.Starting ? ClientText.Get(ClientKey.StartingHint) : ClientText.Get(ClientKey.ConnectionNoAnswerDetail)),
             _ => null,
         };
         ShowConnectionProblem(title, detail, start: connection == HostConnectionState.NotRunning);
@@ -490,6 +515,8 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
     // The command is off while a start runs.
     private async Task StartHostAsync()
     {
+        _pendingStartResult = null;
+        ShowNotConnected(lastStatus, HostConnectionStateMapper.Map(lastStatus));
         IsStarting = true;
         BannerText = null;
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, true);
@@ -498,8 +525,10 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         {
             var result = await _host.StartHostAsync(CancellationToken.None);
             global::SyncShark.Cli.Shared.LogFiles.Result(nameof(StartHostCommand),result.Status.ToString());
-            _pendingStartResult = result;
-            ApplyStartResult(result);
+            if (HostConnectionStateMapper.StartAnswerStands(result.Status, lastStatus)) {
+                _pendingStartResult = result;
+                ApplyStartResult(result);
+            }
         }
         finally
         {
@@ -507,7 +536,6 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         }
 
         await RefreshAsync();
-        _pendingStartResult = null;
     }
 
     private void ApplyStartResult(HostStartResult result)
@@ -523,18 +551,17 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private Task OpenPairFromTray(string pairId)
+    private async Task OpenPairFromTray(string pairId)
     {
-        ReturnHere();
-        return OpenPair(pairId);
+        if (await ReturnHere()) await OpenPair(pairId, draftResolved: true);
     }
 
     // The one route that opens a pair, or its history at a path, from Home, Activity, the tray or Explorer. The draft question is
     // asked once, first (Cancel or a failed Save stops before anything changes); then a pair outside the chosen account widens the
     // scope to all accounts, and the page opens on the final pair and path, so Activity is read once, already targeted.
-    private async Task OpenPair(string? pairId, (string Path,bool Folder)? scope = null)
+    private async Task OpenPair(string? pairId, (string Path,bool Folder)? scope = null, bool draftResolved = false)
     {
-        if (!await PairsPage.ResolveDraft()) return;
+        if (!draftResolved && !await ResolveDrafts()) return;
         if (SelectedAccountId.Length!=0 && !ScopedPairs.Any(p=>p.Definition.Id==pairId)) ApplyAccount(string.Empty, readActivity: false);
         object target = scope == null ? PairsPage : Runs;
         await Navigate(Navigation.Single(n=>n.ViewModel==target),pairId,scope,draftResolved: true);
@@ -544,7 +571,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
     private async Task<bool> Navigate(NavigationItem? value,string? pairId,(string Path,bool Folder)? scope,bool draftResolved=false)
     {
         if (value != null && value.ViewModel != CurrentViewModel) global::SyncShark.Cli.Shared.LogFiles.Result(global::SyncShark.Cli.Shared.LogFiles.Navigate,global::SyncShark.Cli.Shared.LogFiles.Requested,value.ViewModel.GetType().Name);
-        if (value is { IsEnabled: false } || (!draftResolved && _currentViewModel == PairsPage && !await PairsPage.ResolveDraft()))
+        if (value is { IsEnabled: false } || (!draftResolved && (_currentViewModel == PairsPage || _currentViewModel == Settings) && !await ResolveDrafts()))
         {
             OnPropertyChanged(nameof(SelectedNavigation));
             return false;
@@ -576,8 +603,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IDisposable
 
     public async Task ShowItemHistory(string pairId,string relativePath,bool isFolder)
     {
-        ReturnHere();
-        await OpenPair(pairId,relativePath.Length==0?null:(relativePath,isFolder));
+        if (await ReturnHere()) await OpenPair(pairId,relativePath.Length==0?null:(relativePath,isFolder), draftResolved: true);
     }
 
     private void SelectView(object viewModel,string? pairId=null)

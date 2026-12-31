@@ -18,6 +18,13 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
     public int UploadBatchMaximum { get; init; } = Routes.MaxEntries(DropboxProtocol.UploadSessionFinishBatch);
     internal Action? DuringDownload { get; set; }
     internal Action<string>? BeforeMove { get; set; }
+    /// <summary>Runs between the two renames of a change of capitals whose fault asks for it; the second one waits for the returned task.</summary>
+    internal Func<CancellationToken, Task>? BetweenRenames { get; set; }
+    /// <summary>Runs when a wait for a change is about to end, and may answer it first; false tells of no change, and the feed waits again.</summary>
+    internal Action<TaskCompletionSource<bool>>? BeforeChangeTold { get; set; }
+    private int changesAsked;
+    /// <summary>How often the changes after a cursor were asked for.</summary>
+    internal int ChangesAsked => Volatile.Read(ref changesAsked);
     /// <inheritdoc/>
     public string Provider => "dropbox";
     /// <inheritdoc/>
@@ -40,7 +47,7 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
     internal void SeedDeletion(string remotePath, DeletionRecord record) => tree.SeedDeletion(remotePath, record);
     internal TimeSpan ContinuationLatency { get; init; }
     // One row per default page makes partial lists observable even in the smallest multi-entry fixture.
-    private const int PageSize = 1;
+    internal int PageSize { get; set; } = 1;
     /// <summary>The files one folder move may hold.</summary>
     public int MoveFileLimit { get; init; } = Routes.RelocationFiles; // Dropbox move_batch_v2 too_many_files limit.
     /// <summary>The wait a rate limit asks for.</summary>
@@ -133,15 +140,34 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
     /// <inheritdoc/>
     public async Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true)
     {
+        Interlocked.Increment(ref changesAsked);
         await Task.Delay(ContinuationLatency, clock, ct);
         await ReadCall(nameof(ContinueAsync), ct);
-        return tree.Continue(cursor, PageSize);
+        lock (tree.Lock)
+        {
+            var page = tree.Continue(cursor, PageSize);
+            // Dropbox, asked after both renames of a change of capitals, tells the name in between only as deleted.
+            return page with { Entries = [.. page.Entries.Select(e => e.Path.Contains(Settings.CaseRenameSuffix, StringComparison.Ordinal) && tree.Get(e.Path) == null ? e with { Facts = null } : e)] };
+        }
     }
     /// <inheritdoc/>
-    public async Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct)
+    public Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct)
     {
-        await ReadCall(nameof(WaitForChangeAsync), ct);
-        await tree.ChangedAfter(cursor).WaitAsync(ct); return true;
+        var told = new TaskCompletionSource<bool>();
+        _ = Tell();
+        return told.Task;
+        async Task Tell()
+        {
+            try
+            {
+                await ReadCall(nameof(WaitForChangeAsync), ct);
+                await tree.ChangedAfter(cursor).WaitAsync(ct);
+                BeforeChangeTold?.Invoke(told);
+                told.TrySetResult(true);
+            }
+            catch (OperationCanceledException) { told.TrySetCanceled(ct); }
+            catch (Exception e) { told.TrySetException(e); }
+        }
     }
     private void Race(string path)
     {
@@ -167,9 +193,10 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
             lock (tree.Lock)
             {
                 if (fault == FaultKind.LostBeforeWrite) { results[i] = Lost; continue; }
-                if (fault == FaultKind.Changed) { Race(PathOf(target(item))); results[i] = Changed; continue; }
+                if (fault is FaultKind.Changed or FaultKind.EditedOnTheWay) Race(PathOf(target(item)));
+                if (fault == FaultKind.Changed) { results[i] = Changed; continue; }
                 if (fault == FaultKind.TooManyFiles && call == nameof(MoveAsync)) { results[i] = TooManyFiles; continue; }
-                if (fault is not (null or FaultKind.LostAfterWrite)) throw new InvalidOperationException(call);
+                if (fault is not (null or FaultKind.LostAfterWrite or FaultKind.EditedOnTheWay) && !(fault == FaultKind.ReadBetweenRenames && call == nameof(MoveAsync))) throw new InvalidOperationException(call);
             }
             var result = await apply(item, fault, ct);
             if (result.Outcome == Outcome.Done && fault == FaultKind.LostAfterWrite)
@@ -213,20 +240,26 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
         }, ct);
     /// <inheritdoc/>
     public Task<IReadOnlyList<WriteResult>> MoveAsync(IReadOnlyList<MoveItem> items, CancellationToken ct) =>
-        Batch(nameof(MoveAsync), items, i => i.FromPath, (item, fault, _) =>
+        Batch(nameof(MoveAsync), items, i => i.FromPath, async (item, fault, token) =>
         {
+            string from = PathOf(item.FromPath), to = PathOf(item.ToPath);
             lock (tree.Lock)
             {
-                string from = PathOf(item.FromPath), to = PathOf(item.ToPath);
                 if (PathNames.CaseOnly(from, to))
                 {
                     string hop = PathNames.CaseRenamePath(from, Settings.CaseRenameSuffix);
                     var first = tree.Relocate(from, hop, true, MoveFileLimit);
-                    if (first.Outcome != Outcome.Done || fault == FaultKind.LostAfterWrite) return Task.FromResult(first);
+                    if (first.Outcome != Outcome.Done || fault == FaultKind.LostAfterWrite) return first;
                     from = hop;
                 }
+                if (fault != FaultKind.ReadBetweenRenames) return Last();
+            }
+            await BetweenRenames!(token);
+            lock (tree.Lock) return Last();
+            WriteResult Last()
+            {
                 BeforeMove?.Invoke(from);
-                return Task.FromResult(tree.Relocate(from, to, true, MoveFileLimit));
+                return tree.Relocate(from, to, true, MoveFileLimit);
             }
         }, ct);
     // The Dropbox writer's answer when the question after its last wait stops the delete; null sends it.

@@ -18,10 +18,10 @@ public class NoticeStateActionTests
         var preview = Assert.Single(host.Saves,s => s.Preview);
         Assert.Equal(("reason",InUse,"both"),(preview.GroupBy,preview.Group,preview.State)); Assert.Empty(preview.Rows);
         var request = Assert.Single(dialogs.Confirmations);
-        Assert.Equal("Exclude 1 items",request.ConfirmText); Assert.Contains("Changed since the preview",request.Message);
+        Assert.Equal("Exclude from Sync (1)",request.ConfirmText); Assert.Contains("Changed since the preview",request.Message);
         var confirm = Assert.Single(host.Saves,s => !s.Preview);
         Assert.Equal([("a/1","both",InUse,"stopSync")],confirm.Rows.Select(r => (r.Path,r.State,r.Notice,r.Outcome)));
-        Assert.Null(vm.ErrorMessage); Assert.Equal("Done: 1 items. · 4 current notices",vm.ActionText);
+        Assert.Null(vm.ErrorMessage); Assert.Equal("Items updated: 1. · 4 current notices",vm.ActionText);
 
         // A refusal on this PC is shown and never confirmed.
         host.Saves.Clear(); dialogs.Confirmations.Clear();
@@ -30,7 +30,7 @@ public class NoticeStateActionTests
         await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices);
         Assert.Equal(("reason","FailNameForbidden"),(host.Saves.First().GroupBy,host.Saves.First().Group));
         var keep=Assert.Single(dialogs.Confirmations); Assert.Equal("Keep in Dropbox Only",keep.Title);
-        Assert.Equal("Keep 1 items in Dropbox only",keep.ConfirmText);
+        Assert.Equal("Keep in Dropbox Only (1)",keep.ConfirmText);
         Assert.Equal([("n","FailNameForbidden")],host.Saves.Last().Rows.Select(r => (r.Path,r.Notice)));
     }
 
@@ -62,7 +62,7 @@ public class NoticeStateActionTests
         Assert.Equal("Changed since the preview. Nothing was done.",vm.ErrorMessage);
         host.Preview = _ => Reply(new Page<FolderStateOutcome>([Outcome("m","onPc")],null));
         await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices);
-        Assert.StartsWith("Pair A: 1 items: This item is also on this PC",vm.ErrorMessage);
+        Assert.StartsWith("Pair A: 1: This item is also on this PC",vm.ErrorMessage);
         Assert.All(host.Saves,s => Assert.True(s.Preview)); Assert.Empty(dialogs.Confirmations);
     }
 
@@ -153,14 +153,14 @@ public class NoticeStateActionTests
             return Done(true,input);
         };
         await vm.Exclude.ExecuteAsync(vm.Choices); await vm.Load;
-        Assert.Equal(["Exclude 3 items","Exclude 1 items"],dialogs.Confirmations.Select(c => c.ConfirmText).Where(text => text.StartsWith("Exclude",StringComparison.Ordinal)));
-        Assert.Contains("1 items: Changed since the preview",dialogs.Confirmations[0].Message);
+        Assert.Equal(["Exclude from Sync (3)","Exclude from Sync (1)"],dialogs.Confirmations.Select(c => c.ConfirmText).Where(text => text.StartsWith("Exclude",StringComparison.Ordinal)));
+        Assert.Contains("1: Changed since the preview",dialogs.Confirmations[0].Message);
         Assert.Equal([("p","a",InUse),("p","a/b",locked),("q","c",InUse),("q","c",InUse)],host.Saves.Where(s => !s.Preview).SelectMany(s => s.Rows.Select(r => (s.Id,r.Path,r.Notice!))));
-        Assert.Equal(3,host.Saves.Count(s => !s.Preview)); Assert.Null(vm.ErrorMessage); Assert.StartsWith("Done: 3 items.",vm.ActionText);
+        Assert.Equal(3,host.Saves.Count(s => !s.Preview)); Assert.Null(vm.ErrorMessage); Assert.StartsWith("Items updated: 3.",vm.ActionText);
     }
 
     /// <summary>A pair whose notices are gone before the question gets no line beside a pair that says why; with none left, one sentence says that they changed.</summary>
-    [Theory, InlineData(true, "Pair B: 1 items: This item is also on this PC"), InlineData(false, "Changed since the preview. Nothing was done.")]
+    [Theory, InlineData(true, "Pair B: 1: This item is also on this PC"), InlineData(false, "Changed since the preview. Nothing was done.")]
     public async Task A_pair_without_notices_left_gets_no_line(bool left, string shown)
     {
         var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\A","/A","account"),TestHost.Pair("q","Pair B",@"C:\B","/B","account")]); var host = new SavingHost(inner);
@@ -197,7 +197,7 @@ public class NoticeStateActionTests
         host.Confirm = _ => Reply(NoticeActionResult.Of([NoticeActionResult.Changed,NoticeActionResult.OnPc]));
         await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Single(host.Saves,s => !s.Preview);
-        Assert.Contains("1 items: Changed since the preview",vm.ActionText);
+        Assert.Contains("1: Changed since the preview",vm.ActionText);
         Assert.Contains("1 failed: This item is also on this PC",vm.ActionText);
     }
 

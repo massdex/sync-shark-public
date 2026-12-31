@@ -12,7 +12,7 @@ internal sealed class PairObservation(PairDef pair, int bufferSize)
     internal readonly InotifyQueue Queue = new(pair.LocalRoot, bufferSize);
     // Only paths touched since the last successful attach. When the store batch bound is reached,
     // observation is explicitly lost instead of discarding a path or allocating an unbounded queue.
-    internal readonly Dictionary<string, (ulong First, bool Arrival)> Pending = new(StringComparer.Ordinal);
+    internal readonly Dictionary<string, (ulong First, bool Arrival, bool Left, bool? IsFolder)> Pending = new(StringComparer.Ordinal);
     internal ulong? Recording;
     internal bool Walking;
     internal bool CanRecord => !Walking && !Queue.AwaitingDestination;

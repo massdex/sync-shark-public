@@ -18,7 +18,7 @@ public sealed class DeviceChoice : ViewModelBase, IDisposable
     private (string Account, string Id) selected = ThisDevice;
     private DeviceFollow? request; // What the running, stopped or failed follow asks for; null until the chosen device's page is read.
     private DeviceActivity? last; // The newest answer for the chosen device; null until one came.
-    private string? message, listStatus, tip;
+    private string? message, listStatus, tip, wait;
     private bool loading, readingList;
     private bool open, started, visible = true, screenOn = true;
     private bool asked; // A pick or Refresh asks once, also on a page that does not follow the device.
@@ -35,8 +35,7 @@ public sealed class DeviceChoice : ViewModelBase, IDisposable
         });
         Refresh = Command(() => {
             LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, ClientKey.Refresh.ToString());
-            request = request! with { Ask = asked = true };
-            Start();
+            Ask();
         }, () => request != null && Usable!()); // Set before the command can be asked.
     }
 
@@ -48,14 +47,14 @@ public sealed class DeviceChoice : ViewModelBase, IDisposable
     public required Func<bool> Usable { get; init; }
     /// <summary>Shows the page of the device that was picked.</summary>
     public required Func<Task> Picked { get; init; }
-    /// <summary>Shows what has arrived; the next arrival waits for it.</summary>
-    public required Func<Task> Arrived { get; init; }
+    /// <summary>Notifies Activity without waiting for its rows.</summary>
+    public required Action Arrived { get; init; }
     /// <summary>Asks about an unsaved edit before a pick; false when the user kept the old choice.</summary>
     internal Func<Task<bool>>? ResolveDraft { get; set; }
     /// <summary>Empties the pages of the device before, told whether that was this one, and chooses the new one's account; true when Activity was read with it.</summary>
     internal Func<bool, bool>? Switched { get; set; }
-    /// <summary>Shows the report and activity that have arrived; the next arrival waits for it.</summary>
-    internal Func<Task>? ReportArrived { get; set; }
+    /// <summary>Notifies the other pages, telling them whether the report changed.</summary>
+    internal Action<bool>? ReportArrived { get; set; }
     /// <summary>The first day that Home shows while it is open.</summary>
     internal Func<DateTime?>? HomeSince { get; set; }
     /// <summary>Reads the window's accounts again for the account of a follow that ended because it is gone.</summary>
@@ -101,15 +100,41 @@ public sealed class DeviceChoice : ViewModelBase, IDisposable
     /// <summary>Whether another device is shown.</summary>
     public bool Away => selected != ThisDevice;
 
-    /// <summary>Whether the first answer of the running request is still awaited.</summary>
+    internal DeviceChoice OnLoading(Action changed)
+    {
+        PropertyChanged += (_, e) => {
+            if (e.PropertyName == nameof(Loading)) changed();
+        };
+        return this;
+    }
+
+    /// <summary>Whether the running request still reads what its first answer needs.</summary>
     public bool Loading { get => loading; private set => SetProperty(ref loading, value); }
 
-    /// <summary>That the chosen device's activity is loading, or why it may be incomplete; null for this device.</summary>
+    /// <summary>Why the chosen device's activity may be incomplete; null for this device.</summary>
     public string? Message { get => message; private set => SetProperty(ref message, value); }
 
-    /// <summary>The chosen device's name, the times of its report and of its newest downloaded line, and its folder; null for this device.</summary>
+    /// <summary>Why the device read is waiting, with seconds until retry when known; null when not waiting.</summary>
+    public string? WaitReason { get => wait; private set { if (SetProperty(ref wait, value)) Describe(); } }
+
+    internal (long Pieces, TextKey? Missing) History =>
+        (last?.History ?? 0, last?.Device.Problem is TextKey.RequestFailed ? null : last?.Device.Problem);
+    internal DateTimeOffset? RetryAt => last?.RetryAtUtc;
+    internal bool Wait(DateTimeOffset now)
+    {
+        var left = HomeActivityCard.SecondsLeft(RetryAt, now);
+        var busy = last?.Busy == true ? ClientText.Format(ClientKey.DeviceWait, Chosen!.Name) : null;
+        WaitReason = busy != null && left > 0 ? string.Join(' ', busy, ClientText.Format(ClientKey.DeviceRetryIn, left)) : busy;
+        return busy != null && left > 0;
+    }
+
+    /// <summary>That the reading waits, the chosen device's name, the times of its report and of its newest downloaded line, and its folder; null for this device.</summary>
     public string? Tip { get => tip; private set => SetProperty(ref tip, value); }
-    private void Describe() => Tip = Chosen is not { } device ? null : NewerFormat ? device.Name : OtherDevices.Describe(Options.First(o => o.Key == selected).Value, device, last);
+    private void Describe()
+    {
+        var words = Chosen is not { } device ? null : NewerFormat ? device.Name : OtherDevices.Describe(Options.First(o => o.Key == selected).Value, device, last);
+        Tip = WaitReason == null ? words : WaitReason + Environment.NewLine + words;
+    }
 
     internal DeviceInfo? Chosen { get; private set; }
     internal bool NewerFormat => Chosen?.Problem == TextKey.DeviceFormatNewer;
@@ -120,8 +145,8 @@ public sealed class DeviceChoice : ViewModelBase, IDisposable
     internal IReadOnlyDictionary<string, DevicePair>? LastReport { get; private set; }
     /// <summary>The pairs of the last report as the pages show them, made once for each arrival.</summary>
     internal IReadOnlyCollection<PairInfo> Reported { get; private set; } = [];
-    /// <summary>What an empty page says: the words for no rows; of another device that it has not reported, once it answered without a report.</summary>
-    internal string EmptyText(ClientKey noRows) => !Away || LastReport != null ? ClientText.Get(noRows) : last == null || NewerFormat ? string.Empty : ClientText.Get(ClientKey.DeviceNoReport);
+    /// <summary>What an empty page says: the words for no rows; of another device, once everything was read, also that it has not reported.</summary>
+    internal string EmptyText(ClientKey noRows) => !Loading && (!Away || LastReport != null) ? ClientText.Get(noRows) : Loading || last == null || NewerFormat ? string.Empty : ClientText.Get(ClientKey.DeviceNoReport);
     private void ShowDevice(DeviceInfo? device)
     {
         var report = device == null ? null : last?.Report;
@@ -150,7 +175,14 @@ public sealed class DeviceChoice : ViewModelBase, IDisposable
         following.Advance();
         started = asked = Loading = false;
         Message = null;
+        EndWait();
         Refresh.RaiseCanExecuteChanged();
+    }
+
+    private void EndWait()
+    {
+        if (last?.Busy == true) last = last with { Busy = false, RetryAtUtc = null };
+        WaitReason = null;
     }
 
     internal void SetVisible(bool value) => Show(ref visible, value);
@@ -248,13 +280,18 @@ public sealed class DeviceChoice : ViewModelBase, IDisposable
         });
     }
 
+    /// <summary>Asks the chosen device for what it has not sent, and brings what is there.</summary>
+    internal void Ask()
+    {
+        request = request! with { Ask = asked = true };
+        Start();
+    }
+
     internal void Start()
     {
         if (request == null || !visible && !asked || !screenOn || !Usable()) return;
-        asked = false;
+        Stop();
         started = Loading = true;
-        Message = ClientText.Get(ClientKey.ActivityReading);
-        Refresh.RaiseCanExecuteChanged();
         _ = Run(request with { Once = !visible });
     }
 
@@ -266,11 +303,9 @@ public sealed class DeviceChoice : ViewModelBase, IDisposable
         bool unasked = asked.Ask;
         request = asked with { Ask = false }; // The host finishes a request that has begun.
         try {
-            var result = await commands.StreamAsync(HostMethods.For<DeviceFollow>(), asked, async part => {
+            var result = await commands.StreamAsync(HostMethods.For<DeviceFollow>(), asked, part => {
                 var news = part.Deserialize<DeviceActivity>(ApiWire.Json)!;
-                var shown = Task.CompletedTask;
-                await following.FinishReadAsync(generation, () => shown = Take(news));
-                await shown;
+                return following.FinishReadAsync(generation, () => Take(news));
             }, token);
             fault = result.IsOk() ? null : Refusal(result);
             if (result.Refusal == TextKey.AccountMissing && AccountMissing is { } readAccounts) await readAccounts(asked.Account);
@@ -282,28 +317,35 @@ public sealed class DeviceChoice : ViewModelBase, IDisposable
         }
         await following.FinishReadAsync(generation, () => {
             Loading = false;
+            EndWait();
             Message = fault;
             if (unasked) request = request! with { Ask = true };
-            started = visible && (!asked.Once || request!.Ask); // A page opened since a call that ends follows now, or waits for Retry when the request failed.
+            started = visible && (!asked.Once || fault != null); // A page opened since a call that ends follows now, or waits for Retry when anything failed.
             if (!started) Start();
         });
     }
 
-    private Task Take(DeviceActivity news)
+    // Each message tells the whole present state: only what differs from the one before is shown, read or counted again.
+    private void Take(DeviceActivity news)
     {
+        bool reads = news.Reading && news.Device.Problem != TextKey.DeviceFormatNewer;
+        if (reads && news is { Report: null, Latest: null, History: 0 } && last != null)
+            news = last with { Reading = true, Busy = news.Busy, RetryAtUtc = news.RetryAtUtc };
+        bool reported = !OtherDevices.SameReport(news, last);
+        var previous = History;
         last = news;
-        ShowDevice(news.Device);
+        if (reported) ShowDevice(news.Device);
+        else Chosen = news.Device;
         devices[Array.FindIndex(devices, d => (d.Account, d.Id) == selected)] = news.Device;
         NameOptions();
+        Wait(DateTimeOffset.UtcNow);
         Describe();
         request = request! with { Ask = news.Device.Problem == TextKey.RequestFailed };
-        Loading = false;
-        Message = news.Device.Problem switch {
-            TextKey.RequestFailed => ClientText.Format(ClientKey.HomeLine, ClientText.Get(ClientKey.Refresh), EngineText.Get(TextKey.RequestFailed)),
-            { } key => EngineText.Get(key),
-            null => null
-        };
-        return Task.WhenAll(ReportArrived?.Invoke() ?? Task.CompletedTask, Arrived());
+        Loading = reads;
+        Message = reads ? null : OtherDevices.ProblemText(news.Device);
+        if (!reported && previous == History) return;
+        ReportArrived?.Invoke(reported);
+        Arrived();
     }
 
     private static string Refusal(ApiResult result) => result.Refusal is { } key ? EngineText.Get(key) : ClientText.Get(ClientKey.ActivityUnreadable);

@@ -43,7 +43,8 @@ public sealed class GoogleSignIn(DriveApi api)
             ["redirect_uri"] = redirect.AbsoluteUri, ["code_verifier"] = verifier
         };
         using var reply = await TokenAsync(form, ct);
-        var access = Access(reply.RootElement, exchange: true);
+        var access = Access(reply.RootElement);
+        RequireScope(reply.RootElement);
         var refresh = Credential(reply.RootElement, "refresh_token");
         var sub = await SubjectAsync(access, ct);
         await api.ResolveAsync(access, "", ct);
@@ -55,14 +56,26 @@ public sealed class GoogleSignIn(DriveApi api)
         }));
     }
 
-    /// <summary>Refreshes once and returns the authenticated subject for the host's account ID check.</summary>
-    public async Task<(string Sub, string Access)> OpenAsync(string bundle, CancellationToken ct)
+    /// <summary>Refreshes once and returns the authenticated subject for the host's account ID check, and how long Google says the access lasts: no time when it does not say.</summary>
+    public async Task<(string Sub, string Access, TimeSpan Lifetime)> OpenAsync(string bundle, CancellationToken ct)
     {
         var form = await ClientAsync(null, bundle, ct);
         form["grant_type"] = "refresh_token";
         using var reply = await TokenAsync(form, ct);
-        var access = Access(reply.RootElement, exchange: false);
-        return (await SubjectAsync(access, ct), access);
+        var token = reply.RootElement;
+        if (token.ValueKind == JsonValueKind.Object && token.TryGetProperty("scope", out _)) RequireScope(token);
+        try
+        {
+            var access = Access(token);
+            var lifetime = token.TryGetProperty("expires_in", out var seconds) && seconds.ValueKind == JsonValueKind.Number &&
+                seconds.TryGetInt32(out var lasts) ? TimeSpan.FromSeconds(lasts) : TimeSpan.Zero;
+            return (await SubjectAsync(access, ct), access, lifetime);
+        }
+        catch (InvalidDataException)
+        {
+            // Google took the saved sign-in; an answer without a needed field proves no loss of it, no more than one that cannot be read.
+            throw new HttpRequestException(Text.Get(TextKey.GoogleUnavailable), null, HttpStatusCode.OK);
+        }
     }
 
     private async Task<JsonDocument> TokenAsync(Dictionary<string, string> form, CancellationToken ct)
@@ -87,18 +100,19 @@ public sealed class GoogleSignIn(DriveApi api)
             ? throw new InvalidDataException(Text.Get(TextKey.GoogleAccessRefused)) : value;
     }
 
-    private static string Access(JsonElement token, bool exchange)
+    private static string Access(JsonElement token)
     {
         var access = Credential(token, "access_token");
         if (!string.Equals(Value(token, "token_type"), "Bearer", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(Text.Get(TextKey.GoogleAccessRefused));
-        if (exchange || token.TryGetProperty("scope", out _))
-        {
-            var granted = Required(token, "scope").Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (!granted.ToHashSet(StringComparer.Ordinal).SetEquals(Route("scope").Split(' ')))
-                throw new InvalidDataException(Text.Get(TextKey.GoogleAccessRefused));
-        }
         return access;
+    }
+
+    private static void RequireScope(JsonElement token)
+    {
+        var granted = Required(token, "scope").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (!granted.ToHashSet(StringComparer.Ordinal).SetEquals(Route("scope").Split(' ')))
+            throw new InvalidDataException(Text.Get(TextKey.GoogleAccessRefused));
     }
 
     private async Task<string> SubjectAsync(string access, CancellationToken ct)

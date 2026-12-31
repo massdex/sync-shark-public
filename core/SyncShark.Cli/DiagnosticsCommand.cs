@@ -8,7 +8,7 @@ internal static class DiagnosticsCommand
     internal static async Task<int> RunAsync(string root, string? downloads, TextWriter output, TextWriter error, CancellationToken ct)
     {
         try {
-            var path = await LogFiles.ExportToAsync(root, downloads ?? ReleaseUpdates.KnownFolder(LogFiles.Downloads), SettingsParser.Load().LogReadBufferBytes, ct);
+            var path = await LogRetention.ExportToAsync(root, downloads ?? ReleaseUpdates.KnownFolder(LogRetention.Downloads), SettingsParser.Load().LogReadBufferBytes, ct);
             LogFiles.Result(CommandKeys.DiagnosticsExport, Shared.Api.ApiResult.Ok);
             output.WriteLine(path);
             return CliSyntax.SuccessExitCode;

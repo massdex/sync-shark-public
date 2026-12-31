@@ -10,7 +10,7 @@ namespace SyncShark.Cases.Tests.Convergence;
 public static class CasesB
 {
     /// <summary>Every row of this class.</summary>
-    public static IEnumerable<CaseRow> Rows => Folders().Concat(Scope()).Concat(Recovery()).Concat(Returned()).Concat(Churn()).Concat(Overlap()).Concat(Risks()).Concat(Guarded()).Concat(RecoveryEvents()).Concat(WorldEvents());
+    public static IEnumerable<CaseRow> Rows => CutRenames().Concat(Folders()).Concat(Scope()).Concat(Recovery()).Concat(Returned()).Concat(Churn()).Concat(Overlap()).Concat(Risks()).Concat(Guarded()).Concat(RecoveryEvents()).Concat(WorldEvents());
 
     private const string A = "A", B = "B", D = "folder", C = "folder/child", F = "folder/free", I = "item";
     private static readonly DateTimeOffset Epoch = DateTimeOffset.UnixEpoch;
@@ -35,7 +35,52 @@ public static class CasesB
     private static CaseRow Row(string id, StartState start, CaseStep[] steps, ExpectedPair end) => new(id, WorldKind.Single, start, steps, [end]);
     private static PairRules Exclude(Side side, string path) => new([new(path, side == Local ? Kept.Local : Kept.Remote)], []);
     private static InjectFault Fault(string call, FaultKind kind) => new(A, new(call, 0, 1, kind));
+    /// <summary>The change is made in Dropbox when the PC sends its next file and Dropbox has not taken it yet.</summary>
+    internal static InjectFault BeforeUpload(Stimulus change) => new(change.Pair, new(nameof(IRemoteWriter.UploadAsync), 0, 1, FaultKind.EditedOnTheWay), OnFire: change);
     private static Restart Clean() => new(A, RestartKind.Clean, Settle: true);
+
+    private static IEnumerable<CaseRow> CutRenames()
+    {
+        var suffix = SettingsParser.Load().CaseRenameSuffix;
+        var fault = new Fault(nameof(IRemoteWriter.MoveAsync), 0, 1, FaultKind.LostAfterWrite);
+        var rename = S(Local, RenameCase, D, D.ToUpperInvariant());
+        var restart = new Restart(A, RestartKind.CrashAfterMember, fault, InterruptedRename: rename);
+        var sub = Dir("folder/sub");
+        TreeEntry[] lower = [Folder, Child, sub];
+        TreeEntry[] Spelled(string name) => [.. lower.Select(e => e with { Path = name + e.Path[D.Length..] })];
+        var upper = Spelled("FOLDER");
+        var start = Start(lower);
+        ExpectedEffect Rename(string name) => new(Remote, Op.RenameCaseRemote, PathNames.CaseRenamePath(D, suffix), name);
+        var done = Rename(upper[0].Path);
+        var plain = End(upper, moves: [done]);
+        CaseRow Cut(string id, Restart stop, ExpectedPair end, StartState? setup = null) =>
+            Row("CutRename." + id, setup ?? start, [new InjectFault(A, fault), rename, stop], end with { EveryEffect = true });
+        yield return Cut("Folder", restart, plain);
+        var edited = EditedChild with { Path = upper[1].Path, Modified = Epoch.AddDays(1) };
+        yield return Cut("Edited", restart with { WhileClosed = Write(Local, Edit, edited) },
+            End([upper[0], edited, upper[2]], moves: [done, new(Remote, Op.Upload, C)]));
+        var added = Free with { Path = "FOLDER/free" };
+        yield return Cut("Added", restart with { WhileClosed = Write(Local, CreateFile, added) },
+            End([.. upper, added], moves: [done, new(Remote, Op.Upload, added.Path)]));
+        var behind = restart with { FeedBehind = true, WhileClosed = Write(Local, CreateFile, added) };
+        var uploaded = new ExpectedEffect(Remote, Op.Upload, added.Path);
+        yield return Cut("Held", behind, End([.. upper, added], moves: [done, uploaded]));
+        yield return Cut("Refused", behind with { RefusedName = true }, End([.. upper, added], moves: [done, uploaded]));
+        yield return Row("FolderCapitalsRenamed.Held", start, [behind with { Kind = RestartKind.Clean, AtMember = null }],
+            End([.. upper, added], moves: [uploaded, new(Remote, Op.RenameCaseRemote, D, upper[0].Path)]) with { EveryEffect = true });
+        yield return Cut("DeletedChild", restart with { WhileClosed = S(Local, Delete, upper[1].Path) },
+            End([upper[0], upper[2]], moves: [done, new(Remote, Op.DeleteRemote, C)]));
+        const string third = "Folder";
+        yield return Cut("Spelling." + third, restart with { WhileClosed = S(Local, RenameCase, upper[0].Path, third) },
+            End(Spelled(third), moves: [Rename(third)]));
+        var kept = File("folder/sub/kept", "only in Dropbox");
+        var excluded = Start([Folder, Child], [.. lower, kept], Exclude(Remote, sub.Path));
+        foreach (var one in new[] { true, false })
+            yield return Cut(one ? "Excluded.OnePage" : "Excluded.Split", restart with { OnePage = one },
+                End(upper[..2], [.. upper, kept with { Path = "FOLDER/sub/kept" }], moves: [done]), excluded);
+        yield return Cut("Paused", restart with { Paused = true }, plain);
+        yield return Cut("Walk", restart with { Walk = true }, plain);
+    }
 
     private static IEnumerable<CaseRow> Folders()
     {
@@ -52,8 +97,11 @@ public static class CasesB
         yield return Row("FolderDeletedOnPc.StaleExclusion", Start([Folder, sub, Free, other], rules: Exclude(Remote, keep.Path)),
             [S(Local, Delete, D, settle: true)], End([])) with { TurnSize = Tree.Length };
         foreach (var (id, op) in new[] { ("FolderDeletedInDropbox.EditedChild", Edit), ("FolderDeletedInDropbox.SafeSavedChild", SafeSave) })
-            yield return Row(id, Start(Tree), [Write(Local, op, EditedChild), deleted],
-                End([Folder, EditedChild]));
+        {
+            var saved = Write(Local, op, EditedChild, settle: true);
+            yield return Row(id + ".DeletionFirst", Start(Tree), [BeforeUpload(deleted), saved], End([Folder, EditedChild]));
+            yield return Row(id + ".UploadFirst", Start(Tree), [saved, deleted], End([]));
+        }
         foreach (var side in new[] { Local, Remote })
         {
             yield return Row("FolderCreated.Empty" + side, Start([]), [S(side, CreateFolder, D, settle: true)], End([Folder]));
@@ -175,12 +223,39 @@ public static class CasesB
             End([New], notes: [N(I, InfoNewestPcWon)]));
         // The lost rename stopped at its temporary name; the rename that is logged is the one that finishes it from there.
         ExpectedEffect finished = new(Remote, Op.RenameCaseRemote, PathNames.CaseRenamePath(I, SettingsParser.Load().CaseRenameSuffix), "ITEM");
+        var fileRename = S(Local, RenameCase, I, "ITEM");
+        yield return Row("CutRename.File", Start([Old]), [new InjectFault(A, moveFault), fileRename,
+            new Restart(A, RestartKind.CrashAfterMember, moveFault, InterruptedRename: fileRename)],
+            End([Old with { Path = "ITEM" }], moves: [finished]) with { EveryEffect = true }) with { TurnSize = 1 };
         foreach (var (call, step, end, moves) in new (string, Stimulus, TreeEntry[], ExpectedEffect[])[] {
                      (nameof(IRemoteWriter.UploadAsync), Write(Local, Edit, New), [New], []),
                      (nameof(IRemoteWriter.CreateFoldersAsync), S(Local, CreateFolder, D), [Old, Folder], []),
-                     (nameof(IRemoteWriter.MoveAsync), S(Local, RenameCase, I, "ITEM"), [Old with { Path = "ITEM" }], [finished]),
+                     (nameof(IRemoteWriter.MoveAsync), fileRename, [Old with { Path = "ITEM" }], [finished]),
                      (nameof(IRemoteWriter.DeleteAsync), S(Local, Delete, I), [], []) })
             yield return Row("ReplyLost." + call, Start([Old]), [Fault(call, FaultKind.LostAfterWrite), step, Clean()], End(end, moves: moves));
+        // A folder gets new capitals on the PC. Dropbox does that in two renames, and its feed is read between them.
+        // The PC already has what the user wants, so only the rename in Dropbox is done.
+        TreeEntry[] lower = [Folder, Child, Dir("folder/b"), File("folder/b/other", "nested")];
+        TreeEntry[] upper = [.. lower.Select(e => e with { Path = D.ToUpperInvariant() + e.Path[D.Length..] })];
+        var capitals = S(Local, RenameCase, D, upper[0].Path);
+        var read = new Fault(nameof(IRemoteWriter.MoveAsync), 0, 1, FaultKind.ReadBetweenRenames);
+        var written = EditedChild with { Path = upper[1].Path, Modified = Epoch.AddDays(1) };
+        // The same with a file of the folder edited on the PC meanwhile: that edit goes up, and nothing else changes. The log names the file as it was last synced.
+        foreach (var (id, edit) in new (string, Stimulus?)[] { ("", null), (".FileEdited", Write(Local, Edit, written)) })
+        {
+            var rename = new ExpectedEffect(Remote, Op.RenameCaseRemote, D, upper[0].Path);
+            yield return Row("FolderCapitalsRenamed.ReadBetween" + id, Start(lower), [new InjectFault(A, read, OnFire: edit), capitals with { Settle = true }],
+                (edit == null ? End(upper, moves: [rename]) : End([upper[0], written, .. upper[2..]], moves: [rename, new(Remote, Op.Upload, C)])) with { EveryEffect = true });
+        }
+        // The file is edited in Dropbox after its new name was decided here and before Dropbox carries that out. Only Dropbox changed the content, so it comes down, whatever its time is.
+        var onTheWay = new Fault(nameof(IRemoteWriter.MoveAsync), 0, 1, FaultKind.EditedOnTheWay);
+        foreach (var (id, name, sent, target) in new[] { ("FileMoved", Move, Op.MoveRemote, "moved"), ("FileCapitalsRenamed", RenameCase, Op.RenameCaseRemote, "ITEM") })
+            foreach (var (time, days) in new[] { ("Later", 1), ("Same", 0), ("Earlier", -1) })
+            {
+                var edit = New with { Modified = Epoch.AddDays(days) };
+                yield return Row($"{id}.EditedOnTheWay.{time}Time", Start([Old]), [new InjectFault(A, onTheWay, OnFire: Write(Remote, Edit, edit)), S(Local, name, I, target, settle: true)],
+                    End([edit with { Path = target }], moves: [new(Remote, sent, I, target)]));
+            }
         yield return Row("TooManyFilesForOneMove", Start([Folder, Child]), [Fault(nameof(IRemoteWriter.MoveAsync), FaultKind.TooManyFiles), S(Local, Move, D, "moved", settle: true)],
             End([Dir("moved"), Child with { Path = "moved/child" }], moves: [Followed(C, "moved/child")]));
     }

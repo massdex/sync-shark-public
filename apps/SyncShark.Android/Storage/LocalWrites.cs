@@ -169,6 +169,8 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
         e is IOException io && (io.HResult == OsConstants.Enospc || io.InnerException is Win32Exception cause && cause.NativeErrorCode == OsConstants.Enospc);
 
     internal event Action<PairDef, string>? BeforeDirectoryMove;
+    /// <summary>A capitals-only rename of a folder, by its full temporary and final path: true before its first step, false after its last one or its failure.</summary>
+    internal event Action<string, string, bool>? FolderCaseRename;
 
     public LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly)
     {
@@ -185,9 +187,15 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
         if (caseOnly && target.Facts == expected)
         {
             var hop = Path.Combine(Path.GetDirectoryName(destination)!, CaseRename.HopName(Path.GetFileName(destination)));
-            MoveFree(source, hop);
-            try { MoveFree(hop, destination); }
-            catch { MoveFree(hop, source); throw; }
+            var told = expected.IsFolder ? FolderCaseRename : null;
+            told?.Invoke(hop, destination, true);
+            try
+            {
+                MoveFree(source, hop);
+                try { MoveFree(hop, destination); }
+                catch { MoveFree(hop, source); throw; }
+            }
+            finally { told?.Invoke(hop, destination, false); }
         }
         else MoveFree(source, destination);
         return Target(pair, target.Path, exact: true).Facts is {} moved && moved.FileId == expected.FileId ? moved : throw new ChangedUnderneathException(to);
@@ -285,12 +293,20 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
     }
 
     /// <inheritdoc/>
-    public Func<IEnumerable<string>, IReadOnlySet<string>?, CancellationToken, Task<IReadOnlySet<string>>> EmptyBin => (_, listed, ct) => Bin.ClearAsync(null, listed, ct);
+    public Func<IEnumerable<string>, string?, IReadOnlySet<string>?, CancellationToken, Task<IReadOnlySet<string>>> EmptyBin => (_, _, listed, ct) => Bin.ClearAsync(null, listed, ct);
     /// <inheritdoc/>
-    public Task<long> BinSizeAsync(IEnumerable<string> pairRoots, CancellationToken ct) => Bin.SizeAsync(ct);
+    public Action<string, long>? BinMoved { set => Bin.Moved = value; }
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<string>> BinFoldersAsync(IEnumerable<string> pairRoots, CancellationToken ct) => Task.FromResult(Bin.Folders);
+    /// <inheritdoc/>
+    public Task<long> BinSizeAsync(IEnumerable<string> pairRoots, string folder, CancellationToken ct) => Bin.SizeAsync(ct);
 
     /// <inheritdoc/>
     public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct) => Bin.TrimAsync(clock, days, ct);
+    /// <inheritdoc/>
+    public Task<IReadOnlySet<string>> LimitBinAsync(IEnumerable<string> pairRoots, long bytes, CancellationToken ct) =>
+        Task.Run(() => Bin.LimitAsync(bytes, ct), ct);
+
     // The host has drained this pair's transfers; Android cannot check other apps' open handles.
     bool ILocalFiles.MayMoveStage(PairDef pair, string path) => true;
 }

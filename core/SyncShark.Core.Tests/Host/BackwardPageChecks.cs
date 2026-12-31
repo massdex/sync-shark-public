@@ -255,8 +255,8 @@ internal static class BackwardPageChecks
             await Same(open with {Query=query});
         var page=await Same(open);var above=new List<HistoryKey>();
         foreach(var direction in new[]{ActivityRead.Older,ActivityRead.Newer,ActivityRead.Older}) {
-            var sent=ActivityReader.ScrollRequest(page.Next,direction,1,above);page=await Same(sent);
-            Check.Require(ActivityReader.AcceptScroll(sent,page.Next,above),"indexed move rejected");
+            var sent=ActivityClient.ScrollRequest(page.Next,direction,1,above);page=await Same(sent);
+            Check.Require(ActivityClient.AcceptScroll(sent,page.Next,above),"indexed move rejected");
         }
         var miss=open with {Query=open.Query with {Search="missing"}};
         using(var guard=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite|FileShare.Delete)) {
@@ -311,7 +311,7 @@ internal static class BackwardPageChecks
     private static async Task EmptySlices(string folder) {
         // Two slots distinguish the start of a slice from its last record. Keep each copy read inside one block.
         var settings=SettingsParser.Load() with { StoragePageSize=2,LogReadBufferBytes=16 };
-        var host=new SyncShark.Host.Host(_=>throw new InvalidOperationException(),null!,(_,_)=>throw new InvalidOperationException(),settings) { PublishTopology = _ => { } };
+        var host=new SyncShark.Host.Host(_=>throw new InvalidOperationException(),Convergence.PcUser.Device(),(_,_)=>throw new InvalidOperationException(),settings) { PublishTopology = _ => { } };
         host.Attach(null,null,"",folder,()=>{});
         var files=new LogFiles();var index=new SyncShark.Host.ActivityIndex(files,settings);
         var day=DateTime.Today;var at=new DateTimeOffset(day).AddHours(1);
@@ -488,9 +488,9 @@ internal static class BackwardPageChecks
             return page;
         }
         internal async Task<ActivityPage> Move(ActivityPage from,ActivityRead direction,params string[] expected) {
-            var sent = ActivityReader.ScrollRequest(from.Next,direction,1,Above);
+            var sent = ActivityClient.ScrollRequest(from.Next,direction,1,Above);
             var page = await Expect(sent,expected);
-            Check.Require(ActivityReader.AcceptScroll(sent,page.Next,Above),"healthy seed refused");
+            Check.Require(ActivityClient.AcceptScroll(sent,page.Next,Above),"healthy seed refused");
             return page;
         }
     }
@@ -537,10 +537,10 @@ internal static class BackwardPageChecks
                 Next.Positions: [{ Fault: ApiResult.Missing, FailedRead: not null }] },"missing active log reset the selection");
             keyed = (ActivityPage)missingCurrent.Value!;
             var held = new List<HistoryKey> { released };
-            Check.Require(!ActivityReader.AcceptScroll(saved,keyed.Next,held) && held.SequenceEqual([released]),
+            Check.Require(!ActivityClient.AcceptScroll(saved,keyed.Next,held) && held.SequenceEqual([released]),
                 "failed seed without a prefix committed");
             var failedUp = saved with { Prefix = [released], Anchor = saved.Anchor![1..] };
-            Check.Require(!ActivityReader.AcceptScroll(failedUp,keyed.Next,held) && held.SequenceEqual([released]),
+            Check.Require(!ActivityClient.AcceptScroll(failedUp,keyed.Next,held) && held.SequenceEqual([released]),
                 "failed upward seed popped a key");
             var pruned = await ActivityReader.ReadPage(saved,[w.Pair with { CurrentLog = null }],w.List,w.Host.RunReader.Lines,
                 2,"PC","bin",_ => Task.CompletedTask,default);
@@ -555,13 +555,13 @@ internal static class BackwardPageChecks
     /// <summary>A move with room to spare keeps the rows it already shows.</summary>
     private static async Task ShortWindow(WindowReads w, ActivityPage back) {
         var four = (ActivityPage)(await w.Read(back.Next with { Action = ActivityRead.Newer },4)).Value!;
-        var shortDown = ActivityReader.ScrollRequest(four.Next,ActivityRead.Older,1,w.Above);
+        var shortDown = ActivityClient.ScrollRequest(four.Next,ActivityRead.Older,1,w.Above);
         var positions = four.Next.Positions!.ToArray();
         w.Reads.Clear();
         var lastPage = (ActivityPage)(await w.Read(shortDown,4)).Value!;
         Check.Require(lastPage.Rows.Select(x => x.Line.Event.Path).SequenceEqual(["five","four","three"]) &&
             w.Reads.Count(q => q.After == four.Next.Anchor![0].RecordStart) == 1,"free capacity lost the retained prefix");
-        Check.Require(ActivityReader.AcceptScroll(shortDown,four.Next,w.Above) && w.Above.Count == 0 &&
+        Check.Require(ActivityClient.AcceptScroll(shortDown,four.Next,w.Above) && w.Above.Count == 0 &&
             ReferenceEquals(positions[0],four.Next.Positions![0]),"zero move mutated the reply or stack");
     }
 
@@ -627,9 +627,9 @@ internal static class BackwardPageChecks
         var olderWide = (ActivityPage)(await w.Read(newestWide.Next)).Value!;
         w.Above.Add(newestWide.Next.Anchor![0]);
         w.Above.Add(olderWide.Next.Anchor![0]);
-        var peek = ActivityReader.ScrollRequest(olderWide.Next with { Anchor = olderWide.Next.Anchor[1..] },ActivityRead.Newer,2,w.Above);
+        var peek = ActivityClient.ScrollRequest(olderWide.Next with { Anchor = olderWide.Next.Anchor[1..] },ActivityRead.Newer,2,w.Above);
         var shortUp = (ActivityPage)(await w.Read(peek)).Value!;
-        Check.Require(ActivityReader.AcceptScroll(peek,shortUp.Next,w.Above),"short upward movement was not accepted");
+        Check.Require(ActivityClient.AcceptScroll(peek,shortUp.Next,w.Above),"short upward movement was not accepted");
         Check.Require(shortUp.Next.Anchor!.SequenceEqual(olderWide.Next.Anchor[..1]) && w.Above.SequenceEqual(newestWide.Next.Anchor),
             "byte-short up skipped the nearest or popped the farthest key");
     }
@@ -640,11 +640,11 @@ internal static class BackwardPageChecks
         await File.WriteAllLinesAsync(w.Path,Enumerable.Range(1,5).Select(n => line(n,n.ToString())));
         var full = (ActivityPage)(await w.Read(w.Open,4)).Value!;
         w.Above.Clear();
-        var down = ActivityReader.ScrollRequest(full.Next,ActivityRead.Older,3,w.Above);
+        var down = ActivityClient.ScrollRequest(full.Next,ActivityRead.Older,3,w.Above);
         w.Reads.Clear();
         var final = (ActivityPage)(await w.Read(down,4)).Value!;
         Check.Require(final.Rows.Select(r => r.Line.Event.Path).SequenceEqual(["4","3","2","1"]) && !final.OlderAvailable &&
-            ActivityReader.AcceptScroll(down,final.Next,w.Above) && w.Above.SequenceEqual(full.Next.Anchor![..1]) &&
+            ActivityClient.AcceptScroll(down,final.Next,w.Above) && w.Above.SequenceEqual(full.Next.Anchor![..1]) &&
             !w.Reads.Any(q => q.After == full.Next.Anchor![0].RecordStart) && w.Reads.Count(q => q.Older == null) == 4,
             "short move did not read only the retained remainder and lower head");
     }
@@ -693,7 +693,7 @@ internal static class BackwardPageChecks
             var reply = await w.Read(request,count);
             var page = (ActivityPage)reply.Value!;
             Check.Require(reply.Status == (named ? ApiResult.Partial : ApiResult.Ok) && page.Next.Positions!.Any(p => p.Fault != null) == named &&
-                (ActivityReader.RetryRequest(page,null) != null) == named,$"{string.Join(",",names)}: damaged log named={!named}");
+                (ActivityClient.RetryRequest(page,null) != null) == named,$"{string.Join(",",names)}: damaged log named={!named}");
             Check.Require(page.Rows.Select(r => r.Line.Event.Path).SequenceEqual(names),"a damaged log changed the rows to " + string.Join(",",page.Rows.Select(r => r.Line.Event.Path)));
         }
         await File.WriteAllLinesAsync(w.Path,[line(noon,"one"),line(noon+1,"two")]);

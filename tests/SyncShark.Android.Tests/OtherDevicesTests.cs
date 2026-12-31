@@ -25,7 +25,7 @@ internal static class OtherDevicesTests
             "The reported pairs: " + string.Join(" | ", pairs.Select(p => p.Definition)));
         var words = pairs.Select(OtherDevices.Word).ToArray();
         ClientKey[] expected = [ClientKey.NoOpenNotices, ClientKey.PausedState, ClientKey.WaitingForDiskSpace, ClientKey.Notices];
-        Check.Require(words.SequenceEqual(expected.Select(ClientText.Get)), "The words of the reported pairs: " + string.Join(" | ", words));
+        Check.Require(words.SequenceEqual(expected.Select(key => ClientText.Get(key))), "The words of the reported pairs: " + string.Join(" | ", words));
         Check.Require(OtherDevices.Pairs(device) is [{ Definition: { Id: "one", Name: "First" }, HistoryReadable: false }], "The pairs with activity");
     }
 

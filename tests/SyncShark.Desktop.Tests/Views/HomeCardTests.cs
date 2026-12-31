@@ -172,17 +172,57 @@ public sealed class HomeCardTests(WpfTestApp wpf)
     [Fact]
     public void Home_exposes_the_transfer_value_and_name_without_moving_focus() => wpf.Run(_=> {
         var p=TestHost.Pair("pair","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="run",Activity=new(global::SyncShark.Core.Contracts.PairActivityKind.Upload,
-            global::SyncShark.Core.Contracts.Side.Local,global::SyncShark.Core.Contracts.Side.Remote,"Dir/Report.txt","Dir/Report.txt",BytesDone:1,BytesTotal:4)};
+            global::SyncShark.Core.Contracts.Side.Local,global::SyncShark.Core.Contracts.Side.Remote,"Dir/Report.txt","Dir/Report.txt",PlannedChanges:4,ProcessedChanges:1)};
         var vm=new HomeViewModel(new ReleasedCommandHost([p]),_ => Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions());
         vm.ApplyStatus(new(new(ApiResult.Ok),new("peer",1,["pair.get"],HostInfo.Ready,null,1),[p]),false); vm.ShowActivity(true);
         WithView(new HomeView {DataContext=vm}, view=> {
             Window.GetWindow(view).Width=440; view.UpdateLayout();
             var bar=Assert.Single(XamlSmokeTests.FindVisualChildren<ProgressBar>(view),b=>b.Name=="TransferProgress"); Assert.True(bar.IsVisible);
             var peer=System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(bar);
-            Assert.Equal("Transfer progress: Report.txt",peer.GetName());
+            Assert.Equal("1 of 4 plan items processed",peer.GetName());
             Assert.Equal(25,Assert.IsAssignableFrom<System.Windows.Automation.Provider.IRangeValueProvider>(peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.RangeValue)).Value);
             Assert.False(bar.Focusable); vm.ShowActivity(false);
             view.UpdateLayout(); Assert.False(bar.IsVisible);
+        });
+    });
+
+    /// <summary>The status card names and signs the side in the cloud by the service of the saved pair.</summary>
+    [Theory, InlineData("Light",true), InlineData("Dark",true), InlineData("Light",false), InlineData("Dark",false)]
+    public void The_status_card_names_the_service_of_the_pair(string theme,bool drive) => wpf.Run(theme, app => {
+        var pair=PairsPageTests.ServicePair(drive) with {
+            CurrentLog="log",
+            Activity=new(global::SyncShark.Core.Contracts.PairActivityKind.Delete,WriteSide:global::SyncShark.Core.Contracts.Side.Remote,WritePath:"Report.txt",PlannedChanges:4,ProcessedChanges:1) };
+        var host=new StatusPairsHost(new([pair]));
+        host.Set(pair);
+        var vm=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{},new RecordingDialogService(),new WpfUiDispatcher(),new RecordingExternalActions());
+        vm.ApplyStatus(new(new(ApiResult.Ok),new("log",ApiWire.Version,["pair.get"],HostInfo.Ready,null,1),[pair]),false);
+        vm.ShowActivity(true);
+        WithView(new HomeView {DataContext=vm,Background=(Brush)app.FindResource("Canvas")}, view=> {
+            PairsPageTests.Picture(view,$"Home-{PairsPageTests.ServiceWord(drive)}-{theme}.png");
+            var direction=FindVisualChildren<StackPanel>(view).Single(panel=>panel.Name=="Direction");
+            var source=(FrameworkElement)direction.Children[0];
+            var name=ClientText.Get(drive?ClientKey.GoogleDrive:ClientKey.Dropbox);
+            Assert.Multiple(
+                ()=>Assert.Equal(name,Assert.Single(FindVisualChildren<TextBlock>(source),text=>text.Name=="Label").Text),
+                ()=>Assert.Equal(drive?"cloud":"dropbox",Assert.Single(FindVisualChildren<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(source)).IconName),
+                ()=>Assert.Equal($"Delete ({name})",direction.ToolTip));
+            pair=pair with {Activity=new(global::SyncShark.Core.Contracts.PairActivityKind.Download)};
+            host.Set(pair);
+            vm.Refresh();
+            view.UpdateLayout();
+            var local=ClientText.Format(ClientKey.ThisDevice,DesktopText.Device);
+            Assert.Equal(ClientText.Format(ClientKey.HomeOperation,ClientText.Get(ClientKey.FilterDownload),$"{name} -> {local}"),
+                FindVisualChildren<StackPanel>(view).Single(panel=>panel.Name=="Direction").ToolTip);
+            pair=pair with {Activity=new(global::SyncShark.Core.Contracts.PairActivityKind.CheckRemote,DropboxPage:240,RepairLocalRows:1,RepairRemoteRows:2,RepairLocalComplete:true,RepairRemoteComplete:false)};
+            host.Set(pair);
+            vm.Refresh();
+            view.UpdateLayout();
+            PairsPageTests.Picture(view,$"Home-scan-{PairsPageTests.ServiceWord(drive)}-{theme}.png");
+            var sides=FindVisualChildren<Grid>(view).Where(row=>row.DataContext is HomeActivityCard {Source:not null}).ToArray();
+            Assert.Equal(["This PC",name],sides.Select(row=>FindVisualChildren<TextBlock>(row).Single(text=>text.Name=="Label").Text));
+            Assert.Equal(["computer",drive?"cloud":"dropbox"],sides.Select(row=>FindVisualChildren<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(row).Single(glyph=>glyph.Name=="Icon").IconName));
+            Assert.Equal([true,false],sides.Select(row=>FindVisualChildren<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(row).Single(glyph=>glyph.Name=="Ended").IsVisible));
+            vm.ShowActivity(false);
         });
     });
 }

@@ -54,9 +54,11 @@ internal static class DispatcherChecks
         await UnclearOutcomes();
     }
     // Dropbox has accepted the job when it asks to slow down: one pause, then the same job is asked
-    // about again, whichever of the two limits the refusal names.
+    // about again, whichever of the two limits the refusal names. The change is sent, so the wait is
+    // one to read.
     private static async Task SlowDownKeepsTheJob()
     {
+        var wrong = new List<string>();
         foreach (var reason in new[] { DropboxProtocol.TooManyRequests,
             DropboxProtocol.TooManyWriteOperations })
         {
@@ -83,10 +85,14 @@ internal static class DispatcherChecks
             }));
             var api = new DropboxApi(http, clock, SettingsParser.Load(),
                 new Loop.RepairChecks.Log(lines.Add));
+            var slot = PairActivitySlot.Current.Value = new();
             var deleting = new DropboxProvider(api, new Dispatcher(api))
                 .DeleteAsync([new("/A", "r"), new("/B", "r")], default);
             Check.Require(!deleting.IsCompleted && calls.Count == 2,
                 $"The check of a job did not pause after {reason}: {calls.Count} calls");
+            if (slot.Wait != new PairActivityInfo(PairActivityKind.WaitForDropbox,
+                RetryAtUtc: clock.GetUtcNow() + Named))
+                wrong.Add($"{reason}: {slot.Wait}");
             Check.Require(clock.AdvanceToNextTimer(), "Missing pause");
             var results = await Arrived("the end of the job", deleting);
             Check.Require(results is [{ Outcome: Outcome.Done }, { Outcome: Outcome.Permanent,
@@ -100,6 +106,7 @@ internal static class DispatcherChecks
             Check.Require(lines.Count(line => line.StartsWith("Wait\t", StringComparison.Ordinal))
                 == 1 && lines.Count == 1, "Unexpected log lines: " + string.Join("|", lines));
         }
+        Check.Require(wrong.Count == 0, "The question is told as: " + string.Join("|", wrong));
     }
     internal static readonly TimeSpan Named = TimeSpan.FromSeconds(7);
     internal static HttpResponseMessage SlowDown(string reason) =>

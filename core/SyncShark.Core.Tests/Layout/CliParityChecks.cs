@@ -37,6 +37,9 @@ public static class CliParityChecks
 
     private static async Task AccountRequests()
     {
+        Check.Require(CliSyntax.Parse(["accounts", "list"]) is {} accounts && CliSyntax.IsRead(accounts.CommandKey) &&
+            CliSyntax.Parse(["accounts", "list", "--account", "a"]) == null && await Sends(accounts, "account.list"),
+            "Expected a single read of every connected account, even without profile details");
         var google = global::SyncShark.Dropbox.Connections.GoogleService;
         var id = global::SyncShark.Dropbox.Connections.CreateGoogleId("fixture-one");
         const string file = @"C:\Parent\client.json";
@@ -55,13 +58,17 @@ public static class CliParityChecks
             JsonSerializer.Serialize(new FolderChildren(null, null, ""), ApiWire.Json) == "{\"path\":\"\"}" &&
             JsonSerializer.Serialize(new FolderCursor(null), ApiWire.Json) == "{}", "legacy request or cursor changed");
         Check.Require(JsonSerializer.SerializeToElement(new FolderChildren(null,null,"",ParentId:""),ApiWire.Json).GetProperty("parentId").GetString() == "" &&
-            JsonSerializer.SerializeToElement(new FolderCursor(null,null,id),ApiWire.Json).GetProperty("parentId").GetString() == id,
-            "root or resolved folder ID was dropped");
+            JsonSerializer.Serialize(new FolderCursor(null,null,id),ApiWire.Json) == $"{{\"parentId\":\"{id}\"}}" &&
+            JsonSerializer.SerializeToElement(new FolderCursor(null,null,id,"Plans"),ApiWire.Json).GetProperty("parentName").GetString() == "Plans",
+            "root, resolved folder ID or its name was dropped, or a reply without a name changed");
     }
 
     // Each command sends its own action's method, a preview only when it asks for one.
     private static async Task Routing(JsonElement catalog)
     {
+        Check.Require(CliSyntax.Parse(["settings", "ignores"]) is { IsPreview: true } &&
+            CliSyntax.Parse(["settings", "ignores", "--rules", "none"]) is { IsPreview: false } &&
+            CliSyntax.Parse(["ignores", "set", "--rules", "none"]) == null, "A read or missing pair could replace the global list");
         string[] api = ["dropbox","api","--account","a","--route","files/delete_v2"];
         Check.Require(CliSyntax.Parse(api) is { IsPreview:true } dry && await Sends(dry,"dropbox.api") &&
             CliSyntax.Parse([..api,"--confirm"]) is { IsPreview:false } send && await Sends(send,"dropbox.api") &&
@@ -218,7 +225,7 @@ public static class CliParityChecks
     private static CliInvocation? Invocation(JsonElement command, Dictionary<string, JsonElement> options)
     {
         string[] Candidates(JsonElement option) => option.GetProperty("key").GetString() switch {
-            OptionKeys.Days => ["1"], OptionKeys.Rules => [NoRules], OptionKeys.Character => [Colon],
+            OptionKeys.Days or OptionKeys.Gigabytes => ["1"], OptionKeys.Rules => [NoRules], OptionKeys.Character => [Colon],
             _ => option.GetProperty("values").EnumerateArray().Select(v => v.GetString()!).DefaultIfEmpty(Sample).ToArray() };
         var args = new List<string>(command.GetProperty("command").GetString()!.Split(' ')); string[] choices = [];
         foreach (var option in command.GetProperty("options").EnumerateArray().Select(k => options[k.GetString()!]))
@@ -249,6 +256,9 @@ public static class CliParityChecks
                 await PipeFrame.WriteAsync(server, ApiWire.ResultFrame(Reply(invocation, method, call, previews)), default);
             }
         }, client => new cli::SyncShark.Cli.CliExchange(client,invocation,output,error,default).Run());
+        if (method == "account.list")
+            return previews is [false] && exit.ExitCode == CliSyntax.SuccessExitCode &&
+                JsonSerializer.Deserialize<AccountInfo[]>(output.ToString(), ApiWire.Json) is [{ Id: "a" }, { Id: "b", Verified: false }];
         if (invocation.CommandKey == CommandKeys.AccountsConnect)
             return previews is [false] && exit.ExitCode == CliSyntax.SuccessExitCode && output.ToString().Trim() == Sample;
         if (invocation.CommandKey == CommandKeys.DropboxApi)
@@ -279,6 +289,10 @@ public static class CliParityChecks
             if (invocation.CommandKey == CommandKeys.RestoreNotice) Check.Require(ApiWire.Input<SetIgnored>(call.Params) is {Mute:false,Ignored:false,Notice:Sample},"Restore omitted the listed reason");
             bool preview = call.Params.TryGetProperty("preview", out var flag) && flag.GetBoolean();
             previews.Add(preview);
+            if (method == "account.list") {
+                Check.Require(ApiWire.Input<AccountList>(call.Params).Id == null, "Unexpected account filter");
+                return new(ApiResult.Ok, new[] { new AccountInfo("a"), new AccountInfo("b", Provider: CliSyntax.GoogleService, Verified: false) });
+            }
             if (invocation.CommandKey == CommandKeys.AccountsConnect) {
                 Check.Require(ApiWire.Input<ConnectAccount>(call.Params) == new ConnectAccount(invocation.Value(OptionKeys.Service),
                     invocation.Value(OptionKeys.ClientFile), invocation.Value(OptionKeys.Account)), "wrong connection frame");

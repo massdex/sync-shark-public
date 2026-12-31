@@ -74,12 +74,16 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, Func<string
         button.Click+=async (_,_)=>{
             var name=input.Text!;
             var wrong=(rename==null ? null : RenameCheck.Local(name.Trim())) ?? (ValidName(name) ? null : activity.GetString(Resource.String.picker_invalid));
-            if(wrong!=null) { field.Error=wrong; return; }
+            if(wrong!=null) {
+                LogFiles.Result(rename==null ? nameof(ClientKey.NewFolderAction) : nameof(ClientKey.Rename),ApiResult.Invalid);
+                field.Error=wrong; return;
+            }
             button.Enabled=false; dialog.SetCancelable(false); cancel.Enabled=false;
             try {
                 var error=await createChild(name);
                 if(error==null) dialog.Dismiss(); else field.Error=error;
             } catch(Exception e) when(InlineFolderLoad.Expected(e) || e is System.OperationCanceledException) {
+                if(rename!=null) LogFiles.Result(nameof(ClientKey.Rename),e is System.OperationCanceledException ? ApiResult.Cancelled : ApiResult.Failed);
                 field.Error=activity.GetString(Resource.String.request_not_completed);
             } finally { if(dialog.IsShowing) { button.Enabled=true; dialog.SetCancelable(true); cancel.Enabled=true; } }
         };

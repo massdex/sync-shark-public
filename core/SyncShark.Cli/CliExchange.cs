@@ -19,6 +19,12 @@ internal sealed class CliExchange(Stream pipe, CliInvocation cmd, TextWriter out
         {
             var host = await Discover();
             if (Key != HostStop && host.State != HostInfo.Ready) return (await NotReady(host), true);
+            if (Key == SettingsIgnores && cmd.IsPreview)
+            {
+                if (host.Settings == null) throw new CallFailed(new(ApiResult.Unavailable, Refusal: TextKey.StatusUnavailable));
+                foreach (var rule in host.Settings.Ignores) await output.WriteLineAsync(LogLine.EscapeDisplay(IgnoreRule.Format(rule)));
+                return (SuccessExitCode, true);
+            }
             return (await RunReady(), true);
         }
         catch (CallFailed failure) { return await WriteFailure(failure.Result); }

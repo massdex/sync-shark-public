@@ -116,9 +116,17 @@ internal sealed class SettingsCopy
         if (!reply.IsOk()) throw new WarningException(ScreenHost.Failure(reply));
         var name = await Task.Run(async () =>
         {
-            await using (var from = File.OpenRead(copy))
-            await using (var to = App.ContentResolver!.OpenOutputStream(target, Overwrite) ?? throw new IOException())
+            await using var from = File.OpenRead(copy);
+            try
+            {
+                await using var to = App.ContentResolver!.OpenOutputStream(target, Overwrite) ?? throw new IOException();
                 await from.CopyToAsync(to);
+            }
+            catch (Exception error) when (Refused(error))
+            {
+                LogFiles.Result(nameof(BackupSave), ApiResult.Failed, detail: RunLog.FailureTag(error));
+                throw new WarningException(App.GetString(Resource.String.backup_incomplete), error);
+            }
             return Name(target);
         });
         LogFiles.Result(nameof(ClientKey.SaveBackup), ApiResult.Ok); // The host has logged only its private copy.

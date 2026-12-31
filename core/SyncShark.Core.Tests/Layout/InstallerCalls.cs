@@ -17,7 +17,7 @@ internal static class InstallerCalls
         var owner = model.GetEnclosingSymbol(effect.SpanStart)?.ToDisplayString();
         return (owner, method.ToDisplayString()) switch
         {
-            ("SetupFileSystem.OpenAncestry(string, bool)", "System.IO.Directory.CreateDirectory(string)") =>
+            ("SetupFileSystem.OpenAncestry(string, bool, bool)", "System.IO.Directory.CreateDirectory(string)") =>
                 effect.Parent?.Parent is IfStatementSyntax guard && guard.Parent?.Parent is WhileStatementSyntax &&
                 SyntaxFactory.AreEquivalent(guard, SyntaxFactory.ParseStatement("if (create && !Exists(folder)) Directory.CreateDirectory(folder);")),
             ("SetupFileSystem.Delete()", "SetupFileSystem.MarkDeleted(bool)") =>
@@ -68,7 +68,7 @@ internal static class InstallerCalls
         bool Matches(string expression) => SyntaxFactory.AreEquivalent(call.Syntax, SyntaxFactory.ParseExpression(expression));
         return (site.ToDisplayString(), name) switch
         {
-            ("SetupFileSystem.SetupFileSystem(string, bool, bool, bool, bool)", "CreateFile") => Open(call.Syntax) && At(5, n => n == 0x02200000),
+            ("SetupFileSystem.SetupFileSystem(string, bool, bool, bool, bool, bool)", "CreateFile") => Open(call.Syntax) && At(5, n => n == 0x02200000),
             ("SetupFileSystem.Rename(string)", "SetFileInformationByHandle") => At(1, n => n == 3) &&
                 Matches("SetFileInformationByHandle(handle, FileRenameInfo, buffer, (uint)bufferSize)") &&
                 call.Syntax.Parent?.Parent is IfStatementSyntax { Parent: BlockSyntax { Statements: [.., var rename, _, var verify] } } check &&

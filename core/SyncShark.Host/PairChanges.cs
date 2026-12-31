@@ -100,6 +100,8 @@ internal sealed class PairChanges(Host host, NoticeLists notices)
         // A named notice is the one meant, also when the item was always ignored meanwhile; its file still has to be the synced one.
         var noted = p.Notice == null ? host.Store!.Pairs.VisibleNotice(p.Pair,path) : host.Store!.Pairs.Lookup(p.Pair,(_,unignored,_) => unignored(path));
         if (noted is not {} row || p.Notice != null && SavedNotice.Read(row.LastError).Reason != p.Notice || SavedNotice.KeptEntry(row.LastError) is not {} entry) return new(ApiResult.Absent);
+        if (new PathScope(pair).Range(row.Key) is { OneSide: OneSidePolicy.MatchExactly, Differs: FirstRunPolicy.LocalWins })
+            return new(ApiResult.Refused,Refusal:TextKey.KeptVersionFirstSyncPending);
         try { return await PairLoop.UseKeptAsync(pair,row,entry,host.LocalFiles,host.Store,ct) ? new(ApiResult.Ok) : new(ApiResult.Refused,Refusal:TextKey.KeptVersionGone); }
         catch (ChangedUnderneathException) { return new(ApiResult.Refused,Refusal:TextKey.KeptVersionFileChanged); }
     },ct);

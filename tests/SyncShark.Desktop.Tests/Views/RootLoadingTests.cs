@@ -43,9 +43,13 @@ public sealed class RootLoadingTests(WpfTestApp wpf)
             AssertCentered(list, list);
             reply.SetResult(new(ApiResult.Ok, notices ? new Page<ItemInfo>([], null)
                 : new ActivityPage([], new(ActivityRead.Open, new(default, default, ActivityFilter.DefaultShow, "", [], []), Positions: []), false)));
-            window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            window.UpdateLayout(); Assert.False(notices ? tray.Notices!.Reading : tray.Reading);
-            Assert.DoesNotContain(XamlSmokeTests.FindVisualChildren<ProgressBar>(list), p => p.IsVisible);
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
+                return !(notices ? tray.Notices!.Reading : tray.Reading)
+                    && !XamlSmokeTests.FindVisualChildren<ProgressBar>(list).Any(p => p.IsVisible);
+            }, TimeSpan.FromSeconds(5)));
             Assert.Null(tray.FeedError);
             Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(list), t => t.IsVisible && t.Text == ClientText.Get(notices ? ClientKey.EmptyNotices : ClientKey.ActivityNoMatch));
             FolderChangesRenderTests.PictureFile((FrameworkElement)window.Content, notices ? "Tray-Notices-empty" : "Tray-Activity-empty", theme);

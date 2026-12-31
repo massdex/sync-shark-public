@@ -54,6 +54,7 @@ public sealed class ConnectionsViewModel : ViewModelBase
     public string? SignInProgress { get; private set; }
     internal Func<Task<bool>>? EnterConnections { get; set; }
     internal Action? AllAccounts { get; set; }
+    internal string Service(string id) => facts.GetValueOrDefault(id)?.Provider ?? "";
     private bool IsGoogle(string id) => AccountRow.Google(facts.GetValueOrDefault(id));
     private DriveFolderPicker? picker;
     internal void Leave()
@@ -140,11 +141,14 @@ public sealed class ConnectionsViewModel : ViewModelBase
             facts = (id == null ? rows : facts.Values.Where(a => a.Id != id).Concat(rows.Where(a => a.Id == id))).ToDictionary(a => a.Id);
             if (picker != null && (!IsGoogle(picker.Account) || facts[picker.Account].Verified == false)) Leave();
             Names = facts.Values.Where(a => !AccountRow.Google(a)).ToDictionary(a => a.Id, AccountName.Readable);
+            var drives = facts.Values.Where(AccountRow.Google).ToArray();
+            PairNames = drives.Length == 0 ? Names : Names.Concat(drives.Select(a => KeyValuePair.Create(a.Id, AccountName.Readable(a)))).ToDictionary();
             ReadFailure = null;
         }
         catch (Exception e) when (e is not OutOfMemoryException) { ReadFailure = Report(e); return; }
         finally { OnPropertyChanged(nameof(ReadFailure)); }
         OnPropertyChanged(nameof(Names));
+        OnPropertyChanged(nameof(PairNames));
         Refresh();
     }
 
@@ -168,6 +172,10 @@ public sealed class ConnectionsViewModel : ViewModelBase
 
     /// <summary>Labels for connected file accounts, keyed by stable connection ID.</summary>
     public IReadOnlyDictionary<string,string> Names { get; private set; } = new Dictionary<string,string>();
+    /// <summary>A known account is not necessarily offered for a new pair.</summary>
+    internal bool Offered(string id) => Names.ContainsKey(id) || facts.GetValueOrDefault(id)?.Pairs == true;
+    /// <summary>Labels for all known accounts, including those not offered for a new pair.</summary>
+    public IReadOnlyDictionary<string,string> PairNames { get; private set; } = new Dictionary<string,string>();
     /// <summary>Account selectors show labels but pass IDs to commands.</summary>
     public IEnumerable<KeyValuePair<string,string>> Options => Ids.Select(id=>new KeyValuePair<string,string>(id,AccountName.Label(Names,id)));
     /// <summary>Cards in the global scope; commands receive the displayed card's ID.</summary>

@@ -35,6 +35,8 @@ internal sealed class InotifyQueue : IDisposable
     // One unresolved directory departure per queue; independent descriptors remain usable.
     private (uint Cookie, string Path)? departure;
     private int? movedWatch;
+    /// <summary>The full temporary and final path of the capitals-only rename that the app is making of a folder in this queue; null when it makes none.</summary>
+    internal (string Hop, string Final)? OwnRename { get; set; }
 
     internal InotifyQueue(string root, int bufferSize)
     {
@@ -81,7 +83,8 @@ internal sealed class InotifyQueue : IDisposable
         return true;
     }
 
-    internal bool Maps(int wd, string folder) => folders.TryGetValue(wd, out var path) && path == folder;
+    // New capitals do not make a watched folder another folder: a listing can still have the spelling from before a rename.
+    internal bool Maps(int wd, string folder) => folders.TryGetValue(wd, out var path) && (path == folder || PathNames.Same(path, folder));
 
     internal bool AwaitingDestination => departure.HasValue;
 
@@ -99,10 +102,10 @@ internal sealed class InotifyQueue : IDisposable
         }
     }
 
-    internal string? Decode(ref Span<byte> bytes, out string folder, out string? leaf, out bool arrival)
+    internal string? Decode(ref Span<byte> bytes, out string folder, out string? leaf, out bool? isFolder, out bool arrival, out bool left)
     {
         leaf = null;
-        arrival = false;
+        (isFolder, arrival, left) = (null, false, false);
         folder = string.Empty;
         // struct inotify_event: int wd; uint32_t mask, cookie, len; char name[len].
         const int word = sizeof(uint), header = 4 * word;
@@ -128,8 +131,11 @@ internal sealed class InotifyQueue : IDisposable
         if (!name.IsEmpty)
         {
             leaf = Encoding.UTF8.GetString(name[..name.IndexOf((byte)0)]);
-            arrival = (mask & DirectoryEvent) != 0 && (mask & Arrived) != 0;
-            if ((mask & DirectoryEvent) != 0) return MapMove(mask, cookie, folder, leaf) ? null : nameof(MapMove);
+            // inotify(7): a deleted file that is still open is reported under the name it had. So only its arrival says that a file has the name.
+            isFolder = (mask & DirectoryEvent) != 0 ? true : (mask & Arrived) != 0 ? false : null;
+            arrival = isFolder == true && (mask & Arrived) != 0;
+            left = (mask & MovedFrom) != 0;
+            if (isFolder == true) return MapMove(mask, cookie, folder, leaf) ? null : nameof(MapMove);
         }
         return null;
     }
@@ -150,6 +156,8 @@ internal sealed class InotifyQueue : IDisposable
         if (StageNames.IsStage(leaf) || folders.ContainsValue(path)) return false;
         // On this fd the kernel returns the existing descriptor only for the same directory inode.
         int wd = inotify_add_watch(fd, Path.Combine(root, path), WatchMask);
+        // The app's own rename can have left its temporary name before this is read. The check below takes the final name only for the same folder.
+        if (wd < 0 && OwnRename is { } own && PathNames.Same(Path.Combine(root, path), own.Hop)) wd = inotify_add_watch(fd, own.Final, WatchMask);
         if (!Maps(wd, from.Path)) return false;
         foreach (var (key, value) in folders)
             if (PathNames.IsSelfOrUnderKey(value, from.Path))

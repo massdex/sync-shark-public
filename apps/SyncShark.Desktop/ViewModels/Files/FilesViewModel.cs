@@ -63,7 +63,7 @@ public sealed partial class FilesViewModel : ViewModelBase
     public bool ShowDeleted { get => showDeleted; set {
         if (!SetProperty(ref showDeleted, value)) return;
         Pressed(nameof(ClientKey.FilesShowDeleted), value.ToString());
-        Reset();
+        ResetListing();
     } }
 
     /// <summary>Whether the current location permits folder creation.</summary>
@@ -203,6 +203,12 @@ public sealed partial class FilesViewModel : ViewModelBase
 
     private void Reset()
     {
+        OnPropertyChanged(nameof(Crumbs));
+        ResetListing();
+    }
+
+    private void ResetListing()
+    {
         cursor = null;
         complete = false;
         rows.Clear();
@@ -215,7 +221,7 @@ public sealed partial class FilesViewModel : ViewModelBase
     private void ChangedLocation()
     {
         RefreshActions();
-        foreach (var name in new[] { nameof(Current), nameof(All), nameof(CanBrowse), nameof(CanCreate), nameof(SearchLabel), nameof(NeedsConnection), nameof(Crumbs),
+        foreach (var name in new[] { nameof(Current), nameof(All), nameof(CanBrowse), nameof(CanCreate), nameof(SearchLabel), nameof(NeedsConnection),
             nameof(Searching), nameof(FilterActive), nameof(SearchCaption), nameof(BackTip), nameof(ForwardTip) }) OnPropertyChanged(name);
         NewFolder.RaiseCanExecuteChanged();
         Back.RaiseCanExecuteChanged();

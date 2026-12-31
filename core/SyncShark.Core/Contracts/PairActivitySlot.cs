@@ -1,7 +1,7 @@
 namespace SyncShark.Core.Contracts;
 
 /// <summary>Holds one pair's bounded live activity facts; callers synchronize access on the slot.</summary>
-public sealed partial class PairActivitySlot(Action? statusChanged = null)
+public sealed partial class PairActivitySlot(Action? statusChanged = null, PairActivityInfo? attempt = null)
 {
     /// <summary>The slot associated with the current asynchronous flow, if any.</summary>
     public static AsyncLocal<PairActivitySlot?> Current { get; } = new();
@@ -57,38 +57,77 @@ public sealed partial class PairActivitySlot(Action? statusChanged = null)
     private bool announce;
     private string? shownPath;
     private PairActivityKind shownKind;
+    private TextKey? itemReason, shownReason;
     internal ItemLease At(PairActivityKind kind,string path) {
         lock(this) {
             if(ItemPath!=null && kind is PairActivityKind.ReadLocal or PairActivityKind.CheckRemote && ItemKind is PairActivityKind.Compare or PairActivityKind.Record) return default;
             var before=announce ? Select(out _) : default; ItemKind=kind; ItemPath=path;
-            if(announce && before!=Select(out _)) { announce=false; shownKind=kind; shownPath=path; statusChanged?.Invoke(); }
+            itemReason=null;
+            if(announce && before!=Select(out _)) {
+                announce=false;
+                shownKind=kind;
+                shownPath=path;
+                shownReason=null;
+                statusChanged?.Invoke();
+            }
             return new(this,kind,path);
         }
     }
     internal readonly struct ItemLease(PairActivitySlot slot,PairActivityKind kind,string path) : IDisposable {
+        // Says why this item is named, in the lease and in its shown copy; it wakes nobody.
+        internal void Explain(TextKey? reason) {
+            lock(slot) {
+                if(ReferenceEquals(slot.ItemPath,path)) slot.itemReason=reason;
+                if(ReferenceEquals(slot.shownPath,path)) slot.shownReason=reason;
+            }
+        }
         public void Dispose() {
             if(slot!=null) lock(slot) if(slot.ItemKind==kind && ReferenceEquals(slot.ItemPath,path)) slot.ItemPath=null;
         }
     }
     /// <summary>The current engine phase, also tracked while a foreground operation is visible.</summary>
-    public PairActivityInfo? Phase { get => phase; set => SetFact(ref phase,value); }
+    public PairActivityInfo? Phase
+    {
+        get => phase;
+        set {
+            lock(this) {
+                var before=Select(out _);
+                phase=value;
+                if(value?.Kind==PairActivityKind.Idle) attempt=null; // Nothing waits any more.
+                Publish(before);
+            }
+        }
+    }
     /// <summary>The current wait, retained while higher-priority activity is visible.</summary>
     public PairActivityInfo? Wait { get => wait; set => SetFact(ref wait,value); }
-    internal void SetPhase(PairActivityKind kind, int? count=null, DateTimeOffset? due=null, Side? read=null, string? reason=null,string? path=null) {
-        Phase=new(kind,read,ReadPath:path,ItemCount:count,RetryAtUtc:due,WaitReason:reason);
+    internal void SetPhase(PairActivityKind kind, long? count=null, DateTimeOffset? due=null, Side? read=null, string? reason=null,string? path=null) {
+        lock (this)
+        {
+            var done = Phase?.ProcessedChanges;
+            var total = Phase?.PlannedChanges;
+            if (kind == PairActivityKind.Apply)
+            {
+                done ??= 0;
+                if (total is { } known) total = Math.Max(known, done.Value + (count ?? 0));
+            }
+            else if (kind is not (PairActivityKind.Compare or PairActivityKind.WaitForObservations)) done = total = null;
+            // During Apply the last ordinal is the floor even if a slower read began in an earlier turn.
+            Phase = new(kind, read, ReadPath: path, ItemCount: kind == PairActivityKind.Apply ? done + count : count, RetryAtUtc: due, WaitReason: reason,
+                PlannedChanges: total, ProcessedChanges: done);
+        }
     }
     private int journalItems;
     /// <summary>Item count reported for the local journal read.</summary>
     public int JournalItems { get=>journalItems; set=>SetFact(ref journalItems,value); }
-    private long repairItems;
-    /// <summary>Item count reported for the local Repair walk.</summary>
-    public long RepairItems { get=>repairItems; set=>SetFact(ref repairItems,value); }
     private int listingOrdinal;
     /// <summary>One-based page number during an active remote listing.</summary>
     public int ListingOrdinal { get=>listingOrdinal; set=>SetFact(ref listingOrdinal,value); }
-    private string? repairFolder;
+    /// <summary>The folder and the Repair facts of the running attempt; after its end only its start.</summary>
+    public PairActivityInfo? Attempt { get=>attempt; set=>SetFact(ref attempt,value); }
     /// <summary>The folder currently being repaired, or null outside that repair.</summary>
-    public string? RepairFolder { get=>repairFolder; set=>SetFact(ref repairFolder,value); }
+    public string? RepairFolder => attempt?.RepairFolder;
+    /// <summary>Changes a fact of the running attempt without a wake: the page or the end that follows tells it.</summary>
+    internal void Note(Func<PairActivityInfo,PairActivityInfo> change) { lock(this) attempt=change(attempt!); }
     private long localReads;
     /// <summary>Number of active local readers; update compound counts under the slot lock.</summary>
     public long LocalReadToken { get=>localReads; set=>SetFact(ref localReads,value); }

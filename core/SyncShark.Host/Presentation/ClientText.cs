@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Contracts;
 
@@ -26,13 +27,15 @@ public static class ClientText
     public static IReadOnlyDictionary<string, string> Strings { get; } = Load();
 
     /// <summary>The wording for one key, or the key itself when it is missing.</summary>
-    public static string Get(string key)
-    {
-        return Strings.TryGetValue(key, out var value) ? value : key;
-    }
+    public static string Get(string key) => Strings.TryGetValue(key, out var value) ? WithService(value, ClientKey.Dropbox) : key;
 
     /// <summary>The wording for one typed key.</summary>
-    public static string Get(ClientKey key) => Strings[key.ToString()];
+    public static string Get(ClientKey key, ClientKey service = ClientKey.Dropbox) => WithService(Strings[key.ToString()], service);
+
+    // Resolve only the template, never a path or other value the caller inserts into it.
+    private static string WithService(string text, ClientKey service) => text.Contains(ServicePlace, StringComparison.Ordinal)
+        ? text.Replace(ServicePlace, Strings[service.ToString()], StringComparison.Ordinal) : text;
+    private const string ServicePlace = "{Service}";
 
     /// <summary>The wording for one key with its arguments formatted.</summary>
     public static string Format(string key, params object?[] arguments)
@@ -81,7 +84,9 @@ public static class ClientText
     public static string BackupLine(string account, DrivePreference drive) => Format(ClientKey.BackupDrive, account, drive.Letter, drive.Title);
 
     /// <summary>A pair that a saved copy holds, for the question before a restore.</summary>
-    public static string BackupLine(string account, PairDef pair) => Format(ClientKey.BackupPair, pair.Name, pair.LocalRoot, account, pair.RemoteRoot);
+    public static string BackupLine(string account, PairDef pair) => Service(pair) == ClientKey.GoogleDrive
+        ? Format(ClientKey.BackupDrivePair, pair.Name, pair.LocalRoot, account, Format(ClientKey.DeviceDetail, Get(ClientKey.GoogleDrive), pair.RemoteRootId))
+        : Format(ClientKey.BackupPair, pair.Name, pair.LocalRoot, account, pair.RemoteRoot);
 
     private static IReadOnlyDictionary<string, string> Load()
     {
@@ -107,8 +112,11 @@ public static class ClientText
         return values;
     }
 
+    /// <summary>The service that a saved pair syncs with, as the key of its name.</summary>
+    public static ClientKey Service(PairDef pair) => pair.Provider==CliSyntax.GoogleService?ClientKey.GoogleDrive:ClientKey.Dropbox;
+
     /// <summary>The name of one side of a pair; <paramref name="localName"/> is the client's word for its own side.</summary>
-    public static string SideName(Side? side, string localName) => side==Side.Local?localName:Get(ClientKey.Dropbox);
+    public static string SideName(Side? side, string localName, ClientKey service=ClientKey.Dropbox) => side==Side.Local?localName:Get(service);
 
     /// <summary>A byte count in decimal units.</summary>
     public static string FormatSize(ulong bytes)

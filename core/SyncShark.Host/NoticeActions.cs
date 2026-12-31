@@ -30,11 +30,13 @@ internal static class NoticeActions
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>A hidden notice offers Restore only; a bound refused version, which only an item row carries, adds Permanently delete, and a
-    /// kept version, which only an item row names, adds its use. Items that share one name wait for a rename in Google Drive.</summary>
-    internal static string[] For(string reason, bool hidden, string? version, bool kept = false, bool item = false, bool shared = false) {
+    /// kept version, which only an item row names, adds its use. A Google Drive pair takes no writes, so of two waiting versions it does not
+    /// offer this PC's, and its names must be corrected in Drive.</summary>
+    internal static string[] For(PairDef pair, string reason, bool hidden, string? version, bool kept = false, bool item = false) {
         if (Eligible(Restore, hidden, version)) return [Restore];
-        if (reason == nameof(TextKey.FailChooseVersion)) return item ? [ChooseDevice, ChooseDropbox, Ignore] : [Ignore];
-        var actions = shared ? IgnoreOnly : Table.GetValueOrDefault(reason, Default);
+        var drive = pair.Provider == PairDef.GoogleDrive;
+        if (reason == nameof(TextKey.FailChooseVersion)) return item ? drive ? [ChooseDropbox, Ignore] : [ChooseDevice, ChooseDropbox, Ignore] : [Ignore];
+        var actions = reason == nameof(TextKey.FailNameForbidden) && drive ? IgnoreOnly : Table.GetValueOrDefault(reason, Default);
         if (kept) actions = [NoticeOffer.UseThisVersion, .. actions];
         return Eligible(NoticeOffer.DeleteRefusedVersion, hidden, version) ? [.. actions, NoticeOffer.DeleteRefusedVersion] : [.. actions];
     }

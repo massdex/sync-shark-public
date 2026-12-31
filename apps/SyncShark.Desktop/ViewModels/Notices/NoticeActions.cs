@@ -42,10 +42,11 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
         }
         view.Done = null; var shown = view.SelectedPairId;
         if (Target(parameter) is not {} target || send(target) is not {} pending) return;
+        var service = word == NoticeOffer.UseThisVersion && Pair(target.PairId) is {} owner ? ClientText.Service(owner) : ClientKey.Dropbox;
         var reply = await pending;
         Tell(clicked,Failure(target.PairName,reply));
         // Only where it was clicked: another selection has its own number of notices.
-        if (reply.IsOk() && word == NoticeOffer.UseThisVersion && shown != null && shown == view.SelectedPairId) view.Done = (shown,ClientText.Format(ClientKey.ThisVersionUsed,Text.DesktopText.Device,Text.DesktopText.Bin));
+        if (reply.IsOk() && word == NoticeOffer.UseThisVersion && shown != null && shown == view.SelectedPairId) view.Done = (shown,string.Format(ClientText.Get(ClientKey.ThisVersionUsed, service),Text.DesktopText.Device,Text.DesktopText.Bin));
         // The host's change signal reads the list again when the pair's number of notices changed. Retry and the end of Always ignore can leave it.
         if (reply.IsOk() && (word == NoticeOffer.Retry || target.Item.Code == global::SyncShark.Core.Contracts.Text.MutedItemCode)) view.Refresh();
     }, parameter => parameter is NoticeChoices ? set && SetAllows(word) : RowAllows(parameter,word));
@@ -176,8 +177,8 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
     internal AsyncRelayCommand Roots(bool reset) => Bind(async (parameter,clicked) =>
     {
         if (Target(parameter) is not {} t || Pair(t.PairId) is not {} pair) return;
-        var choices = reset ? new SyncChoices() : null;
-        var reply = await ConfirmRequest.AskRoots(dialogs, clicked.Host, pair, choices, download => clicked.Host.Call(HostMethods.PairAcceptRoots,
+        var choices = reset ? new SyncChoices { Service = ClientText.Service(pair) } : null;
+        var reply = await ConfirmRequest.AskRoots(dialogs, clicked.Host, PairFolders.Named(pair, view.AccountNames), choices, download => clicked.Host.Call(HostMethods.PairAcceptRoots,
             AcceptRoots.For(pair,choices?.DiffersValue,choices?.OneSide.Value) with { Download = download }), fromNotice: true);
         if (reply.Status != ApiResult.Cancelled) Tell(clicked,Failure(t.PairName,reply));
     }, parameter => !Applying && view.Offers == null && Target(parameter) is {} t && NoticeFilter.OffersRootChoices(t.Item,t.Hidden));
@@ -186,8 +187,10 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
     internal AsyncRelayCommand Folder(string word, FolderChangeRow.Option from, FolderChangeRow.Option to) => Bind(async (parameter,clicked) =>
     {
         view.Done = null;
-        if (Target(parameter) is not {} t || await FolderSave.Confirm(clicked.Host, dialogs, t.PairId, [new(t.Item.Path!, from, to)], t.Item.Code,
-            mapping: Pair(t.PairId)) is not {} reply) return;
+        if (Target(parameter) is not {} t) return;
+        var pair = Pair(t.PairId);
+        var choices = new SyncChoices { Rejoin = true, Service = pair == null ? ClientKey.Dropbox : ClientText.Service(pair) };
+        if (await FolderSave.Confirm(clicked.Host, dialogs, t.PairId, [new(t.Item.Path!, from, to, choices)], t.Item.Code, mapping: pair) is not {} reply) return;
         var refused = Result(t.PairName, reply, rename: false);
         Tell(clicked, refused);
         if (reply.IsOk() && refused != null) view.Refresh();

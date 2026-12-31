@@ -36,8 +36,12 @@ internal static class PairCardTests
         await NewFromPair(runner,main,fixture);
         await PauseChoices(runner,main,fixture,other);
         await Countdown(runner,main);
+        await FirstSyncCard(runner,main);
+        await BusyLines(runner,main);
+        await RunningTime(runner,main);
         await FirstSyncNote(runner,main,fixture);
         await UnreadWork(runner,main);
+        await UploadCount(runner,main);
         await LateReason(runner,main);
         await FullPhone(runner,main);
         await AccountNames(runner,main,fixture);
@@ -266,8 +270,8 @@ internal static class PairCardTests
             }
         } finally { runner.RunOnMainSync(()=>holder.RemoveView(list)); }
     }
-    /// <summary>The menu entry opens a new pair with the name, the folders and the account of its pair, also when another account comes first, and without its rules. Nothing is saved before Save.
-    /// Would notice an entry that opens another pair or the pair itself, a page that loses a folder or takes the first account, rules that come along, and an entry that already creates the pair.</summary>
+    /// <summary>The menu entry opens a new pair with the name, the folders and the account of its pair, also when another account comes first, and without any rule of its own. Nothing is saved before Save.
+    /// Would notice an entry that opens another pair or the pair itself, a page that loses a folder or takes the first account, rules that come along, a default rule that is copied into the new pair, and an entry that already creates the pair.</summary>
     private static async Task NewFromPair(Instrumentation runner,Main main,TestHost fixture)
     {
         const string rule="FileName:copied-rule",left="left-out"; string root=fixture.Disk.State,readRoot=root; var connections=new Connections();
@@ -294,8 +298,7 @@ internal static class PairCardTests
                     Check.Require(create.Enabled && create.Text==ClientText.Get(ClientKey.CreatePair),"The page does not offer to create the pair: "+create.Text);
                     page.FindViewById<Google.Android.Material.Tabs.TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(1)!.Select();
                     var words=UiWait.Tree(page.Page).OfType<TextView>().Select(v=>v.Text).ToArray();
-                    Check.Require(IgnoreRule.Defaults.All(own=>words.Contains(IgnoreRule.Format(own))) && !words.Contains(rule),"The default ignore rules are missing, or those of the other pair came along");
-                    FolderSettingsTests.ReservedRuleLast(page);
+                    var own=FolderSettingsTests.RulesOnPage(page); Check.Require(own=="" && !words.Contains(rule) && !words.Contains(from.Rules.Ignores.Single().Value),"The new pair has rules of its own, or those of the other pair came along: "+own);
                 });
                 var pairs=await StageLimit.Run("the pairs before Save",token=>main.Host.Rows<PairInfo>("pair.list",after=>new PageFrom(after,DefinitionOnly:true)).WaitAsync(token));
                 Check.Require(pairs.Select(p=>p.Definition.Id).ToHashSet().SetEquals(["pair","second",id]) && pairs.Count==3,"The entry saved a pair before Save");
@@ -322,14 +325,13 @@ internal static class PairCardTests
         await UiWait.Rendered(runner,main,()=>main.HasWindowFocus,"the pause question closes");
         Check.Require(!fixture.Definition(other).Rules.Paused,"Cancel paused the pair");
     }
-    /// <summary>The seconds of a wait go down on Home without a request, end with the wait, and stop when Home is left or its text is scrolled away; a wait that ended out of sight shows no seconds afterwards. A change of the tab is one line in the log, a tap on the open tab none.</summary>
+    /// <summary>The seconds of a wait go down on Home without a request, end with the wait, and stop when Home is left or its text is scrolled away; a wait that ended out of sight shows no seconds afterwards. They go on also when the text comes into view only because the pairs above became lower. A change of the tab is one line in the log, a tap on the open tab none.</summary>
     private static async Task Countdown(Instrumentation runner,Main main)
     {
         var live=main.Pairs[0]; int requests=0;
-        PairInfo Waiting(TimeSpan left)=>live with {Definition=live.Definition with {Rules=live.Definition.Rules with {Paused=false},LastError=null},Running=true,Phase=null,Notices=0,ProblemText=null,
-            CurrentLog="run",Activity=new(PairActivityKind.WaitForRetry,RetryAtUtc:DateTimeOffset.UtcNow+left)};
+        PairInfo Waiting(TimeSpan left)=>Busy(live,new(PairActivityKind.WaitForRetry,RetryAtUtc:DateTimeOffset.UtcNow+left));
         TextView? Fact()=>main.Page.FindViewById<TextView>(Resource.Id.home_fact);
-        bool Counts()=>Fact() is {IsShown:true} fact && fact.Text!.Contains("Retry in ",StringComparison.Ordinal);
+        bool Counts()=>Fact() is {IsShown:true} fact && fact.Text!.Contains("Retrying in ",StringComparison.Ordinal);
         var lines=UpdateCheckTests.Results(LogFiles.Navigate);
         try {
             runner.RunOnMainSync(()=>{main.Navigation.SelectedItemId=Resource.Id.tab_home;main.SelectPeer(Resource.Id.tab_home);});
@@ -363,7 +365,243 @@ internal static class PairCardTests
                 await UiWait.Rendered(runner,main,()=>!Counts(),"no old seconds come back");
                 runner.RunOnMainSync(()=>main.Page.SetMinimumHeight(0));
             });
+            PairInfo Named(string name,PairInfo row)=>row with {Definition=row.Definition with {Id=name,Name=name}};
+            var below=Named("c",Waiting(TimeSpan.FromMinutes(10)));
+            PairInfo[] Above(PairActivityInfo work)=>[Named("a",Busy(live,work)),Named("b",Busy(live,work)),below];
+            TextView? Lowest()=>main.Page.FindViewById<ViewGroup>(Resource.Id.home_pairs)?.GetChildAt(2)?.FindViewById<TextView>(Resource.Id.home_fact);
+            bool InView() { using var place=new global::Android.Graphics.Rect(); return Lowest() is {IsShown:true} text && text.GetGlobalVisibleRect(place); }
+            await Serve(runner,Above(Reading()),null,async()=>{
+                await UiWait.Rendered(runner,main,()=>main.Pairs.Count==3,"two scans and a wait");
+                await ShowHome(runner,main,ClientText.Get(ClientKey.AllPairs));
+                await UiWait.Rendered(runner,main,()=>Lowest()?.Text!.Contains("Retrying in ",StringComparison.Ordinal)==true && !main.Page.IsLayoutRequested,"the wait below two scans");
+                runner.RunOnMainSync(()=>Check.Require(!InView(),"The wait is in view beside two scans"));
+                // The files that follow have no time of their own, so that only the wait can go on.
+                await Serve(runner,Above(new(PairActivityKind.Download,Side.Remote,Side.Local,ItemCount:3)),null,async()=>{
+                    await UiWait.Rendered(runner,main,()=>main.Pairs[0].Activity?.Kind==PairActivityKind.Download && InView() && !main.Page.IsLayoutRequested,"the wait comes into view as the scans end");
+                    string first="";
+                    runner.RunOnMainSync(()=>{Check.Require(main.Page.FindViewById(Resource.Id.home_viewport)!.ScrollY==0,"The card was scrolled");first=Lowest()!.Text!;});
+                    await UiWait.Rendered(runner,main,()=>InView() && Lowest()!.Text!=first,"the seconds go down after the new layout");
+                });
+            });
         } finally { await FixturePairs(runner,main); }
+    }
+    /// <summary>A pair that works on this activity, without a notice or a fault.</summary>
+    internal static PairInfo Busy(PairInfo live,PairActivityInfo activity)=>live with {Definition=live.Definition with {Rules=live.Definition.Rules with {Paused=false},LastError=null},Running=true,Phase=null,Notices=0,ProblemText=null,
+        CurrentLog="run",Activity=activity};
+    /// <summary>A first sync that reads both sides, begun an hour, twelve minutes and some seconds ago, so that its time stands still while it is looked at.</summary>
+    internal static PairActivityInfo Reading()=>new(PairActivityKind.ReadBoth,DropboxPage:1590,RepairLocalRows:212400,RepairRemoteRows:1204000,RepairStartedAtUtc:DateTimeOffset.UtcNow-new TimeSpan(1,12,5),RepairFirstSync:true);
+    private static async Task ShowHome(Instrumentation runner,Main main,string scope)
+    {
+        View? Picker()=>main.Page.FindViewById(Resource.Id.home_pair_picker);
+        runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_home);
+        await UiWait.Rendered(runner,main,()=>Picker()?.IsShown==true,"Home has its pairs");
+        bool other=false; runner.RunOnMainSync(()=>other=Picker()!.TooltipText!=scope);
+        if(other) ShellNavigationTests.Pick(runner,Picker,scope);
+    }
+    // The sides of a form that are seen, with their words, numbers and signs as they stand on the screen. The spoken sentence of each is the same.
+    private static string[] Sides(Main main,View form,string step)
+    {
+        using var phone=ActivityIcon.Sign(main,GlyphPaths.Phone);
+        var sides=new[]{Resource.Id.home_side_local,Resource.Id.home_side_remote,Resource.Id.home_side_both}.Select(id=>form.FindViewById(id)!).ToArray();
+        return [..sides.Select((side,at)=>(side,at)).Where(x=>x.side.Visibility==ViewStates.Visible).Select(x=>{
+            var words=x.side.FindViewById<TextView>(Resource.Id.home_side_words)!; var found=x.side.FindViewById<TextView>(Resource.Id.home_side_found)!;
+            var sign=x.side.FindViewById<ImageView>(Resource.Id.home_side_sign)!.Drawable;
+            bool number=found.Visibility==ViewStates.Visible,done=x.side.FindViewById<ImageView>(Resource.Id.home_side_complete)!.Drawable!=null;
+            var seen=words.Text+(number?" · "+found.Text:"");
+            Check.Require(words.Visibility==ViewStates.Visible && x.side.ContentDescription==seen && x.side.ScreenReaderFocusable,"What is said of a side is not what is seen: "+step+": "+seen+" / "+x.side.ContentDescription);
+            Check.Require(new[]{words,found}.Where(v=>v.Visibility==ViewStates.Visible).All(VisualHome.Fits),"A side is cut off: "+step+": "+seen);
+            Check.Require((sign!=null)==number && (sign is global::Android.Graphics.Drawables.BitmapDrawable image && phone.Bitmap!.SameAs(image.Bitmap))==(x.at==0) && (sign is global::Android.Graphics.Drawables.ShapeDrawable)==(x.at==1),"The sign of a side: "+step+": "+seen);
+            Check.Require(done==(number && !seen.EndsWith("so far",StringComparison.Ordinal)),"The sign of a complete side: "+step+": "+seen);
+            return seen;
+        })];
+    }
+    /// <summary>A chosen pair in a first sync or a Repair says for each side what is done and what was found, with a sign once the side is complete, then the comparison and the step. The time stands beside the name, whole and in view before any scrolling, also in a wait and while files are copied, and is read out with the name.
+    /// Would notice a side, a number, a sign or the time that is missing, a title taken from the pair's definition instead of the card, a time below the sides, and a side that is not read out as one sentence.</summary>
+    private static async Task FirstSyncCard(Instrumentation runner,Main main)
+    {
+        var live=main.Pairs[0]; var reading=Reading(); const string time="Running for 1 h 12 min";
+        const string phone="This Phone: Reading files · 212,400 found so far",phoneRead="This Phone: Files read · 251,300 found",dropbox="Dropbox: Reading the file list · 1,204,000 found so far",dropboxRead="Dropbox: File list read · 1,463,000 found";
+        const string page="Step 1 of 2. Dropbox page 1,590, total not known yet.";
+        var one=reading with {RepairLocalRows=251300,RepairLocalComplete=true};
+        var compare=one with {Kind=PairActivityKind.Compare,RepairRemoteRows=1463000,RepairRemoteComplete=true};
+        var folder=reading with {RepairFirstSync=null,RepairFolder="Projects/Garden",DropboxPage=null};
+        (string Step,PairActivityInfo Activity,string Title,string[] Sides,string? Fact)[] cases=[
+            ("both sides are read",reading,"First Sync",[phone,dropbox],page),
+            ("this phone is complete",one,"First Sync",[phoneRead,dropbox],page),
+            ("the comparison",compare,"First Sync",[phoneRead,dropboxRead,"Comparing both sides"],"Step 2 of 2"),
+            ("a Repair of the pair",reading with {RepairFirstSync=null,RepairFolder=live.Definition.LocalRoot},"Repair",[phone,dropbox],page),
+            ("a Repair of one folder",folder,"Repair: Projects/Garden",[phone,dropbox],"Step 1 of 2. Total not known yet."),
+            ("a wait while both sides are read",reading with {Kind=PairActivityKind.WaitForDropbox,RetryAtUtc=DateTimeOffset.UtcNow.AddHours(1)},"Waiting to retry",[phone,dropbox],null),
+            ("files are copied",new(PairActivityKind.Download,Side.Remote,Side.Local,ItemCount:3,PlannedChanges:251000,ProcessedChanges:2140,RepairStartedAtUtc:reading.RepairStartedAtUtc),"Downloading 3 files",[],"Now: Dropbox → This Phone · 2,140 of 251,000"),
+            ("files are copied without a known total",new(PairActivityKind.Download,Side.Remote,Side.Local,ItemCount:3,RepairStartedAtUtc:reading.RepairStartedAtUtc),"Downloading 3 files",[],"Now: Dropbox → This Phone"),
+            ("one file is stuck",new(PairActivityKind.WaitForRetry,ReadPath:live.Definition.LocalRoot+"/Projects/plan.txt",WaitReason:"told by its notice") {IsFolder=false},"Waiting to retry",[],"plan.txt"),
+            ("a wait of the whole pair",new(PairActivityKind.WaitForRetry,WaitReason:"The folder cannot be read") {IsFolder=true},"Waiting to retry",[],"The folder cannot be read")];
+        try {
+            foreach(var (step,shown,title,expected,text) in cases) {
+                // Begun anew for each case, so that no minute ends on the way.
+                var activity=shown.RepairStartedAtUtc==null?shown:shown with {RepairStartedAtUtc=Reading().RepairStartedAtUtc}; var row=Busy(live,activity);
+                await Serve(runner,[row],null,async()=>{
+                    await UiWait.Rendered(runner,main,()=>main.Pairs is [{} only] && only.Activity==activity,step);
+                    await ShowHome(runner,main,live.Definition.Name);
+                    await UiWait.Rendered(runner,main,()=>main.Page.FindViewById<TextView>(Resource.Id.home_headline)?.Text==title && !main.Page.IsLayoutRequested,"the title: "+step);
+                    runner.RunOnMainSync(()=>{
+                        var said=Sides(main,main.Page.FindViewById(Resource.Id.home_pair)!,step); var fact=main.Page.FindViewById<TextView>(Resource.Id.home_fact)!;
+                        Check.Require(said.SequenceEqual(expected),step+": "+string.Join(" | ",said));
+                        Check.Require(fact.ContentDescription==fact.Text && main.Page.FindViewById(Resource.Id.home_line_head)!.Visibility==ViewStates.Gone && main.Page.FindViewById(Resource.Id.home_line_time)!.Visibility==ViewStates.Gone,"Something of the chosen pair is there twice: "+step);
+                        Check.Require(text!=null?fact.Text==text:fact.Text!.StartsWith("Waiting to read from Dropbox\nRetrying in ",StringComparison.Ordinal) && !fact.Text.Contains("Running for ",StringComparison.Ordinal),step+": "+fact.Text);
+                        var running=main.Page.FindViewById<TextView>(Resource.Id.home_running)!; var name=main.Page.FindViewById<TextView>(Resource.Id.home_pair_name)!; bool timed=activity.RepairStartedAtUtc!=null;
+                        Check.Require(running.IsShown==timed && name.ContentDescription==(timed?live.Definition.Name+" · "+time:live.Definition.Name),"The time and the sentence of the name: "+step+": "+name.ContentDescription);
+                        Check.Require(!timed || running.Text==time && running.LineCount==1 && VisualHome.Fits(running) && name.Right<=running.Left && main.Page.FindViewById(Resource.Id.home_viewport)!.ScrollY==0 && VisualHome.Whole(running),"The time is not whole and in view before any scrolling: "+step);
+                        Check.Require((main.Page.FindViewById(Resource.Id.home_line_progress)!.Visibility==ViewStates.Visible)==(activity.PlannedChanges!=null),"A bar only for a known total: "+step);
+                        Check.Require(new[]{fact,name,running}.All(v=>v.AccessibilityLiveRegion==AccessibilityLiveRegion.None) && running.ImportantForAccessibility==ImportantForAccessibility.No,"The time is read out by itself");
+                    });
+                });
+            }
+        } finally { await FixturePairs(runner,main); }
+    }
+    /// <summary>With All Pairs each busy pair shows what a chosen one shows: the direction with its signs, the action, its name on the right, the sides, the step, the count or the reason, the time, and a bar only for a known total. A download and an upload run side by side, each with its own direction. A pair at rest keeps its name and its word. Three pairs that transfer files are in view before any scrolling.
+    /// Would notice a line that says less than the chosen pair, a name that does not stand on the right of the action, a part that is seen and not said, a card as high as three pairs at rest, a line that is painted anew for something unseen, and a sign that is drawn again.</summary>
+    private static async Task BusyLines(Instrumentation runner,Main main)
+    {
+        const string time="Running for 1 h 12 min",page="Step 1 of 2. Dropbox page 1,590, total not known yet.",untouched="untouched"; var reading=Reading();
+        PairInfo Named(string name,PairActivityInfo activity) { var row=Busy(main.Pairs[0],activity); return row with {Definition=row.Definition with {Id=name,Name=name}}; }
+        var copying=new PairActivityInfo(PairActivityKind.Download,Side.Remote,Side.Local,ItemCount:3,PlannedChanges:400,ProcessedChanges:100,RepairStartedAtUtc:reading.RepairStartedAtUtc);
+        PairInfo[] mixed=[Named("a",copying),Named("ab",new(PairActivityKind.Upload,Side.Local,Side.Remote,ItemCount:2)),Named("b",reading with {RepairLocalRows=251300,RepairLocalComplete=true}),
+            Named("c",new(PairActivityKind.WaitForRetry,ReadPath:main.Pairs[0].Definition.LocalRoot+"/Projects/plan.txt",WaitReason:"told by its notice") {IsFolder=false}),Named("d",new(PairActivityKind.Idle))];
+        (string Said,string Action,string[] Sides,string Fact,string? Time)[] expected=[
+            ("Now: Dropbox → This Phone · Downloading 3 files · a","Downloading 3 files",[],"100 of 400",time),
+            ("Now: This Phone → Dropbox · Uploading 2 files · ab","Uploading 2 files",[],"",null),
+            ("First Sync · b","First Sync",["This Phone: Files read · 251,300 found","Dropbox: Reading the file list · 1,204,000 found so far"],page,time),
+            ("Waiting to retry · c","Waiting to retry",[],"plan.txt",null)];
+        ViewGroup? Column()=>main.Page.FindViewById<ViewGroup>(Resource.Id.home_pairs);
+        View[] Lines()=>[..Enumerable.Range(0,Column()!.ChildCount).Select(i=>Column()!.GetChildAt(i)!)];
+        Func<bool> Shows(PairInfo[] rows)=>()=>main.Pairs.Select(p=>p.Activity).SequenceEqual(rows.Select(p=>p.Activity)) && Column() is {IsShown:true} column && column.ChildCount==rows.Length && !main.Page.IsLayoutRequested;
+        static bool Seen(View line,int id)=>line.FindViewById(id)!.Visibility==ViewStates.Visible;
+        static string Words(View line,int id)=>line.FindViewById<TextView>(id)!.Text!;
+        try {
+            await Serve(runner,mixed,null,async()=>{
+                await UiWait.Rendered(runner,main,()=>main.Pairs.Count==mixed.Length,"the busy pairs");
+                await ShowHome(runner,main,ClientText.Get(ClientKey.AllPairs));
+                await UiWait.Rendered(runner,main,Shows(mixed),"a line for each pair");
+                var signs=new global::Android.Graphics.Drawables.Drawable?[2];
+                runner.RunOnMainSync(()=>{
+                    var lines=Lines();
+                    foreach(var (line,(said,action,sides,fact,passed)) in lines.Zip(expected)) {
+                        var name=line.FindViewById(Resource.Id.home_line_pair_name)!; var title=line.FindViewById<TextView>(Resource.Id.home_line_name)!;
+                        Check.Require(line.FindViewById(Resource.Id.home_line_head)!.ContentDescription==said,"Said: "+line.FindViewById(Resource.Id.home_line_head)!.ContentDescription);
+                        Check.Require(title.Text==action && VisualHome.Fits(title) && Seen(line,Resource.Id.home_line_pair_name) && said.EndsWith(" · "+Words(line,Resource.Id.home_line_pair_name),StringComparison.Ordinal) &&
+                            title.Right<=name.Left && name.Right==((View)name.Parent!).Width && !Seen(line,Resource.Id.home_line_word) && !Seen(line,Resource.Id.home_pair_name),"The action and the pair on its right: "+said);
+                        Check.Require(Sides(main,line,said).SequenceEqual(sides),"The sides: "+said);
+                        Check.Require(Words(line,Resource.Id.home_fact)==fact && Seen(line,Resource.Id.home_line_detail)==(fact.Length!=0) && (fact.Length==0 || VisualHome.Fits(line.FindViewById<TextView>(Resource.Id.home_fact)!)),"The text: "+said+": "+Words(line,Resource.Id.home_fact));
+                        Check.Require(Seen(line,Resource.Id.home_line_time)==(passed!=null) && (passed==null || Words(line,Resource.Id.home_line_time)==passed && VisualHome.Fits(line.FindViewById<TextView>(Resource.Id.home_line_time)!)) && !Seen(line,Resource.Id.home_running),"The time: "+said);
+                        Check.Require(line.FindViewById(Resource.Id.home_fact)!.ContentDescription==fact+(passed==null?"":" · "+passed),"The text and the time are one sentence: "+said);
+                        Check.Require(new[]{Resource.Id.home_line_time,Resource.Id.home_line_name,Resource.Id.home_line_pair_name,Resource.Id.home_line_progress}.All(id=>line.FindViewById(id)!.ImportantForAccessibility==ImportantForAccessibility.No),"Something is said twice: "+said);
+                    }
+                    Check.Require(lines.Select(line=>Seen(line,Resource.Id.home_line_way)).SequenceEqual([true,true,false,false,false]) && lines.Select(line=>Seen(line,Resource.Id.home_line_progress)).SequenceEqual([true,false,false,false,false]) &&
+                        lines[0].FindViewById<ProgressBar>(Resource.Id.home_line_progress)!.Progress==25,"The direction and the bar only of a transfer with a known total");
+                    using var phone=ActivityIcon.Sign(main,GlyphPaths.Phone);
+                    foreach(var (line,own,service) in new[]{(lines[0],Resource.Id.home_line_target,Resource.Id.home_line_fin),(lines[1],Resource.Id.home_line_fin,Resource.Id.home_line_target)})
+                        Check.Require(line.FindViewById<ImageView>(own)!.Drawable is global::Android.Graphics.Drawables.BitmapDrawable image && phone.Bitmap!.SameAs(image.Bitmap) &&
+                            line.FindViewById<ImageView>(service)!.Drawable is global::Android.Graphics.Drawables.ShapeDrawable,"The signs of the direction: "+Words(line,Resource.Id.home_line_name));
+                    Check.Require(Words(lines[4],Resource.Id.home_line_name)=="d" && Seen(lines[4],Resource.Id.home_line_word) && !Seen(lines[4],Resource.Id.home_line_pair_name) && !Seen(lines[4],Resource.Id.home_line_detail) && Sides(main,lines[4],"at rest").Length==0 &&
+                        lines[4].FindViewById(Resource.Id.home_line_head)!.ContentDescription=="d · "+Words(lines[4],Resource.Id.home_line_word),"A pair at rest is a name and a word");
+                    signs=[..new[]{Resource.Id.home_line_fin,Resource.Id.home_line_target}.Select(id=>lines[0].FindViewById<ImageView>(id)!.Drawable)];
+                    lines[0].FindViewById<TextView>(Resource.Id.home_line_name)!.Text=untouched;
+                });
+                // A transfer names no file and no page.
+                PairInfo[] unseen=[Named("a",copying with {ReadPath="/unseen.txt",DropboxPage=7}),..mixed[1..]],counted=[Named("a",copying with {ProcessedChanges=200}),..mixed[1..]];
+                await Serve(runner,unseen,null,async()=>{
+                    await UiWait.Rendered(runner,main,Shows(unseen),"an unseen path and page");
+                    runner.RunOnMainSync(()=>Check.Require(Words(Lines()[0],Resource.Id.home_line_name)==untouched,"The line was painted for something unseen"));
+                });
+                await Serve(runner,counted,null,async()=>{
+                    await UiWait.Rendered(runner,main,Shows(counted),"another count");
+                    runner.RunOnMainSync(()=>{
+                        var line=Lines()[0];
+                        Check.Require(Words(line,Resource.Id.home_line_name)=="Downloading 3 files" && Words(line,Resource.Id.home_fact)=="200 of 400","The new count");
+                        Check.Require(signs.All(sign=>sign!=null) && new[]{Resource.Id.home_line_fin,Resource.Id.home_line_target}.Zip(signs).All(x=>line.FindViewById<ImageView>(x.First)!.Drawable!.Equals(x.Second)),"A sign was drawn again");
+                    });
+                });
+            });
+            PairInfo[] transfers=[..new[]{"a","b","c"}.Select(name=>Named(name,copying))];
+            await Serve(runner,transfers,null,async()=>{
+                await UiWait.Rendered(runner,main,Shows(transfers),"three pairs that transfer files");
+                runner.RunOnMainSync(()=>Check.Require(main.Page.FindViewById(Resource.Id.home_viewport)!.ScrollY==0 && Lines().All(VisualHome.Whole),"Three busy pairs are not in view before any scrolling"));
+            });
+        } finally { await FixturePairs(runner,main); }
+    }
+    /// <summary>The time of a first sync goes on by itself, without a request, of a chosen pair and in a line of All Pairs, also in a step that has no text below the name, and stops when Home is left and when the time is scrolled away while the step below it is still seen. A start ahead of this phone's clock counts as zero.</summary>
+    private static async Task RunningTime(Instrumentation runner,Main main)
+    {
+        var live=main.Pairs[0]; int requests=0,reads=0; var host=main.Host;
+        // The read of the running files is asked once and stays open, so that each further request comes from the time.
+        var counted=new ScreenHost(main.Token,async(method,input,token,progress)=>{
+            requests++;
+            if(input is ActivityRequest {Action:ActivityRead.Progress}) { reads++; await Task.Delay(Timeout.Infinite,token); }
+            return await host.With(token).Request(method,input,progress);
+        });
+        int shown=Resource.Id.home_running;
+        TextView? Time()=>main.Page.FindViewById<TextView>(shown);
+        bool Runs()=>Time() is {IsShown:true} time && time.Text!.StartsWith("Running for ",StringComparison.Ordinal);
+        var copying=new PairActivityInfo(PairActivityKind.Download,Side.Remote,Side.Local,ItemCount:3);
+        PairInfo Begun(PairActivityInfo work,TimeSpan ago)=>Busy(live,work with {RepairStartedAtUtc=DateTimeOffset.UtcNow-ago});
+        try {
+            runner.RunOnMainSync(()=>ScreensTests.Reach(main,counted));
+            foreach(var work in new[]{copying,new(PairActivityKind.Apply)}) await Serve(runner,[Begun(work,TimeSpan.Zero)],()=>requests++,async()=>{
+                await UiWait.Rendered(runner,main,()=>main.Pairs is [{} only] && only.Activity?.Kind==work.Kind,"the pair at work: "+work.Kind);
+                await ShowHome(runner,main,live.Definition.Name);
+                await UiWait.Rendered(runner,main,()=>Runs() && reads>0,"Home shows the time and reads the running files");
+                string first=""; int before=0; TextView left=null!;
+                runner.RunOnMainSync(()=>{
+                    first=Time()!.Text!;before=requests;
+                    Check.Require(main.Page.FindViewById(Resource.Id.home_fact)!.IsShown==(work==copying),"The text below the name: "+work.Kind);
+                });
+                await UiWait.Rendered(runner,main,()=>Runs() && Time()!.Text!=first,"the time goes on: "+work.Kind);
+                Check.Require(requests==before,"The time asked the host");
+                runner.RunOnMainSync(()=>{left=Time()!;main.Navigation.SelectedItemId=Resource.Id.tab_pairs;first=left.Text!;});
+                var later=DateTimeOffset.UtcNow.AddSeconds(2);
+                await UiWait.Rendered(runner,main,()=>DateTimeOffset.UtcNow>later,"two seconds pass on another page");
+                Check.Require(left.Text==first,"The time went on after Home was left");
+            });
+            // The time at the top of the card is scrolled away, the step at its end is not.
+            var reading=Begun(Reading(),TimeSpan.Zero);
+            await Serve(runner,[reading],()=>requests++,async()=>{
+                await UiWait.Rendered(runner,main,()=>main.Pairs is [{} only] && only.Activity==reading.Activity,"both sides are read");
+                await ShowHome(runner,main,live.Definition.Name);
+                await UiWait.Rendered(runner,main,Runs,"the time while both sides are read");
+                ViewGroup card=null!; ScrollView view=null!; string last=""; using var seen=new global::Android.Graphics.Rect();
+                // Room below the form, so that the time can leave the card at every size.
+                runner.RunOnMainSync(()=>{view=main.Page.FindViewById<ScrollView>(Resource.Id.home_viewport)!;card=(ViewGroup)view.GetChildAt(0)!;card.SetMinimumHeight(card.Height+view.Height);});
+                await UiWait.Rendered(runner,main,()=>!main.Page.IsLayoutRequested && card.Height==card.MinimumHeight,"room to scroll");
+                runner.RunOnMainSync(()=>{
+                    view.ScrollTo(0,main.Page.FindViewById(Resource.Id.home_side_local)!.Top+main.Page.FindViewById(Resource.Id.home_pair)!.Top);
+                    Check.Require(!Time()!.GetGlobalVisibleRect(seen) && main.Page.FindViewById(Resource.Id.home_fact)!.GetGlobalVisibleRect(seen),"The time is still seen, or the step is not");
+                    last=Time()!.Text!;
+                });
+                var later=DateTimeOffset.UtcNow.AddSeconds(2);
+                await UiWait.Rendered(runner,main,()=>DateTimeOffset.UtcNow>later,"two seconds pass without the time");
+                runner.RunOnMainSync(()=>{Check.Require(Time()!.Text==last,"The card was painted for a time out of sight");view.ScrollTo(0,0);});
+                await UiWait.Rendered(runner,main,()=>Runs() && Time()!.Text!=last,"the time goes on in sight");
+                runner.RunOnMainSync(()=>card.SetMinimumHeight(0));
+            });
+            shown=Resource.Id.home_line_time;
+            var line=Begun(copying,TimeSpan.Zero);
+            await Serve(runner,[line,line with {Definition=line.Definition with {Id="rest",Name="rest"},Activity=new(PairActivityKind.Idle)}],()=>requests++,async()=>{
+                await UiWait.Rendered(runner,main,()=>main.Pairs.Count==2,"a copying pair beside one at rest");
+                await ShowHome(runner,main,ClientText.Get(ClientKey.AllPairs));
+                await UiWait.Rendered(runner,main,Runs,"the time in a line");
+                string first=""; int before=0;
+                runner.RunOnMainSync(()=>{first=Time()!.Text!;before=requests;});
+                await UiWait.Rendered(runner,main,()=>Runs() && Time()!.Text!=first,"the time of a line goes on");
+                Check.Require(requests==before,"The time of a line asked the host");
+            });
+            shown=Resource.Id.home_running;
+            await Serve(runner,[Begun(copying,TimeSpan.FromHours(-1))],null,async()=>{
+                await UiWait.Rendered(runner,main,()=>main.Pairs is [{Activity.RepairStartedAtUtc:{} start}] && start>DateTimeOffset.UtcNow,"a start ahead of this clock");
+                await ShowHome(runner,main,live.Definition.Name);
+                await UiWait.Rendered(runner,main,()=>Runs() && Time()!.Text=="Running for 0 s","no time below zero");
+            });
+        } finally { runner.RunOnMainSync(()=>ScreensTests.Reach(main,host)); await FixturePairs(runner,main); }
     }
     /// <summary>The note of an empty list follows the pair's present status, also when no row and no number changes.</summary>
     private static async Task FirstSyncNote(Instrumentation runner,Main main,TestHost fixture)
@@ -383,10 +621,10 @@ internal static class PairCardTests
             await FixturePairs(runner,main);
         }
     }
-    /// <summary>That the running files cannot be read stays said when new rows and a new status come, and ends when the pair no longer works.</summary>
+    /// <summary>That the running files cannot be read stays said when new rows and a new status come, and ends when the pair no longer works. It ends also with the first good answer, although the rows are the same as before the failure.</summary>
     private static async Task UnreadWork(Instrumentation runner,Main main)
     {
-        var live=main.Pairs[0];
+        var live=main.Pairs[0]; var host=main.Host;
         // The host refuses to read the running files of a pair with a blank ID.
         PairInfo[] Rows(string name,PairActivityKind kind)=>[live with {Definition=live.Definition with {Id=" ",Name=name,Rules=live.Definition.Rules with {Paused=false},LastError=null},
             Running=true,Phase=null,Notices=0,ProblemText=null,HistoryReadable=true,CurrentLog="run",Activity=new(kind)},main.Pairs[1]];
@@ -406,7 +644,51 @@ internal static class PairCardTests
                 });
                 await Serve(runner,idle,null,()=>UiWait.Rendered(runner,main,()=>Named("idle") && !Unread(),"no running files are left to read"));
             });
-        } finally { await FixturePairs(runner,main); }
+            // Good, unreadable and good again, each time without a row.
+            int answers=0; bool readable=true; var equal=Busy(live,new(PairActivityKind.Compare));
+            runner.RunOnMainSync(()=>ScreensTests.Reach(main,new ScreenHost(main.Token,(method,input,token,progress)=>{
+                if(input is not ActivityRequest {Action:ActivityRead.Progress} asked) return host.With(token).Request(method,input,progress);
+                answers++; return Task.FromResult(readable?new ApiResult(ApiResult.Ok,new ActivityPage([],asked,false)):new ApiResult(ApiResult.Failed));
+            })));
+            await Serve(runner,[equal],null,async()=>{
+                await UiWait.Rendered(runner,main,()=>main.Pairs is [{} only] && only.Activity==equal.Activity && answers>1 && !Unread(),"a good answer without a row");
+                runner.RunOnMainSync(()=>readable=false);
+                await UiWait.Rendered(runner,main,Unread,"the same files cannot be read");
+                runner.RunOnMainSync(()=>readable=true);
+                await UiWait.Rendered(runner,main,()=>!Unread(),"the equal answer ends the failure");
+            });
+        } finally { runner.RunOnMainSync(()=>ScreensTests.Reach(main,host)); await FixturePairs(runner,main); }
+    }
+    // A new progress answer, without a new status, must change the headline and the line in All Pairs.
+    private static async Task UploadCount(Instrumentation runner,Main main)
+    {
+        var host=main.Host;
+        var pair=Busy(main.Pairs[0],new(PairActivityKind.Upload,Side.Local,Side.Remote,ItemCount:3));
+        var other=Busy(main.Pairs[1],new(PairActivityKind.Idle));
+        HistoryRow FileRow(long sequence,long size,long done)=>new(new RunLine(sequence,pair.Definition.Id,pair.CurrentLog,null,
+            new RunEvent(RunEventKind.Effect,nameof(Op.Upload),sequence+".txt","",LogLine.InProgressOutcome){Size=size}){BytesDone=done},null,pair.Definition.Name);
+        bool read=false;
+        try {
+            runner.RunOnMainSync(()=>{
+                ScreensTests.Reach(main,new ScreenHost(main.Token,(method,input,token,progress)=>{
+                    if(input is not ActivityRequest {Action:ActivityRead.Progress} asked) return host.With(token).Request(method,input,progress);
+                    HistoryRow[] rows=[FileRow(2,2,read?2:1),FileRow(1,100,1)];
+                    return Task.FromResult(new ApiResult(ApiResult.Ok,new ActivityPage(rows,asked,false)));
+                }));
+                main.Navigation.SelectedItemId=Resource.Id.tab_home;
+            });
+            await Serve(runner,[pair,other],null,async()=>{
+                await UiWait.Rendered(runner,main,()=>main.Pairs.Any(p=>p.Activity==pair.Activity),"the uploading pair");
+                foreach(var chosen in new[]{true,false}) {
+                    await ShowHome(runner,main,chosen?pair.Definition.Name:ClientText.Get(ClientKey.AllPairs));
+                    bool Says(string title)=>UiWait.Tree(main.Page).OfType<TextView>().Any(v=>v.IsShown && v.Id==(chosen?Resource.Id.home_headline:Resource.Id.home_line_name) && v.Text==title);
+                    runner.RunOnMainSync(()=>read=false);
+                    await UiWait.Rendered(runner,main,()=>Says("Uploading 2 files"),"both files are being read");
+                    runner.RunOnMainSync(()=>read=true);
+                    await UiWait.Rendered(runner,main,()=>Says("Uploading 1 file"),"only the large file is still being read");
+                }
+            });
+        } finally { runner.RunOnMainSync(()=>ScreensTests.Reach(main,host)); await FixturePairs(runner,main); }
     }
     /// <summary>Home shows the reason of a chosen pair's only notice from its newest question: after a change to another pair and back, a late answer to the first question changes nothing. Leaving Home ends the question: the next visit asks again, although the number is the same.</summary>
     private static async Task LateReason(Instrumentation runner,Main main)
@@ -475,7 +757,7 @@ internal static class PairCardTests
         } finally { runner.RemoveMonitor(monitor); await FixturePairs(runner,main); }
     }
     // Shows these pairs in place of those of the fixture while the check runs.
-    private static async Task Serve(Instrumentation runner,PairInfo[] rows,Action? asked,Func<Task> check)
+    internal static async Task Serve(Instrumentation runner,PairInfo[] rows,Action? asked,Func<Task> check)
     {
         using var served=new CancellationTokenSource(); Task observed=null!;
         async Task<ApiResult> Reply(string method,object input,CancellationToken token,Func<System.Text.Json.JsonElement,Task>? progress)

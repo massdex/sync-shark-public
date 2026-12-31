@@ -18,8 +18,11 @@ public sealed class PairCreateTests
         Assert.Equal(page.Accounts.Ids.First(), page.Account); Assert.True(page.AccountEditable);
         Assert.Contains(page.Accounts.Options, o => o.Key == TestHost.WorkAccountId && o.Value == "Work account");
         Assert.NotEmpty(page.Folders.LocalTree); Assert.Equal("/",Assert.Single(page.Folders.RemoteTree).Name);
-        const string rules = "FileName:.dropbox;FileName:.dropbox.attr;FileName:.ds_store;FileName:desktop.ini;FileName:thumbs.db;FileNamePrefix:.~;FileNamePrefix:~$";
-        Assert.Equal(rules, page.Draft); await page.AddPreset.ExecuteAsync(ClientText.Get(ClientKey.WindowsRuleValues)); Assert.Equal(rules, page.Draft); // The common rule is the same row.
+        Assert.Empty(page.Draft);
+        var preset = ClientText.Get(ClientKey.WindowsRuleValues);
+        await page.AddPreset.ExecuteAsync(preset);
+        await page.AddPreset.ExecuteAsync(preset);
+        Assert.Equal(IgnoreRule.Parse("FileName:desktop.ini;FileName:thumbs.db"), page.Draft);
         Assert.Equal(FirstRunPolicy.NewestWins, page.EditorChoices.Differs.Rule); Assert.Equal(FolderStateChange.Respect, page.EditorChoices.OneSide.Value);
         Assert.Equal(count, host.Pairs.Count);
     }
@@ -42,7 +45,7 @@ public sealed class PairCreateTests
         await page.Add.ExecuteAsync(); await page.ConnectAccount.ExecuteAsync(); var account = Assert.Single(page.Accounts.Ids); Assert.NotEqual(account,page.Account); page.Account=account;
         var sends = host.Sends;
         await page.Save.ExecuteAsync();
-        Assert.Equal(ClientText.Format(ClientKey.PairFolderMissing, ClientText.Get(ClientKey.PairThisComputer)), page.ErrorMessage);
+        Assert.Equal(ClientText.Format(ClientKey.PairFolderMissing, ClientText.Format(ClientKey.ThisDevice, DesktopText.Device)), page.ErrorMessage);
         await page.BrowseLocal.ExecuteAsync(); Assert.Equal(System.IO.Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),page.Editing!.LocalRoot);
         await page.Save.ExecuteAsync();
         Assert.Equal(ClientText.Format(ClientKey.PairFolderMissing, ClientText.Get(ClientKey.Dropbox)), page.ErrorMessage);
@@ -52,6 +55,8 @@ public sealed class PairCreateTests
         await page.Save.ExecuteAsync();
         var created = Assert.Single(host.Pairs).Definition;
         Assert.Equal(("Sample", System.IO.Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), account), (created.Name, created.LocalRoot, created.ConnectionId)); Assert.StartsWith("/", created.RemoteRoot);
+        Assert.Empty(created.Rules.Ignores);
+        Assert.Equal(IgnoreRule.Defaults, created.Rules.GlobalIgnores);
         Assert.Equal(created.Id, page.Selected!.Definition.Id); Assert.True(page.AccountEditable); // its first sync is still pending
         Assert.Equal(created.Id, Assert.Single(page.Pairs).Facts.Definition.Id);
     }
@@ -63,13 +68,13 @@ public sealed class PairCreateTests
         var host = new ReleasedCommandHost([]); var dialogs = new RecordingDialogService { FolderToPick = AppContext.BaseDirectory }; var page = Page(host,dialogs);
         await page.Add.ExecuteAsync(); await page.ConnectAccount.ExecuteAsync(); page.Account=Assert.Single(page.Accounts.Ids); await page.BrowseLocal.ExecuteAsync();
         await page.Folders.RemoteTree.Single().Toggle.ExecuteAsync();
-        page.Draft = "FileName:local.txt;FileName:J\u030C"; page.RuleInput = "FolderName:cache"; var choices = page.EditorChoices; var sends = host.Sends;
+        page.Draft = IgnoreRule.Parse("FileName:local.txt;FileName:J\u030C"); Views.IgnoreEditorTests.Type(page, new(IgnoreRule.KindName.FolderName, "cache")); var choices = page.EditorChoices; var sends = host.Sends;
         await page.Save.ExecuteAsync();
         Assert.Equal(sends + 1, host.Sends); // the rules travel with pair.add, not as later updates
         var created = Assert.Single(host.Pairs).Definition;
         Assert.Equal(["FileName:j\u030C","FileName:local.txt","FolderName:cache"], created.Rules.Ignores.Select(IgnoreRule.Format));
         Assert.Same(choices, dialogs.Confirmations.Last().Choices); Assert.NotSame(choices, page.EditorChoices);
-        Assert.Equal(page.Draft.Split(';').Order(), created.Rules.Ignores.Select(IgnoreRule.Format).Order()); Assert.Empty(page.RuleInput);
+        Assert.Equal(page.Draft.Select(IgnoreRule.Format).Order(), created.Rules.Ignores.Select(IgnoreRule.Format).Order()); Assert.Empty(page.RuleInput);
         Assert.True(await page.ResolveDraft());
     }
 
@@ -145,7 +150,7 @@ public sealed class PairCreateTests
         await page.Folders.RemoteTree.Single().Toggle.ExecuteAsync();
         page.NameDraft = " "; var sends = host.Sends;
         await page.Save.ExecuteAsync();
-        Assert.Equal(sends, host.Sends); Assert.Equal("Enter a name, existing absolute PC folder, Dropbox path and connection ID.", page.ErrorMessage);
+        Assert.Equal(sends, host.Sends); Assert.Equal("Enter a pair name and choose an existing folder on this PC, a Dropbox folder and an account.", page.ErrorMessage);
         Assert.Equal(0, page.Selected!.Definition.Id.Length);
     }
 

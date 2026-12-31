@@ -10,7 +10,7 @@ public sealed class BackNavigationTests
         await shell.LoadAsync(); var home = shell.SelectedNavigation;
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage);
-        shell.PairsPage.Selected = shell.PairsPage.Pairs.First().Facts; shell.PairsPage.Draft = "*.tmp";
+        shell.PairsPage.Selected = shell.PairsPage.Pairs.First().Facts; shell.PairsPage.Draft = IgnoreRule.Parse("FileExtension:.tmp");
         shell.SelectedNavigation = home; Assert.Same(shell.PairsPage, shell.CurrentViewModel);
         dialogs.DraftAnswer = DraftChoice.Discard;
         shell.SelectedNavigation = home; Assert.Same(home, shell.SelectedNavigation); Assert.Same(home!.ViewModel, shell.CurrentViewModel);
@@ -23,13 +23,13 @@ public sealed class BackNavigationTests
         using var shell = new ShellViewModel(host, new SynchronousDispatcher(), dialogs, new RecordingExternalActions(), host.Commands);
         await shell.LoadAsync();
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage);
-        shell.PairsPage.Selected = shell.PairsPage.Pairs.First().Facts; shell.PairsPage.Draft = "*.tmp";
+        shell.PairsPage.Selected = shell.PairsPage.Pairs.First().Facts; shell.PairsPage.Draft = IgnoreRule.Parse("FileExtension:.tmp");
         var other = host.Commands.Pairs.First().Definition.ConnectionId;
         shell.SelectedAccountId = other;
-        Assert.Empty(shell.SelectedAccountId); Assert.Equal("*.tmp", shell.PairsPage.Draft);
+        Assert.Empty(shell.SelectedAccountId); Assert.Equal(IgnoreRule.Parse("FileExtension:.tmp"), shell.PairsPage.Draft);
         dialogs.DraftAnswer = DraftChoice.Discard;
         shell.SelectedAccountId = other;
-        Assert.Equal(other, shell.SelectedAccountId); Assert.NotEqual("*.tmp", shell.PairsPage.Draft);
+        Assert.Equal(other, shell.SelectedAccountId); Assert.NotEqual(IgnoreRule.Parse("FileExtension:.tmp"), shell.PairsPage.Draft);
     }
 
     [Fact]

@@ -9,6 +9,8 @@ public sealed record NoticeRow(NoticeTarget Target,AsyncRelayCommand? OpenPairCo
     /// <summary>Words about the list in place of a notice, or null.</summary>
     internal string? Note { get; init; }
     public string PairName => Target.PairName;
+    /// <summary>The version offered by this row, independent of the page filter.</summary>
+    public ClientKey Service { get; init; } = ClientKey.Dropbox;
     public string Title => Note ?? (FileName is { Length: > 0 } name ? name : ClientText.Get(ClientKey.Notices));
     public string? Subtitle => string.IsNullOrEmpty(Target.Item.Path) || Target.Item.Path == FileName ? Target.Item.Text :
         string.IsNullOrEmpty(Target.Item.Text) ? Target.Item.Path : Target.Item.Text + ": " + Target.Item.Path;

@@ -1,7 +1,9 @@
 using System.Text.Json;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Store;
 using SyncShark.Dropbox;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Host;
 
@@ -73,8 +75,8 @@ public sealed partial class HostApi
         dispatch.Bind<ItemPath>(HostDispatch.ItemChooseDevice, (p,ct) => changes.ChooseVersion(p,Side.Local,ct));
         dispatch.Bind<ItemPath>(HostDispatch.ItemChooseDropbox, (p,ct) => changes.ChooseVersion(p,Side.Remote,ct));
         dispatch.Bind<ItemRename>(nameof(ItemRename), new NoticeRenames(host,notices).Rename);
-        dispatch.Bind<HostSettings>(HostDispatch.HostSetSettings, SetAppSettings);
-        dispatch.Bind<AccountList>(nameof(AccountList),(p,ct) => commands.Accounts(ct,p.Id));
+        dispatch.Bind<HostSettings>(HostDispatch.HostSetSettings, (p, ct) => SetAppSettings(p, ct));
+        dispatch.Bind<AccountList>(nameof(AccountList),(p,ct) => commands.Accounts(ct,p.Id,host.Providers.DrivesFor != null));
         dispatch.Bind<ConnectAccount>(HostDispatch.AccountConnect, Connect);
         dispatch.Bind<AccountId>(HostDispatch.AccountDisconnect,async (p,ct) => {
             try { return await commands.Disconnect(host,p,ct); }
@@ -87,17 +89,24 @@ public sealed partial class HostApi
         dispatch.Bind<PairId>(HostDispatch.PairCancelRepair,repairs.Cancel);
         dispatch.CheckCatalog();
     }
-    private Task<ApiResult> SetAppSettings(HostSettings p, CancellationToken ct) => host.Mutate(async () => {
+    private Task<ApiResult> SetAppSettings(HostSettings p, CancellationToken ct, IReadOnlyList<IgnoreRule>? restored = null) => host.Mutate(async () => {
         if (p.RecycleBinTrimDays is < 1) throw new ArgumentException(nameof(p.RecycleBinTrimDays));
+        if (p.RecycleBinMaxGigabytes is < 0) throw new ArgumentException(nameof(p.RecycleBinMaxGigabytes));
         if (p.DeviceName is {} name && string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid,Refusal:TextKey.DeviceNameRequired);
+        if (p.OriginalIgnores != null && p.Ignores == null || p.Ignores?.Any(r => r?.Value == null) == true || p.OriginalIgnores?.Any(r => r?.Value == null) == true)
+            return new(ApiResult.Invalid, Refusal: TextKey.InvalidIgnoreValue);
+        var current = host.AppSettings!;
+        var ignores = current.Ignores;
+        if (p.Ignores != null && IgnoreRule.Edit(current.Ignores, p.OriginalIgnores, p.Ignores, out ignores) is { } error)
+            return new(ApiResult.Refused, Refusal: error);
+        if (restored != null && !host.BinRoots.Any() && !current.Ignores.SequenceEqual(restored)) ignores = restored;
         var store = await host.OpenStore(ct);
-        var current = store.AppSettings;
         var fixNames = p.FixWindowsNames ?? current.FixWindowsNames;
         var turnedOn = !current.FixWindowsNames && fixNames
             ? (await host.List(ct)).Where(pair => pair.Rules.FixWindowsNames == null).Select(pair => pair.Id).ToArray() : [];
-        await store.SetAppSettingsAsync(fixNames, p.Theme, p.StatusIcons, p.RecycleBinTrimDays, ct, turnedOn, p.MobileData, p.PinFilesHeader, p.MagicCapsule, p.DeviceName);
+        await store.SetAppSettingsAsync(fixNames, p.Theme, p.StatusIcons, p.RecycleBinTrimDays, ct, turnedOn, p.MobileData, p.PinFilesHeader, p.MagicCapsule, p.DeviceName, ignores, host.SetIgnores, p.RecycleBinMaxGigabytes);
         foreach (var id in turnedOn) host.Loop(id)?.Wake();
-        return new(ApiResult.Ok);
+        return new(ApiResult.Ok, store.AppSettings);
     },ct);
 
     // A notice action names its row by the stored inventory path, which a command path may refuse (a top-level drive-like name).
@@ -167,17 +176,36 @@ public sealed partial class HostApi
     private async Task<ApiResult> EmptyPrivateBin(EmptyBin request,CancellationToken ct)
     {
         if (host.LocalFiles.EmptyBin is not {} empty) return new(ApiResult.Unsupported);
-        if (request.Preview) return new(ApiResult.Ok, await host.LocalFiles.BinSizeAsync(host.BinRoots, ct));
+        if (request.Preview)
+        {
+            var (bins, counted) = await host.Bin.Read(request.Recount, request.Folder).WaitAsync(ct);
+            try { await counted; }
+            catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return HostDispatch.Failed(e) with { Value = bins }; }
+            return new(ApiResult.Ok, bins);
+        }
+        if (request.Recount) return new(ApiResult.Invalid);
+        string? folder = null;
+        if (request.Folder != null)
+        {
+            // Only compared: what is emptied is the folder that this host found itself.
+            folder = (await host.LocalFiles.BinFoldersAsync(host.BinRoots, ct)).FirstOrDefault(bin => bin.Equals(request.Folder, StringComparison.OrdinalIgnoreCase));
+            if (folder == null) return new(ApiResult.Absent);
+        }
         // Listed before the gate: a version that reaches a bin after that bin was listed stays.
-        var listed = await empty(host.BinRoots, null, ct);
+        var listed = await empty(host.BinRoots, folder, null, ct);
         return await host.Mutate(async () => {
             try {
-                var removed = await empty(host.BinRoots, listed, ct);
-                if (host.Store is {} db) await db.PruneRecoveryAsync(entry => !removed.Contains(entry), ct);
+                var removed = await empty(host.BinRoots, folder, listed, ct);
+                if (host.Store is {} db)
+                    try { await db.PruneRecoveryAsync(entry => !removed.Contains(entry), ct); }
+                    // The files are gone. A record that stays only names a copy that is not found.
+                    catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { LogFiles.Report(nameof(Db.PruneRecoveryAsync), e); }
                 return new(ApiResult.Ok);
             }
+            catch (ItemFailedException) { return new(ApiResult.Failed, Reason: ClientText.Get(ClientKey.SyncSharkDidNotComplete)); }
             // Some entries may already be gone. Never repeat the operation automatically.
-            catch (Exception e) when (e is OperationCanceledException or ItemFailedException or InsufficientSpaceException || LocalErrors.IsFileFailure(e)) { return new(ApiResult.Unknown); }
+            catch (Exception e) when (e is OperationCanceledException or InsufficientSpaceException || LocalErrors.IsFileFailure(e)) { return new(ApiResult.Unknown); }
+            finally { _ = host.Bin.Read(recount: true, folder); }
         },ct);
     }
     /// <summary>Answers one typed call in process, off the caller's thread, with the reply a pipe client gets: outputs reach progress as the pipe client

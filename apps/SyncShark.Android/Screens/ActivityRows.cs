@@ -7,7 +7,6 @@ using Android.Graphics;
 using Android.Views;
 using Android.Widget;
 using Google.Android.Material.Color;
-using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Cli.Shared;
 using SyncShark.Host.Presentation;
 
@@ -51,7 +50,7 @@ internal class ActivityRows(Main ui, HistoryPage history, Action<HistoryRow> det
     internal int Reads(int shown,bool first)=>shown>=starts.Length ? read.Length : first ? starts[shown] : read.Length-starts[^shown];
 
     internal static bool Waits(HistoryRow entry)=>entry.Run==null && entry.Line.Event.Kind==RunEventKind.Wait;
-    private static bool Continues(HistoryRow newer,HistoryRow older)=>Waits(newer) && Waits(older) && newer.Line.Pair==older.Line.Pair && Date(newer)==Date(older) && Title(newer)==Title(older);
+    private bool Continues(HistoryRow newer,HistoryRow older)=>Waits(newer) && Waits(older) && newer.Line.Pair==older.Line.Pair && Date(newer)==Date(older) && Title(newer)==Title(older);
 
     protected override (bool,string?,string?,long) Key(HistoryRow r)=>r.Line.DisplayKey;
     public override View GetView(int position,View? recycled,ViewGroup? parent)
@@ -89,12 +88,12 @@ internal class ActivityRows(Main ui, HistoryPage history, Action<HistoryRow> det
     internal static string DayText(DateTime day)=>day.ToString(day.Year==DateTime.Today.Year ? "M" : "D");
 
     /// <summary>The file, the kind of run, or why something waited.</summary>
-    internal static string Title(HistoryRow entry)=>Waits(entry) ? RunEventText.ActionText(entry.Line.Event,DeviceWords.Device,DeviceWords.Bin) : RunLineText.Title(entry.Line,entry.Run);
-    private static string? Detail(HistoryRow entry,string? began)
+    internal string Title(HistoryRow entry)=>Waits(entry) ? RunEventText.ActionText(entry.Line.Event,ui.Words.Device,ui.Words.Bin) : RunLineText.Title(entry.Line,entry.Run);
+    private string? Detail(HistoryRow entry,string? began)
     {
         var item=entry.Line.Event;
-        if(!Waits(entry)) return RunEventText.ShortReason(RunEventText.Reason(item)?.ToString(),DeviceWords.Device) ??
-            RunLineText.Subtitle(entry.Line,entry.Run,DeviceWords.Device,DeviceWords.Bin);
+        if(!Waits(entry)) return RunEventText.ShortReason(RunEventText.Reason(item)?.ToString(),ui.Words.Device) ??
+            RunLineText.Subtitle(entry.Line,entry.Run,ui.Words.Device,ui.Words.Bin);
         if(began!=null) return began;
         var waited=ClientText.Get(ClientKey.ActivitySessionWait);
         return Title(entry)==waited ? null : waited;
@@ -126,6 +125,8 @@ internal class ActivityRows(Main ui, HistoryPage history, Action<HistoryRow> det
         } else PathLabel.Show(title,name);
         Reason(row,failed || run is {Failed:>0});
         Metadata(row,entry,began!=null);
+        // Without a path or events, another device's row has nothing to offer.
+        if(ui.Away!=null && run==null && !HasPath(entry)) row.FindViewById(Resource.Id.activity_menu)!.Visibility=ViewStates.Gone;
 
         global::Android.Graphics.Drawables.Drawable Sign() {
             if(RunLineText.Mark(run) is {} mark) return ActivityIcon.Mark(ui,mark,ui.Appearance.Badges);
@@ -166,17 +167,19 @@ internal class ActivityRows(Main ui, HistoryPage history, Action<HistoryRow> det
         var began=(entry.Run?.Start ?? entry.Line.At)?.LocalDateTime;
         return ClientText.Get(joined ? ClientKey.LastStart : ClientKey.RunStarted)+"\n"+(began?.Date==Date(entry) ? began?.ToShortTimeString() : began?.ToString("g"));
     }
+    private static bool HasPath(HistoryRow entry)=>entry.Line.IsPerFile && !string.IsNullOrEmpty(entry.Line.Event.Path);
     protected override void Menu(View anchor,HistoryRow entry)
     {
-        var popup=ChoiceMenu.Sheet(ui,Title(entry));
-        if(entry.Line.IsPerFile && !string.IsNullOrEmpty(entry.Line.Event.Path)) ChoiceMenu.Add(popup,ClientText.Get(ClientKey.CopyRelativePath),GlyphPaths.Copy,()=>ui.Run(()=>{
+        var popup=ChoiceMenu.Sheet(ui,Title(entry)); var still=ui.StillShown();
+        if(HasPath(entry)) ChoiceMenu.Add(popup,ClientText.Get(ClientKey.CopyRelativePath),GlyphPaths.Copy,()=>{ if(still()) ui.Run(()=>{
             var clipboard=(global::Android.Content.ClipboardManager)ui.GetSystemService(Context.ClipboardService)!;
             clipboard.PrimaryClip=ClipData.NewPlainText(ClientText.Get(ClientKey.RelativePath),entry.Line.Event.Path);
             LogFiles.Result(nameof(ClientKey.Copy),ApiResult.Ok);
             return Task.CompletedTask;
-        }));
-        ChoiceMenu.Add(popup,ClientText.Get(ClientKey.OpenCurrentPair),GlyphPaths.Link,()=>PairActivity.Open(ui,entry.Line.Pair));
-        if(entry.Run!=null) ChoiceMenu.Add(popup,ClientText.Get(ClientKey.RunEvents),GlyphPaths.Activity,()=>history.DrillDown(entry.Line,entry.Run));
+        }); });
+        // A pair of another device is not opened here, even when a pair of this phone has the same ID.
+        if(ui.Away==null) ChoiceMenu.Add(popup,ClientText.Get(ClientKey.OpenCurrentPair),GlyphPaths.Link,()=>PairActivity.Open(ui,entry.Line.Pair));
+        if(entry.Run!=null) ChoiceMenu.Add(popup,ClientText.Get(ClientKey.RunEvents),GlyphPaths.Activity,()=>{ if(still()) history.DrillDown(entry.Line,entry.Run); });
         Light(popup,anchor);
         popup.Show();
     }

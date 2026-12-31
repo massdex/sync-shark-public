@@ -77,12 +77,22 @@ public interface ILocalFiles
     /// <summary>Trims expired entries and returns names of entries still present in accessible private bins.</summary>
     Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct);
 
-    /// <summary>Without a list, removes nothing and returns the complete entries each accessible private bin holds when it is read. Given that list,
-    /// permanently removes exactly those entries and returns the names it removed. Null if unsupported.</summary>
-    Func<IEnumerable<string>, IReadOnlySet<string>?, CancellationToken, Task<IReadOnlySet<string>>>? EmptyBin { get; }
+    /// <summary>Permanently removes the entries older than the one that reaches this many bytes, counted from the newest over all accessible private bins together,
+    /// and returns the names it removed. That entry stays, so the newest always does.</summary>
+    Task<IReadOnlySet<string>> LimitBinAsync(IEnumerable<string> pairRoots, long bytes, CancellationToken ct);
 
-    /// <summary>Logical bytes in accessible private bins, without removing anything.</summary>
-    Task<long> BinSizeAsync(IEnumerable<string> pairRoots, CancellationToken ct);
+    /// <summary>Without a list, removes nothing and returns the complete entries each accessible private bin holds when it is read. Given that list,
+    /// permanently removes exactly those entries and returns the names it removed. Given the folder of a bin as well, reads and empties only that bin. Null if unsupported.</summary>
+    Func<IEnumerable<string>, string?, IReadOnlySet<string>?, CancellationToken, Task<IReadOnlySet<string>>>? EmptyBin { get; }
+
+    /// <summary>Gets the folder of a private bin with each size that goes into it, and with each that leaves it as a negative number.</summary>
+    Action<string, long>? BinMoved { set { } }
+
+    /// <summary>The folders of the private bins that are there now, the main one first, without reading what they hold.</summary>
+    Task<IReadOnlyList<string>> BinFoldersAsync(IEnumerable<string> pairRoots, CancellationToken ct);
+
+    /// <summary>Logical bytes in the private bin with this folder, without removing anything.</summary>
+    Task<long> BinSizeAsync(IEnumerable<string> pairRoots, string folder, CancellationToken ct);
 
     /// <summary>The items in the pair's folder that Dropbox's own app was told to ignore, the outermost one of each branch. A device without that app has none.</summary>
     Task<IReadOnlyList<string>> IgnoredByDropboxAsync(PairDef pair, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);

@@ -21,6 +21,10 @@ public sealed record ConfirmRequest(
     internal static ConfirmRequest Roots(PairDef pair, ViewModels.FolderPairs.SyncChoices? choices) => choices == null
         ? ForPair(pair, ClientKey.ConfirmKeepRoots, ClientKey.ConfirmKeepRootsTitle) : ForPair(pair, ClientKey.ConfirmResetRoots, ClientKey.ConfirmResetRootsTitle, choices);
 
+    /// <summary>Adds the Google Drive trial warning after the folders when the pair is a Google Drive pair.</summary>
+    internal static ConfirmRequest WithDriveWarning(ConfirmRequest question, PairDef pair) => ClientText.Service(pair) != ClientKey.GoogleDrive
+        ? question : question with { Message = string.Join(Environment.NewLine, question.Message, ClientText.Get(ClientKey.GoogleDriveTrialWarning)) };
+
     /// <summary>Asks to keep or reset a pair's roots and sends it. A Yes to Reset, or to the download it needs, counts as No when the stopped pair has recovered meanwhile; the log says so. A notice tells of a stopped pair; the editor can also start a healthy one afresh.</summary>
     internal static async Task<ApiResult> AskRoots(IDialogService dialogs, Host.IStructuredHost host, PairDef pair, ViewModels.FolderPairs.SyncChoices? choices, Func<bool, Task<ApiResult>> send, bool fromNotice = false)
     {

@@ -42,9 +42,9 @@ public class PairEditorWorkspaceTests
     public async Task Common_rules_merge_into_the_draft_without_saving_or_duplicating_entries()
     {
         var host = new ReleasedCommandHost([pair]); var vm = TestHost.Editor(host, dialogs);
-        vm.Draft = "FileName:keep;FileExtension:.tmp";
+        vm.Draft = IgnoreRule.Parse("FileName:keep;FileExtension:.tmp");
         await vm.AddPreset.ExecuteAsync(ClientText.Get(ClientKey.TempRuleValues));
-        Assert.Equal("FileExtension:.temp;FileExtension:.tmp;FileName:keep", vm.Draft);
+        Assert.Equal(IgnoreRule.Parse("FileExtension:.temp;FileExtension:.tmp;FileName:keep"), vm.Draft);
         Assert.Empty(host.Pairs.Single().Definition.Rules.Ignores);
         await vm.Save.ExecuteAsync(); Assert.Equal(3, host.Pairs.Single().Definition.Rules.Ignores.Count);
     }
@@ -54,7 +54,7 @@ public class PairEditorWorkspaceTests
     public void Future_files_default_changes_without_applying_pending_ignore_rules()
     {
         var host = new ReleasedCommandHost([pair]); var vm = TestHost.Editor(host, dialogs);
-        vm.Draft = "FileName:pending"; vm.NewFilesOnlineOnly.Value = true;
+        vm.Draft = IgnoreRule.Parse("FileName:pending"); vm.NewFilesOnlineOnly.Value = true;
         Assert.True(vm.NewFilesOnlineOnly.Value); Assert.True(host.Pairs.Single().Definition.Rules.NewFilesOnlineOnly);
         Assert.Empty(host.Pairs.Single().Definition.Rules.Ignores);
         vm.NewFilesOnlineOnly.Value = false; Assert.False(host.Pairs.Single().Definition.Rules.NewFilesOnlineOnly);
@@ -92,10 +92,10 @@ public class PairEditorWorkspaceTests
     public async Task Rename_changes_the_selected_name_without_saving_pending_rules()
     {
         var host = new ReleasedCommandHost([pair]); var vm = TestHost.Editor(host, dialogs);
-        vm.Draft = "FileName:pending"; vm.NameDraft = "New name"; vm.Refresh();
+        vm.Draft = IgnoreRule.Parse("FileName:pending"); vm.NameDraft = "New name"; vm.Refresh();
         await vm.Rename.ExecuteAsync();
         Assert.Equal("New name", host.Pairs.Single().Definition.Name); Assert.Equal("New name", vm.Selected!.Definition.Name);
-        Assert.Equal("FileName:pending", vm.Draft); Assert.Empty(host.Pairs.Single().Definition.Rules.Ignores);
+        Assert.Equal(IgnoreRule.Parse("FileName:pending"), vm.Draft); Assert.Empty(host.Pairs.Single().Definition.Rules.Ignores);
     }
 
     /// <summary>The new name shows from the reply, before a status read brings it.</summary>
@@ -126,7 +126,7 @@ public class PairEditorWorkspaceTests
     public async Task Saving_an_ignore_draft_keeps_a_concurrent_name_change()
     {
         var host = new ReleasedCommandHost([pair]); var editor = TestHost.Editor(host, dialogs);
-        editor.Draft = "FileName:sample";
+        editor.Draft = IgnoreRule.Parse("FileName:sample");
         await host.Call("pair.update",new PairUpdate(pair.Definition.Id,Name:"Concurrent"));
         await editor.Save.ExecuteAsync();
         var saved = host.Pairs.Single().Definition;
@@ -141,11 +141,11 @@ public class PairEditorWorkspaceTests
         vm.ExplorerIcon.Value = true;
         Assert.True(host.Pairs.Single().Definition.Rules.DropboxIcon);
         Assert.True(vm.ExplorerIcon.Value); Assert.True(await vm.ResolveDraft());
-        vm.Draft = "FileExtension:*.TMP"; vm.ExplorerIcon.Value = false;
+        vm.Draft = IgnoreRule.Parse("FileExtension:*.TMP"); vm.ExplorerIcon.Value = false;
         Assert.False(host.Pairs.Single().Definition.Rules.DropboxIcon); Assert.Empty(host.Pairs.Single().Definition.Rules.Ignores);
         var sends = host.Sends; Assert.False(await vm.ResolveDraft()); Assert.Equal(sends,host.Sends);
         dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard; Assert.True(await vm.ResolveDraft()); Assert.Empty(vm.Draft); Assert.Equal(sends,host.Sends);
-        vm.Draft = "FileExtension:*.TMP"; dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Save; Assert.True(await vm.ResolveDraft()); Assert.Equal("FileExtension:.tmp",vm.Draft); Assert.Equal(".tmp",Assert.Single(host.Pairs.Single().Definition.Rules.Ignores).Value);
+        vm.Draft = IgnoreRule.Parse("FileExtension:*.TMP"); dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Save; Assert.True(await vm.ResolveDraft()); Assert.Equal(IgnoreRule.Parse("FileExtension:.tmp"),vm.Draft); Assert.Equal(".tmp",Assert.Single(host.Pairs.Single().Definition.Rules.Ignores).Value);
     }
 
     /// <summary>Rule kinds are shown in words.</summary>
@@ -157,8 +157,8 @@ public class PairEditorWorkspaceTests
     public void Ignore_row_displays_a_label_not_the_wire_kind(string kind, string label)
     {
         var editor = TestHost.Editor(new ReleasedCommandHost([pair]), dialogs);
-        editor.Draft = kind + ":sample";
-        Assert.Equal(label, Assert.Single(editor.IgnoreRows.SkipLast(1)).Subtitle);
+        editor.Draft = IgnoreRule.Parse(kind + ":sample");
+        Assert.Equal(label, Assert.Single(editor.IgnoreRows).Subtitle);
     }
 
     /// <summary>Search and a cancelled question send nothing.</summary>

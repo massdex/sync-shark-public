@@ -11,7 +11,7 @@ internal static class EmptyBinChecks
 
     public static async Task Run()
     {
-        await using (var full = new HostContractChecks.Fixture(wrapLocal: _ => new FullBin { EmptyBin = (_,listed,_) => listed == null ? Nothing : throw new InsufficientSpaceException(new IOException()) })) {
+        await using (var full = new HostContractChecks.Fixture(wrapLocal: _ => new FullBin { EmptyBin = (_,_,listed,_) => listed == null ? Nothing : throw new InsufficientSpaceException(new IOException()) })) {
             await full.Start();
             var api = new HostApi(full.Host,full.Commands);
             Check.Require((await api.Call("bin.empty",new EmptyBin(false))).Status == ApiResult.Unknown,
@@ -31,7 +31,7 @@ internal static class EmptyBinChecks
     {
         using var stop = new CancellationTokenSource();
         var retained = new Queue<string>(["first", "second", "third"]);
-        var files = new PortableNames { EmptyBin = (_,listed,ct) => {
+        var files = new PortableNames { EmptyBin = (_,_,listed,ct) => {
             if (listed == null) return Nothing;
             retained.Dequeue();
             if (withStore) throw new IOException();

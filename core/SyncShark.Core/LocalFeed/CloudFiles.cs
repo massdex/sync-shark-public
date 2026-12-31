@@ -86,7 +86,7 @@ public static class CloudFiles
     /// <summary>Unregisters this pair's per-user shell identity after materialization and disconnect.</summary>
     public static void Unregister(string pairId) => ExplorerRegistration.Unregister(ShellId(pairId));
 
-    // The delegates of each connected root; Windows owns the function pointers until disconnect returns.
+    // The delegates of each connected root. Windows can still run one when disconnect returns, after its last answer, so the caller lets them all end before it disconnects.
     private static readonly ConcurrentDictionary<long, (Callback Fetch, Callback Cancel, Callback? Rename)> Connections = new();
     /// <summary>Dispatches fetch and cancel requests; callbacks must return promptly and retain no native pointers. With <paramref name="rename"/> Windows also
     /// asks before another program moves an item: it gets both full names and gives its answer once, before it returns. The file's number is null when there is
@@ -144,7 +144,7 @@ public static class CloudFiles
         Connections[key] = (onFetch, onCancel, onRename); return key;
     }
     private static string Full(in CallbackInfo i, nint path) => Marshal.PtrToStringUni(i.VolumeDos) + Marshal.PtrToStringUni(path);
-    /// <summary>Disconnects the provider and releases the callbacks once Windows has drained them.</summary>
+    /// <summary>Disconnects the provider and releases the callbacks. Windows does not wait for one that still runs after its last answer: the caller has waited for them all.</summary>
     public static void CfDisconnectSyncRoot(long connection) { Check(Disconnect(connection)); Connections.TryRemove(connection, out _); }
 
     /// <summary>Reports staged bytes without transferring unverified data.</summary>

@@ -99,7 +99,7 @@ public static IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wPa
     $script:stopAfterCreate=$false
     $script:subkeys=@('ForeignChild')
     try { Invoke-SyncSharkAppRegistration '1.2.3' Register -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'; throw 'Expected foreign subkey refusal' }
-    catch { if($_.Exception.Message -notlike '*Another installation owns*'){throw} }
+    catch { if($_.Exception.Message -cne [Massdex.SyncShark.SetupMessages]::Text('registration.owned',[object[]]@())){throw} }
     $script:subkeys=@()
     $script:stopAfterMarker=$true
     try { Invoke-SyncSharkAppRegistration '1.2.3' Register -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'; throw 'Expected marker interruption' }
@@ -147,14 +147,14 @@ public static IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wPa
     $script:link.TargetPath='D:\Other\app.exe'
     foreach($operation in @('Register','Remove')) {
         try { Invoke-SyncSharkAppRegistration '1.2.5' $operation -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'; throw 'Expected foreign shortcut refusal' }
-        catch { if($_.Exception.Message -notlike '*Another application owns*'){throw} }
+        catch { if($_.Exception.Message -cne [Massdex.SyncShark.SetupMessages]::Text('shortcut.owned',[object[]]@())){throw} }
     }
     $script:link.TargetPath='D:\Product\app\Sync Shark Desktop.exe'
     $owner=$script:registration.SyncSharkOwner
     $script:registration.Remove('SyncSharkOwner')
     foreach($operation in @('Register','Remove')) {
         try { Invoke-SyncSharkAppRegistration '1.2.5' $operation -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'; throw 'Expected foreign registry refusal' }
-        catch { if($_.Exception.Message -notlike '*Another installation owns*'){throw} }
+        catch { if($_.Exception.Message -cne [Massdex.SyncShark.SetupMessages]::Text('registration.owned',[object[]]@())){throw} }
     }
     $script:registration.SyncSharkOwner=$owner
     $script:userPath += ';"d:/PRODUCT/app/"'

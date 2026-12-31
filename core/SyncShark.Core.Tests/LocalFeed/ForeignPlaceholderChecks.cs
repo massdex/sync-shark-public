@@ -101,7 +101,7 @@ internal static class ForeignPlaceholderChecks
         Check.Require(f.Ticked(folder,out _) && files.Except(changed).All(p=>f.Ticked(p,out var rev) && rev==f.Row(p).Base!.RemoteRev),"A matching item got no tick beside a refused one");
         Check.Require(changed.All(p=>!LocalStat.Read(f.Full(p))!.Cloud.HasFlag(FileAttributes.ReparsePoint)),"A file that changed after it was read was ticked");
         Check.Require(lines.Select(RunEvent.Parse).ToArray() is [{What:"Badge",Outcome:"Failed",Detail:var detail}] &&
-            detail.StartsWith(f.Pair.Id+" "+changed.Length+" ",StringComparison.Ordinal) && detail.Contains(nameof(ChangedUnderneathException)+": ",StringComparison.Ordinal),
+            changed.Any(p=>detail.StartsWith(f.Pair.Id+" "+Text.Get(TextKey.NoticeGroupNotDone,(TextArg.Count,changed.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)),(TextArg.Reason,p))+"; "+nameof(ChangedUnderneathException)+": ",StringComparison.Ordinal)),
             "Two refused ticks of one kind are not one line with their number and cause: "+string.Join("|",lines));
     }
     private static async Task FolderTick(Fixture f,string folder)

@@ -97,7 +97,7 @@ internal static class StartupCursorTests
         Check.Require(world.Definition(id).LastError == expected.ToString(), "Expected a typed root refusal");
     });
 
-    internal static async Task RootDeparture(TestHost world, string change, bool stopped)
+    internal static async Task RootDeparture(ConvergenceTests runner, TestHost world, string change, bool stopped)
     {
         const string id = "pair", leaf = "original";
         InterruptedWalk observer = null!;
@@ -147,23 +147,26 @@ internal static class StartupCursorTests
         }
         var expected = change == "replace" ? TextKey.RootLocalIdentityChanged : TextKey.LocalRootMissing;
         await WaitForRootChange(world, id, expected);
-        await CheckNotice(world, id, expected);
+        await CheckNotice(runner, world, id, expected);
         Check.Require((change != "replace" || stopped || world.RepairCount(LogLine.InProgressOutcome) == walks) && world.Store.Pairs.Find(id, key) == item &&
             await world.Store.Observed.LocalCursorAsync(id, default) == local && await world.Store.Observed.RemoteCursorAsync(id, default) == remote,
             "Root departure reopened Repair or changed observations or cursors");
-        if (change == "delete") await Recreate(world, id);
+        if (change == "delete") await Recreate(runner, world, id);
         else await Restore(world, id, change);
     }
 
-    private static async Task CheckNotice(TestHost world, string id, TextKey expected)
+    private static async Task CheckNotice(ConvergenceTests runner, TestHost world, string id, TextKey expected)
     {
         var pair = ScreenHost.Value<PairInfo>(await world.Call("pair.get", new PairId(id)));
         var page = ScreenHost.Value<Page<ItemInfo>>(await world.Call(ScreenHost.Method(nameof(ItemList)), new NoticeFilter().Page(id, false, null, null)));
         var notice = page.Items.Single();
-        var actions = new NoticeActions(null!, new Notices(null!)).Offered(new(pair, notice));
-        Check.Require(pair.Notices == 1 && notice.Code == expected.ToString() && (expected == TextKey.RootLocalIdentityChanged
-            ? actions.Select(a => a.Word).SequenceEqual([OptionKeys.KeepValue, OptionKeys.FirstSyncValue])
-            : actions.Length == 0), "Wrong root notice or choices");
+        runner.RunOnMainSync(() => {
+            using var screen = new PairActivity();
+            var actions = new NoticeActions(screen, new Notices(screen)).Offered(new(pair, notice));
+            Check.Require(pair.Notices == 1 && notice.Code == expected.ToString() && (expected == TextKey.RootLocalIdentityChanged
+                ? actions.Select(a => a.Word).SequenceEqual([OptionKeys.KeepValue, OptionKeys.FirstSyncValue])
+                : actions.Length == 0), "Wrong root notice or choices");
+        });
     }
 
     private static async Task Restore(TestHost world, string id, string change)
@@ -186,7 +189,7 @@ internal static class StartupCursorTests
         });
     }
 
-    private static async Task Recreate(TestHost world, string id)
+    private static async Task Recreate(ConvergenceTests runner, TestHost world, string id)
     {
         var saved = world.Definition(id).Roots;
         Directory.Move(world.Parent + ".replacement", world.Parent);
@@ -194,7 +197,7 @@ internal static class StartupCursorTests
             while (world.Definition(id).LastError == nameof(TextKey.LocalRootMissing)) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
         });
         Check.Require(world.Definition(id).Roots == saved, "Recreated root accepted without confirmation");
-        await CheckNotice(world, id, TextKey.RootLocalIdentityChanged);
+        await CheckNotice(runner, world, id, TextKey.RootLocalIdentityChanged);
     }
 
     internal static async Task Run(TestHost world, string loss)

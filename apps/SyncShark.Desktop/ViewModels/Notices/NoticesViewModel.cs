@@ -15,7 +15,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
     private readonly IStructuredHost host;
     private PairInfo? pair;
     /// <summary>The window's choice of device; the notices of another one are only looked at.</summary>
-    internal Runs.DeviceChoice? Devices { get; init; }
+    public Runs.DeviceChoice? Devices { get; init => field = value?.OnLoading(() => OnPropertyChanged(nameof(EmptyText))); }
     internal bool Away => Devices?.Away==true;
     /// <summary>The error of this device's actions; one that comes while another device is shown is told after the return.</summary>
     public new string? ErrorMessage { get => Away ? null : base.ErrorMessage; internal set => base.ErrorMessage = value; }
@@ -23,8 +23,8 @@ public sealed partial class NoticesViewModel : ViewModelBase
     internal int PageLength { get; }
     private readonly bool hasPicker;
     private readonly Connections.ConnectionsViewModel? accounts;
-    /// <summary>Readable account names keyed by connection id, from the account switcher's source.</summary>
-    public IReadOnlyDictionary<string,string>? AccountNames => accounts?.Names;
+    /// <summary>Readable account names keyed by connection id, from the pair account directory.</summary>
+    public IReadOnlyDictionary<string,string>? AccountNames => accounts?.PairNames;
     private NoticeRow? detail;
     private readonly Func<string, AsyncRelayCommand> copyPath;
     private (string? Id,bool Hidden) scope;
@@ -46,7 +46,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
     public NoticesViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions external,bool hasPicker=true,Connections.ConnectionsViewModel? accounts=null,EngineSettings? settings=null)
     {
         this.host = host; this.accounts=accounts; PageLength=(settings ?? SettingsParser.Load()).StoragePageSize;
-        if(accounts!=null) accounts.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(accounts.Names)) OnPropertyChanged(nameof(AccountNames)); };
+        if(accounts!=null) accounts.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(accounts.PairNames)) OnPropertyChanged(nameof(AccountNames)); };
         actions = new(this, host, dialogs);
         this.external=external;
         copyPath = path => Command(() => external.CopyText(path));
@@ -163,9 +163,11 @@ public sealed partial class NoticesViewModel : ViewModelBase
     internal NoticeRow ToRow(PairInfo owner, ItemInfo item, bool hidden) => new(new(owner.Definition.Id,owner.Definition.Name,
         Offers == null ? item : item with { Actions = [.. item.Actions?.Where(Offers.Contains) ?? []] },hidden),
         Away || OpenPair == null ? null : Command(() => OpenPair(owner.Definition.Id)),Away ? null : this) {
-        // An item under a name Windows refuses is only in Dropbox, so its path opens its folder there.
-        PathLink = Away ? null : item.Code != nameof(TextKey.FailNameForbidden) ? copyPath : path => Command(() =>
+        Service = ClientText.Service(owner.Definition),
+        // An item under a name Windows refuses is only in Dropbox, so its path opens its folder there; Google Drive has no address by path.
+        PathLink = Away ? null : item.Code != nameof(TextKey.FailNameForbidden) || OnDrive(owner) ? copyPath : path => Command(() =>
             external.OpenLink(DropboxFolderLink.Build(PathNames.Parent(PathNames.RootedDropboxPath(owner.Definition.RemoteRoot,path))))) };
+    private static bool OnDrive(PairInfo owner) => ClientText.Service(owner.Definition) == ClientKey.GoogleDrive;
     /// <summary>The row actions offered, or null for every action the host lists.</summary>
     internal string[]? Offers { get; init; }
     /// <summary>Opens a row's pair, or null for rows without that action.</summary>
@@ -211,7 +213,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
     public AsyncRelayCommand UseThisVersion { get; }
     /// <summary>Queue this PC's version of the waiting file.</summary>
     public AsyncRelayCommand ChooseDevice { get; }
-    /// <summary>Queue Dropbox's version of the waiting file.</summary>
+    /// <summary>Queue the cloud's version of the waiting file.</summary>
     public AsyncRelayCommand ChooseDropbox { get; }
     /// <summary>Confirm deletion of the refused version only.</summary>
     public AsyncRelayCommand Delete { get; }
