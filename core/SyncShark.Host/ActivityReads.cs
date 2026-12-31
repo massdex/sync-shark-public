@@ -7,7 +7,7 @@ namespace SyncShark.Host;
 internal sealed class ActivityReads(Host host)
 {
     internal async Task<ApiResult> Read(ActivityRequest request, Func<object?,Task> progress, CancellationToken ct) {
-        if(request.Action==ActivityRead.Progress) return Presentation.ActivityReader.ReadProgress(request,
+        if(request.Action==ActivityRead.Progress) return Presentation.ActivityLiveRows.ReadProgress(request,
             host.WorkingFiles(request),host.Settings.StoragePageSize,DeviceWords.Device,DeviceWords.Bin,ct);
         async Task<List<PairInfo>> Selected() {
             var result = new List<PairInfo>();

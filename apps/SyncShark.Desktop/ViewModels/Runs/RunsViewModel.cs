@@ -30,15 +30,15 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
         settings??=SettingsParser.Load();
         RetentionDays=settings.LogRetentionDays;
         Devices=new(dispatcher,commands) {Account=()=>Account(),AccountNames=()=>AccountNames(),Usable=()=>CanAct,
-            Picked=()=>ApplyPairsAsync(own,CanAct),Arrived=()=>ApplyPairsAsync(own,CanAct,refresh:pages!.AtNewest)};
+            Picked=()=>ApplyPairsAsync(own,CanAct),Arrived=()=>_ = ApplyPairsAsync(own,CanAct)};
         Host=new(commands,()=>Account(),Devices);
-        pages=new(dispatcher,Host,this,settings.StoragePageSize);
+        pages=new(dispatcher,Host,this,settings.StoragePageSize,
+            () => (Devices.History, Search.Length == 0 ? null : PairOptions));
         shownDevice=Devices.Selected;
         Devices.PropertyChanged+=(_,e)=>{
-            if (e.PropertyName==nameof(Devices.Loading)) OnPropertyChanged(nameof(RowsExpected));
             if (e.PropertyName==nameof(Devices.Tip)) { OnPropertyChanged(nameof(FollowText)); if (ReadError==null) OnPropertyChanged(nameof(HeaderStatus)); }
-            if (e.PropertyName!=nameof(Devices.Message)) return;
-            foreach(var name in new[]{nameof(ReadError),nameof(HeaderStatus),nameof(RunsEmptyState),nameof(EmptyText)}) OnPropertyChanged(name);
+            if (e.PropertyName is not (nameof(Devices.Message) or nameof(Devices.Loading))) return;
+            foreach(var name in new[]{nameof(ReadError),nameof(HeaderStatus),nameof(RunsEmptyState),nameof(EmptyText),nameof(RowsExpected)}) OnPropertyChanged(name);
             Retry?.RaiseCanExecuteChanged();
         };
         External=external;
@@ -48,7 +48,12 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
         Choices = new(Changed);
         ClearFilters=Command(()=>{ResetFilters(); SelectOption(PairOptions.FirstOrDefault()); Changed();});
         // An accepted page of a run of another device has nothing to repeat, also when it says that a part is missing.
-        Retry = Command(() => { LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, ClientKey.Retry.ToString()); if (Devices.Message == null) return pages.Retry(); Devices.Start(); return Task.CompletedTask; }, () => CanAct && (Devices.Message != null || !Reading && (marker == null || !Devices.Away || pages.State == ActivityState.Unreadable)));
+        Retry = Command(() => {
+            LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, ClientKey.Retry.ToString());
+            if (UnreadableText != null || Devices.Message == null) return pages.Retry();
+            Devices.Ask();
+            return Task.CompletedTask;
+        }, () => CanAct && !Reading && (Devices.Message != null || marker == null || !Devices.Away || UnreadableText != null));
         Previous=Command(()=>{LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, nameof(Previous));lastDay=PreviousDay;return Load();},()=>CanAct && marker==null && HasOlder);
         Reset=Command(()=>{LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, nameof(ClientKey.ActivityLatest));OperationCategory=null;marker=null;lastDay=null;return Load();},()=>CanAct);
     }
@@ -81,7 +86,7 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
     public bool CanAct {get;private set;}
     public bool Reading => pages.Reading;
     /// <summary>Whether rows may still arrive for an empty list.</summary>
-    public bool RowsExpected => Reading || Devices.Loading;
+    public bool RowsExpected => Reading || Devices.Loading && ReadError==null;
     public string? ActionMessage {get;private set;}
 
     public ActivityChoices Choices { get; }
@@ -107,8 +112,8 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
         ActivityState.Reading => ClientText.Get(ClientKey.ActivityReading), ActivityState.NoMatch => EmptyText, _ => UnreadableText };
     /// <summary>What an empty list says. Another device's list claims no match only once everything it could show was read.</summary>
     public string EmptyText => !Devices.Away ? ClientText.Get(ClientKey.ActivityNoMatch)
-        : pages.State==ActivityState.NoMatch && ReadError==null ? ClientText.Get(ClientKey.DeviceNoMatch) : string.Empty;
-    public string? ReadError => Devices.Message ?? ErrorMessage ?? UnreadableText;
+        : pages.State==ActivityState.NoMatch && ReadError==null && !Devices.Loading ? ClientText.Get(ClientKey.DeviceNoMatch) : string.Empty;
+    public string? ReadError => UnreadableText ?? Devices.Message ?? ErrorMessage;
     public string HeaderStatus => ReadError ?? FollowText;
     public bool Snapshot => !pages.FollowedPairs.Any();
     public string FollowText => Devices.Tip ?? (Snapshot ? ClientText.Get(ClientKey.ActivitySnapshot)
@@ -189,6 +194,7 @@ public sealed class RunsViewModel : ViewModelBase, IActivityView, IDisposable
         bool same=usable && ActivityReader.SameSelection(pages.Opened,Selection());
         if(changed || usable && (!same || !pages.Visible && rotated || refresh && marker==null))
             return Load((keepRows || rotated || refresh) && same && !changed);
+        if (pages.Behind) return pages.Load(keepRows: true);
         if(relabel) Render();
         return pages.Refresh(rotated || relabel);
     }

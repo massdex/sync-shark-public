@@ -16,6 +16,7 @@ internal static class CliRequest
     {
         var key = cmd.CommandKey;
         string V(string option) => cmd.Value(option)!;
+        IgnoreRule[] Rules() => IgnoreRule.ParseForEdit(V(OptionKeys.Rules)).ToArray();
         string Id() => V(OptionKeys.Pair);
         string Rel() => V(OptionKeys.Rel);
         return key switch
@@ -28,12 +29,12 @@ internal static class CliRequest
                 cmd.Value(OptionKeys.ClientFile), cmd.Value(OptionKeys.Account)),
             AccountsDisconnect => new AccountId(V(OptionKeys.Account)),
             PairsAdd => new AddPair(V(OptionKeys.Name), V(OptionKeys.Local), V(OptionKeys.Path), V(OptionKeys.Account),
-                cmd.Value(OptionKeys.FirstSync), cmd.Value(OptionKeys.OneSide), Download: cmd.Flag(OptionKeys.Download)),
+                cmd.Value(OptionKeys.FirstSync), cmd.Value(OptionKeys.OneSide), Download: cmd.Flag(OptionKeys.Download), RemoteRootId: cmd.Value(OptionKeys.ParentId)),
             PairsRemove => new RemovePair(Id(), cmd.Value(OptionKeys.Choice)),
             PairsRoot => new AcceptRoots(Id(), V(OptionKeys.Choice), cmd.Value(OptionKeys.Differs), cmd.Value(OptionKeys.OneSide),
                 Download: cmd.Flag(OptionKeys.Download)),
             PairsAccount => new AcceptRoots(Id(), OptionKeys.FirstSyncValue, cmd.Value(OptionKeys.Differs), cmd.Value(OptionKeys.OneSide),
-                V(OptionKeys.Account), V(OptionKeys.Path), cmd.Value(OptionKeys.Local), Download: cmd.Flag(OptionKeys.Download)),
+                V(OptionKeys.Account), V(OptionKeys.Path), cmd.Value(OptionKeys.Local), Download: cmd.Flag(OptionKeys.Download), RemoteRootId: cmd.Value(OptionKeys.ParentId)),
             DrivesDisable => new DriveSet(V(OptionKeys.Account)),
             DrivesEnable => new DriveSet(V(OptionKeys.Account), new DrivePreference(V(OptionKeys.Letter)[0], V(OptionKeys.Title))),
             FilesDelete => new ItemDelete(V(OptionKeys.Account), [new(V(OptionKeys.Path), V(OptionKeys.ItemId), cmd.Value(OptionKeys.Version))]),
@@ -50,10 +51,12 @@ internal static class CliRequest
             PairsExplorerIcon => new PairUpdate(Id(), DropboxIcon: V(OptionKeys.Choice) == OptionKeys.DropboxValue),
             PairsNewFiles => new PairUpdate(Id(), NewFilesOnlineOnly: V(OptionKeys.Choice) == OptionKeys.OnlineOnlyValue),
             PairsFixNames => new PairUpdate(Id(), FixWindowsNames: V(OptionKeys.Choice)),
-            IgnoresSet => new PairUpdate(Id(), Ignores: IgnoreRule.ParseForEdit(V(OptionKeys.Rules)).ToArray()),
+            IgnoresSet => new PairUpdate(Id(), Ignores: Rules()),
+            SettingsIgnores => new HostSettings(Ignores: Rules()),
             SettingsTheme => new HostSettings(Theme: OptionKeys.Appearance<ThemeMode>(V(OptionKeys.Choice))),
             SettingsStatusIcons => new HostSettings(StatusIcons: OptionKeys.Appearance<StatusIconStyle>(V(OptionKeys.Choice))),
             SettingsBinDays => new HostSettings(RecycleBinTrimDays: int.Parse(V(OptionKeys.Days), CultureInfo.InvariantCulture)),
+            SettingsBinLimit => new HostSettings(RecycleBinMaxGigabytes: V(OptionKeys.Gigabytes) == OptionKeys.NoneValue ? 0 : int.Parse(V(OptionKeys.Gigabytes), CultureInfo.InvariantCulture)),
             SettingsDeviceName => new HostSettings(DeviceName: V(OptionKeys.Name)),
             SettingsSave => new BackupSave(V(OptionKeys.Path)),
             SettingsRestore => new BackupRestore(V(OptionKeys.Path), Preview: true),

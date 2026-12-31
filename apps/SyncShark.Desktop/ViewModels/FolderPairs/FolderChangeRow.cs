@@ -16,7 +16,7 @@ public sealed class FolderChangeRow : ObservableObject
     public string Path { get; }
     public Option Current { get; private set; }
     public string CurrentText => ClientText.Format(ClientKey.FolderCurrent, Current.Text);
-    internal static Option State(string value) => new(value, FolderChangeText.StateName(value, DesktopText.Device));
+    internal static Option State(string value, ClientKey service = ClientKey.Dropbox) => new(value, FolderChangeText.StateName(value, DesktopText.Device, service));
     public IReadOnlyList<Option> Outcomes { get; private set; }=[];
     internal Func<Option,Task>? Choose { get; set; }
     /// <summary>The planned state, including when it cannot be selected directly.</summary>
@@ -36,10 +36,15 @@ public sealed class FolderChangeRow : ObservableObject
     public string? Counts { get; private set; }
     public string? Nested { get; private set; }
     internal void ApplyPreview(FolderStateOutcome info, IEnumerable<string>? offered=null, bool partlyTicked=false) {
-        Current=State(info.Displayed); stored=info.Stored; PartlyTicked=partlyTicked; Outcomes=(offered ?? info.Reachable).Select(State).ToArray();
-        Explanation=FolderChangeText.Explanation(info.Outcome,info.Path,DesktopText.Device);
-        Counts=FolderChangeText.Counts(info);
-        Nested=FolderChangeText.Nested(info);
+        var service = Choices.Service;
+        Current=State(info.Displayed, service);
+        stored=info.Stored;
+        PartlyTicked=partlyTicked;
+        Outcomes=(offered ?? info.Reachable).Select(value => State(value, service)).ToArray();
+        outcome=State(outcome.Value, service);
+        Explanation=FolderChangeText.Explanation(info.Outcome,info.Path,DesktopText.Device,service);
+        Counts=FolderChangeText.Counts(info, service);
+        Nested=FolderChangeText.Nested(info, service);
         OnPropertyChanged(string.Empty); // Everything, which is no edit of Outcome.
     }
 }

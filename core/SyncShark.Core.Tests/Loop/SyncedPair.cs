@@ -17,6 +17,8 @@ internal sealed class SyncedPair : IAsyncDisposable
     internal Db db = null!;
     private RemoteFeed.RemoteFeed feed = null!;
     private Task running = Task.CompletedTask;
+    // The clock of the store, the loop and the actor once the check holds it; the account goes on by the real one.
+    private FakeTimeProvider? held;
     /// <summary>Takes the Dropbox writes of the turns instead of the account.</summary>
     internal IRemoteWriter? Writer { get; set; }
     /// <summary>Answers the Dropbox reads of the turns instead of the account.</summary>
@@ -119,9 +121,47 @@ internal sealed class SyncedPair : IAsyncDisposable
     }
 
     /// <summary>The app is closed and started again: what comes next knows only what was stored. The feed reads an account in which nothing changes, so it does not miss the closed store.</summary>
-    internal async Task Reopen() { await db.DisposeAsync(); db = await Db.OpenAsync(pc.At("fixture.db"), default); }
+    internal async Task Reopen()
+    {
+        await db.DisposeAsync();
+        db = await Db.OpenAsync(pc.At("fixture.db"), default, Clock);
+    }
+
+    private TimeProvider Clock => (TimeProvider?)held ?? TimeProvider.System;
+
+    /// <summary>From now on the clock stands, however slow the PC is, and moves only by <see cref="TimePasses"/>.</summary>
+    internal async Task HoldClock()
+    {
+        held = new();
+        TimePasses(DateTimeOffset.UtcNow - held.GetUtcNow());
+        await Reopen();
+    }
+
+    /// <summary>Moves a held clock; the real one goes on by itself.</summary>
+    internal void TimePasses(TimeSpan time)
+    {
+        if (held == null) return;
+        using var timer = held.CreateTimer(_ => { }, null, time, Timeout.InfiniteTimeSpan);
+        held.AdvanceToNextTimer();
+    }
 
     internal Task Turns() => Turns(null, null);
+
+    /// <summary>Runs the turns in which Dropbox has to be busy as the check has set it up.</summary>
+    internal async Task BusyTurns()
+    {
+        await Turns();
+        Check.Require(cloud.Faults.PendingCount == 0, "Dropbox was never asked while it was busy: " + string.Join(", ", sent));
+    }
+
+    /// <summary>The item that a busy Dropbox refused waits exactly as long as Dropbox asked, and on the held clock that time passes.</summary>
+    internal async Task NamedWaitPasses(string path)
+    {
+        var key = PathNames.Key(path);
+        var next = await db.Observed.DirtyKeysAsync(pair.Id, default).Where(d => d.Key == key).Select(d => (long?)d.NextTryMs).SingleOrDefaultAsync();
+        Check.Require(next - db.NowMs == (long)cloud.RetryAfter.TotalMilliseconds, $"{path} waits {next - db.NowMs} ms instead of the {cloud.RetryAfter} that Dropbox asked for");
+        TimePasses(cloud.RetryAfter);
+    }
 
     /// <summary>Runs the loop's turns, planner and actor included, while rows are due; Dropbox answers each one through its feed.</summary>
     private async Task Turns(CancellationTokenSource? ended, string? last)
@@ -129,8 +169,8 @@ internal sealed class SyncedPair : IAsyncDisposable
         var settings = SettingsParser.Load();
         var log = new RepairChecks.Log(line => { var part = line.Split(LogLine.FieldSeparator); if (part is ["Failed", var tried, var item, ..]) failed.Add(tried + " " + item); if (part is not ["Effect", var op, var path, ..]) return; sent.Add(op + " " + path); if (sent[^1] == last) { ended!.Cancel(); ended.Token.ThrowIfCancellationRequested(); } });
         await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
-        var loop = new PairLoop(pair, db, volume, Files, _ => new((Reader ?? cloud, cloud)), settings, log, TimeProvider.System);
-        var actor = new Actor(pair, () => published, db.Observed, db.Base, Files, Reader ?? cloud, Writer ?? cloud, settings, log, TimeProvider.System, () => { }, savedScope: Saved);
+        var loop = new PairLoop(pair, db, volume, Files, _ => new((Reader ?? cloud, cloud)), settings, log, Clock);
+        var actor = new Actor(pair, () => published, db.Observed, db.Base, Files, Reader ?? cloud, Writer ?? cloud, settings, log, Clock, () => { }, savedScope: Saved);
         DueBatch Read() => DueBatch.Read(db, pair.Id, db.NowMs, TurnSize, default).Batch;
         // The limit holds inside a turn too; the app's end, when it comes, is not a timeout.
         string due = "";
@@ -141,7 +181,7 @@ internal sealed class SyncedPair : IAsyncDisposable
                 published = batch.Scope;
                 due = string.Join(", ", batch.Rows.Select(r => r.Path));
                 ct.ThrowIfCancellationRequested();
-                await BatchPlanner.Turn(loop, actor, batch, cloud, feed, true, false, DateTimeOffset.UtcNow, db, settings, log, new(), ct);
+                await BatchPlanner.Turn(loop, actor, batch, cloud, feed, true, false, Clock.GetUtcNow(), db, settings, log, new(), ct);
                 if (AfterTurn != null) await AfterTurn();
                 await ObserveDropbox();
             }

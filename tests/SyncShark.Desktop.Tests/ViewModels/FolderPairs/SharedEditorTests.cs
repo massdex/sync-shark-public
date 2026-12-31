@@ -40,9 +40,9 @@ public sealed class SharedEditorTests
         }
         Assert.StartsWith("1 file (43 B). ", Said(1, FolderStateOutcome.Current, FolderStateOutcome.RemovePc), StringComparison.Ordinal);
         Assert.StartsWith("2 files (43 B). ", Said(2, FolderStateOutcome.Current, FolderStateOutcome.RemovePc), StringComparison.Ordinal);
-        Assert.Equal("Last known: 1 file (43 B). Only what is the same on both sides is removed. Ignored files inside can be removed too.", Said(1, FolderStateOutcome.LastKnown, FolderStateOutcome.RemoveDropbox));
+        Assert.Equal("Last known: 1 file (43 B). Only matching copies are removed. Ignored files inside can be removed too.", Said(1, FolderStateOutcome.LastKnown, FolderStateOutcome.RemoveDropbox));
         Assert.Equal("Last known: 2 files, 43 B, without ignored files. Ignored files inside can be removed too.", Said(2, FolderStateOutcome.LastKnown, FolderStateOutcome.RemoveDropbox));
-        Assert.Equal("Any copy of the folder, with its ignored files", Said(null, FolderStateOutcome.NotKnown, FolderStateOutcome.RemoveDropbox));
+        Assert.Equal("Any copy of the folder, including ignored files", Said(null, FolderStateOutcome.NotKnown, FolderStateOutcome.RemoveDropbox));
     }
 
     [Fact]
@@ -115,14 +115,15 @@ public sealed class SharedEditorTests
     public void Folder_and_first_sync_words_take_the_clients_own_nouns()
     {
         Assert.Equal("Only on this phone", FolderChangeText.StateName(FolderStateChange.PcOnly, "phone"));
-        Assert.Equal("Sync Shark moves the copy of Photos on this phone to its bin. The folder stays in Dropbox.", FolderChangeText.Explanation(FolderStateOutcome.RemovePc, "Trips/Photos", "phone"));
+        Assert.Equal("The copy of Photos on this phone goes to Sync Shark's bin. The folder stays in Dropbox.", FolderChangeText.Explanation(FolderStateOutcome.RemovePc, "Trips/Photos", "phone"));
         Assert.Equal("Sync Shark removes the copy of Photos from Dropbox. The folder stays on this phone. For removed copies, check Deleted files on dropbox.com.",
             FolderChangeText.Explanation(FolderStateOutcome.RemoveDropbox, "Trips/Photos", "phone"));
         Assert.Equal("This phone wins", FirstSyncChoice.DiffersText(FirstRunPolicy.LocalWins, "phone"));
         Assert.Equal("Files only in Dropbox copy to this phone. Files only on this phone go to Sync Shark’s bin.",
             FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Match, "phone"));
-        // A folder that syncs again adds one sentence at the end, for both winners; a first sync does not.
-        const string Added = " Files you add before this finishes can go to the recovery bin.";
+        // A folder that syncs again ends with the one warning, for every choice; a first sync does not say it.
+        const string Warning = "Leave this folder alone until this finishes. Anything you add, change, rename or delete before then can be undone or end up in a bin.";
+        const string Added = " " + Warning;
         Assert.Equal("Files only in Dropbox copy to this phone. Files only on this phone go to Sync Shark’s bin." + Added,
             FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Match, "phone", rejoin: true));
         Assert.Equal("Files only on this phone copy to Dropbox. Files only in Dropbox are removed from Dropbox." + Added,
@@ -131,9 +132,24 @@ public sealed class SharedEditorTests
             FirstSyncChoice.Effect(FirstRunPolicy.LocalWins, FolderStateChange.Match, "phone"));
         Assert.Equal("The newer version wins. If the times don't tell us which is newer, Dropbox wins. Files copy across unless Sync Shark can verify that the same copy was deleted from Dropbox after it last changed on this phone. In that case the phone copy goes to Sync Shark’s bin.",
             FirstSyncChoice.Effect(FirstRunPolicy.NewestWins, FolderStateChange.Respect, "phone"));
-        // What was synced before counts too: a folder that syncs again gets the same sentence as a new pair.
-        Assert.All(new[] { false, true }, rejoin => Assert.Equal("Files on only one side copy to the other side, even if they were deleted there.",
-            FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Keep, "phone", rejoin)));
+        // A folder that syncs again adds the warning to every choice; a first sync keeps the choice's own sentence.
+        Assert.Equal("Files found on only one side are copied to the other, even if they were deleted there." + Added,
+            FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Keep, "phone", rejoin: true));
+        Assert.Equal("Files found on only one side are copied to the other, even if they were deleted there.",
+            FirstSyncChoice.Effect(FirstRunPolicy.DropboxWins, FolderStateChange.Keep, "phone"));
+        foreach (var differs in new[] { FirstRunPolicy.NewestWins, FirstRunPolicy.LocalWins, FirstRunPolicy.DropboxWins })
+            foreach (var oneSide in new[] { FolderStateChange.Keep, FolderStateChange.Respect, FolderStateChange.Match }) {
+                var first = FirstSyncChoice.Effect(differs, oneSide, "phone");
+                var again = FirstSyncChoice.Effect(differs, oneSide, "phone", rejoin: true);
+                if (FirstSyncChoice.Refusal(differs, oneSide) is { } refusal) {
+                    Assert.Equal(refusal, first);
+                    Assert.Equal(refusal, again);
+                } else {
+                    Assert.DoesNotContain(Warning, first);
+                    Assert.EndsWith(" " + Warning, again);
+                    Assert.Equal(2, again.Split(Warning).Length);
+                }
+            }
         // A client that explains each choice by itself gets the same sentences in two parts.
         Assert.Equal(FirstSyncChoice.Effect(FirstRunPolicy.NewestWins, FolderStateChange.Respect, "phone"),
             FirstSyncChoice.WinnerEffect(FirstRunPolicy.NewestWins, "phone") + " " + FirstSyncChoice.Effect(FirstRunPolicy.NewestWins, FolderStateChange.Respect, "phone", newest: false));

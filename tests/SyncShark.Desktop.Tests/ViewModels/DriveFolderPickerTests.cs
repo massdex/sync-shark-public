@@ -8,13 +8,14 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 public sealed class DriveFolderPickerTests
 {
     internal static AccountInfo Drive(string id) => new(id, "Personal", Provider: CliSyntax.GoogleService, Verified: true);
-    internal sealed class Source() : ForwardingHost(new ReleasedCommandHost([]))
+    internal sealed class Source(params PairInfo[] pairs) : ForwardingHost(new ReleasedCommandHost(pairs))
     {
         internal AccountInfo[] Accounts = [Drive("one"), Drive("two"), new("files")];
         internal List<ConnectAccount> Connects = [];
         internal List<(FolderChildren Request, CancellationToken Token)> Reads = [];
         internal FolderChild[][] Pages = [];
         internal Task<ApiResult>? Terminal, SignIn;
+        internal string RootId = "root";
         internal static ApiResult Success(string id) => new(ApiResult.Ok, new FolderCursor(null, ParentId: id));
         /// <inheritdoc/>
         public override Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
@@ -34,8 +35,9 @@ public sealed class DriveFolderPickerTests
         {
             if (input is not FolderChildren request) return await base.StreamAsync(method,input,output,ct);
             Reads.Add((request, ct));
+            if (request.Side != null) return new(ApiResult.Ok, new FolderChild[] { new("Schedule.txt", false) });
             foreach (var page in Pages) await output(FilesReadTests.Source.Frame(page));
-            return Terminal == null ? Success(request.ParentId is { Length: > 0 } id ? id : "root") : await Terminal;
+            return Terminal == null ? Success(request.ParentId is { Length: > 0 } id ? id : RootId) : await Terminal;
         }
     }
 

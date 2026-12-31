@@ -13,13 +13,21 @@ internal static class PairActivityContractChecks
             Of(nameof(Visible_paths_publish), () => Visible_paths_publish(1)), Of(nameof(Visible_paths_publish) + " 1000", () => Visible_paths_publish(1000)),
             Of(nameof(Remaining_operation_is_visible_without_another_progress_event), Remaining_operation_is_visible_without_another_progress_event),
             Of(nameof(Visible_wait_and_scan_boundaries_publish), Visible_wait_and_scan_boundaries_publish),
+            Of(nameof(Retry_shows_when_a_scan_reads_Dropbox), Retry_shows_when_a_scan_reads_Dropbox),
             Of(nameof(Long_scan_shows_a_current_file), () => Long_scan_shows_a_current_file(1)), Of(nameof(Long_scan_shows_a_current_file) + " 1000", () => Long_scan_shows_a_current_file(1000)),
             Of(nameof(Repair_progress_outranks_the_journal), Repair_progress_outranks_the_journal),
             Of(nameof(Transfer_keeps_the_overall_plan), Transfer_keeps_the_overall_plan),
+            Of(nameof(The_start_of_a_Repair_stays_until_the_pair_rests), The_start_of_a_Repair_stays_until_the_pair_rests),
+            Of(nameof(Wait_keeps_progress), Wait_keeps_progress),
+            Of(nameof(Home_counts_the_files_that_move), Home_counts_the_files_that_move),
+            Of(nameof(Home_counts_the_named_number), Home_counts_the_named_number),
+            new(nameof(An_upload_counts_no_file_that_waits), An_upload_counts_no_file_that_waits),
             Of(nameof(Ordinary_replies_carry_no_activity), Ordinary_replies_carry_no_activity),
             Of(nameof(Activity_survives_the_wire), Activity_survives_the_wire),
             Of(nameof(Display_paths_keep_the_upload_target), Display_paths_keep_the_upload_target),
-            Of(nameof(Home_names_the_one_file_a_retry_waits_for), Home_names_the_one_file_a_retry_waits_for));
+            Of(nameof(Home_names_the_one_file_a_retry_waits_for), Home_names_the_one_file_a_retry_waits_for),
+            Of(nameof(A_scan_names_its_folder_and_no_file), A_scan_names_its_folder_and_no_file),
+            Of(nameof(A_difference_belongs_to_the_named_item_and_wakes_nobody), A_difference_belongs_to_the_named_item_and_wakes_nobody));
     }
 
     private static PairInfo Example => new(new("pair", "Example", @"C:\Example", "/Example", "dropbox", "account", new([], []), null, null), true, "Acting", 0, null);
@@ -28,12 +36,33 @@ internal static class PairActivityContractChecks
 
     private static void Repair_progress_outranks_the_journal()
     {
-        var slot = new PairActivitySlot(() => { }) { LocalReadToken = 1, JournalItems = 7, RepairItems = 45, RemoteReadToken = 1, ListingOrdinal = 3, RepairFolder = "Documents" };
+        var slot = new PairActivitySlot(() => { }) { LocalReadToken = 1, JournalItems = 7, RemoteReadToken = 1, ListingOrdinal = 3, Attempt = new(PairActivityKind.Starting, RepairFolder: "Documents", RepairLocalRows: 45) };
         Check.Require(slot.Read() is { Kind: PairActivityKind.ReadBoth, ItemCount: 45, DropboxPage: 3, RepairFolder: "Documents" }, "Concurrent repair lost scan progress");
         slot.JournalItems = 8;
         Check.Require(slot.Read()?.ItemCount == 45, "A journal page replaced the repair walk total");
-        slot.RepairFolder = null;
+        slot.Attempt = null;
         Check.Require(slot.Read()?.ItemCount == 8, "Journal progress did not return after Repair");
+    }
+
+    private static void The_start_of_a_Repair_stays_until_the_pair_rests()
+    {
+        var wakes = 0;
+        var began = DateTimeOffset.UnixEpoch;
+        var slot = new PairActivitySlot(() => wakes++, new(PairActivityKind.Starting, RepairStartedAtUtc: began));
+        string? Running() => HomeActivityCard.Summary(Example with { CurrentLog = "log", Activity = slot.Read() }, began.AddMinutes(6), "This PC", "PC")!.Running;
+        foreach (var kind in new[] { PairActivityKind.Compare, PairActivityKind.Apply, PairActivityKind.WaitForRetry })
+        {
+            slot.SetPhase(kind, 1);
+            Check.Require(slot.Read()?.RepairStartedAtUtc == began, "The start was lost at " + kind);
+            Check.Require(Running() == "Running for 6 min", "The card has no time at " + kind);
+        }
+        using (slot.Enter(new(PairActivityKind.Upload))) Check.Require(slot.Read()?.RepairStartedAtUtc == began, "A transfer hid the start");
+        var before = wakes;
+        slot.Phase = new(PairActivityKind.Idle);
+        Check.Require(slot.Read()?.RepairStartedAtUtc == null && wakes == before + 1, "The rest of the pair kept the start or woke more than once");
+        Check.Require(Running() == null, "The card of a pair at rest has a time");
+        slot.SetPhase(PairActivityKind.Apply, 1);
+        Check.Require(slot.Read()?.RepairStartedAtUtc == null, "A later change got the old start");
     }
 
     private static void Transfer_keeps_the_overall_plan()
@@ -51,6 +80,123 @@ internal static class PairActivityContractChecks
             Check.Require(wakes == before + 1, "An unchanged count signalled");
         }
         Check.Require(slot.Read() == slot.Phase, "A completed transfer must reveal the counted plan");
+    }
+
+    private static void Wait_keeps_progress()
+    {
+        var wakes = 0;
+        var slot = new PairActivitySlot(() => wakes++);
+        var now = DateTimeOffset.UnixEpoch;
+        slot.Phase = new(PairActivityKind.Apply, PlannedChanges: 5, ProcessedChanges: 2);
+        slot.Wait = new(PairActivityKind.WaitForDropbox, RetryAtUtc: now.AddSeconds(4));
+        var before = wakes;
+        slot.Phase = slot.Phase with { PlannedChanges = 6 };
+        var card = HomeActivityCard.Summary(Example with { CurrentLog = "log", Activity = slot.Read() }, now, "This PC", "PC");
+        Check.Require(wakes == before + 1 && card is { ProgressText: "Retrying in 4 s; 2 of 6", ProgressName: "2 of 6 plan items processed" }
+            && card.Percent == 100 * (2d / 6), "A new total did not reach the waiting card: " + card);
+        slot.Phase = new(PairActivityKind.Idle);
+        Check.Require(slot.Read() is { PlannedChanges: null, ProcessedChanges: null }, "Idle kept the previous count");
+    }
+
+    // The files end in another order than they began: the oldest that still runs is named, with its own bytes.
+    private static void Home_counts_the_files_that_move()
+    {
+        var wakes = 0;
+        var slot = new PairActivitySlot(() => wakes++);
+        var before = PairActivitySlot.Current.Value;
+        PairActivitySlot.Current.Value = slot;
+        (PairActivitySlot.WorkingFile File, PairActivitySlot.OperationScope Shown) Begin(PairActivityKind kind, Op op, string path, long done)
+        {
+            var file = new PairActivitySlot.WorkingFile();
+            file.Start(op, path, total: 1024);
+            var shown = slot.Enter(new(kind, WritePath: path, BytesTotal: 1024));
+            file.Update(done);
+            shown.Update(done);
+            return (file, shown);
+        }
+        void End((PairActivitySlot.WorkingFile File, PairActivitySlot.OperationScope Shown) ended)
+        {
+            ended.Shown.Dispose();
+            ended.File.Dispose();
+        }
+        void Says(string headline, string name, long bytes)
+        {
+            var activity = slot.Read()!;
+            Check.Require((activity.WritePath, activity.BytesDone) == (name, bytes), $"Expected {name}, {bytes}: {activity}");
+            var card = HomeActivityCard.Summary(Example with { CurrentLog = "log", Activity = activity }, DateTimeOffset.UnixEpoch, "This PC", "PC")!;
+            Check.Require((card.Headline, card.Note, card.Contents) == (headline, null, null), $"Expected {headline} and no file: {card}");
+        }
+        try
+        {
+            var first = Begin(PairActivityKind.Download, Op.Download, "First.txt", 0);
+            Says("Downloading 1 file", "First.txt", 0);
+            var told = wakes;
+            first.File.Update(256);
+            first.Shown.Update(256);
+            var second = Begin(PairActivityKind.Download, Op.Keep, "Second.txt", 512);
+            var third = Begin(PairActivityKind.Download, Op.Download, "Third.txt", 768);
+            var waiting = Begin(PairActivityKind.Download, Op.Download, "Waiting.txt", 0);
+            var sent = Begin(PairActivityKind.Upload, Op.Upload, "Sent.txt", 512);
+            Check.Require(wakes == told, "A new number alone woke the watchers");
+            Says("Downloading 4 files", "First.txt", 256);
+            End(second);
+            Says("Downloading 3 files", "First.txt", 256);
+            End(first);
+            Says("Downloading 2 files", "Third.txt", 768);
+            End(third);
+            End(waiting);
+            Says("Uploading 1 file", "Sent.txt", 512);
+            End(sent);
+
+            using var deletion = new PairActivitySlot.WorkingFile();
+            deletion.Start(Op.DeleteLocal, "Removed.txt");
+            first = Begin(PairActivityKind.Download, Op.Download, "First.txt", 0);
+            second = Begin(PairActivityKind.Download, Op.Download, "Second.txt", 0);
+            third = Begin(PairActivityKind.Download, Op.Download, "Third.txt", 0);
+            Says("Downloading 3 files", "First.txt", 0);
+            End(first);
+            Says("Downloading 2 files", "Second.txt", 0);
+            End(second);
+            End(third);
+        }
+        finally { PairActivitySlot.Current.Value = before; }
+    }
+
+    private static void Home_counts_the_named_number()
+    {
+        var wakes = 0;
+        var slot = new PairActivitySlot(() => wakes++);
+        PairActivitySlot.Current.Value = slot;
+        var shown = slot.Enter(new(PairActivityKind.Move, Side.Local, Side.Local, "A", "B"));
+        var hidden = slot.Enter(new(PairActivityKind.Move, Side.Remote, Side.Remote, "C", "D", 5));
+        Check.Require(slot.Read() is { ItemCount: null } && wakes == 1, "Hidden move woke");
+        hidden.Dispose();
+        Check.Require(slot.Read() is { ItemCount: null } && wakes == 1, "Hidden move end woke");
+        shown.Dispose();
+        using var group = slot.Enter(new(PairActivityKind.Upload, ItemCount: 12));
+        var files = Array.ConvertAll(new int[13], _ => new PairActivitySlot.WorkingFile());
+        Array.ForEach(files, f => f.Start(Op.Upload, "F", total: 1));
+        files[0].Update(1);
+        Check.Require(slot.Read()?.ItemCount == 12, "One moved file replaced the named 12");
+        Array.ForEach(files, f => f.Update(1));
+        Check.Require(slot.Read()?.ItemCount == 13, "13 moved files showed fewer than 13");
+    }
+
+    private static async Task An_upload_counts_no_file_that_waits()
+    {
+        var slot = new PairActivitySlot();
+        var before = PairActivitySlot.Current.Value;
+        PairActivitySlot.Current.Value = slot;
+        string? headline = null;
+        using var http = new HttpClient(new Dropbox.DropboxProviderChecks.ReplyWire((_, _) =>
+        {
+            headline ??= HomeActivityCard.Summary(Example with { CurrentLog = "log", Activity = slot.Read() }, DateTimeOffset.UnixEpoch, "This PC", "PC")!.Headline;
+            throw new HttpRequestException("offline");
+        }));
+        UploadItem Item(string name) => new(new MemoryStream([1]), "/" + name, null, new(false, 1, 1, DateTime.UnixEpoch.Ticks), name, name, new());
+        try { await Dropbox.DropboxProviderChecks.Provider(http).UploadAsync([Item("First.txt"), Item("Second.txt")], default); }
+        finally { PairActivitySlot.Current.Value = before; }
+        Check.Require(headline == "Uploading 1 file", "The files of the batch that wait were counted: " + headline);
     }
 
     private static void Ordinary_replies_carry_no_activity()
@@ -75,6 +221,11 @@ internal static class PairActivityContractChecks
             """{"kind":"Upload","readSide":"Local","writeSide":"Remote","readPath":"Report.txt","writePath":"report.txt","itemCount":12,"itemIndex":3,"bytesDone":9,"bytesTotal":20}""");
         var move = new PairActivityInfo(PairActivityKind.Move, Side.Local, Side.Local, "A", "B") { IsFolder = false, Reason = "Changed on Dropbox" };
         CheckWire(pair with { Activity = move }, move, """{"isFolder":false,"reason":"Changed on Dropbox"}""");
+        var scan = new PairActivityInfo(PairActivityKind.ReadBoth, RepairLocalRows: 0, RepairRemoteRows: 5, RepairLocalComplete: true, RepairRemoteComplete: false,
+            RepairStartedAtUtc: DateTimeOffset.UnixEpoch, RepairFirstSync: true);
+        CheckWire(pair with { Activity = scan }, scan,
+            """{"repairLocalRows":0,"repairRemoteRows":5,"repairLocalComplete":true,"repairRemoteComplete":false,"repairStartedAtUtc":"1970-01-01T00:00:00+00:00","repairFirstSync":true}""");
+        Check.Require(!JsonSerializer.Serialize(pair with { Activity = Uploading }, ApiWire.Json).Contains("repairLocal", StringComparison.Ordinal), "Unknown Repair facts are sent");
         using var prior = JsonDocument.Parse("""{"kind":"Move","future":true}""");
         Check.Require(prior.RootElement.Deserialize<PairActivityInfo>(ApiExchange.Reply) is { Kind: PairActivityKind.Move, IsFolder: null, Reason: null }, "Unknown reply field or legacy activity broke status");
         try { ApiWire.Input<Empty>(prior.RootElement); throw new InvalidDataException("Unknown request fields were accepted"); }
@@ -136,12 +287,12 @@ internal static class PairActivityContractChecks
         var seen = new List<string?>();
         PairActivitySlot? slot = null;
         slot = new PairActivitySlot(() => seen.Add(slot!.Read()?.ReadPath));
-        slot.RepairFolder = "Folder";
+        slot.Attempt = new(PairActivityKind.Starting, RepairFolder: "Folder");
         slot.LocalReadToken++;
         for (int b = 0; b < batches; b++)
         {
             for (int i = 0; i < items; i++) using (slot.At(PairActivityKind.ReadLocal, $"Folder/{b}/{i}")) { }
-            slot.RepairItems = (b + 1L) * items;
+            slot.Attempt = slot.Attempt! with { RepairLocalRows = (b + 1L) * items };
         }
         Check.Require(seen.Count == 1 + 2 * batches, "A scan must wake per batch and per first file after it, not per file");
         for (int b = 0; b < batches; b++) Check.Require(seen.Contains($"Folder/{b}/0"), "Home never saw the file being scanned in batch " + b);
@@ -206,6 +357,22 @@ internal static class PairActivityContractChecks
         Check.Require(changes == comparing + 2, "Compare, Apply and upload are distinct; bytes do not signal");
     }
 
+    // A wait for a retry shows while Dropbox is read even in a Starting scan; a reading of the PC alone stays shown.
+    private static void Retry_shows_when_a_scan_reads_Dropbox()
+    {
+        var changes = 0;
+        var slot = new PairActivitySlot(() => changes++) { Phase = new(PairActivityKind.Starting) };
+        var due = DateTimeOffset.UnixEpoch.AddSeconds(5);
+        slot.Wait = new(PairActivityKind.WaitForRetry, RetryAtUtc: due);
+        slot.LocalReadToken++;
+        Check.Require(slot.Read() is { Kind: PairActivityKind.ReadLocal }, "A waiting retry hid the reading of the PC alone");
+        var before = changes;
+        slot.RemoteReadToken++;
+        Check.Require(slot.Read() is { Kind: PairActivityKind.WaitForRetry, RetryAtUtc: var time } && time == due,
+            "The reading of Dropbox hid the waiting retry: " + slot.Read());
+        Check.Require(changes == before + 1, "Showing the wait with the Dropbox reading did not wake the watchers once");
+    }
+
     private static void Home_names_the_one_file_a_retry_waits_for()
     {
         var now = DateTimeOffset.UnixEpoch;
@@ -216,20 +383,71 @@ internal static class PairActivityContractChecks
             slot.Phase = phase;
             return HomeActivityCard.Summary(Example with { CurrentLog = "log", Activity = slot.Read() }, at, "This PC", "PC")!;
         }
-        // The seconds come first: both screens cut a long line at its end.
-        Check.Require(Card(file, now) is { Headline: "Waiting to retry", ProgressText: "Retry in 4 s; Report.txt", ProgressName: null, Percent: 0 }, "The one waiting file was not named beside its next try");
-        Check.Require(Card(file, now.AddSeconds(4)).ProgressText == "Report.txt", "The file lost its name while its try was starting");
+        Check.Require(Card(file with { WaitReason = "Hidden" }, now) is { Headline: "Waiting to retry", Note: "Report.txt", Contents: "Folder/Report.txt", Reason: null, ProgressText: "Retrying in 4 s", ProgressName: null, Percent: 0 }, "The one waiting file was not named beside its next try");
+        Check.Require(Card(file, now.AddSeconds(4)) is { Note: "Report.txt", ProgressText: null }, "The file lost its name while its try was starting");
         PairActivityInfo[] unnamed =
         [
             file with { ReadPath = null, IsFolder = null }, // Several files wait: only the time is known.
             file with { ReadPath = "/Example", IsFolder = null }, // The Dropbox folder could not be listed.
             file with { ReadPath = @"C:\Example", IsFolder = null, WaitReason = "missing" }, // The local folder is gone.
             file with { IsFolder = true },
-            file with { Kind = PairActivityKind.WaitForDropbox },
         ];
         foreach (var wait in unnamed)
-            Check.Require(Card(wait, now).ProgressText == "Retry in 4 s", "A wait that is not for one file changed: " + wait);
-        Check.Require(Card(new(PairActivityKind.Idle), now).ProgressText == null, "The name stayed after the retry");
+            Check.Require(Card(wait, now) is { ProgressText: "Retrying in 4 s", Note: null } card && card.Reason == wait.WaitReason, "A wait that is not for one file named one or lost its reason: " + wait);
+        Check.Require(Card(new(PairActivityKind.Idle), now) is { ProgressText: null, Note: null }, "The name stayed after the retry");
+    }
+
+    // While a folder is scanned, the reader of the changes can lend its file to the same place.
+    private static void A_scan_names_its_folder_and_no_file()
+    {
+        HomeActivityCard Card(PairActivityInfo? attempt, PairActivityKind reader)
+        {
+            var slot = new PairActivitySlot { Attempt = attempt, LocalReadToken = 1, RemoteReadToken = 1 };
+            using var reading = slot.At(reader, "Letter.docx");
+            return HomeActivityCard.Summary(Example with { CurrentLog = "log", Activity = slot.Read() }, DateTimeOffset.UnixEpoch, "This PC", "PC")!;
+        }
+        // A walk of this device alone is no Repair to the user; a first sync and a folder keep their title.
+        foreach (var (folder, remote, first, headline) in new (string, long?, bool, string)[] { ("Photos", 2, false, "Repair: Photos"), (@"C:\Example", 2, false, "Repair"),
+            (@"C:\Example", null, false, "Checking PC changes"), (@"C:\Example", null, true, "First Sync"), ("Photos", null, false, "Repair: Photos") })
+        {
+            var card = Card(new(PairActivityKind.Starting, RepairFolder: folder, RepairLocalRows: 1, RepairRemoteRows: remote, RepairFirstSync: first), PairActivityKind.ReadLocal);
+            Check.Require(card is { Note: null, Contents: null, Reason: null, Local.ProgressText: "1 found so far" } && card.Remote?.ProgressText == (remote == null ? null : "2 found so far") && card.Headline == headline,
+                $"The scan of '{folder}', of Dropbox too={remote != null}, first={first}, says: {card}");
+        }
+        Check.Require(Card(null, PairActivityKind.ReadLocal) is { Note: "Letter.docx", Reason: "Change journal; Change list", Local: null, Remote: null }, "A read of both change lists does not name them");
+    }
+
+    private static void A_difference_belongs_to_the_named_item_and_wakes_nobody()
+    {
+        var wakes = 0;
+        var slot = new PairActivitySlot(() => wakes++);
+        void Shows(string? path, string? reason)
+        {
+            var card = HomeActivityCard.Summary(Example with { CurrentLog = "log", Activity = slot.Read() }, DateTimeOffset.UnixEpoch, "This PC", "PC")!;
+            Check.Require(card.Note == path && card.Reason == reason, $"Expected {path} because of {reason}: {card}");
+        }
+        slot.SetPhase(PairActivityKind.Compare, 3);
+        using (var first = slot.At(PairActivityKind.Compare, "First.txt"))
+        {
+            Shows("First.txt", null);
+            var before = wakes;
+            first.Explain(TextKey.ReasonEditedLocal);
+            Check.Require(wakes == before, "A difference woke the watchers");
+            Shows("First.txt", "Edited on This PC");
+        }
+        Shows("First.txt", "Edited on This PC");
+        using (var second = slot.At(PairActivityKind.Compare, "Second.txt"))
+        {
+            Shows("Second.txt", null);
+            second.Explain(TextKey.ReasonChangedBoth);
+            Shows("Second.txt", "Changed on This PC and Dropbox");
+        }
+        Shows("First.txt", "Edited on This PC");
+        slot.SetPhase(PairActivityKind.Apply, 3);
+        Shows(null, null);
+        slot.SetPhase(PairActivityKind.Compare, 1);
+        using (slot.At(PairActivityKind.Compare, "Third.txt")) Shows("Third.txt", null);
+        Shows("Third.txt", null);
     }
 
     private static void CheckWire(PairInfo pair, PairActivityInfo expected, string expectedJson)

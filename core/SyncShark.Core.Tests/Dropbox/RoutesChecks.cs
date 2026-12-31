@@ -24,6 +24,7 @@ public static class RoutesChecks
         Check.Require(raw == (1000, 1000, 1000, 500, 1000), $"raw batch limits {raw}");
         Check.Require(Routes.ContentRequestBytes == 150L * 1024 * 1024, "content request bytes");
         Check.Require(Routes.RelocationFiles == 10000, "relocation files");
+        Check.Require(Routes.UploadPackFiles == 334, "files in one upload pack");
         // Update-DropboxRoutes.ps1 writes this catalog; it must carry the loopback head with its
         // response placeholders.
         Check.Require(Routes.LoopbackHttpVersion.Length > 0

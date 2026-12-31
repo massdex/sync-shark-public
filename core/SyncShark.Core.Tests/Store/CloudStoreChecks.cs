@@ -1,3 +1,4 @@
+using SyncShark.Core.Decide;
 using static SyncShark.Core.Tests.Store.StoreChecks;
 
 namespace SyncShark.Core.Tests.Store;
@@ -58,7 +59,7 @@ internal static class CloudStoreChecks
         var folder = pushed with { IsFolder = true };
         await Local(db, p, "dir", folder);
         await Local(db, p, "dir/kept", folder with { Cloud = LocalFacts.Pinned });
-        await Local(db, p, "unbased", pushed);
+        await Local(db, p, "unbased", pushed with { FileId = 13 });
         await Local(db, p, "plain", resident);
         Check.Require(await o.PinnedAncestorAsync(p, PathNames.Key("dir/kept/file"), default) == false &&
             await o.PinnedAncestorAsync(p, PathNames.Key("dir/kept"), default) == true &&
@@ -101,6 +102,7 @@ internal static class CloudStoreChecks
         restore.Clear();
         await foreach (var row in db.Base.RestoreRowsAsync(p, default)) restore.Add(row);
         Check.Require(restore.Count == 0, "Restore included an observed absence");
+        await Moved(db, p, pointer with { FileId = 14 }, remote);
         const string bmp = "dir/\uE000", supplementary = "dir/\U0001F4C4";
         await Local(db,p,bmp,pushed); await Local(db,p,supplementary,pushed);
         foreach (var rows in new[] { o.SubtreeAsync(p,PathNames.Key("dir"),default,PathNames.Key(bmp)), o.OnlineOnlyListAsync(p,default,PathNames.Key(bmp)) }) {
@@ -124,6 +126,84 @@ internal static class CloudStoreChecks
         Check.Require(!await db.Notices.NoticesAsync(p,default,true,search:"MUTED").AnyAsync(),"A recreated item inherited mute");
         await CloudMove(db, p, pointer, remote, false);
         await CloudMove(db, p, resident with { Cloud = LocalFacts.Pinned }, remote, true);
+        foreach (var isFolder in new[] { false, true })
+            foreach (var noticed in new[] { false, true })
+                await SameCapitals(db, p, isFolder, noticed);
+    }
+
+    // Both sides get the same new capitals, at once or after each had its own, which leaves a notice. Then the PC changes them again. Notices an old
+    // spelling that is still the agreed one: the PC would get its capitals back instead of Dropbox following.
+    private static async Task SameCapitals(Db db, string p, bool folder, bool noticed)
+    {
+        var name = $"capitals {folder} {noticed}".ToLowerInvariant();
+        var (same, own, next) = (name.ToUpperInvariant(), "C" + name[1..], "CA" + name[2..]);
+        var pc = new LocalFacts(folder, 61, folder ? 0 : 2, 3);
+        var dropbox = new RemoteFacts(folder, "id:" + name, folder ? null : "rev", folder ? null : "hash", folder ? 0 : 2, 1);
+        var (childPc, childDropbox) = (new LocalFacts(false, 62, 2, 3), new RemoteFacts(false, "id:child " + name, "rev", "hash", 2, 1));
+        async Task Synced(string path, string? note = null)
+        {
+            var row = (await Row(db, p, path))!;
+            await db.Base.RecordAsync(p, [new(row, RecordKind.Synced, row.Local, row.Remote, null, note, 0)], default);
+        }
+        async Task<Step> Turn(string path)
+        {
+            var step = Decider.For(new((await Row(db, p, path))!, null, DateTimeOffset.UtcNow, null, false, null, null, SettingsParser.Load().CaseRenameSuffix));
+            if (step.Op == Op.Record) await Synced(path, step.Note);
+            return step;
+        }
+        await Local(db, p, name, pc);
+        await Remote(db, p, name, dropbox);
+        await Synced(name);
+        if (folder)
+        {
+            await Local(db, p, name + "/file", childPc);
+            await Remote(db, p, name + "/file", childDropbox);
+            await Synced(name + "/file");
+        }
+        if (noticed)
+        {
+            await Local(db, p, same, pc);
+            await Remote(db, p, own, dropbox);
+            await Turn(name);
+            Check.Require(await Row(db, p, name) is { LastError: nameof(TextKey.InfoCapitalsDiffer) } apart && apart.Path == name, "Different capitals on the two sides changed the agreed ones or have no notice");
+        }
+        await Local(db, p, same, pc);
+        await Remote(db, p, same, dropbox);
+        Check.Require((await Turn(name)).Op == Op.Record, "The same new capitals on both sides are work");
+        Check.Require(await Row(db, p, name) is { LastError: null, Base: not null } agreed && agreed.Path == same, $"The same new capitals on both sides are not the agreed ones: {(await Row(db, p, name))!.Path}, folder {folder}, notice {noticed}");
+        await Local(db, p, next, pc);
+        var step = await Turn(name);
+        Check.Require(step.Op == Op.RenameCaseRemote && step.Target == next, $"New capitals on the PC give {step.Op} {step.Target}, folder {folder}, notice {noticed}");
+        if (!folder) return;
+        var child = await Row(db, p, name + "/file");
+        Check.Require(child is { Base: not null } && child.Local == childPc && child.Remote == childDropbox, "The file in the folder lost its record or a side");
+        Check.Require((await Turn(name + "/file")).Op == Op.Record, "The file in the folder is work");
+    }
+
+    // An online-only file has a new name on the PC that Dropbox does not have. Notices a restoring that does not learn the new name, or not by which old name
+    // Dropbox knows the file.
+    private static async Task Moved(Db db, string p, LocalFacts pointer, RemoteFacts remote)
+    {
+        await Local(db, p, "old", pointer);
+        await Remote(db, p, "old", remote);
+        await db.Base.RecordAsync(p, [new((await Row(db, p, "old"))!, RecordKind.Synced, pointer, remote, null, null, 0)], default);
+        async Task<ItemRow[]> Restored() => [.. (await db.Base.RestoreRowsAsync(p, default).ToListAsync()).Where(r => r.Local!.FileId == pointer.FileId)];
+        Check.Require(await Restored() is [{ Path: "old" }], "A file at its old name is not restored once");
+        await Local(db, p, "old", null);
+        await Local(db, p, "Renamed", pointer);
+        Check.Require(await Restored() is [{ Path: "Renamed", LocalName: "Renamed" } moved] && moved.Key == PathNames.Key("old") && moved.Local == pointer && moved.Remote == remote && moved.Base?.RemoteRev == remote.Rev,
+            "A file renamed on the PC is not restored at its new name by the record of its old one");
+        const string below = "old/below"; // Left from a folder that had this name before the file.
+        var left = pointer with { FileId = pointer.FileId + 1 };
+        await Local(db, p, below, left);
+        await db.Base.RecordAsync(p, [new((await Row(db, p, below))!, RecordKind.Synced, left, remote with { Id = "below" }, null, null, 0)], default);
+        await db.Base.ForgetAsync(p, [PathNames.Key("old")], default);
+        Check.Require((await Restored()).Length == 0 && await Row(db, p, "old") is { Base: null, Remote: not null }, "A forgotten file is restored or lost what Dropbox has");
+        Check.Require(await Row(db, p, below) is { Base: not null }, "Forgetting a file took the record of an item below its name");
+        await Local(db, p, below, null);
+        await Remote(db, p, below, null);
+        await Local(db, p, "Renamed", null);
+        await Remote(db, p, "old", null);
     }
 
     private static async Task CloudMove(Db db, string p, LocalFacts file, RemoteFacts remote, bool pcMoved)

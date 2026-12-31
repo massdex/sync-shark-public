@@ -22,8 +22,10 @@ internal class PortableNames(ILocalFiles files) : ILocalFiles
     public Task<(LocalFacts Facts, string? Kept)> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body, IContentHash hash,
         Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null, Action<long>? progress = null) => files.Place(pair, path, source, expected, body, hash, replacing, ct, newHash, progress);
     public (long Volume, string FileId, DriveType? Type) RootIdentity(string path) => files.RootIdentity(path);
+    public Action<long>? BinMoved { set => files.BinMoved = value; }
     public Task<long> BinSizeAsync(IEnumerable<string> roots, CancellationToken ct) => files.BinSizeAsync(roots,ct);
     public virtual Task<(LocalFacts Facts, string? Kept)?> TryRestore(PairDef pair, string path, RemoteFacts? source, LocalFacts? expected, (string Entry, string Path) copy, Func<IContentHash>? newHash, Func<Task<bool>> replacing, CancellationToken ct) => files.TryRestore(pair,path,source,expected,copy,newHash,replacing,ct);
     public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct) => files.TrimBinAsync(pairRoots, clock, days, ct);
+    public Task<IReadOnlySet<string>> LimitBinAsync(IEnumerable<string> pairRoots, long bytes, CancellationToken ct) => files.LimitBinAsync(pairRoots, bytes, ct);
     public bool MayMoveStage(PairDef pair, string path) => files.MayMoveStage(pair, path);
 }

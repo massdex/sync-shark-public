@@ -50,7 +50,7 @@ public sealed class FolderSave : ViewModelBase
         var projected=await candidate.Copy().Rows(mapping!,folders!.Listing);
         var answers=Rows.ToDictionary(row=>row.Path,row=>row.Choices,PathNames.Comparer);
         return projected.Select(row=>new FolderChangeRow(row.Key,FolderChangeRow.State(candidate.CurrentState(row.Key)),
-            FolderChangeRow.State(row.Value),answers.GetValueOrDefault(row.Key))).ToArray();
+            FolderChangeRow.State(row.Value),answers.GetValueOrDefault(row.Key) ?? new SyncChoices { Rejoin=true, Service=ClientText.Service(mapping!) })).ToArray();
     }
     private void Publish(FolderChangeRow[] rows,FolderDraft? candidate,SetExclusion request,ApiResult reply) {
         var states=ApiExchange.Optional<FolderStates>(reply);

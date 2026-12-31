@@ -61,7 +61,7 @@ public partial class FilesView : UserControl
     // One table: one case for each key, so its length is the number of keys.
     private void Keys(object sender, KeyEventArgs e)
     {
-        if (e.OriginalSource is TextBox) return;
+        if (FolderEditor.IsOpen || e.OriginalSource is TextBox) return;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         switch (key, Keyboard.Modifiers)
         {
@@ -108,6 +108,29 @@ public partial class FilesView : UserControl
                 return;
         }
         e.Handled = true;
+    }
+
+    private void OpenFolderEditor(object sender, RoutedEventArgs e)
+    {
+        FolderEditor.PlacementTarget = (Button)sender;
+        FolderEditor.IsOpen = true;
+        ChildNameBox.Focus();
+    }
+
+    private void CloseFolderEditor(object sender, RoutedEventArgs e)
+    {
+        FolderEditor.IsOpen = false;
+        var sign = FolderEditor.PlacementTarget;
+        FocusManager.SetFocusedElement(FocusManager.GetFocusScope(sign), sign);
+        sign.Focus();
+    }
+
+    private void FolderKeys(object sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Enter or Key.Escape)) return;
+        e.Handled = true;
+        CloseFolderEditor(sender, e);
+        if (e.Key == Key.Enter) Model.NewFolder.Execute(null);
     }
 
     private Location? DropTarget(object target)

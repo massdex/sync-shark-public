@@ -268,5 +268,6 @@ internal static class DownloadStageChecks
         public Task<long> BinSizeAsync(IEnumerable<string> roots, CancellationToken ct) => throw new NotSupportedException();
         public Task<(LocalFacts Facts, string? Kept)?> TryRestore(PairDef pair, string path, RemoteFacts? source, LocalFacts? expected, (string Entry, string Path) copy, Func<IContentHash>? newHash, Func<Task<bool>> replacing, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlySet<string>> LimitBinAsync(IEnumerable<string> pairRoots, long bytes, CancellationToken ct) => throw new NotSupportedException();
     }
 }

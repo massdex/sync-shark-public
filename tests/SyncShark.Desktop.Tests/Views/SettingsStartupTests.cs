@@ -14,59 +14,687 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 [Collection(nameof(WpfCollection))]
 public sealed class SettingsStartupTests(WpfTestApp wpf)
 {
-    /// <summary>Only confirmation empties the bin, then Settings refreshes the size.</summary>
+    private static readonly EmptyBin Preview = new(true), Recount = new(true, true), Emptying = new(false);
+
+    /// <summary>The text says the days that are set, also right after they are changed, and the folder of the bin; nothing in the group says "private".</summary>
     [Fact]
-    public void Bin_preview_and_cancellation_never_empty_and_confirmation_remeasures() => wpf.Run(app =>
+    public void The_bin_tells_its_days_and_its_folder() => WithBin(ThemeMode.Light, bin =>
     {
-        var directory = Directory.CreateTempSubdirectory();
-        using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
-        var host = new PairsViewModelTests.RecordingHost(new([]));
-        bool[] Previews() { var sent = host.Sent.Cast<EmptyBin>().Select(bin => bin.Preview).ToArray(); host.Sent.Clear(); return sent; }
-        var dialogs = new RecordingDialogService { ConfirmResult = false };
-        var settings = new SettingsViewModel(themes, new RecordingExternalActions(), host, dialogs: dialogs);
-        settings.Bin.Action.Execute(null);
-        Assert.Equal([true], Previews()); Assert.Empty(dialogs.Confirmations); Assert.Matches(@"^\S+ \S*B now\.$", settings.Bin.Size);
-        settings.Bin.Action.Execute("empty");
-        Assert.True(Assert.Single(dialogs.Confirmations).IsDestructive); Assert.Equal([true], Previews());
-        dialogs.ConfirmResult = true; settings.Bin.Action.Execute("empty");
-        Assert.Equal([true, false, true], Previews()); Assert.Null(settings.Bin.ErrorMessage);
-        directory.Delete(true);
+        string Text(int days) => $"Local version history kept for {days} days. Local path: {Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Massdex", "SyncShark", "Recovery")}";
+        bin.Status(30);
+        Assert.Contains(Text(30), bin.Texts);
+        Assert.Contains("Recovery Bin", bin.Texts);
+        Assert.DoesNotContain(bin.Texts, text => text.Contains("private", StringComparison.OrdinalIgnoreCase));
+        bin.Settings.BinDays.Value = 7;
+        Assert.Contains(Text(7), bin.Texts);
     });
 
-    /// <summary>See Size leaves one line; the measuring before the question of Empty leaves none.</summary>
+    /// <summary>The field shows the number in force. A typed number and an emptied field are saved at once and without a question, and a change made elsewhere arrives.</summary>
     [Fact]
-    public async Task A_press_that_measures_the_bin_leaves_one_line()
+    public void The_largest_size_is_typed_and_an_empty_field_means_no_limit() => WithBin(ThemeMode.Light, bin =>
     {
-        var bin = new RecoveryBin(new PairsViewModelTests.RecordingHost(new([])), new RecordingDialogService { ConfirmResult = false });
-        await FailureLog.Presses(() => bin.Action.ExecuteAsync(), nameof(ClientKey.SeeBinSize));
-        await FailureLog.Presses(() => bin.Action.ExecuteAsync("empty"));
+        void Shows(string text)
+        {
+            Assert.Equal(text, bin.Limit.Text);
+            Assert.Equal(text.Length == 0, bin.Texts.Contains("No limit"));
+        }
+        Assert.Contains("Maximum size", bin.Texts);
+        Assert.Contains("GB", bin.Texts);
+        Shows("100");
+        bin.Status(limit: 250);
+        Shows("250");
+        Assert.Empty(bin.Host.Saved);
+        bin.Type("40");
+        Shows("40");
+        Assert.Equal(new HostSettings(RecycleBinMaxGigabytes: 40), Assert.Single(bin.Host.Saved));
+        bin.Type("");
+        Shows("");
+        Assert.Equal(new HostSettings(RecycleBinMaxGigabytes: 0), bin.Host.Saved.Last());
+        bin.Status(limit: 60);
+        Shows("60");
+        bin.Status(limit: 0);
+        Shows("");
+        bin.Status();
+        Shows("100");
+        Assert.Equal(2, bin.Host.Saved.Count);
+        Assert.Empty(bin.Dialogs.Confirmations);
+    });
+
+    /// <summary>While the size is being saved the field takes no edit; the answer, a refusal or an error frees it again for the next number.</summary>
+    [Theory, InlineData("answer", ThemeMode.Light), InlineData("refusal", ThemeMode.Light), InlineData("error", ThemeMode.Light),
+        InlineData("answer", ThemeMode.Dark), InlineData("refusal", ThemeMode.Dark), InlineData("error", ThemeMode.Dark)]
+    public void A_number_typed_while_the_size_is_saved_is_not_lost(string outcome, ThemeMode mode) => WithBin(mode, bin =>
+    {
+        bin.Host.HoldSave();
+        bin.Type("40");
+        Assert.False(bin.Settings.BinLimit.Enabled);
+        Assert.False(bin.Limit.IsEnabled);
+        Assert.Equal(new HostSettings(RecycleBinMaxGigabytes: 40), Assert.Single(bin.Host.Saved));
+        if (outcome == "answer")
+        {
+            bin.Button("Save Backup").BringIntoView();
+            bin.Turn();
+            FolderChangesRenderTests.PictureFile(bin.View, "Bin-saving", mode.ToString());
+        }
+        if (outcome == "refusal")
+            bin.Host.SaveAnswer = new(ApiResult.Failed, Reason: ClientText.Get(ClientKey.SyncSharkDidNotComplete));
+        if (outcome == "error")
+            bin.Host.SaveError = new InvalidOperationException("Save failed.");
+        bin.Host.ReleaseSave();
+        bin.Turn();
+        Assert.True(bin.Settings.BinLimit.Enabled);
+        Assert.True(bin.Limit.IsEnabled);
+        Assert.Equal(outcome == "answer" ? "40" : "100", bin.Settings.BinLimit.Value);
+        bin.Host.SaveAnswer = null;
+        bin.Host.SaveError = null;
+        bin.Type("60");
+        Assert.Equal(2, bin.Host.Saved.Count);
+        Assert.Equal(new HostSettings(RecycleBinMaxGigabytes: 60), bin.Host.Saved.Last());
+        Assert.Equal("60", bin.Limit.Text);
+    });
+
+    /// <summary>The days field follows the same rule: it cannot be edited while its own save runs.</summary>
+    [Fact]
+    public void The_days_field_cannot_be_edited_while_its_save_runs() => WithBin(ThemeMode.Light, bin =>
+    {
+        var days = bin.Field("Keep files for");
+        bin.Status(30);
+        bin.Host.HoldSave();
+        bin.Type("7", days);
+        Assert.False(bin.Settings.BinDays.Enabled);
+        Assert.False(days.IsEnabled);
+        Assert.Equal(new HostSettings(RecycleBinTrimDays: 7), Assert.Single(bin.Host.Saved));
+        bin.Host.ReleaseSave();
+        bin.Turn();
+        Assert.True(bin.Settings.BinDays.Enabled);
+        Assert.True(days.IsEnabled);
+        Assert.Equal("7", days.Text);
+    });
+
+    /// <summary>Focus into the largest size field and out again without typing saves nothing, after a status brought another limit (also while the field holds the focus) and after a wrong number was refused; the field still shows the saved value.</summary>
+    [Fact]
+    public void Leaving_the_largest_size_field_without_typing_saves_nothing() => WithBin(ThemeMode.Light, bin =>
+    {
+        bin.Focus(bin.Limit);
+        bin.Status(limit: 250);
+        Assert.Equal("250", bin.Limit.Text);
+        bin.Leave();
+        Assert.Empty(bin.Host.Saved);
+        Assert.Equal("250", bin.Limit.Text);
+        bin.Status(limit: 400);
+        bin.Focus(bin.Limit);
+        bin.Leave();
+        Assert.Empty(bin.Host.Saved);
+        Assert.Equal("400", bin.Limit.Text);
+        bin.Type("0");
+        Assert.Equal("400", bin.Limit.Text);
+        bin.Focus(bin.Limit);
+        bin.Leave();
+        Assert.Empty(bin.Host.Saved);
+        Assert.Equal("400", bin.Limit.Text);
+    });
+
+    /// <summary>Digits typed into a text field of the group are not sent until the field is left.</summary>
+    [Theory, InlineData("Maximum size"), InlineData("Keep files for")]
+    public void Typing_without_leaving_the_field_sends_nothing(string name) => WithBin(ThemeMode.Light, bin =>
+    {
+        var field = bin.Field(name);
+        bin.Focus(field);
+        field.Text = "4";
+        bin.Turn();
+        Assert.Empty(bin.Host.Saved);
+        field.Text = "40";
+        bin.Turn();
+        Assert.Empty(bin.Host.Saved);
+    });
+
+    /// <summary>What is no whole number of at least 1 is refused below the field, which goes back to the saved value.</summary>
+    [Theory, InlineData("0"), InlineData("+5"), InlineData("-5"), InlineData("1.5"), InlineData("many"), InlineData("2147483648")]
+    public void A_wrong_largest_size_is_refused_with_its_reason(string typed) => WithBin(ThemeMode.Light, bin =>
+    {
+        const string reason = "Enter a whole number of gigabytes, at least 1, or leave the field empty for no limit.";
+        bin.Status(limit: 250);
+        bin.Type(typed);
+        Assert.Equal("250", bin.Limit.Text);
+        Assert.Contains(reason, bin.Texts);
+        Assert.Empty(bin.Host.Saved);
+        bin.Type("40");
+        Assert.Equal("40", bin.Limit.Text);
+        Assert.DoesNotContain(reason, bin.Texts);
+    });
+
+    /// <summary>The size stands there without a press, and each status brings the present one.</summary>
+    [Fact]
+    public void The_bin_shows_its_size_and_follows_each_status() => WithBin(ThemeMode.Light, bin =>
+    {
+        Assert.Contains("47.3 GB", bin.Texts);
+        Assert.False(bin.Loads);
+        Assert.Equal([Preview], bin.Host.Asked);
+        bin.Host.Bytes = 2_000_000_000;
+        bin.Status();
+        Assert.Contains("2 GB", bin.Texts);
+        Assert.Equal([Preview, Preview], bin.Host.Asked);
+    });
+
+    /// <summary>Before the first count has ended the loader stands there and Empty Bin can be used; statuses meanwhile ask once more, not once each.</summary>
+    [Fact]
+    public void Before_the_first_count_the_bin_loads_and_can_be_emptied() => WithBin(ThemeMode.Light, bin =>
+    {
+        Assert.True(bin.Loads);
+        Assert.True(bin.Press("Empty Bin").IsEnabled);
+        Assert.Single(bin.Dialogs.Confirmations);
+        for (var i = 0; i < 3; i++) bin.Status();
+        Assert.Equal([Preview], bin.Host.Asked);
+        bin.Host.Release();
+        bin.Turn();
+        Assert.Equal([Preview, Preview], bin.Host.Asked);
+        Assert.False(bin.Loads);
+        Assert.Contains("47.3 GB", bin.Texts);
+    }, host =>
+    {
+        host.Hold();
+    }, confirm: false);
+
+    /// <summary>The refresh sign asks for a new count and leaves one line in the log; the old number and the loader stand there until it has ended.</summary>
+    [Fact]
+    public void A_refresh_keeps_the_old_number_beside_the_loader() => WithBin(ThemeMode.Light, bin =>
+    {
+        bin.Host.Hold();
+        bin.Host.Bytes = 1_000_000_000;
+        FailureLog.Presses(() => { bin.Press("Refresh"); }, nameof(EmptyBin.Recount)).GetAwaiter().GetResult();
+        Assert.Equal([Preview, Recount], bin.Host.Asked);
+        Assert.Contains("47.3 GB", bin.Texts);
+        Assert.True(bin.Loads);
+        bin.Host.Release();
+        bin.Turn();
+        Assert.Contains("1 GB", bin.Texts);
+        Assert.False(bin.Loads);
+    });
+
+    /// <summary>A refresh pressed while a status is being answered is counted after it, also when that answer fails, and its number is the last. The loader and the line in the log come at the press.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public void A_refresh_during_a_status_is_counted_after_it(bool fails) => WithBin(ThemeMode.Light, bin =>
+    {
+        bin.Host.Hold();
+        bin.Status();
+        bin.Host.Unread = fails ? new(ApiResult.Failed, Reason: "Bin cannot be measured") : null;
+        FailureLog.Presses(() => { bin.Press("Refresh"); }, nameof(EmptyBin.Recount)).GetAwaiter().GetResult();
+        Assert.True(bin.Loads);
+        Assert.Equal([Preview, Preview], bin.Host.Asked);
+        bin.Host.Next();
+        bin.Turn();
+        Assert.Equal([Preview, Preview, Recount], bin.Host.Asked);
+        Assert.True(bin.Loads);
+        bin.Host.Unread = null;
+        bin.Host.Bytes = 1_000_000_000;
+        bin.Host.Release();
+        bin.Turn();
+        Assert.False(bin.Loads);
+        Assert.Contains("1 GB", bin.Texts);
+        Assert.Null(bin.Settings.Bin.ErrorMessage);
+    });
+
+    /// <summary>A status during a refresh asks only after the count, so its answer is the newer one; after a count that failed it does not ask, and the failure stays told.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public void A_status_during_a_refresh_waits_for_the_count(bool fails) => WithBin(ThemeMode.Light, bin =>
+    {
+        bin.Host.Hold();
+        bin.Press("Refresh");
+        for (var i = 0; i < 3; i++) bin.Status();
+        Assert.Equal([Preview, Recount], bin.Host.Asked);
+        bin.Host.Unread = fails ? new(ApiResult.Failed, Reason: "Bin cannot be measured") : null;
+        bin.Host.Bytes = 1_000_000_000;
+        bin.Host.Next();
+        bin.Turn();
+        Assert.False(bin.Loads);
+        bin.Host.Unread = null;
+        bin.Host.Bytes = 2_000_000_000;
+        bin.Host.Release();
+        bin.Turn();
+        Assert.Equal(fails ? [Preview, Recount] : [Preview, Recount, Preview], bin.Host.Asked);
+        Assert.Contains(fails ? "47.3 GB" : "2 GB", bin.Texts);
+        Assert.Equal(fails ? "Bin cannot be measured" : null, bin.Settings.Bin.ErrorMessage);
+    });
+
+    /// <summary>When the service went away during a read, the first status of the service that is back brings the size, and nothing says any more that the result is unknown.</summary>
+    [Theory, InlineData(ApiResult.Unknown), InlineData(ApiResult.Unavailable), InlineData(ApiResult.NotRunning)]
+    public void The_size_comes_back_with_the_service(string lost) => WithBin(ThemeMode.Light, bin =>
+    {
+        var told = HostOutcomeText.Display(new(lost));
+        bin.Host.Unread = new(lost);
+        bin.Status();
+        Assert.Contains(told, bin.Texts);
+        bin.Host.Unread = null;
+        bin.Host.Bytes = 2_000_000_000;
+        bin.Status();
+        Assert.Contains("2 GB", bin.Texts);
+        Assert.DoesNotContain(told, bin.Texts);
+    });
+
+    /// <summary>An emptying answered while the service was not there is told while no size can be read and gone with the first size; it is not sent again.</summary>
+    [Theory, InlineData(ApiResult.NotRunning), InlineData(ApiResult.Unavailable), InlineData(ApiResult.Unknown)]
+    public void An_emptying_while_the_service_was_not_there_is_told_until_the_size_is_back(string lost) => WithBin(ThemeMode.Light, bin =>
+    {
+        var told = HostOutcomeText.Display(new(lost));
+        bin.Host.Refusal = new(lost);
+        bin.Press("Empty Bin");
+        Assert.Contains(told, bin.Settings.Bin.ErrorMessage);
+        Assert.DoesNotContain("47.3 GB", bin.Texts);
+        bin.Host.Unread = null;
+        bin.Status();
+        Assert.Contains("47.3 GB", bin.Texts);
+        Assert.Null(bin.Settings.Bin.ErrorMessage);
+        Assert.Single(bin.Host.Asked, Emptying);
+    }, host =>
+    {
+        host.Unread = new(lost);
+    });
+
+    /// <summary>An emptying whose answer was lost is not sent again; its unknown result is told until a size has been read.</summary>
+    [Fact]
+    public void An_emptying_with_a_lost_answer_is_told_until_the_size_is_back() => WithBin(ThemeMode.Light, bin =>
+    {
+        bin.Host.Refusal = new(ApiResult.Unknown);
+        bin.Host.Unread = new(ApiResult.Unavailable);
+        bin.Press("Empty Bin");
+        Assert.StartsWith(ClientText.Get(ClientKey.ResultUnknown), bin.Settings.Bin.ErrorMessage);
+        bin.Host.Unread = null;
+        bin.Status();
+        Assert.Null(bin.Settings.Bin.ErrorMessage);
+        Assert.Contains("47.3 GB", bin.Texts);
+        Assert.Single(bin.Host.Asked, Emptying);
+    });
+
+    /// <summary>Once the emptying is answered, both buttons can be used, although the new size is still being read; a status meanwhile does not grey them.</summary>
+    [Fact]
+    public void After_an_emptying_the_buttons_are_free_before_the_new_size() => WithBin(ThemeMode.Light, bin =>
+    {
+        void Free()
+        {
+            Assert.True(bin.Button("Empty Bin").IsEnabled);
+            Assert.True(bin.Button("Refresh").IsEnabled);
+            Assert.False(bin.Loads);
+        }
+        bin.Host.Hold();
+        bin.Press("Empty Bin");
+        Assert.False(bin.Button("Empty Bin").IsEnabled);
+        Assert.False(bin.Button("Refresh").IsEnabled);
+        bin.Host.Next();
+        bin.Turn();
+        Assert.Equal([Preview, Emptying, Preview], bin.Host.Asked);
+        Free();
+        bin.Status();
+        Free();
+        bin.Host.Release();
+        bin.Turn();
+        Free();
+        Assert.Contains("0 B", bin.Texts);
+    });
+
+    /// <summary>The new size is read after an emptying although a status could not read it while the emptying ran.</summary>
+    [Fact]
+    public void An_emptying_reads_the_size_after_a_failed_status() => WithBin(ThemeMode.Light, bin =>
+    {
+        var emptying = bin.Host.Hold();
+        bin.Press("Empty Bin");
+        bin.Host.Hold();
+        bin.Status();
+        bin.Host.Unread = new(ApiResult.Failed, Reason: "Bin cannot be measured");
+        bin.Host.Release();
+        bin.Turn();
+        Assert.Contains("Bin cannot be measured", bin.Texts);
+        bin.Host.Unread = null;
+        emptying.SetResult();
+        bin.Turn();
+        Assert.Contains("0 B", bin.Texts);
+        Assert.Null(bin.Settings.Bin.ErrorMessage);
+    });
+
+    /// <summary>The question comes without a count before it. Only a confirmed one empties, once, and then the new size is read; a cancelled one leaves no line in the log.</summary>
+    [Fact]
+    public void Emptying_asks_at_once_and_only_a_yes_empties() => WithBin(ThemeMode.Light, bin =>
+    {
+        bin.Host.Asked.Clear();
+        FailureLog.Presses(() => { bin.Press("Empty Bin"); }).GetAwaiter().GetResult();
+        var question = Assert.Single(bin.Dialogs.Confirmations);
+        Assert.True(question.IsDestructive);
+        Assert.Equal(ClientText.Get(ClientKey.EmptyBinWarning) + " " + ClientText.Get(ClientKey.EmptyBinAllDrives), question.Message);
+        Assert.Empty(bin.Host.Asked);
+        bin.Dialogs.ConfirmResult = true;
+        bin.Press("Empty Bin");
+        Assert.Equal([Emptying, Preview], bin.Host.Asked);
+        Assert.Contains("0 B", bin.Texts);
+        Assert.Null(bin.Settings.Bin.ErrorMessage);
+    }, confirm: false);
+
+    /// <summary>What could not be deleted is told until the next emptying, also after a status and a refresh; when the size cannot be read either, both are, and a refresh takes away only that.</summary>
+    [Fact]
+    public void A_refused_emptying_is_told() => WithBin(ThemeMode.Light, bin =>
+    {
+        bin.Host.Refusal = new(ApiResult.Failed, Reason: "Bin is in use");
+        bin.Press("Empty Bin");
+        bin.Status();
+        Assert.Contains("Bin is in use", bin.Texts);
+        bin.Host.Unread = new(ApiResult.Failed, Reason: "Bin cannot be measured");
+        bin.Press("Empty Bin");
+        Assert.Contains("Bin is in use" + Environment.NewLine + "Bin cannot be measured", bin.Texts);
+        bin.Host.Unread = null;
+        bin.Press("Refresh");
+        Assert.Equal("Bin is in use", bin.Settings.Bin.ErrorMessage);
+        bin.Host.Refusal = null;
+        bin.Press("Empty Bin");
+        Assert.Null(bin.Settings.Bin.ErrorMessage);
+    });
+
+    /// <summary>A failed count is told and not asked for again at each status, only by the refresh sign or when the group is shown anew.</summary>
+    [Fact]
+    public void A_failed_count_is_not_repeated_by_a_status() => WithBin(ThemeMode.Light, bin =>
+    {
+        Assert.Contains("Bin cannot be measured", bin.Texts);
+        Assert.False(bin.Loads);
+        for (var i = 0; i < 3; i++) bin.Status();
+        Assert.Equal([Preview], bin.Host.Asked);
+        bin.Press("Refresh");
+        Assert.Equal([Preview, Recount], bin.Host.Asked);
+        bin.Host.Unread = null;
+        bin.Tab(1);
+        bin.Tab(0);
+        Assert.Equal([Preview, Recount, Preview], bin.Host.Asked);
+        Assert.DoesNotContain("Bin cannot be measured", bin.Texts);
+        Assert.Contains("47.3 GB", bin.Texts);
+    }, host =>
+    {
+        host.Unread = new(ApiResult.Failed, Reason: "Bin cannot be measured");
+    });
+
+    /// <summary>Leaving the page does not end an emptying. Meanwhile no status asks, and coming back shows that it still runs.</summary>
+    [Fact]
+    public void An_emptying_goes_on_while_the_page_is_left() => WithBin(ThemeMode.Light, bin =>
+    {
+        bin.Host.Hold();
+        bin.Press("Empty Bin");
+        Assert.True(bin.Loads);
+        Assert.Contains("47.3 GB", bin.Texts);
+        bin.Tab(1);
+        bin.Host.Asked.Clear();
+        bin.Status();
+        Assert.Empty(bin.Host.Asked);
+        bin.Tab(0);
+        Assert.True(bin.Loads);
+        bin.Host.Release();
+        bin.Turn();
+        Assert.False(bin.Loads);
+        Assert.Contains("0 B", bin.Texts);
+    });
+
+    /// <summary>In the window of the app another page ends the asking, and Settings takes it up again.</summary>
+    [Fact]
+    public void Another_page_of_the_window_ends_the_asking() => wpf.Run(app => XamlSmokeTests.WithThemes(app, ThemeMode.Light, themes =>
+    {
+        var host = new BinHost();
+        var fake = TestHost.CreateHost();
+        using var shell = new ShellViewModel(fake, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host, themes);
+        var settings = shell.Navigation.Single(page => page.ViewModel is SettingsViewModel);
+        shell.SelectedNavigation = settings;
+        var window = new MainWindow { DataContext = shell, ShowActivated = false, ShowInTaskbar = false };
+        void Turn() => window.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+        try
+        {
+            window.Show();
+            Turn();
+            Assert.NotEmpty(host.Asked);
+            shell.SelectedNavigation = shell.Navigation[0];
+            Turn();
+            Assert.NotSame(settings.ViewModel, shell.CurrentViewModel);
+            host.Asked.Clear();
+            shell.Settings!.ApplyStatus(Known(ThemeMode.Light));
+            Assert.Empty(host.Asked);
+            shell.SelectedNavigation = settings;
+            Turn();
+            Assert.NotEmpty(host.Asked);
+        }
+        finally
+        {
+            window.DataContext = null;
+            window.Close();
+        }
+    }));
+
+    /// <summary>The folder button opens the bin's folder and nothing else.</summary>
+    [Fact]
+    public void The_folder_button_opens_the_bin() => WithBin(ThemeMode.Light, bin =>
+    {
+        bin.Press("Open in Explorer");
+        Assert.Equal([RecoveryBin.Folder], bin.External.OpenedLocalFolders);
+        Assert.Empty(bin.External.OpenedLinks);
+    });
+
+    /// <summary>The keyboard goes through the group from top to bottom and from left to right.</summary>
+    [Fact]
+    public void The_keyboard_follows_the_order_of_the_group() => WithBin(ThemeMode.Light, bin =>
+    {
+        var stops = XamlSmokeTests.FindVisualChildren<Control>(bin.View).Where(control => control is Button or TextBox && control.IsVisible && control.IsTabStop).ToArray();
+        Assert.All(stops, stop => Assert.Equal(int.MaxValue, stop.TabIndex));
+        var names = stops.Select(System.Windows.Automation.AutomationProperties.GetName).ToList();
+        Assert.Equal(["Open in Explorer", "Keep files for", "Maximum size", "Refresh", "Empty Bin"], names.Skip(names.IndexOf("Open in Explorer")).Take(5));
+    });
+
+    /// <summary>A picture shows a made-up user in the place of the one who runs the tests; the page itself keeps its text and goes on following its data.</summary>
+    [Fact]
+    public void A_picture_shows_no_real_user() => WithBin(ThemeMode.Light, bin =>
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        byte[] Picture()
+        {
+            WpfPng.Save(bin.View, (int)bin.View.ActualWidth, (int)bin.View.ActualHeight, directory.FullName, "bin.png");
+            return File.ReadAllBytes(Path.Combine(directory.FullName, "bin.png"));
+        }
+        try
+        {
+            bin.Button("Save Backup").BringIntoView();
+            bin.Turn();
+            var saved = Picture();
+            Assert.Contains(bin.Settings.BinHint, bin.Texts);
+            bin.Settings.BinDays.Value = 7;
+            bin.Turn();
+            Assert.Contains(bin.Settings.BinHint, bin.Texts);
+            bin.Settings.BinDays.Value = 30;
+            bin.Turn();
+            var hint = XamlSmokeTests.FindVisualChildren<TextBlock>(bin.View).Single(text => text.Text == bin.Settings.BinHint);
+            hint.Text = ClientText.Format(ClientKey.BinLocation, 30, @"%USERPROFILE%\AppData\Local\Massdex\SyncShark\Recovery");
+            bin.Turn();
+            Assert.Equal(Picture(), saved);
+        }
+        finally { directory.Delete(true); }
+    });
+
+    /// <summary>Renders each state at the usual width and at both widths of the smallest window, and checks that every control of the group, the number and the loader lie inside the page.</summary>
+    [Theory, InlineData(ThemeMode.Light), InlineData(ThemeMode.Dark)]
+    public void The_bin_fits_the_page_in_every_state(ThemeMode mode)
+    {
+        foreach (var width in new[] { 1044, 442, 304 }) WithBin(mode, bin =>
+        {
+            void Inside(FrameworkElement part)
+            {
+                var place = part.TransformToAncestor(bin.View).TransformBounds(new Rect(part.RenderSize));
+                Assert.True(place.Width > 0);
+                Assert.InRange(place.Left, 0, bin.View.ActualWidth);
+                Assert.InRange(place.Right, 0, bin.View.ActualWidth);
+            }
+            void Picture(string state, bool number, bool loader)
+            {
+                bin.Turn();
+                bin.Button("Save Backup").BringIntoView();
+                bin.Turn();
+                FolderChangesRenderTests.PictureFile(bin.View, $"Bin-{state}-{width}", mode.ToString());
+                foreach (var name in new[] { "Open in Explorer", "Refresh", "Empty Bin" }) Inside(bin.Button(name));
+                Inside(bin.Limit);
+                Assert.Equal(bin.Field("Keep files for").TranslatePoint(new(), bin.View).X, bin.Limit.TranslatePoint(new(), bin.View).X);
+                var numbers = XamlSmokeTests.FindVisualChildren<TextBlock>(bin.View).Where(text => text.IsVisible && text.Text == "47.3 GB").ToArray();
+                Assert.Equal(number ? 1 : 0, numbers.Length);
+                Assert.All(numbers, Inside);
+                var loaders = XamlSmokeTests.FindVisualChildren<Control>(bin.View).Where(control => control.IsVisible && control.Template == bin.View.FindResource("LoadingRows")).ToArray();
+                Assert.Equal(loader ? 1 : 0, loaders.Length);
+                Assert.All(loaders, Inside);
+                var (left, right) = (bin.Button("Refresh"), bin.Button("Empty Bin"));
+                Assert.True(left.TranslatePoint(new(left.ActualWidth, 0), bin.View).X <= right.TranslatePoint(new(), bin.View).X);
+            }
+            Picture("loading", number: false, loader: true);
+            bin.Host.Release();
+            Picture("usual", number: true, loader: false);
+            bin.Type("0");
+            Picture("limit-refused", number: true, loader: false);
+            bin.Type("");
+            Picture("no-limit", number: true, loader: false);
+            bin.Host.Hold();
+            bin.Press("Refresh");
+            Picture("refresh", number: true, loader: true);
+            bin.Host.Release();
+            bin.Turn();
+            bin.Host.Hold();
+            bin.Host.Refusal = new(ApiResult.Failed, Reason: ClientText.Get(ClientKey.SyncSharkDidNotComplete));
+            bin.Press("Empty Bin");
+            Picture("emptying", number: true, loader: true);
+            bin.Host.Release();
+            Picture("refused", number: true, loader: false);
+        }, host =>
+        {
+            host.Hold();
+        }, width: width);
     }
 
-    /// <summary>When emptying and measuring both fail, the row says why emptying failed too.</summary>
-    [Fact]
-    public void A_failed_empty_keeps_its_reason_when_measuring_fails() => wpf.Run(app =>
-    {
-        var host = new FailingBin();
-        var directory = Directory.CreateTempSubdirectory();
-        using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
-        var settings = new SettingsViewModel(themes, new RecordingExternalActions(), host, dialogs: new RecordingDialogService());
-        settings.Bin.Action.Execute("empty");
-        Assert.Contains("Bin is in use", settings.Bin.ErrorMessage);
-        Assert.Contains("Bin cannot be measured", settings.Bin.ErrorMessage);
-        Assert.Equal([true, false, true], host.Previews);
-        directory.Delete(true);
-    });
+    private static StatusRead Known(ThemeMode mode, int? days = null, int? limit = null) =>
+        new(ApiResult.Success, new("host", ApiWire.Version, [], HostInfo.Ready, null, 0, new(Theme: mode, RecycleBinTrimDays: days, RecycleBinMaxGigabytes: limit)), []);
 
-    // Emptying fails, and so does every measurement after it.
-    private sealed class FailingBin() : ForwardingHost(new([]))
+    private void WithBin(ThemeMode mode, Action<ShownBin> check, Action<BinHost>? prepare = null, bool confirm = true, int width = 1044) => wpf.Run(app => XamlSmokeTests.WithThemes(app, mode, themes =>
     {
-        internal List<bool> Previews { get; } = [];
-        public override Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        var host = new BinHost();
+        prepare?.Invoke(host);
+        var dialogs = new RecordingDialogService { ConfirmResult = confirm };
+        var external = new RecordingExternalActions();
+        var settings = new SettingsViewModel(themes, external, @"Software\" + Guid.NewGuid(), host, dialogs: dialogs);
+        var view = new SettingsView { DataContext = settings, Width = width, Height = 722 };
+        view.Background = (System.Windows.Media.Brush)app.FindResource("Canvas");
+        var window = new Window { Content = view, SizeToContent = SizeToContent.WidthAndHeight, WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false };
+        try
         {
-            var preview = Assert.IsType<EmptyBin>(input).Preview;
-            Previews.Add(preview);
-            return Task.FromResult<ApiResult>(!preview ? new(ApiResult.Failed, Reason: "Bin is in use")
-                : Previews.Contains(false) ? new(ApiResult.Failed, Reason: "Bin cannot be measured") : new(ApiResult.Ok, 1L));
+            window.Show();
+            var bin = new ShownBin(view, settings, host, dialogs, external, mode);
+            bin.Turn();
+            check(bin);
+        }
+        finally { window.Close(); }
+    }));
+
+    // The group as the user sees it.
+    private sealed record ShownBin(SettingsView View, SettingsViewModel Settings, BinHost Host, RecordingDialogService Dialogs, RecordingExternalActions External, ThemeMode Mode)
+    {
+        internal string[] Texts => [.. XamlSmokeTests.FindVisualChildren<TextBlock>(View).Where(text => text.IsVisible).Select(text => text.Text)];
+        internal bool Loads => Texts.Contains(ClientText.Get(ClientKey.LoadingRows));
+
+        internal void Turn()
+        {
+            View.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            View.UpdateLayout();
+        }
+
+        internal void Status(int? days = null, int? limit = null)
+        {
+            Settings.ApplyStatus(Known(Mode, days, limit));
+            Turn();
+        }
+
+        internal TextBox Limit => Field("Maximum size");
+
+        internal TextBox Field(string name) => Assert.Single(XamlSmokeTests.FindVisualChildren<TextBox>(View),
+            field => field.IsVisible && System.Windows.Automation.AutomationProperties.GetName(field) == name);
+
+        internal void Focus(TextBox field)
+        {
+            var scope = System.Windows.Input.FocusManager.GetFocusScope(field);
+            System.Windows.Input.FocusManager.SetFocusedElement(scope, field);
+        }
+
+        // Types into the field of the largest size, or the given one, and leaves it, which saves.
+        internal void Type(string text, TextBox? field = null)
+        {
+            var box = field ?? Limit;
+            Focus(box);
+            box.Text = text;
+            Leave(box);
+        }
+
+        // Leaves the field as it stands, without typing into it.
+        internal void Leave(TextBox? field = null)
+        {
+            var box = field ?? Limit;
+            System.Windows.Input.FocusManager.SetFocusedElement(System.Windows.Input.FocusManager.GetFocusScope(box), View.StartupToggle);
+            Turn();
+        }
+
+        internal void Tab(int index)
+        {
+            Assert.Single(XamlSmokeTests.FindVisualChildren<TabControl>(View)).SelectedIndex = index;
+            Turn();
+        }
+
+        internal Button Button(string name) => Assert.Single(XamlSmokeTests.FindVisualChildren<Button>(View),
+            button => button.IsVisible && System.Windows.Automation.AutomationProperties.GetName(button) == name);
+
+        internal Button Press(string name)
+        {
+            var button = Button(name);
+            Assert.True(button.IsEnabled);
+            button.Command.Execute(button.CommandParameter);
+            Turn();
+            return button;
+        }
+    }
+
+    // Answers for the bin as the host does: at once, or when released, all together or the next one alone.
+    private sealed class BinHost() : ForwardingHost(new([]))
+    {
+        private TaskCompletionSource? held;
+        private TaskCompletionSource? heldSave;
+        internal List<EmptyBin> Asked { get; } = [];
+        internal List<HostSettings> Saved { get; } = [];
+        internal long Bytes = 47_300_000_000;
+        internal ApiResult? Refusal, Unread, SaveAnswer;
+        internal Exception? SaveError;
+        internal TaskCompletionSource Hold() => held = new();
+        internal void HoldSave() => heldSave = new();
+        internal void Release() => held?.TrySetResult();
+        internal void ReleaseSave()
+        {
+            heldSave?.TrySetResult();
+            heldSave = null;
+        }
+        internal void Next()
+        {
+            var next = held;
+            Hold();
+            next!.SetResult();
+        }
+
+        public override async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        {
+            if (input is HostSettings change)
+            {
+                Saved.Add(change);
+                if (heldSave is { } save)
+                    await save.Task;
+                if (SaveError is { } error)
+                    throw error;
+                if (SaveAnswer is { } answer)
+                    return answer;
+            }
+            if (input is not EmptyBin bin) return await Host.Call(method, input, ct);
+            Asked.Add(bin);
+            if (held is { } wait) await wait.Task;
+            if (bin.Preview) return Unread ?? new(ApiResult.Ok, Bytes);
+            if (Refusal != null) return Refusal;
+            Bytes = 0;
+            return new(ApiResult.Ok);
         }
     }
 
@@ -131,10 +759,10 @@ public sealed class SettingsStartupTests(WpfTestApp wpf)
             Assert.True(error.IsVisible);
             Assert.Null(settings.ErrorMessage);
             var tabs = Assert.Single(((Grid)view.Content).Children.OfType<TabControl>());
-            tabs.SelectedIndex = 1;
+            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, ClientText.Get(ClientKey.AccountDrives)));
             window.UpdateLayout();
             Assert.False(error.IsVisible);
-            tabs.SelectedIndex = 0;
+            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, ClientText.Get(ClientKey.GeneralTab)));
             window.UpdateLayout();
             Assert.Equal("other.exe", key.GetValue(desktop));
             key.DeleteValue(desktop);

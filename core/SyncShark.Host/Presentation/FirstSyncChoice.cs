@@ -25,8 +25,8 @@ public static class FirstSyncChoice
     public static string DefaultOneSide => FolderStateChange.OneSideChoices.First(c => c.Policy == Defaults.DefaultOneSidePolicy).Word;
 
     /// <summary>The words for a "when files differ" choice.</summary>
-    public static string DiffersText(FirstRunPolicy rule, string device) => rule switch {
-        FirstRunPolicy.LocalWins => ClientText.Format(ClientKey.FirstSyncThisDevice, device), FirstRunPolicy.DropboxWins => ClientText.Get(ClientKey.FirstSyncDropbox), _ => ClientText.Get(ClientKey.FirstSyncNewest) };
+    public static string DiffersText(FirstRunPolicy rule, string device, ClientKey service = ClientKey.Dropbox) => rule switch {
+        FirstRunPolicy.LocalWins => ClientText.Format(ClientKey.FirstSyncThisDevice, device), FirstRunPolicy.DropboxWins => ClientText.Get(ClientKey.FirstSyncDropbox, service), _ => ClientText.Get(ClientKey.FirstSyncNewest) };
 
     /// <summary>The wire value of a "when files differ" choice.</summary>
     public static string DiffersValue(FirstRunPolicy rule) => FolderStateChange.DiffersChoices.First(c => c.Policy == rule).Word;
@@ -39,21 +39,28 @@ public static class FirstSyncChoice
     public static string? Refusal(FirstRunPolicy differs, string oneSide) => FirstSyncRange.Refusal(differs, FolderStateChange.Policy(FolderStateChange.OneSideChoices,oneSide));
 
     /// <summary>What a "when files differ" choice does, or null when its own words say it all.</summary>
-    public static string? WinnerEffect(FirstRunPolicy rule, string device) => rule switch {
-        FirstRunPolicy.NewestWins => ClientText.Get(ClientKey.FirstSyncNewestEffect), FirstRunPolicy.LocalWins => ClientText.Format(ClientKey.FirstSyncDeviceEffect, device), _ => null };
+    public static string? WinnerEffect(FirstRunPolicy rule, string device, ClientKey service = ClientKey.Dropbox) => rule switch {
+        FirstRunPolicy.NewestWins => ClientText.Get(ClientKey.FirstSyncNewestEffect, service), FirstRunPolicy.LocalWins => ClientText.Format(ClientKey.FirstSyncDeviceEffect, device), _ => null };
+
+    internal static string KeepEffect(string device, ClientKey service) => service == ClientKey.GoogleDrive
+        ? ClientText.Format(ClientKey.DriveKeepEverything, device) : ClientText.Get(ClientKey.KeepEverythingEffect);
 
     /// <summary>The engine's reason these two choices cannot be used together, otherwise their effect: how Newest wins decides, then what happens to files on one side.
     /// <paramref name="rejoin"/> is for a folder that syncs again, where a file deleted on either side takes the other copy with it;
     /// without <paramref name="newest"/> the client shows <see cref="WinnerEffect"/> beside the first choice.</summary>
-    public static string Effect(FirstRunPolicy differs, string oneSide, string device, bool rejoin = false, bool newest = true)
+    public static string Effect(FirstRunPolicy differs, string oneSide, string device, bool rejoin = false, bool newest = true, ClientKey service = ClientKey.Dropbox)
     {
-        if (Refusal(differs, oneSide) is { } refusal) return refusal;
+        if (Refusal(differs, oneSide) is { } refusal) return service == ClientKey.GoogleDrive ? ClientText.Get(ClientKey.FirstSyncChooseSide) : refusal;
+        string effect;
         if (oneSide == FolderStateChange.Match) {
-            var effect = ClientText.Format(differs == FirstRunPolicy.LocalWins ? ClientKey.MatchDeviceEffect : ClientKey.MatchDropboxEffect, device);
-            return rejoin ? string.Join(' ', effect, ClientText.Get(ClientKey.MatchAddedMeanwhile)) : effect;
+            var key = differs != FirstRunPolicy.LocalWins ? ClientKey.MatchDropboxEffect
+                : service == ClientKey.GoogleDrive ? ClientKey.DriveMatchDevice : ClientKey.MatchDeviceEffect;
+            effect = string.Format(ClientText.Get(key, service), device);
+        } else {
+            var kept = oneSide != FolderStateChange.Respect ? KeepEffect(device, service)
+                : rejoin ? ClientText.Get(ClientKey.RejoinDeleted) : ClientText.Format(ClientKey.RespectEffect, device);
+            effect = newest && differs == FirstRunPolicy.NewestWins ? string.Join(' ', WinnerEffect(differs, device, service), kept) : kept;
         }
-        var kept = oneSide != FolderStateChange.Respect ? ClientText.Get(ClientKey.KeepEverythingEffect)
-            : rejoin ? ClientText.Get(ClientKey.RejoinDeleted) : ClientText.Format(ClientKey.RespectEffect, device);
-        return newest && differs == FirstRunPolicy.NewestWins ? string.Join(' ', WinnerEffect(differs, device), kept) : kept;
+        return rejoin ? string.Join(' ', effect, ClientText.Get(ClientKey.RejoinLeaveAlone)) : effect;
     }
 }

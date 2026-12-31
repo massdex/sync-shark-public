@@ -8,7 +8,7 @@ public sealed class Repair
 {
     private Repair() { }
     private readonly Stopwatch walk = new(), list = new();
-    private long localRows, remoteRows;
+    private long localRows, remoteRows, found; // Found leaves out the deleted names.
     private JournalPosition? start; // Null until the change journal told where it stands.
     private LocalFacts? refused; // The range's own folder, when the folder above lists it and it cannot be opened.
     private string cursor = "";
@@ -17,7 +17,7 @@ public sealed class Repair
     // Without listRemote only the local side is walked and merged; the Dropbox cursor continues.
     /// <summary>Runs one repair by the pair's saved rules and returns the completeness flags and dirty-row count.</summary>
     public static async Task<RepairResult> RunAsync(PairDef pair, ILocalObserver volume, IObservedStore store,
-        IRemoteReader reader, bool firstSync, string? rangePath, ILog log, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null, bool requested = false, bool listRemote = true, Func<bool>? retire = null, Func<bool>? stillLinked = null)
+        IRemoteReader reader, bool firstSync, string? rangePath, ILog log, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null, bool requested = false, bool listRemote = true, Func<bool>? retire = null, Func<bool>? stillLinked = null, DateTimeOffset? began = null, bool forFirstSync = false)
     {
         var scan = new Repair();
         var range = PathNames.Composed(rangePath ?? "");
@@ -26,7 +26,9 @@ public sealed class Repair
         var merge = new Stopwatch();
         log.Line(LogLine.Of(LogLine.StageKind, nameof(TextKey.StageRepair), range, requested ? LogLine.Requested : LogLine.Automatic, LogLine.InProgressOutcome));
         var slot=PairActivitySlot.Current.Value;
-        if(slot!=null) lock(slot) { slot.RepairFolder=range.Length==0?pair.LocalRoot:range; slot.RepairItems=0; }
+        var started=slot?.Attempt?.RepairStartedAtUtc??began;
+        if(slot!=null) slot.Attempt=new(PairActivityKind.Starting,RepairFolder:range.Length==0?pair.LocalRoot:range,RepairLocalRows:0,RepairRemoteRows:listRemote?0:null,
+            RepairLocalComplete:false,RepairRemoteComplete:listRemote?false:null,RepairStartedAtUtc:started,RepairFirstSync:forFirstSync);
         try
         {
             await using var session = await store.OpenRepairAsync(pair.Id, firstSync, range.Length == 0 ? null : PathNames.Fold(range), ct);
@@ -39,7 +41,10 @@ public sealed class Repair
             remote = await remoteScan;
             // A range can span several listings. Its saved position covers even the first direct read.
             if (remote && reader.ValidateListing is { } validate)
+            {
                 await validate(range.Length == 0 ? scan.cursor : await store.RemoteCursorAsync(pair.Id, ct), ct);
+                if (slot != null) lock (slot) slot.Attempt = slot.Attempt! with { RepairRemoteComplete = true };
+            }
             var bound = !local && range.Length == 0 || stillLinked?.Invoke() != false;
             var unread = !local && bound && range.Length != 0 && scan.start != null;
             if (unread) await scan.StoreUnread(pair, session.Scope, volume, store, range, owned, ct);
@@ -53,7 +58,7 @@ public sealed class Repair
         finally
         {
             var stopped = retire?.Invoke() == true;
-            if(slot!=null) lock(slot) slot.RepairFolder=null;
+            if(slot!=null) slot.Attempt=new(PairActivityKind.Starting,RepairStartedAtUtc:started);
             if (stopped) log.Line(LogLine.Of(LogLine.StageKind, nameof(TextKey.StageRepair), range, LogLine.Stopped, LogLine.EndedOutcome));
             else scan.LogEnd(log,range,dirtied,local,listRemote ? remote : null,merge);
         }
@@ -76,7 +81,7 @@ public sealed class Repair
         lock (slot) {
             // CancelAsync marks the parent synchronously, but the linked scan token can still lag it.
             if (retire?.Invoke() == true) throw new OperationCanceledException(ct);
-            slot.Phase = new(PairActivityKind.Compare,ItemCount:localRows+remoteRows);
+            slot.SetPhase(PairActivityKind.Compare,localRows+remoteRows);
         }
     }
 
@@ -100,15 +105,16 @@ public sealed class Repair
                 if (root == null) return scope.Hides(rangePath, null, null);
                 if (!PathNames.Same(root.Path, rangePath)) return false;
                 if (root.Facts is { IsFolder: true, Size: < 0, SkipReason: null } closed) { refused = closed; return false; } // The walk would find nothing in it.
-                if (root.Facts != null) { await session.AddLocalAsync([root], ct); localRows++; if(slot!=null) lock(slot) slot.RepairItems=localRows; }
+                if (root.Facts != null) { await session.AddLocalAsync([root], ct); localRows++; if(slot!=null) lock(slot) slot.Attempt=slot.Attempt! with {RepairLocalRows=localRows}; }
             }
             await foreach (var batch in volume.WalkAsync(pair, scope, root, ct, owned, reconcile))
             {
                 await session.AddLocalAsync(batch.Seen, ct);
                 if (batch.Unread.Count != 0) await session.AddLocalAsync(batch.Unread, ct);
                 localRows += batch.Seen.Count + batch.Unread.Count;
-                if(slot!=null) lock(slot) slot.RepairItems=localRows;
+                if(slot!=null) lock(slot) slot.Attempt=slot.Attempt! with {RepairLocalRows=localRows};
             }
+            slot?.Note(a => a with { RepairLocalComplete = true });
             return true;
         }
         catch (Exception e) when (e is InsufficientSpaceException || LocalErrors.RootStop(e) != null) { scans.Cancel(); throw; }
@@ -137,6 +143,8 @@ public sealed class Repair
         list.Start();
         try
         {
+            var listingSuffices = reader.ValidateListing == null;
+            reader = reader.For(scope); // The reader and the store leave out the same: what only one of them hid would count as gone.
             await VerifyRemoteRootAsync(pair, reader, ct);
             // Only the pair's whole listing shows a respelled item; the merge keeps to the range.
             var listed = RelativePaths.IsRespelled(range) ? "" : range;
@@ -145,9 +153,15 @@ public sealed class Repair
             {
                 var root = await reader.ReadOneAsync(path, ct);
                 remoteRows += await Stage([root], pair, scope, session, firstSync, ct);
-                if (root.Facts is not {IsFolder:true, Size:>=0}) return true;
+                if (root.Facts is not {IsFolder:true, Size:>=0}) return Complete();
             }
-            return await ListPages(path, listed, range, pair, scope, reader, firstSync, session, log, slot, ct);
+            return await ListPages(path, listed, range, pair, scope, reader, firstSync, session, log, slot, ct) && Complete();
+
+            bool Complete()
+            {
+                if (listingSuffices) slot?.Note(a => a with { RepairRemoteComplete = true });
+                return true;
+            }
         }
         catch (InsufficientSpaceException) { scans.Cancel(); throw; }
         catch (Exception e) when (!ct.IsCancellationRequested)
@@ -212,7 +226,7 @@ public sealed class Repair
         }
     }
 
-    private static async Task<int> Stage(IReadOnlyList<RemoteSeen> entries, PairDef pair, PathScope scope,
+    private async Task<int> Stage(IReadOnlyList<RemoteSeen> entries, PairDef pair, PathScope scope,
         IRepairSession session, bool firstSync, CancellationToken ct, Action<RemoteSeen, RemoteSeen?>? inspect = null)
     {
         var root = PathNames.TrimDropboxRoot(pair.RemoteRoot);
@@ -223,8 +237,10 @@ public sealed class Repair
             var row = scope.InPair(root, entry);
             inspect?.Invoke(entry, row);
             if (row != null) rows.Add(row);
+            if (row?.Facts != null) found++;
         }
         await session.AddRemoteAsync(rows, ct);
+        PairActivitySlot.Current.Value?.Note(a => a with { RepairRemoteRows = found });
         if (firstSync) await session.AddDeletedNamesAsync(rows.Where(e => e.Facts == null).Select(e => PathNames.Key(e.Path)).ToArray(), ct);
         return rows.Count;
     }

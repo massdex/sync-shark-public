@@ -11,7 +11,7 @@ public static class RecycleBin
 
     // One function: one handle holds the checked item until it is in the bin or, when the bin refuses it, until its content is hashed; so what is moved or hashed is what was checked.
     internal static async Task<(string Entry, string Path)?> RecycleAsync(HeldTarget target, LocalFacts expected,
-        CancellationToken ct, Func<IContentHash>? newHash, string? fixture, bool emptied = false)
+        CancellationToken ct, Func<IContentHash>? newHash, string? fixture, ILog? log, Action<long>? moved, bool emptied = false)
     {
         ct.ThrowIfCancellationRequested();
         if (Prepare(target, expected, ct) is not {} prepared) return null;
@@ -34,6 +34,9 @@ public static class RecycleBin
                 NativeWrites.Rename(held, target.Parent, leaf);
                 return null;
             }
+            if (!expected.IsFolder) moved?.Invoke(expected.Size);
+            else if (!emptied && moved != null) _ = Task.Run(() => VisitItem(directory, null, true, ct, moved,
+                (path, error) => log.Result(nameof(RecycleAsync), error.GetType().Name, Path.GetFileName(path))), ct);
             return (entry, leaf);
         }
         catch (Exception error) when (Failure(error) && !InsufficientSpaceException.IsDiskFull(error))
@@ -145,7 +148,7 @@ public static class RecycleBin
 
     /// <summary>Makes room for this many bytes on the volume of a held folder; false when even the whole bin there would not be enough.</summary>
     internal static bool MakeRoom(HeldTarget target, string? fixture, long bytes, Func<(long Blocks, long BlockBytes)>? free,
-        CancellationToken ct, ILog? log, LocalFacts? expected = null, Func<IContentHash>? newHash = null)
+        CancellationToken ct, ILog? log, Action<long>? moved, LocalFacts? expected = null, Func<IContentHash>? newHash = null)
     {
         var folder = target.Parent;
         var volume = VolumeRoot(folder);
@@ -177,13 +180,12 @@ public static class RecycleBin
         long Released(string entry)
         {
             long bytes = 0;
-            VisitItem(entry, null, true, ct, ref bytes, Report, released: true);
+            VisitItem(entry, null, true, ct, size => bytes = checked(bytes + size), Report, released: true);
             return bytes;
         }
         void Delete(string entry)
         {
-            long none = 0;
-            if (!VisitItem(entry, null, false, ct, ref none, Report)) log.Result(nameof(MakeRoom), nameof(Outcome.Done), Path.GetFileName(entry));
+            if (!VisitItem(entry, null, false, ct, moved, Report)) log.Result(nameof(MakeRoom), nameof(Outcome.Done), Path.GetFileName(entry));
         }
         void Report(string path, Exception error) => log.Result(nameof(MakeRoom), error.GetType().Name, Path.GetFileName(path));
     }
@@ -237,15 +239,16 @@ public static class RecycleBin
         void Report(string path, Exception error) => log.Result(nameof(List), error.GetType().Name, Path.GetFileName(path));
     }
 
-    // Given a list, removes only its entries and returns those it removed; otherwise returns the entries still present.
+    // Given a list, removes only its entries and returns those it removed; otherwise returns the entries still present, and none when it measures.
     internal static (long Bytes, IReadOnlySet<string> Entries) Visit(IEnumerable<string> roots, string? fixture,
-        DateTime? cutoff, bool measure, CancellationToken ct, ILog? log, IReadOnlySet<string>? listed = null)
+        DateTime? cutoff, bool measure, CancellationToken ct, ILog? log, Action<long>? moved, IReadOnlySet<string>? listed = null)
     {
         var entries = new HashSet<string>();
         long bytes = default;
+        if (measure) moved = size => bytes = checked(bytes + size);
         ItemFailedException? failure = null;
         bool VisitEntry(string path) =>
-            (listed == null || listed.Contains(Path.GetFileName(path))) && VisitItem(path, cutoff, measure, ct, ref bytes, Report) == (listed == null);
+            (listed == null || listed.Contains(Path.GetFileName(path))) && VisitItem(path, cutoff, measure, ct, moved, Report) == (listed == null) && !measure;
         Bins(roots, fixture, ct, entries, VisitEntry, Report);
         if (failure != null) throw failure;
         return (bytes, entries);
@@ -255,6 +258,45 @@ public static class RecycleBin
             log.Result(nameof(Visit), error.GetType().Name, Path.GetFileName(path));
             failure ??= new ItemFailedException(path, LocalErrors.Cause(error, TextKey.RecycleFailed), error);
         }
+    }
+
+    /// <summary>Measures from the newest entry of all bins in reach until this many bytes are reached, then deletes every older one, the oldest first. Returns the names of those that are gone.</summary>
+    internal static IReadOnlySet<string> Limit(IEnumerable<string> roots, string? fixture, long limit, CancellationToken ct, ILog? log, Action<long>? moved)
+    {
+        var gone = new HashSet<string>();
+        var found = new List<(string Path, DateTime Time)>();
+        Bins(roots, fixture, ct, [], entry =>
+        {
+            if (Holds(entry, ct, Report)) found.Add((entry, Directory.GetLastWriteTimeUtc(entry)));
+            return false;
+        }, Report);
+        long bytes = 0;
+        var crossing = DateTime.MinValue; // Nothing is older, so nothing goes while the limit is not reached.
+        foreach (var (path, time) in found.OrderByDescending(entry => entry.Time))
+        {
+            VisitItem(path, null, true, ct, size => bytes = checked(bytes + size), Report);
+            if (bytes < limit) continue;
+            crossing = time;
+            break;
+        }
+        foreach (var (path, _) in found.Where(entry => entry.Time < crossing).OrderBy(entry => entry.Time))
+        {
+            try
+            {
+                var bin = Path.GetDirectoryName(path)!;
+                using var volume = LocalNative.Open(bin, LocalNative.ReadAttributes, FileShare.ReadWrite | FileShare.Delete);
+                using var pin = Pin(bin, volume, create: false);
+                // A half deleted entry would send MakeRoom on to a newer one, so a full disk waits for this one at most.
+                lock (room)
+                    if (VisitItem(path, null, false, ct, moved, Report)) continue;
+                gone.Add(Path.GetFileName(path));
+                log.Result(nameof(Limit), nameof(Outcome.Done), Path.GetFileName(path));
+            }
+            catch (Exception e) when (Failure(e)) { Report(path, e); }
+        }
+        return gone;
+
+        void Report(string path, Exception error) => log.Result(nameof(Limit), error.GetType().Name, Path.GetFileName(path));
     }
 
     private static void Bins(IEnumerable<string> roots, string? fixture, CancellationToken ct,
@@ -280,8 +322,9 @@ public static class RecycleBin
         }
     }
 
+    // Tells the size of each file: what is there when it measures, and what is gone, as a negative number, when it deletes.
     private static bool VisitItem(string path, DateTime? expiry, bool measure, CancellationToken ct,
-        ref long bytes, Action<string, Exception> report, bool released = false)
+        Action<long>? tell, Action<string, Exception> report, bool released = false)
     {
         ct.ThrowIfCancellationRequested();
         try
@@ -290,10 +333,11 @@ public static class RecycleBin
             using var held = NativeWrites.Open(path, LocalNative.ReadAttributes | (measure && !released ? 0 : LocalNative.DeleteAccess), released && File.Exists(path) ? FileShare.None : FileShare.ReadWrite);
             var info = LocalNative.Info(held);
             if (expiry is {} limit && info.Modified.UtcDateTime >= limit) return true;
-            if (info.Folder && (!LocalNative.IsReparsePoint(info.Attributes) || LocalNative.Facts(held, info).Size >= 0))
-                foreach (var child in Directory.EnumerateFileSystemEntries(path)) VisitItem(child, null, measure, ct, ref bytes, report, released);
-            else if (measure && !info.Folder) bytes = checked(bytes + (released ? NativeWrites.Released(held, info) : info.Size));
-            if (!measure) NativeWrites.Discard(held);
+            var link = (info.Folder || !measure && info.Attributes.HasFlag(FileAttributes.ReadOnly)) && LocalNative.IsReparsePoint(info.Attributes) && LocalNative.Facts(held, info).Size < 0;
+            if (info.Folder && !link)
+                foreach (var child in Directory.EnumerateFileSystemEntries(path)) VisitItem(child, null, measure, ct, tell, report, released);
+            if (!measure) NativeWrites.Discard(held, !link && info.Attributes.HasFlag(FileAttributes.ReadOnly)); // A read-only link refuses, and stays.
+            if (!info.Folder) tell?.Invoke(!measure ? -info.Size : released ? NativeWrites.Released(held, info) : info.Size);
             return measure;
         }
         catch (IOException e) when (LocalErrors.Missing(e.HResult)) { return !measure && expiry == null; } // Emptying did not remove it.

@@ -111,9 +111,9 @@ internal static class BinRoomChecks
             Check.Require(Directory.EnumerateDirectories(bin).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(entries), message);
     }
 
-    // Five files in the bin give nothing back: one has another name outside it, one is a sparse file without content, one is read-only, one is being
-    // read, one is held open although it may be deleted. They do not count as room, so no other version is deleted for a download that still would
-    // not fit, and they stay for one that does.
+    // Four files in the bin give nothing back: one has another name outside it, one is a sparse file without content, one is being read, one is
+    // held open although it may be deleted. They do not count as room, so no other version is deleted for a download that still would not fit, and
+    // they stay for one that does. The read-only file gives room like the copy that has no other name.
     private static async Task OnlyWhatIsReleased()
     {
         using var pc = new PcUser();
@@ -148,18 +148,18 @@ internal static class BinRoomChecks
         using var sharing = new FileStream(Path.Combine(entries[5], "held open"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         try
         {
-            // 15 bytes are free, and the only copy gives back 10.
+            // 15 bytes are free, and the read-only file and the only copy give back 40 and 10.
             try
             {
-                await Download("too-large", 30);
+                await Download("too-large", 70);
                 throw new InvalidDataException("A download larger than the room was placed");
             }
             catch (ItemFailedException e) when (e.Cause == TextKey.FailLocalNoSpace) { }
             Check.Require(entries.All(Directory.Exists), "An entry was deleted for a download that does not fit without it either");
-            await Download("fits", 20);
-            Check.Require(entries.Where(Directory.Exists).SequenceEqual(entries.Where((_, i) => i != 4)), "Not only the entry that gives room was deleted");
+            await Download("fits", 60);
+            Check.Require(entries.Where(Directory.Exists).SequenceEqual(entries.Where((_, i) => i != 2 && i != 4)), "Not only the entries that give room were deleted");
         }
-        finally { File.SetAttributes(readOnly, FileAttributes.Normal); }
+        finally { if (File.Exists(readOnly)) File.SetAttributes(readOnly, FileAttributes.Normal); }
 
         async Task Download(string name, int size)
         {

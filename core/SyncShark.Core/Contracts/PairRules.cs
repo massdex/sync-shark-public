@@ -12,6 +12,14 @@ public sealed record PairRules(IReadOnlyList<Exclusion> Exclusions, IReadOnlyLis
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FirstSynced = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FixWindowsNames = null)
 {
+    /// <summary>Inherited settings, absent from the pair's stored state.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<IgnoreRule>? GlobalIgnores { get; init; }
+
+    /// <summary>One matching rule per kind and spelling, including the reserved history folder.</summary>
+    public IReadOnlyList<IgnoreRule> InForce() =>
+        [.. (GlobalIgnores ?? []).Concat(Ignores).Append(IgnoreRule.Reserved).Distinct(IgnoreRule.ByKindAndValue)];
+
     // FirstSynced: the whole pair's first sync has completed once. Starting over within that mapping does not undo it.
     /// <summary>Pending first syncs; empty when none.</summary>
     public IReadOnlyList<FirstSyncRange> FirstSyncs { get; init; } = FirstSyncs ?? [];

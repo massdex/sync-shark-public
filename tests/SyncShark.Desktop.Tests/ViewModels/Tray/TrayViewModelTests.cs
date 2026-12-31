@@ -286,6 +286,30 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Equal(RunHistory.Completed, Assert.Single(tray.Activity.Cast<RunLineRowViewModel>()).Run!.Outcome);
     }
 
+    /// <summary>A failed reading of the working files is no longer told once nothing works, nor after a good reading that shows no row.</summary>
+    [Fact]
+    public async Task A_failed_reading_of_the_working_files_is_cured_although_no_row_changes()
+    {
+        var host = TestHost.CreateHost();
+        var status = await TestHost.ReadStatusAsync(host);
+        var log = await TestHost.DesignAutoSyncLogAsync(host);
+        var pair = TestHost.Pair(status, TestHost.DesignPairId) with { Running = true, CurrentLog = log };
+        using var tray = new TrayViewModel(host, new SynchronousDispatcher(), host.Commands, () => {}, _ => Task.CompletedTask, () => {}, new RecordingDialogService(), new RecordingExternalActions());
+        string? Told(global::SyncShark.Core.Contracts.PairActivityKind kind)
+        {
+            tray.ApplyStatus(status with { Pairs = [pair with { Activity = new(kind) }] }, false, true);
+            return tray.FeedError;
+        }
+        Told(global::SyncShark.Core.Contracts.PairActivityKind.Idle);
+        tray.SetFeedOpen(true);
+        Assert.Null(tray.FeedError);
+        host.Commands.Present = false;
+        Assert.Equal(ClientText.Get(ClientKey.ActivityUnreadable), Told(global::SyncShark.Core.Contracts.PairActivityKind.Upload));
+        var rested = Told(global::SyncShark.Core.Contracts.PairActivityKind.Idle);
+        host.Commands.Present = true;
+        Assert.Equal((null, null), (rested, Told(global::SyncShark.Core.Contracts.PairActivityKind.Upload)));
+    }
+
     /// <summary>Of the followed log's new lines the tray lists only those that match the search, newest first, each complete when it is announced.</summary>
     [Fact]
     public async Task The_tray_adds_only_searched_live_rows_and_each_is_complete_when_announced()

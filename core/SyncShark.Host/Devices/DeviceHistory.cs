@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using System.Threading.Channels;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
@@ -59,7 +60,7 @@ internal sealed class DeviceHistory
     {
         // Another device's files in progress are not known.
         if (request.Action == ActivityRead.Progress && !Dropbox.Connections.IsGoogle(request.Account))
-            return ActivityReader.ReadProgress(request, [], host.Settings.StoragePageSize, string.Empty, string.Empty, ct);
+            return ActivityLiveRows.ReadProgress(request, [], host.Settings.StoragePageSize, string.Empty, string.Empty, ct);
         return await HeldAsync(request.Account, request.Device, (device, stop) => PageAsync(request, device, stop), ct);
     }
 
@@ -124,11 +125,16 @@ internal sealed class DeviceHistory
     // Each call has its own, because one instance follows one folder at a time.
     private async Task<ActivityFolder> OpenAsync(string account, CancellationToken ct) => new((await browser.Provider(account, ct)).Files!.ForHome());
 
-    // Without an answer the device is offline; anything else that fails leaves a part unread.
+    // Without an answer the device is offline; Dropbox can ask to come back later; anything else that fails leaves a part unread.
     private static TextKey Problem(Exception error)
     {
         LogFiles.Report(nameof(DeviceHistory), error);
-        return error is HttpRequestException { StatusCode: null } or HttpIOException ? TextKey.DeviceHistoryOffline : TextKey.DeviceHistoryIncomplete;
+        return error switch
+        {
+            HttpRequestException { StatusCode: null } or HttpIOException => TextKey.DeviceHistoryOffline,
+            RefusedReadException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } => TextKey.OutcomeBusy,
+            _ => TextKey.DeviceHistoryIncomplete
+        };
     }
 
     private async Task<(List<DeviceInfo> Devices, TextKey? Problem)> ListAsync(string account, CancellationToken ct)
@@ -178,50 +184,111 @@ internal sealed class DeviceHistory
         return true;
     }
 
-    // One device follow owns the cursor, request task and progress reports until it returns or stops, so separate owners would have to pass that same progress state back and forth.
+    // The present state of one follow and its only sender. A change only wakes it, and a message is made when it is sent, so one at most waits. A window that is gone ends the listening first.
     private async Task<ApiResult> FollowAsync(DeviceFollow request, DeviceDownloads device, Func<object?, Task> progress, CancellationToken ct)
     {
+        var changed = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
+        var slot = new PairActivitySlot(() => changed.Writer.TryWrite(true));
         var since = Seconds(request.Since);
-        var folder = default(ActivityFolder);
-        var place = default(string);
-        // What was sent before does not wait for it, and a caller that leaves does not end it.
-        var asked = request.Ask ? AskAsync(device) : Task.FromResult<ApiResult?>(null);
-        Task Tell(DeviceActivity news) => progress(Fitting(news));
+        var news = await device.Alone(async () =>
+        {
+            await LatestAsync(device, device.Logs, ct);
+            return Snapshot(true, device.Problem(since, device.Logs));
+        }, ct);
+        if (news.History != 0 || device.Described != null) changed.Writer.TryWrite(true);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var listening = ListenAsync(request, device, slot, Tell, stop.Token);
+        DeviceActivity? sent = null;
+        _ = listening.ContinueWith(_ => changed.Writer.Complete(), TaskScheduler.Default);
+        try
+        {
+            await foreach (var signal in changed.Reader.ReadAllAsync(ct))
+            {
+                DeviceActivity frame;
+                lock (slot)
+                {
+                    changed.Reader.TryRead(out _);
+                    frame = slot.Wait is { Kind: PairActivityKind.WaitForDropbox } busy
+                        ? news with { Busy = true, RetryAtUtc = busy.RetryAtUtc } : news;
+                }
+                if (frame != sent) await progress(Fitting(frame));
+                sent = frame;
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await ((Task)listening).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        return await listening;
+
+        DeviceActivity Snapshot(bool reading, TextKey? why) => new(device.Info(why), device.Logs.Max(log => log.Latest),
+            device.Described?.Record.Report, device.Described?.Reported, reading, History: device.History);
+        Task<bool> Tell(bool reading, TextKey? why, bool sample)
+        {
+            lock (slot)
+            {
+                news = sample ? Snapshot(reading, why) : news with { Reading = reading };
+                return Task.FromResult(changed.Writer.TryWrite(true));
+            }
+        }
+    }
+
+    // One job in over 40 lines: the place reached, the request still under way and what the last reading missed decide together whether to read on, wait or end.
+    private async Task<ApiResult> ListenAsync(DeviceFollow request, DeviceDownloads device, PairActivitySlot slot, Func<bool, TextKey?, bool, Task<bool>> tell, CancellationToken ct)
+    {
+        var since = Seconds(request.Since);
+        ActivityFolder? folder = null;
+        string? place = null;
+        var asked = request.Ask ? AskAsync(device) : null;
         while (true)
         {
-            bool heard = true, arrived = false;
+            bool heard = false, arrived = false, empty = false;
+            TextKey? missing = null, known = null;
             try
             {
+                PairActivitySlot.Current.Value = slot;
+                if (place != null)
+                {
+                    try { if (!await folder!.ChangedAsync(place, host.Settings.Clock, ct)) continue; }
+                    catch (Exception e) when (e is ListingCursorResetException or FileNotFoundException) { place = null; }
+                }
                 folder ??= await OpenAsync(request.Account, ct);
-                (place, heard, arrived) = await BringAsync(folder, device, place, since, ct);
-                if (!heard) continue;
+                (place, heard, arrived) = await BringAsync(folder, device, place, since, sample => tell(true, null, sample), ct);
             }
             catch (RefusedReadException e) when (place != null && e.Reply.Wait is { } wait && wait > TimeSpan.Zero)
-            { await ClockWait.WaitAsync(wait, host.Settings.Clock, ct); continue; }
+            {
+                if (e.StatusCode == System.Net.HttpStatusCode.TooManyRequests) slot.Wait = new(PairActivityKind.WaitForDropbox);
+                try { await ClockWait.WaitAsync(wait, host.Settings.Clock, ct); }
+                finally { slot.Wait = null; }
+                continue;
+            }
             catch (Exception e) when (e is not (OutOfMemoryException or KeyNotFoundException) && !ct.IsCancellationRequested)
             {
                 place = null;
                 var problem = Problem(e);
                 await device.Alone(() => Task.FromResult(device.Unlisted = problem), ct);
             }
-            var (now, empty) = await device.Alone(async () => {
-                await LatestAsync(device, device.Logs, ct);
-                return (new DeviceActivity(device.Info(device.Problem(since, device.Logs)), device.Logs.Max(log => log.Latest), device.Described?.Record.Report, device.Described?.Reported), device.Empty); }, ct);
-            // Also when nothing is new or here yet: the page waits for the first report. A list that failed with nothing here is told by the end of the call.
-            // A failed request that is known by now is told with what is here. Only a list that failed waits for it, because that end tells only why the list failed.
-            var failure = now.Device.Problem != TextKey.DeviceFormatNewer && (asked.IsCompleted || place == null && !empty) ? await asked.WaitAsync(ct) : null;
-            var told = failure == null ? now : now with { Device = now.Device with { Problem = failure.Refusal } };
-            if (!(place == null && empty)) await Tell(told);
-            if (place == null || now.Device.Problem == TextKey.DeviceFormatNewer)
-                return new(empty ? ApiResult.Failed : ApiResult.Partial, Refusal: now.Device.Problem);
-            failure ??= await asked.WaitAsync(ct);
-            if (request.Once) return failure ?? new(now.Device.Problem == null ? ApiResult.Ok : empty ? ApiResult.Failed : ApiResult.Partial, Refusal: now.Device.Problem);
-            if (failure == null && arrived) failure = await AskAsync(device).WaitAsync(ct);
-            if (failure != null)
+            finally
             {
-                if (told == now) await Tell(now with { Device = now.Device with { Problem = failure.Refusal } });
-                asked = Task.FromResult<ApiResult?>(null);
+                PairActivitySlot.Current.Value = null;
+                if (asked?.IsCompletedSuccessfully == true) known = (await asked)?.Refusal;
+                if ((heard || place == null) && !ct.IsCancellationRequested) await device.Alone(async () =>
+                {
+                    await LatestAsync(device, device.Logs, ct);
+                    missing = device.Problem(since, device.Logs);
+                    empty = device.Empty;
+                    return (place != null || !empty) && await tell(false, missing ?? known, true);
+                }, ct);
             }
+            if (place == null || missing == TextKey.DeviceFormatNewer) return new(empty ? ApiResult.Failed : ApiResult.Partial, Refusal: missing);
+            if (!heard) continue;
+            var failure = asked == null ? null : await asked.WaitAsync(ct);
+            if (request.Once) return missing != null ? new(empty ? ApiResult.Failed : ApiResult.Partial, Refusal: missing) : failure ?? ApiResult.Success;
+            if (failure == null && arrived) failure = await AskAsync(device).WaitAsync(ct);
+            if (failure != null && known == null && missing == null)
+                await device.Alone(() => tell(false, failure.Refusal, true), ct);
+            asked = null;
         }
     }
 
@@ -235,14 +302,9 @@ internal sealed class DeviceHistory
     }
 
     // One group: without a place everything in the folder, else what changed since then. Gives the place to go on from, or none when the folder went away.
-    private async Task<(string? Place, bool Heard, bool Arrived)> BringAsync(ActivityFolder folder, DeviceDownloads device, string? place, long since, CancellationToken ct)
+    private async Task<(string? Place, bool Heard, bool Arrived)> BringAsync(ActivityFolder folder, DeviceDownloads device, string? place, long since, Func<bool, Task<bool>> reported, CancellationToken ct)
     {
         var path = DevicePaths.Folder(device.Id);
-        if (place != null)
-        {
-            try { if (!await folder.ChangedAsync(place, host.Settings.Clock, ct)) return (place, false, false); }
-            catch (Exception e) when (e is ListingCursorResetException or FileNotFoundException) { place = null; }
-        }
         // Only the held connection is outside the order of this device. No network call holds the page lock.
         await device.Bringing.WaitAsync(ct);
         try
@@ -265,19 +327,21 @@ internal sealed class DeviceHistory
             if (place == null) await Take(folder.ListAsync(path, retry: false, ct));
             var whole = last is { HasMore: false };
             if (whole && !heard) return (last!.Cursor, false, false);
+            if (place != null && heard) await reported(false);
             await device.Alone(() => Task.FromResult(device.Unlisted = whole ? null : TextKey.DeviceHistoryIncomplete), ct);
-            return (whole ? last!.Cursor : null, true, whole && await FetchAsync(folder, device, since, ct));
+            return (whole ? last!.Cursor : null, true, whole && await FetchAsync(folder, device, since, reported, ct));
         }
         finally { device.Bringing.Release(); }
     }
 
-    // A damaged record leaves the previous names in use. A missing piece does not stop the rest of the group.
-    private async Task<bool> FetchAsync(ActivityFolder folder, DeviceDownloads device, long since, CancellationToken ct)
+    // A damaged record leaves the previous names in use. A new report does not wait for the pieces. A missing piece does not stop the rest of the group.
+    private async Task<bool> FetchAsync(ActivityFolder folder, DeviceDownloads device, long since, Func<bool, Task<bool>> reported, CancellationToken ct)
     {
         var arrived = false;
         try { if (device.Record is { } record) arrived = await RecordAsync(folder, device, record, ct); }
         catch (Exception e) when (e is not OutOfMemoryException && !ct.IsCancellationRequested) { Problem(e); }
         if (device.Described is { Record.IsNewer: true }) return arrived;
+        if (arrived) await device.Alone(() => reported(true), ct);
         try
         {
             // Select each bounded group before its joins can change what is missing.

@@ -8,7 +8,7 @@ internal sealed class PairRoots(Host host, Func<PairDef, PairLoop> entry, Func<b
     private readonly Dictionary<string, SyncRoot> roots = [];
     internal SyncRoot GetOrCreate(PairDef pair)
     {
-        if (!roots.TryGetValue(pair.Id, out var binding)) roots.Add(pair.Id, binding = new(pair, new Host.DiagnosticLog(host,pair.Id)));
+        if (!roots.TryGetValue(pair.Id, out var binding)) roots.Add(pair.Id, binding = new(pair, new DiagnosticLog(host,pair.Id)));
         return binding;
     }
     internal SyncRoot For(PairDef pair)
@@ -30,7 +30,7 @@ internal sealed class PairRoots(Host host, Func<PairDef, PairLoop> entry, Func<b
             if (roots.TryGetValue(pair.Id, out var root)) root.RefreshIcon(pair);
             else SyncRoot.RefreshRegistration(pair, starting() && pair.Rules.Paused ? () => For(pair).Connect() : null);
         } catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) {
-            new Host.DiagnosticLog().Line(RunLog.FailureTag(e)); // Shell presentation is best-effort; the saved pair is authoritative.
+            new DiagnosticLog().Line(RunLog.FailureTag(e)); // Shell presentation is best-effort; the saved pair is authoritative.
         }
     }
     internal void Pin(PairDef pair, string rel, bool pinned)

@@ -12,6 +12,7 @@ using Android.Widget;
 using SyncShark.Android.Runtime;
 using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared.Api;
+using static SyncShark.Core.Store.AppSettingsEdits;
 using SyncShark.Android.Screens;
 using SyncShark.Host.Presentation;
 using static SyncShark.Android.Tests.StageLimit;
@@ -45,7 +46,7 @@ internal static class ServiceTests
         await host.Start();
         var pair = ScreenHost.Value<PairInfo>(await host.Call("pair.get", new PairId("pair")));
         var state = PairStateMapper.Map([pair]);
-        Check.Require(!pair.Running && state == TrayState.Waiting && PairStateMapper.StateText(state, pair) == "Waiting for network", "offline hold label");
+        Check.Require(!pair.Running && state == TrayState.Waiting && PairStateMapper.StateText(state, pair) == "Waiting for internet", "offline hold label");
         await ResumeIgnored(context, host);
         Check.Require(NetworkPolicy.Evaluate(true, true, true, false) == NetworkPolicy.Decision.Allowed, "Wi-Fi takes precedence");
     }
@@ -393,7 +394,7 @@ internal static class ServiceTests
                 await host.Store.Observed.RemoteCursorAsync(id, default) == cloud.Snapshot(root).Cursor, "Ignored file not behind the saved cursor");
             if (policy == NetworkPolicy.Decision.Allowed) await host.Call("pair.setPaused", new SetPaused(true, id));
             else await Apply(policy);
-            var opened = PairDraft.IgnoreText(host.Definition(id).Rules.Ignores);
+            var opened = host.Definition(id).Rules.Ignores;
             rules = rules[1..];
             await host.Call("pair.update", PairDraft.IgnoreEdit(id, opened, rules)!);
             if (policy == NetworkPolicy.Decision.WaitingForWifi) {
@@ -647,7 +648,7 @@ internal static class ServiceTests
             var watching = await Shade(context, TrayState.Watching, "Pause All");
             refusing = true;
             watching.Notification!.Actions!.First().ActionIntent!.Send();
-            var paused = await Shade(context, TrayState.Paused, "Resume All", "Couldn't confirm pausing all pairs");
+            var paused = await Shade(context, TrayState.Paused, "Resume All", "Couldn’t confirm that all pairs were paused");
             Check.Require(paused.Id == watching.Id && host.Definition("pair").Rules.Paused, "a Pause without a confirmed end lost what was saved");
         } finally {
             refusing = false;
@@ -974,7 +975,7 @@ internal static class ServiceTests
     // In the case that recovers, Main is in the background when the wait begins and comes back to Pairs.
     private static async Task StorageStart(Instrumentation runner, Context context, WaitEnd end)
     {
-        const string reason = "Storage unavailable. Check free space. Retrying.";
+        var reason = ClientText.Get(ClientKey.StorageUnavailable);
         await using var host = new TestHost(context);
         await host.Open();
         await host.Add("pair");
@@ -1116,8 +1117,9 @@ internal static class ServiceTests
     private static async Task RecoverPairs(Instrumentation runner, Main main)
     {
         runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_pairs);
-        var page = main.Page;
-        var banner = main.FindViewById<TextView>(Resource.Id.screen_message)!;
+        LinearLayout page = null!;
+        TextView banner = null!;
+        runner.RunOnMainSync(() => { page = main.Page; banner = main.FindViewById<TextView>(Resource.Id.screen_message)!; });
         Button? Retry() => page.FindViewById<Button>(Resource.Id.retry_pairs);
         await UiWait.Rendered(runner, main, () => Retry()?.IsShown == true);
         // Entering Pairs clears the previous page's message. Retry still sees the failed endpoint.

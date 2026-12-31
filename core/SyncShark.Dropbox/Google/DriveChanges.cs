@@ -15,7 +15,7 @@ internal sealed class DriveChanges(DriveApi api, PairDef pair, Func<Cancellation
     private readonly string prefix = pair.ConnectionId + ":";
     // An unread row with this in place of its revision waits for a change of the item: Drive answered, and there is nothing to sync.
     private const string Unsupported = nameof(TextKey.FailDriveUnsupported);
-    private readonly IReadOnlyList<IgnoreRule> ignores = [.. pair.Rules.Ignores, IgnoreRule.Reserved];
+    private readonly IReadOnlyList<IgnoreRule> ignores = pair.Rules.InForce();
 
     private RemoteFacts Facts(string parent, (string Id, string Name, string Type, string? Version,
         string? Head, string? Size, string? Modified, string? Hash, bool Closed) item)
@@ -23,7 +23,7 @@ internal sealed class DriveChanges(DriveApi api, PairDef pair, Func<Cancellation
         var id = prefix + item.Id;
         // Drive lists nothing in a folder that is closed to the user. A missing answer closes none.
         if (item.Type == Route("folderType")) return new(true, id, null, null, item.Closed ? -1 : 0, 0);
-        var hash = item.Hash is { Length: SHA256.HashSizeInBytes * 2 } listed && listed.All(Uri.IsHexDigit) ? listed : null;
+        var hash = item.Hash is { Length: MD5.HashSizeInBytes * 2 } listed && listed.All(Uri.IsHexDigit) ? listed : null;
         var typed = !string.IsNullOrWhiteSpace(item.Type);
         if (typed && (hash == null || item.Type.StartsWith(Route("workspacePrefix"), StringComparison.Ordinal))) return new(false, id, Unsupported, null, -1, 0);
         if (!typed || hash == null ||

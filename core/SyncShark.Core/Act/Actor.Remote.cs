@@ -46,7 +46,11 @@ public sealed partial class Actor
         {
             var k=PathNames.Key(name);
             var row=await At(k,ct);
-            if(row is { Remote: { IsFolder:true, Size:>=0 } }) ensured.Add(k);
+            // An upload to the intended name would recreate a folder still at its intermediate name.
+            if (row is { Remote.IsFolder: true, RemoteName: { } remote } &&
+                PathNames.CaseHopOf(remote, settings.CaseRenameSuffix) is { } original && PathNames.Same(original, PathNames.Name(name)))
+                failed[(Side.Remote, k)] = NameRefused(row.LastError);
+            else if (row is { Remote: { IsFolder: true, Size: >= 0 } }) ensured.Add(k);
             else if(RelativePaths.IsRespelled(name)) failed[(Side.Remote,k)]=nameof(TextKey.FailNameForbidden);
             else if(row!=null && KindChange(row)) failed[(Side.Remote,k)]=null; // Dropbox has a file there: what is below waits with the folder.
             else missing.Add(name);
@@ -128,7 +132,8 @@ public sealed partial class Actor
                     return;
                 }
                 var source=On(r,Side.Local);
-                uploads.Add(new(new LocalReadStream(()=>Excluded(s) ? throw new ChangedUnderneathException(source) : files.Source(pair,source,r.Local),r.Local!.Size),path,r.Remote?.Rev,r.Local,source,destination,file=new()));
+                uploads.Add(new(new LocalReadStream(()=>Excluded(s) ? throw new ChangedUnderneathException(source) : files.Source(pair,source,r.Local),r.Local!.Size),path,r.Remote?.Rev,r.Local,source,destination,file=new(),
+                    Together:r.Tries==0)); // After a counted try a file goes by itself, so that one bad file does not hold up others again.
                 break;
             case Op.DeleteRemote:
                 if(!(admitted || MayDelete(r,Side.Remote)) || r.Remote is not {IsFolder:false,Rev:not null}) {
@@ -176,20 +181,27 @@ public sealed partial class Actor
 #if WINDOWS
                 Op.Upload when copied!=null=>await SendCopies(sent,moves,copied,ct),
 #endif
-                Op.Upload=>await writer.UploadAsync(uploads,ct),Op.DeleteRemote=>await writer.DeleteAsync(deletes,ct),Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote=>await writer.MoveAsync(moves,ct),_=>await writer.CreateFoldersAsync(paths,ct)};
+                Op.Upload=>await writer.UploadAsync(uploads,ct),Op.DeleteRemote=>await writer.DeleteAsync(deletes,ct),Op.RenameCaseRemote=>await RenameCase(moves,ct),Op.MoveRemote or Op.RenameRemote=>await writer.MoveAsync(moves,ct),_=>await writer.CreateFoldersAsync(paths,ct)};
             if(ct.IsCancellationRequested && replies.Any(r => r.Outcome==Outcome.Lost)) Relist();
             if(replies.Count!=sent.Count) {
                 ct.ThrowIfCancellationRequested();
                 throw new InvalidDataException();
             }
         }
-        catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.IsAccountMoved(e)) { replies=[]; }
+        catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.StopsPair(e)) { replies=[]; }
         var before=results.Count;
         RecordReplies(op,sent,working,uploads,results,replies,ownedRoot,received,copied);
         if(!ct.IsCancellationRequested) return;
         // The pair stops here, and nobody records the group any more: what Dropbox has confirmed is recorded now.
         await RecordGroup(results.Skip(before).Where(Confirmed).ToList(),ownedRoot,CancellationToken.None);
         ct.ThrowIfCancellationRequested();
+    }
+    // Dropbox changes capitals in two renames. The feed reads nothing until both have ended, and then goes on from where it stood: so it is never told of the name in between as one that is there.
+    private async Task<IReadOnlyList<WriteResult>> RenameCase(List<MoveItem> moves,CancellationToken ct)
+    {
+        if(storing!=null) await storing.WaitAsync(ct);
+        try { return await writer.MoveAsync(moves,ct); }
+        finally { storing?.Release(); }
     }
     private void RecordReplies(Op op,List<Step> sent,List<WorkingFile?> working,List<UploadItem> uploads,List<Recorded> results,
         IReadOnlyList<WriteResult> replies,bool ownedRoot,Dictionary<Step,WriteResult?>? received,List<FileVersion>? copied)
@@ -212,7 +224,8 @@ public sealed partial class Actor
             // With another hash the file changed in Dropbox on the way there: the copy stays, and the next turn compares it like any other file.
             else if(copied!=null && !Holds(replies[i].Facts,copied[i])) results.Add(Status(s,replies[i].Facts is {IsFolder:false,Hash:{} hash} && !hash.Equals(copied[i].Hash,StringComparison.OrdinalIgnoreCase) ? RecordKind.Refused : RecordKind.Lost));
             else if(op is Op.Upload or Op.CreateRemoteFolder) results.Add(Settle(s,ownedRoot,On(s.Row,Side.Local),op==Op.Upload && copied==null ? uploads[i].Source : s.Row.Local,replies[i].Facts));
-            else results.Add(Done(s,s.Other?.Local ?? s.Row.Local,replies[i].Facts,s.Target));
+            // With another content the file changed in Dropbox on the way there. The new name is agreed on, with the content that was decided on: the feed tells the other one, and the next turn takes it as a change.
+            else results.Add(Done(s,s.Other?.Local ?? s.Row.Local,s.Row.Remote is {IsFolder:false} known && !Holds(replies[i].Facts,(known.Rev!,known.Hash!,known.Size)) ? known : replies[i].Facts,s.Target));
             Report(s,Side.Remote,results[^1],failure,copied!=null);
             // The feed must show the replacement before the old agreement can change: a deletion may still arrive first.
             if(copied!=null && s.Row.Remote!=null && results[^1].Kind==RecordKind.Synced)

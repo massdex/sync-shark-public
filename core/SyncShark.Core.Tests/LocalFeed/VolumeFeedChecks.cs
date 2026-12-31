@@ -32,7 +32,8 @@ internal static partial class VolumeFeedChecks
             new(nameof(MovedOutStaysUnread), () => MovedOutStaysUnread()),
             new(nameof(FailedLookupStaysUnread), () => FailedLookupStaysUnread()),
             new(nameof(StillLinkedAtOldName), StillLinkedAtOldName),
-            new(nameof(SyncedOldNameStaysUnread), () => SyncedOldNameStaysUnread())]);
+            new(nameof(SyncedOldNameStaysUnread), () => SyncedOldNameStaysUnread()),
+            new(nameof(PairFolderLeavesDuringPage), PairFolderLeavesDuringPage)]);
     }
 
     private static UsnRecord Record(long fileId, ulong parentId, JournalPosition at, uint reason, string? name) =>
@@ -344,13 +345,14 @@ internal static partial class VolumeFeedChecks
         internal readonly System.Collections.Concurrent.ConcurrentQueue<(string Pair,JournalPosition? Position)> Saves=new();
         internal readonly Dictionary<long,IReadOnlyList<string>> Known=[];
         internal readonly Dictionary<string,Dictionary<string,LocalFacts?>> Seen=[];
+        internal readonly Dictionary<long,Action> AfterLookup=[]; // What happens on the PC, once, right after the reader has looked this item up.
         internal Action<LocalSeen>? Observed;
         public void Line(string text) => Console.WriteLine(text);
         internal readonly Dictionary<(string Pair,long Id),int> Lookups=[];
         public Task<ILookup<long,string>> PathsByLocalIdAsync(string pairId,long[] fileIds,CancellationToken ct)
         {
             foreach(var id in fileIds) Lookups[(pairId,id)]=Lookups.GetValueOrDefault((pairId,id))+1;
-            return Task.FromResult(fileIds.SelectMany(id=>(Known.GetValueOrDefault(id) ?? []).Select(path=>(id,path))).ToLookup(r=>r.id,r=>r.path));
+            return Task.FromResult<ILookup<long,string>>(new StoredNames(fileIds.SelectMany(id=>(Known.GetValueOrDefault(id) ?? []).Select(path=>(id,path))).ToLookup(r=>r.id,r=>r.path),AfterLookup));
         }
         public Task<IReadOnlyList<string>> UnreadFoldersAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
         public Task ApplyLocalAsync(string pairId,IReadOnlyList<LocalSeen> seen,JournalPosition? cursor,CancellationToken ct)

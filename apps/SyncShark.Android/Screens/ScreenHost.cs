@@ -27,14 +27,21 @@ internal sealed class ScreenHost(CancellationToken token, Func<string, object, C
 
     internal static string Method(string key) => Methods[key];
 
+    /// <summary>Whether the page shows another device: then nothing that changes this phone's pairs or files is sent, also by an action that was bound before.</summary>
+    internal Func<bool>? ReadOnly { private get; init; }
+
+    /// <summary>The same way to the host for a read with an end of its own.</summary>
+    internal ScreenHost With(CancellationToken scope) => new(scope, reply) { ReadOnly = ReadOnly };
+
     internal Task<ApiResult> Repair(string id,bool cancel) => cancel
         ? Request(Method(CommandKeys.CancelRepair),new PairId(id)) : Request(Method(CommandKeys.Repair),new RepairPair(id));
 
     internal async Task<ApiResult> Request<T>(string method, T input, Func<JsonElement, Task>? progress = null) where T : notnull
     {
+        if (Refused(method, input)) return Refuse(method, input, ApiResult.Stale);
         if (reply != null) return await reply(method, input, token, progress);
         var api = await Running(SyncService.Api, method, input);
-        if (api != null) return await api.Call(method, input, token, progress);
+        if (api != null) return Refused(method, input) ? Refuse(method, input, ApiResult.Stale) : await api.Call(method, input, token, progress); // The page can have changed during the wait.
         Refuse(method, input, ApiResult.Unavailable);
         throw new WarningException(global::Android.App.Application.Context.GetString(Resource.String.host_unavailable));
     }
@@ -49,9 +56,11 @@ internal sealed class ScreenHost(CancellationToken token, Func<string, object, C
     // The host logs what reaches it. A command that ends before that is logged here, a read or a preview is not.
     private static ApiResult Refuse(string method, object input, string status)
     {
-        if (ApiWire.IsAction(Changing.Contains(method), input)) LogFiles.Result(method, status);
+        if (Acts(method, input)) LogFiles.Result(method, status);
         return new(status);
     }
+    private static bool Acts(string method, object input) => ApiWire.IsAction(Changing.Contains(method), input);
+    private bool Refused(string method, object input) => ReadOnly?.Invoke() == true && Acts(method, input);
 
     // Bind the operation to one endpoint before confirmation, not a replacement service.
     internal Func<T,Task<ApiResult>> Bind<T>(string method) where T : notnull
@@ -59,7 +68,7 @@ internal sealed class ScreenHost(CancellationToken token, Func<string, object, C
         var endpoint=SyncService.Api;
         return async input=>{
             var api=await Running(endpoint,method,input);
-            return api==null || endpoint!=SyncService.Api?Refuse(method,input,ApiResult.Stale):await api.Call(method,input,token);
+            return api==null || endpoint!=SyncService.Api || Refused(method,input)?Refuse(method,input,ApiResult.Stale):await api.Call(method,input,token);
         };
     }
 
@@ -76,9 +85,10 @@ internal sealed class ScreenHost(CancellationToken token, Func<string, object, C
     }
 
     // Only for callers that require a completed, single-value reply. Choice, Partial and cursors use Request.
-    internal async Task<object?> Call<T>(string method, T input) where T : notnull
+    internal async Task<object?> Call<T>(string method, T input) where T : notnull => Completed(await Request(method, input));
+
+    private static object? Completed(ApiResult result)
     {
-        var result = await Request(method, input);
         if (!result.IsOk()) {
             CheckSave(result);
             if (result.Status == ApiResult.Unknown) throw new WarningException(Failure(result));
@@ -89,12 +99,16 @@ internal sealed class ScreenHost(CancellationToken token, Func<string, object, C
 
     internal static T Value<T>(object? value) where T : class => ApiExchange.Optional<T>(new ApiResult(ApiResult.Ok, value)) ?? throw new JsonException();
 
-    internal async Task<List<T>> Rows<T>(string method, Func<string?, object> request)
+    /// <summary>The rows of every page. A caller that can use rows that are not whole gives <paramref name="partial"/>, which hears of them.</summary>
+    internal async Task<List<T>> Rows<T>(string method, Func<string?, object> request, Action? partial = null)
     {
         var rows = new List<T>();
         string? next = null;
         do {
-            var result = Value<Page<T>>(await Call(method, request(next)));
+            var reply = await Request(method, request(next));
+            bool usable = partial != null && reply.Status == ApiResult.Partial;
+            if (usable) partial!();
+            var result = Value<Page<T>>(usable ? reply.Value : Completed(reply));
             rows.AddRange(result.Items);
             next = result.Next;
         } while (next != null);

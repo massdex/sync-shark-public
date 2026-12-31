@@ -30,10 +30,12 @@ internal sealed class HistoryFilters(Main ui, HistoryPage history)
         var all=ui.GetString(Resource.String.all_choices);
         string All(ClientKey choice)=>string.Format(ui.GetString(Resource.String.pair_action),T(choice),all);
         ClearHint(form,T(ClientKey.Today),T(ClientKey.ActivityFileChanges),T(ClientKey.AllPairs),All(ClientKey.ActivityOperation),All(ClientKey.FilterFileType));
-        DetailSheet.Pair(actions,T(ClientKey.ClearFilters),()=>{sheet.Dismiss();history.Clear();},ui.GetString(Resource.String.apply_filters),()=>{
+        var still=ui.StillShown();
+        DetailSheet.Pair(actions,T(ClientKey.ClearFilters),()=>{sheet.Dismiss();if(still())history.Clear();},ui.GetString(Resource.String.apply_filters),()=>{
+            sheet.Dismiss();if(!still())return;
             history.LastDay=null;history.Show=show();history.Period=period();history.SelectPair(pair());history.Search=search.Text??string.Empty;
             history.Operations=kinds();history.Types=types().Select(Enum.Parse<FileGroup>).ToHashSet();
-            sheet.Dismiss();history.Changed();
+            history.Changed();
         });
         sheet.Show();
     }

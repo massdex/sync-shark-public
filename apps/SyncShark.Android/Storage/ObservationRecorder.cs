@@ -10,7 +10,8 @@ namespace SyncShark.Android.Storage;
 /// <summary>Records what was observed of one pair: a round of changes, or the rows of a walk. A round holds the folders to list whole as unread, looks at
 /// everything, writes all moves at once, lists the folders that it found at old names, merges the listings and ends with the position.</summary>
 internal sealed class ObservationRecorder(IObservedStore store, int batchRows, PairDef pair, PathScope scope, LocalWrites writes, CancellationToken ct,
-    Func<string, bool>? watch = null, Action<string, Exception>? unlisted = null)
+    Func<string, bool>? watch = null, Action<string, Exception>? unlisted = null,
+    (Func<bool, string[]> Left, Action<IEnumerable<string>?> GiveBack)? round = null)
 {
     // By key: what stands at each old name not written yet, and each moved item at its new one; and all old names found, with the key the item has now.
     private readonly Dictionary<string, LocalSeen> names = [], items = [];
@@ -25,12 +26,13 @@ internal sealed class ObservationRecorder(IObservedStore store, int batchRows, P
     // The folders met without being read.
     private readonly List<string> refused = [];
 
-    internal static Task ApplyAsync(IObservedStore store, int batchRows, PairDef pair, PathScope scope, (string Path, bool Arrival)[] paths,
-        JournalPosition end, LocalWrites writes, Func<string, bool> watch, CancellationToken ct, Action<string, Exception>? unlisted = null) =>
-        new ObservationRecorder(store, batchRows, pair, scope, writes, ct, watch, unlisted).Record(paths, end);
+    internal static Task ApplyAsync(IObservedStore store, int batchRows, PairDef pair, PathScope scope, IEnumerable<(string Path, bool Arrival, bool IsFolder)> paths,
+        JournalPosition end, LocalWrites writes, Func<string, bool> watch, CancellationToken ct, Action<string, Exception>? unlisted = null,
+        (Func<bool, string[]> Left, Action<IEnumerable<string>?> GiveBack)? round = null) =>
+        new ObservationRecorder(store, batchRows, pair, scope, writes, ct, watch, unlisted, round).Record(paths, end);
 
     // One function: the order of the writes carries the meaning: a folder before what is in it, the moves before the listings are merged, and the position only in the last write.
-    private async Task Record((string Path, bool Arrival)[] paths, JournalPosition end)
+    private async Task Record(IEnumerable<(string Path, bool Arrival, bool IsFolder)> paths, JournalPosition end)
     {
         var added = new List<(LocalSeen Folder, bool Stored)>();
         // A folder comes before what is in it, which is listed as part of it.
@@ -61,6 +63,9 @@ internal sealed class ObservationRecorder(IObservedStore store, int batchRows, P
             do
             {
                 foreach (var folder in whole.Values) await List(folder, all: true).ConfigureAwait(false);
+                // No name has ended yet. What left a folder while it was listed, or left with one, is in no listing: a later round decides all of this one.
+                if (round is { } reports && listed.Any(Places(reports.Left(false)).Overlaps)) { reports.GiveBack(null); return; }
+                round = null;
                 await Publish().ConfigureAwait(false);
             } while (whole.Count != 0);
             // The listed folders become readable, and what one held before and no longer holds is gone, unless it is unread.
@@ -74,25 +79,43 @@ internal sealed class ObservationRecorder(IObservedStore store, int batchRows, P
         }
         finally { foreach (var listing in listings.Values) await listing.DisposeAsync().ConfigureAwait(false); }
         // The listing read a listed folder and what stands in it later than this round did.
-        rows.RemoveAll(r => (listed.Contains(Key(r)) || Below(Key(r), listed)) && (r.Facts is { Size: >= 0 } || IsGone(pair, r.Path) != true));
+        rows.RemoveAll(r => (listed.Contains(Key(r)) || Below(Key(r), listed)) && (r.Facts is { Size: >= 0 } || LocalInventory.IsGone(pair, r.Path) != true));
         await Store([.. rows, .. held.Values, .. last, .. places.Values], end).ConfigureAwait(false);
     }
 
-    // What stands at the reported names now.
-    private async Task<List<(LocalSeen Row, bool Arrival)>> Look((string Path, bool Arrival)[] paths)
+    private static PrefixSet Places(IEnumerable<string> names)
     {
-        var seen = new List<(LocalSeen Row, bool Arrival)>(paths.Length);
-        foreach (var (path, arrival) in paths)
+        var places = new PrefixSet();
+        foreach (var name in names) places.Add(Key(name));
+        return places;
+    }
+
+    // What stands at the reported names now.
+    private async Task<List<(LocalSeen Row, bool Arrival)>> Look(IEnumerable<(string Path, bool Arrival, bool IsFolder)> paths)
+    {
+        var looks = new Dictionary<string, (LocalSeen Row, bool Arrival)>();
+        foreach (var (path, arrival, isFolder) in paths)
         {
             ct.ThrowIfCancellationRequested();
             LocalSeen row;
             try { row = LocalInventory.Lookup(pair, path); }
             catch (Exception e) when (LocalErrors.IsManagedIoFailure(e)) // Unread: one notice for the item, not a lost observer.
             {
-                row = await Refused(path, arrival).ConfigureAwait(false);
+                row = await Refused(path, isFolder).ConfigureAwait(false);
             }
-            if (!scope.Hides(RelativePaths.StoredPath(row.Path), null, row.Facts?.IsFolder)) seen.Add((row, arrival));
+            if (scope.Hides(RelativePaths.StoredPath(row.Path), null, row.Facts?.IsFolder)) { looks.Remove(path); continue; }
+            looks[path] = (row, arrival || looks.TryGetValue(path, out var before) && before.Arrival);
         }
+        // The round could not read on: what was moved, with what is in or above its old name, waits for a later one unless its item was found.
+        if (round is { } reports && reports.Left(false).Length != 0)
+        {
+            var left = Places(reports.Left(true));
+            var moved = looks.Keys.Where(name => left.Overlaps(Key(name))).ToArray();
+            var found = looks.Keys.Except(moved).Select(name => looks[name].Row.Facts).Where(f => f is { Size: >= 0 }).Select(f => f!.FileId).ToHashSet();
+            foreach (var name in moved)
+                if (await Known(new(name, null)).ConfigureAwait(false) is { } known && !found.Contains(known.FileId) && looks.Remove(name)) reports.GiveBack([name]);
+        }
+        var seen = looks.Values.ToList();
         // The app's own capitals-only rename in flight: neither its temporary name nor the absence of the spelling it leaves is a change.
         // Its second rename is, and it comes as a notification of its own.
         var renaming = new HashSet<string>();
@@ -128,9 +151,18 @@ internal sealed class ObservationRecorder(IObservedStore store, int batchRows, P
         foreach (var key in names.Keys) held.Remove(key);
         var old = names.Values.Select(n => n.Facts is { IsFolder: true } ? Unread(n) : n).ToArray();
         if (listed.Count + places.Count == 0) { rows.AddRange(old); return; }
+        // What was never synced and went along with a moved folder has its number only in a row that the write of the moves ends. So it is stored before, in
+        // parts, where the new name is unread with the folder's number: that write clears nothing there, and nothing acts on what is below it.
+        foreach (var key in names.Keys)
+            if (items.TryGetValue(covered[key], out var folder) && folder.Facts is { IsFolder: true } its)
+                await foreach (var part in store.SubtreeAsync(pair.Id, key, ct)
+                    .Where(r => r.Key != key && r.Base == null && r.Local is { FileId: not 0 } now && !scope.Hides(r.Path, null, now.IsFolder) && PathNames.Ancestors(r.Key).Prepend(r.Key).First(covered.ContainsKey) == key)
+                    .Select(r => new LocalSeen(folder.Path + r.Path[key.Length..], r.Local)).Chunk(batchRows).ConfigureAwait(false))
+                    if (await Known(folder).ConfigureAwait(false) is { Size: < 0 } known && known.FileId == its.FileId) await Store([.. part.Select(Unread)], null).ConfigureAwait(false);
+                    else foreach (var row in part) items.TryAdd(Key(row), row);
         await Store([.. old, .. held.Values, .. whole.Values.Concat(places.Values).Concat(items.Values).Concat(await StillThere().ConfigureAwait(false)).Select(Unread)], null).ConfigureAwait(false);
-        // A moved file at an old name is unread now, whether it was reported or not.
-        rows.AddRange(old.Where(n => n.Facts is { IsFolder: false }));
+        // What stands at an old name now, or that nothing does, counts in the last write too, not what a look saw there before.
+        rows.AddRange(old.Where(n => n.Facts is not { IsFolder: true }));
         names.Clear();
         items.Clear();
         whole.Clear();
@@ -163,7 +195,7 @@ internal sealed class ObservationRecorder(IObservedStore store, int batchRows, P
         if (!read.Contains(string.Empty))
             refused.AddRange((await store.UnreadFoldersAsync(pair.Id, ct).ConfigureAwait(false)).Where(f => !read.Contains(Key(f)) && !Below(Key(f), read)));
         // An unread or held folder already keeps what is below it. One that is gone keeps nothing: it can stand in another of these folders.
-        var folders = refused.Where(f => looked.Add(Key(f)) && IsGone(pair, f) != true).ToDictionary(Key);
+        var folders = refused.Where(f => looked.Add(Key(f)) && LocalInventory.IsGone(pair, f) != true).ToDictionary(Key);
         var kept = new Dictionary<string, string>(covered);
         foreach (var key in folders.Keys) kept[key] = key;
         // They were already unread, so a folder that cannot be listed here is not logged a second time.
@@ -192,19 +224,14 @@ internal sealed class ObservationRecorder(IObservedStore store, int batchRows, P
     private async Task<LocalSeen> Refused(string path, bool folder) =>
         await Known(new(path, null)).ConfigureAwait(false) is { IsFolder: true } known ? new(path, Unread(known)) : new(path, LocalFacts.Unread(folder));
 
-    // Null when the name cannot be read: that is no evidence of absence.
-    internal static bool? IsGone(PairDef pair, string path)
-    {
-        try { return LocalInventory.Read(pair, path) == null; }
-        catch (Exception e) when (LocalErrors.IsManagedIoFailure(e)) { return null; }
-    }
-
     // One write. The last row for a place counts, and a folder comes before what is in it: another folder at a stored place clears everything below that.
     private async Task Store(IReadOnlyList<LocalSeen> rows, JournalPosition? end)
     {
         if (rows.Count == 0 && end == null) return;
         var states = new SortedDictionary<string, LocalSeen>(StringComparer.Ordinal);
         foreach (var row in rows) states[Key(row)] = row;
+        // What was read in a folder that is gone by a later look went with it. An unread row there is kept: it holds back a deletion.
+        foreach (var key in states.Keys.Where(k => states[k].Facts is { Size: >= 0 } && PathNames.Ancestors(k).Any(a => states.TryGetValue(a, out var over) && over.Facts == null)).ToArray()) states.Remove(key);
         LocalInventory.CheckRoot(pair);
         // The exclusions follow the items of the write, so what is read after it goes by the rules it answers with.
         scope = await store.ApplyLocalAsync(pair.Id, [.. states.Values], end, scope, ct).ConfigureAwait(false);

@@ -17,11 +17,12 @@ public sealed class FolderNode : ViewModelBase
         var owner=page.Folders.Selection;
         this.page=page;this.pair=pair;this.side=side;this.path=path;Name=name; IsFile=!folder;
         Nodes=folder ? [null] : []; // WPF shows an expander before the first listing.
+        // The cloud tree counts only while its account and its chosen folder are the open pair's.
+        bool Right()=>page.Folders.CurrentTree(owner) && (side!=SetExclusion.Remote || pair.ConnectionId==page.Account && pair.RemoteRootId==page.Editing?.RemoteRootId);
         // Retry passes nothing; a read that is no press of Retry passes its caller, and is not logged.
         Load=Bind(async caller=>{
             if(caller==null) LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, ClientKey.Retry.ToString());
             ClearError();
-            bool Right()=>page.Folders.CurrentTree(owner) && (side!=SetExclusion.Remote || pair.ConnectionId==page.Account);
             while(true) {
                 var listings=page.Folders.Listings; FolderChild[] rows;
                 try { rows=await page.Folders.Listing(side,path); }
@@ -37,16 +38,20 @@ public sealed class FolderNode : ViewModelBase
             }
         },_=>true);
         Load.CanExecuteChanged+=(_,_)=>{ OnPropertyChanged(nameof(Loading)); (side==SetExclusion.Remote?page.Folders.Browser:page.Folders.PcBrowser)?.ListingChanged(); };
-        Toggle=Command(async ()=>{ var seen=Appeared; await page.Folders.ExplorerToggle(side,path,page.Folders.ExplorerTick(side,path,seen),()=>seen); NotifyState(); },()=>!Reserved && page.Folders.CurrentTree(owner) && (side!=SetExclusion.Remote || page.Account==pair.ConnectionId) && (!IsFile || InPair is {Length:>0}));
-        Keep=Command(()=>page.PinPath(pair,InPair!,true),()=>InPair is {Length:>0}); Free=Command(()=>page.PinPath(pair,InPair!,false),()=>InPair is {Length:>0});
+        Toggle=Command(async ()=>{ var seen=Appeared; await page.Folders.ExplorerToggle(side,path,page.Folders.ExplorerTick(side,path,seen),()=>seen); NotifyState(); },()=>!Reserved && !DriveRoot && Right() && (!IsFile || InPair is {Length:>0}));
+        Keep=Command(()=>page.PinPath(pair,InPair!,true),CanPin); Free=Command(()=>page.PinPath(pair,InPair!,false),CanPin);
     }
     public bool Loading=>Load.IsExecuting;
     private string? InPair=>page.Folders.SavedPath(side,path);
     // The folder that no pair syncs: inside the saved pair it opens, but its tick cannot change.
     private bool Reserved=>!IsFile && InPair is {Length:>0} rel && IgnoreRule.IsIgnored(PathNames.Name(rel),true,[IgnoreRule.Reserved]);
+    // Google Drive's chosen folder is the pair's root; only the folder chooser changes it.
+    private bool DriveRoot=>side==SetExclusion.Remote && path==FolderPicker.Location && pair.RemoteRootId!=null;
+    // A pair with Google Drive has no online-only files.
+    private bool CanPin()=>pair.RemoteRootId==null && InPair is {Length:>0};
     internal string Address=>path;
     public string RelativePath=>InPair??path;
-    public string Name {get;}
+    public string Name {get;internal set=>SetProperty(ref field,value);}
     public bool IsFile {get;}
     public bool NotSynced => !IsFile && page.Folders.Both(side,path) && (InPair is {Length:>0} rel ? page.Broken(pair,rel) : page.Folders.DraftBroken(side,path));
     public FolderNode?[] Nodes {get;private set;}

@@ -10,7 +10,7 @@ public sealed class Commands
 #if WINDOWS
     private static readonly Lazy<DropboxApi> DefaultApi = new(() => {
         var settings = SettingsParser.Load();
-        return new DropboxApi(DropboxHttp.CreateClient(settings), settings.Clock, settings, new Host.DiagnosticLog());
+        return new DropboxApi(DropboxHttp.CreateClient(settings), settings.Clock, settings, new DiagnosticLog());
     });
 #endif
     internal DropboxApi Api { get; }
@@ -19,7 +19,7 @@ public sealed class Commands
     internal string ProductRoot { get; }
     internal System.Collections.Concurrent.ConcurrentDictionary<string, (string AccountId, string RootNamespaceId, string HomeNamespaceId)> Verified { get; } = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DropboxApi> linked = new(StringComparer.Ordinal);
-    private DropboxApi NewScope() => Api.CreateAccountScope(new Host.DiagnosticLog(), null, string.Empty);
+    private DropboxApi NewScope() => Api.CreateAccountScope(new DiagnosticLog(), null, string.Empty);
     private DropboxApi Linked(string id) => linked.GetOrAdd(id, _ => NewScope());
     private readonly SignIn signIn;
 
@@ -68,7 +68,7 @@ public sealed class Commands
     // (type, HResult and frames; never a message, payload, account id or credential).
     internal static ApiResult Failed(string status,object? value,string tag,TextKey reason) {
         var line = reason + "; " + tag;
-        new Host.DiagnosticLog().Line(line);
+        new DiagnosticLog().Line(line);
         return new(status,value,line,reason);
     }
 
@@ -92,11 +92,11 @@ public sealed class Commands
 
     private void RememberName(string id,string name) {
         try { Connections.RememberName(ProductRoot,id,name); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { new Host.DiagnosticLog().Line(RunLog.FailureTag(e)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { new DiagnosticLog().Line(RunLog.FailureTag(e)); }
     }
 
     // Account reads never hold the engine's mutation gate while contacting Dropbox.
-    internal async Task<ApiResult> Accounts(CancellationToken ct, string? id = null) {
+    internal async Task<ApiResult> Accounts(CancellationToken ct, string? id = null, bool drivePairs = false) {
         ct.ThrowIfCancellationRequested();
         IEnumerable<KeyValuePair<string, string?>> accounts = Connections.ReadAccounts(ProductRoot);
 #if WINDOWS
@@ -106,14 +106,14 @@ public sealed class Commands
 #endif
         var rows = await Task.WhenAll(accounts.Where(a => id == null || a.Key == id).Select(async a => {
 #if WINDOWS
-            if (Dropbox.Connections.IsGoogle(a.Key)) return await Google.Facts(this, a.Key, a.Value, stamps, ct);
+            if (Dropbox.Connections.IsGoogle(a.Key)) return await Google.Facts(this, a.Key, a.Value, stamps, ct) with { Pairs = drivePairs ? true : null };
 #endif
             try {
-                var facts = await SignIn.AccountFactsAsync(Linked(a.Key), new Host.DiagnosticLog(), Credentials, a.Key, ct);
+                var facts = await SignIn.AccountFactsAsync(Linked(a.Key), new DiagnosticLog(), Credentials, a.Key, ct);
                 if (a.Value == null && facts.DisplayName is {} name) RememberName(a.Key, name);
                 return new AccountInfo(a.Key, a.Value ?? facts.DisplayName, facts.Used, facts.Total, facts.AccountType, DropboxProtocol.ProviderId, Verified: true);
             } catch (Exception e) when (e is not OutOfMemoryException && !ct.IsCancellationRequested) {
-                new Host.DiagnosticLog().Line(RunLog.FailureTag(e));
+                new DiagnosticLog().Line(RunLog.FailureTag(e));
                 return new AccountInfo(a.Key, a.Value, Provider: DropboxProtocol.ProviderId,
                     Verified: e.GetBaseException() is DropboxCredentialUnavailableException or DropboxIdentityRejectedException ? false : null);
             }
@@ -128,7 +128,7 @@ public sealed class Commands
     internal async Task<ApiResult> Disconnect(Host host,AccountId account,CancellationToken ct) {
         var id = account.Id;
 #if WINDOWS
-        if (Dropbox.Connections.IsGoogle(id)) return await host.Mutate(() => Task.FromResult(GoogleAccounts.Publish(this, id, null)), ct);
+        if (Dropbox.Connections.IsGoogle(id)) return await GoogleAccounts.Disconnect(this, host, id, ct);
 #endif
         _ = CredentialStore.AccountTarget(id);
 #if WINDOWS
@@ -162,9 +162,15 @@ public sealed class Commands
 
     private static InvalidDataException Refused(string path) => new(Text.Get(TextKey.NoticeDeleteRefused, (TextArg.Path, path)));
 
+    private static IContentHash HashFor(PairDef pair) =>
+#if WINDOWS
+        pair.Provider == PairDef.GoogleDrive ? GoogleAccounts.NewHash() :
+#endif
+        new ContentHash();
+
     internal static async Task DeleteNotice(Host host, PairDef pair, ItemRow row, string version, CancellationToken ct)
     {
-        using var hash = new ContentHash();
+        using var hash = HashFor(pair);
 #if WINDOWS
         await SyncShark.Core.Act.RecycleRefusal.Delete(pair, row, version, hash, Confirmed, ct);
 #else

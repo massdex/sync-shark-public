@@ -10,9 +10,9 @@ namespace SyncShark.Android.Tests;
 internal static class ObserverMoveTests
 {
     // Reports a loss from before the first walk on, so one during the walk counts too.
-    private static async Task<PairDef> Walk(ChangeObserver observer, TestStorage disk, string root, Action<string> lost)
+    private static async Task<PairDef> Walk(ChangeObserver observer, TestStorage disk, string root, Action<string> lost, string id = "pair")
     {
-        var pair = disk.Pair("pair", root, "", new([], []), "", "");
+        var pair = disk.Pair(id, root, "", new([], []), "", "");
         observer.ObservationLost += (_, reason, _) => lost(reason);
         await StageLimit.Run("the folder is walked", async ct => { await foreach (var _ in observer.WalkAsync(pair, new(pair, DriveType.Fixed), null, ct)) { } });
         return pair;
@@ -53,7 +53,7 @@ internal static class ObserverMoveTests
         string? Decoded(byte[] row)
         {
             var bytes = row.AsSpan();
-            var loss = queue.Decode(ref bytes, out var folder, out var name, out _);
+            var loss = queue.Decode(ref bytes, out var folder, out var name, out _, out _, out _);
             Check.Require(loss == null, "Lost the observation: " + loss);
             return name == null ? null : PathNames.Child(folder, name);
         }
@@ -68,8 +68,248 @@ internal static class ObserverMoveTests
         return Task.CompletedTask;
     }
 
+    // The names reported by all queued records, and why the observation is lost, if it is.
+    private static List<string> Names(InotifyQueue queue, out string? loss)
+    {
+        var names = new List<string>();
+        loss = null;
+        foreach (var record in Records(queue))
+        {
+            var bytes = record.AsSpan();
+            if ((loss = queue.Decode(ref bytes, out var folder, out var name, out _, out _, out _)) != null) break;
+            if (name != null) names.Add(PathNames.Child(folder, name));
+        }
+        return names;
+    }
+
+    // The two steps of the app's own capitals-only rename are read after both, or also between them. Real moves, so storage that does not fold capitals has them too.
+    internal static Task OwnRenameRead(Context context, bool between)
+    {
+        const string old = "photos", hop = "passing", final = "Photos", sub = "/sub", leaf = "/leaf";
+        using var disk = new TestStorage(context);
+        string At(string path) => Path.Combine(disk.Root, path);
+        Directory.CreateDirectory(At(old + sub));
+        using var queue = Watching(disk, "", old, old + sub);
+        queue.OwnRename = (At(hop), At(final));
+        Directory.Move(At(old), At(hop));
+        string? loss = null;
+        if (between) Names(queue, out loss);
+        Check.Require(loss == null, "Lost between the steps: " + loss);
+        Directory.Move(At(hop), At(final));
+        Names(queue, out loss);
+        Check.Require(loss == null, "Lost after both steps: " + loss);
+        File.WriteAllText(At(final + sub + leaf), leaf);
+        Check.Require(Names(queue, out loss).Contains(final + sub + leaf) && loss == null, "The renamed subtree lost its names: " + loss);
+        return Task.CompletedTask;
+    }
+
+    internal enum Taken { None, Hop, Final }
+
+    // The user moves the folder away after the first step, and another folder can take one of the two names: that is no rename of the app's.
+    internal static Task OwnRenameTakenOver(Context context, Taken taken)
+    {
+        const string old = "photos", hop = "passing", final = "Photos", away = "away";
+        using var disk = new TestStorage(context);
+        string At(string path) => Path.Combine(disk.Root, path);
+        Directory.CreateDirectory(At(old));
+        var number = LocalInventory.Read(At(old))!.FileId;
+        using var queue = Watching(disk, "", old);
+        queue.OwnRename = (At(hop), At(final));
+        Directory.Move(At(old), At(hop));
+        Directory.Move(At(hop), At(away));
+        if (taken != Taken.None) Directory.CreateDirectory(At(taken == Taken.Hop ? hop : final));
+        Check.Require(LocalInventory.Read(At(away))!.FileId == number && (LocalInventory.Read(At(hop)) != null) == (taken == Taken.Hop) &&
+            (LocalInventory.Read(At(final)) != null) == (taken == Taken.Final), "The fixture did not move the folder away");
+        Names(queue, out var loss);
+        Check.Require(loss == "MapMove", "The user's move was taken for the app's rename: " + loss);
+        return Task.CompletedTask;
+    }
+
+    private static InotifyQueue Watching(TestStorage disk, params string[] folders)
+    {
+        var queue = new InotifyQueue(disk.Root, SettingsParser.Load().JournalPageBufferBytes);
+        foreach (var folder in folders)
+            Check.Require(queue.Watch(folder, out _, out var refused) && refused == null, "The fixture could not watch " + folder);
+        return queue;
+    }
+
+    // Renames a folder as a change of its capitals in Dropbox does. Storage that does not fold capitals has no such rename: the test fails there and says so.
+    internal static void RenameCapitals(LocalWrites files, PairDef pair, string from, string to)
+    {
+        var target = Path.Combine(pair.LocalRoot, to);
+        Check.Require(Directory.Exists(target), "capitals rename not covered on this storage");
+        files.Move(pair, from, to, files.Read(pair, from), caseOnly: true);
+        Check.Require(Directory.EnumerateDirectories(Path.GetDirectoryName(target)!).Contains(target), "The folder kept its old capitals");
+    }
+
+    // A watch with another spelling than the folder has now does not take part in the next move, which then loses the observation.
+    internal static void RequireSpelling(ChangeObserver observer, string folder, Func<string?> loss)
+    {
+        var moved = folder + " moved";
+        foreach (var (from, to) in new[] { (folder, moved), (moved + "/sub", moved + "/below") })
+        {
+            Check.Require(loss() == null, "Lost by the rename: " + loss());
+            Directory.Move(from, to);
+            observer.Head();
+            Check.Require(loss() == null, "A watch kept an old spelling: " + loss());
+        }
+    }
+
+    // No pump runs, so the end of the rename reads its reports, in both pairs that have the folder.
+    internal static async Task OwnRenameFollowed(Context context, bool twice)
+    {
+        const string old = "photos", final = "Photos", again = "PHOTOS";
+        using var disk = new TestStorage(context);
+        var inner = Path.Combine(disk.Root, "inner");
+        Directory.CreateDirectory(Path.Combine(inner, old, "sub"));
+        await using var observer = new ChangeObserver(null!, SettingsParser.Load(), disk.Files);
+        string? loss = null;
+        var pair = await Walk(observer, disk, inner, reason => loss ??= reason, "inner");
+        await Walk(observer, disk, disk.Root, _ => { }, "outer");
+        RenameCapitals(disk.Files, pair, old, final);
+        if (twice) RenameCapitals(disk.Files, pair, final, again);
+        RequireSpelling(observer, Path.Combine(inner, twice ? again : final), () => loss);
+    }
+
+    // The walk of a watched tree has read the folder's old spelling and enters it after the rename.
+    internal static async Task OwnRenameDuringWalk(Context context)
+    {
+        const string above = "a/b/c", old = above + "/photos", final = above + "/Photos", moved = above + "/moved", child = moved + "/sub/child";
+        using var disk = new TestStorage(context);
+        Directory.CreateDirectory(Path.Combine(disk.Root, old, "sub"));
+        await using var store = await StageLimit.Run("the store opens", ct => Db.OpenAsync(Path.Combine(disk.State, "fixture.db"), disk.Files, ct));
+        // Four rows end the first batch at the folder, before the walk enters it. Four unread reports are too many, so the rename's three are recorded first.
+        await using var observer = new ChangeObserver(store.Observed, SettingsParser.Load() with { StoreBatchRows = 4 }, disk.Files);
+        var start = observer.Head();
+        string? loss = null;
+        var pair = await Walk(observer, disk, disk.Root, reason => Volatile.Write(ref loss, reason));
+        await StageLimit.Run("the store takes the pair", ct => store.Pairs.AddAsync(pair, ct));
+        var scope = new PathScope(pair, DriveType.Fixed);
+        await StageLimit.Run("the folder is walked again", async ct => {
+            var renamed = false;
+            await foreach (var batch in observer.WalkAsync(pair, scope, null, ct))
+            {
+                if (renamed) continue;
+                Check.Require(batch.Seen.Last().Path == old, "The first batch does not end at the folder");
+                RenameCapitals(disk.Files, pair, old, final);
+                renamed = true;
+            }
+            Check.Require(renamed, "The walk had no batch");
+        });
+        await StageLimit.Run("the observation is attached", ct => observer.AttachAsync(pair, () => scope, start, () => { }, (cause, _) => Volatile.Write(ref loss, cause), ct));
+        Check.Require(Volatile.Read(ref loss) == null, "Lost by the rename: " + loss);
+        Directory.Move(Path.Combine(disk.Root, final), Path.Combine(disk.Root, moved));
+        File.WriteAllText(Path.Combine(disk.Root, child), child);
+        await Until(child + " recorded", () => Volatile.Read(ref loss) != null || store.Pairs.Find(pair.Id, PathNames.Key(child))?.Local != null);
+        Check.Require(Volatile.Read(ref loss) == null, "A watch kept an old spelling: " + loss);
+    }
+
+    // Once a rename has ended, also when reading its reports failed in one pair, the same two steps made by the user are not the app's.
+    internal static async Task OwnRenameForgotten(Context context, bool fails)
+    {
+        const string old = "photos", final = "Photos", failed = "failed";
+        using var disk = new TestStorage(context);
+        var inner = Path.Combine(disk.Root, "inner");
+        foreach (var name in new[] { old, "leaves" }) Directory.CreateDirectory(Path.Combine(inner, name));
+        await using var observer = new ChangeObserver(null!, SettingsParser.Load(), disk.Files);
+        string? loss = null;
+        observer.ObservationLost += (id, reason, _) => { if (id == failed) throw new InvalidOperationException(id); loss = reason; };
+        // The outer pair is read first, so nothing of the rename waits in it when the inner one fails.
+        var pair = await Walk(observer, disk, disk.Root, _ => { }, "outer");
+        await Walk(observer, disk, inner, _ => { }, failed);
+        if (fails) Directory.Move(Path.Combine(inner, "leaves"), Path.Combine(disk.Root, "left"));
+        var thrown = false;
+        try { RenameCapitals(disk.Files, pair, "inner/" + old, "inner/" + final); }
+        catch (InvalidOperationException e) when (e.Message == failed) { thrown = true; }
+        Check.Require(thrown == fails && loss == null, "The rename did not end as arranged: " + loss);
+        if (!fails) observer.Detach(failed);
+        string folder = Path.Combine(inner, final), hop = Path.Combine(inner, disk.Files.CaseRename.HopName(final));
+        Directory.Move(folder, hop);
+        Directory.Move(hop, folder);
+        observer.Head();
+        Check.Require(loss != null, "The app's rename was still remembered after its end");
+    }
+
+    // A rename that fails at its first step ends while a later one runs: the later one is still known when its reports are read.
+    internal static async Task LaterRenameKept(Context context)
+    {
+        const string old = "photos", final = "Photos", laterOld = "music", laterFinal = "Music";
+        using var disk = new TestStorage(context);
+        string At(string path) => Path.Combine(disk.Root, path);
+        foreach (var name in new[] { old, laterOld + "/sub" }) Directory.CreateDirectory(At(name));
+        await using var observer = new ChangeObserver(null!, SettingsParser.Load(), disk.Files);
+        string? loss = null;
+        var pair = await Walk(observer, disk, disk.Root, reason => Volatile.Write(ref loss, reason));
+        // Made after the walk, which would ask the store about a file with such a name.
+        File.WriteAllText(At(disk.Files.CaseRename.HopName(final)), "taken");
+        using ManualResetEventSlim begun = new(), ended = new();
+        Task? later = null;
+        // Called after the observer, which joined at the walk.
+        disk.Files.FolderCaseRename += (_, path, running) => {
+            if (!running) return;
+            if (path == At(laterFinal)) { begun.Set(); Check.Require(ended.Wait(Check.HangLimit), "The first rename did not end"); return; }
+            later = Task.Run(() => RenameCapitals(disk.Files, pair, laterOld, laterFinal));
+            Check.Require(begun.Wait(Check.HangLimit), "The later rename did not begin");
+        };
+        var refused = false;
+        try { RenameCapitals(disk.Files, pair, old, final); }
+        catch (ChangedUnderneathException) { refused = true; }
+        ended.Set();
+        Check.Require(refused && later != null, "The first rename took a name that is not free");
+        await later!.WaitAsync(Check.HangLimit);
+        RequireSpelling(observer, At(laterFinal), () => Volatile.Read(ref loss));
+    }
+
+    // A queued departure is told as a loss as soon as it is read. Only a capitals-only rename reads another pair's queue, and only that of a pair with the folder.
+    internal static async Task OtherQueueRead(Context context, bool covers, bool capitals)
+    {
+        const string old = "photos", other = "other", leaves = "leaves";
+        using var disk = new TestStorage(context);
+        string At(string path) => Path.Combine(disk.Root, path);
+        string root = At(covers ? "outer" : other), inner = At("outer/inner");
+        foreach (var folder in new[] { Path.Combine(inner, old), Path.Combine(root, leaves) }) Directory.CreateDirectory(folder);
+        await using var observer = new ChangeObserver(null!, SettingsParser.Load(), disk.Files);
+        var read = false;
+        observer.ObservationLost += (id, _, _) => read |= id == other;
+        var pair = await Walk(observer, disk, inner, _ => { }, "inner");
+        await Walk(observer, disk, root, _ => { }, other);
+        Directory.Move(Path.Combine(root, leaves), At("left"));
+        if (capitals) RenameCapitals(disk.Files, pair, old, "Photos");
+        else disk.Files.Move(pair, old, "album", disk.Files.Read(pair, old), caseOnly: false);
+        Check.Require(read == (covers && capitals), "The other pair's queue was read: " + read);
+        observer.Head();
+        Check.Require(read, "The other pair's departure was never queued");
+    }
+
+    // The real records of a deleted and of a moved file: only the moved one left its name for another.
+    internal static Task OnlyMovesLeave(Context context)
+    {
+        const string deleted = "deleted", moved = "moved";
+        using var disk = new TestStorage(context);
+        foreach (var name in new[] { deleted, moved }) File.WriteAllText(Path.Combine(disk.Root, name), name);
+        using var queue = new InotifyQueue(disk.Root, SettingsParser.Load().JournalPageBufferBytes);
+        Check.Require(queue.Watch("", out _, out var refused) && refused == null, "The fixture could not watch its folder");
+        File.Delete(Path.Combine(disk.Root, deleted));
+        File.Move(Path.Combine(disk.Root, moved), Path.Combine(disk.Root, "after"));
+        List<string?> names = [], departed = [];
+        foreach (var record in Records(queue))
+        {
+            var bytes = record.AsSpan();
+            var loss = queue.Decode(ref bytes, out _, out var name, out _, out _, out var left);
+            Check.Require(loss == null, "Lost the observation: " + loss);
+            names.Add(name);
+            if (left) departed.Add(name);
+        }
+        Check.Require(names.Contains(deleted) && departed.SequenceEqual([moved]), "These names were left by a move: " + string.Join(", ", departed));
+        return Task.CompletedTask;
+    }
+
+    // The kind counts only for a name that cannot be read. Of these reports only an arrival says that it is a folder.
+    internal static IEnumerable<(string Path, bool Arrival, bool IsFolder)> Reports(IEnumerable<(string Path, bool Arrival)> round) =>
+        round.Select(report => (report.Path, report.Arrival, report.Arrival));
+
     // Copies of every record the kernel has queued: the queue's buffer is reused by the next read.
-    private static List<byte[]> Records(InotifyQueue queue)
+    internal static List<byte[]> Records(InotifyQueue queue)
     {
         const int header = 4 * sizeof(uint);
         var records = new List<byte[]>();
@@ -206,6 +446,43 @@ internal static class ObserverMoveTests
         await Until("the deleted item and its notice are gone", () => Row(item) == null && Row(refused) == null && Notice() == null);
     }
 
+    // While an item with a refused name stands, every other change goes on in both directions, also after a restart and after a Repair of the user. The item
+    // is changed only at first: later it would be recorded again, which hides that a start or a Repair forgot it.
+    internal static async Task RefusedNameStopsNothing(TestHost world, bool folder)
+    {
+        const string id = "pair", refused = @"a\b";
+        await world.Open(); await world.Add(id);
+        var item = folder ? refused + "/item" : refused;
+        var root = world.Definition(id).RemoteRoot;
+        HashSet<string> others = [];
+        bool Known(string path) => world.Store.Pairs.Find(id, PathNames.Key(RelativePaths.StoredPath(path)))?.Local != null;
+        async Task OthersGoOn(string when)
+        {
+            string sent = "sent " + when, came = "came " + when;
+            File.WriteAllText(world.At(sent), sent);
+            await Until(sent, () => InDropbox(world, id).ContainsKey(sent));
+            world.Accounts[id].User.Create(root + "/" + came, [1]);
+            await Until(came, () => File.Exists(world.At(came)));
+            await world.Settle();
+            others.UnionWith([root + "/" + sent, root + "/" + came]);
+            var ever = world.Accounts[id].Snapshot(root, includeDeleted: true).Entries;
+            Check.Require(ever.All(e => e.Facts != null) && others.SetEquals(ever.Select(e => e.Path)), "Dropbox did not get and keep just the other files " + when);
+            Check.Require(Known(refused) && Known(item), "The item with a refused name was forgotten " + when);
+            Check.Require(world.Store.Pairs.VisibleNotice(id, RelativePaths.StoredPath(refused))?.LastError == nameof(TextKey.FailNameForbidden), "The refused name has no notice " + when);
+        }
+        await world.Start(); await world.Settle();
+        if (folder) Directory.CreateDirectory(world.At(refused));
+        File.WriteAllText(world.At(item), item);
+        await world.Settle(); // Recorded, so what follows is its next change.
+        File.AppendAllText(world.At(item), item);
+        await OthersGoOn("while it runs");
+        await world.Stop(); await world.Open(); await world.Start();
+        await OthersGoOn("after a restart");
+        var repaired = (await world.Call("pair.repair", new RepairPair(id))).GetProperty("detail").GetString()!;
+        Check.Require(repaired.Contains("local=1") && repaired.Contains("remote=1"), "The Repair did not read both sides: " + repaired);
+        await OthersGoOn("after a Repair");
+    }
+
     // A synced item gets a name with a backslash: it was renamed, not deleted, also after its next change and after the walk of a restart.
     internal static async Task RenamedToRefused(TestHost world, string refused, bool folder)
     {
@@ -263,7 +540,7 @@ internal static class ObserverMoveTests
         var open = !refused;
         var listings = 0;
         // One row in each write, so the store is looked at between the writes of a listing too.
-        Task Record(params (string, bool)[] paths) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), paths, new(1, 1), world.Disk.Files, path => {
+        Task Record(params (string, bool)[] paths) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), Reports(paths), new(1, 1), world.Disk.Files, path => {
             if (path == moved) { listings++; RequireHeld(); return open; }
             if (path != old || !open || listings == 0) RequireHeld();
             return true;
@@ -297,7 +574,7 @@ internal static class ObserverMoveTests
         var pair = world.Definition(id);
         world.Disk.Files.Move(pair, old, renamed, world.Disk.Files.Read(pair, old), caseOnly: capitals);
         (string, bool)[] paths = capitals ? [(renamed, true)] : [(old, false), (renamed, true)];
-        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), paths, new(1, 1), world.Disk.Files, path => {
+        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), Reports(paths), new(1, 1), world.Disk.Files, path => {
             Check.Require(world.Store.Pairs.Find(id, PathNames.Key(path))?.Local is { } facts && facts.Size < 0 != capitals, "The renamed folder was stored in the wrong state before its listing");
             return true;
         }, ct));
@@ -335,20 +612,23 @@ internal static class ObserverMoveTests
         Check.Require(!EverSent(world, id, old + leftOut) && !EverSent(world, id, renamed + leftOut), "The left-out item was sent");
     }
 
-    // An unread folder with such a name keeps what it held and what moves into it, and only its real absence ends it.
+    // A recorded file with such a name is still there after one report of it. An unread folder with such a name keeps what it held and what moves
+    // into it, and only its real absence ends it.
     internal static async Task RefusedNameUnread(TestHost world)
     {
-        const string id = "pair", refused = @"a\b", file = "file";
+        const string id = "pair", refused = @"a\b", recorded = @"c\d", file = "file";
         await world.Open(); await world.Add(id);
         var pair = world.Definition(id);
         var store = world.Store.Observed;
         var stored = RelativePaths.StoredPath(refused);
         LocalFacts? Known(string path) => world.Store.Pairs.Find(id, PathNames.Key(path))?.Local;
-        Task Record(string path) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, SettingsParser.Load().StoreBatchRows, pair, new(pair, DriveType.Fixed), [(path, false)], new(1, 1), world.Disk.Files, _ => false, ct));
+        Task Record(string path) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, SettingsParser.Load().StoreBatchRows, pair, new(pair, DriveType.Fixed), Reports([(path, false)]), new(1, 1), world.Disk.Files, _ => false, ct));
         Directory.CreateDirectory(world.At(refused));
-        File.WriteAllText(world.At(file), file);
-        await StageLimit.Run("the store takes the phone's rows", ct => store.ApplyLocalAsync(id, [new(refused, LocalFacts.Unread(true, listedId: LocalInventory.Read(world.At(refused))!.FileId)), new(file, LocalInventory.Read(world.At(file)))], null, ct));
+        foreach (var name in new[] { file, recorded }) File.WriteAllText(world.At(name), name);
+        await StageLimit.Run("the store takes the phone's rows", ct => store.ApplyLocalAsync(id, [new(refused, LocalFacts.Unread(true, listedId: LocalInventory.Read(world.At(refused))!.FileId)), world.Seen(file), world.Seen(recorded)], null, ct));
 
+        await Record(recorded);
+        Check.Require(Known(RelativePaths.StoredPath(recorded)) == world.Seen(recorded).Facts, "One report of a recorded file with such a name forgot it");
         await Record(refused);
         Check.Require(Known(stored) is { IsFolder: true, Size: < 0 }, "The folder counted as read without a listing");
         File.Move(world.At(file), world.At(refused + "/" + file));
@@ -441,7 +721,7 @@ internal static class ObserverMoveTests
         }
         var store = new WatchedStore(world.Store.Observed, Between);
         foreach (var round in rounds)
-            await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(world.Definition(id), DriveType.Fixed), reversed ? [.. Enumerable.Reverse(round)] : round, new(1, 1), world.Disk.Files, _ => true, ct));
+            await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(world.Definition(id), DriveType.Fixed), Reports(reversed ? [.. Enumerable.Reverse(round)] : round), new(1, 1), world.Disk.Files, _ => true, ct));
         await Between();
         Check.Require(Row(target)?.Local is { Size: >= 0 } now && now.FileId == number, "The item was not read at its new place");
         // While Dropbox still has a copy at the old place, that place stays left out too.
@@ -610,7 +890,7 @@ internal static class ObserverMoveTests
     }
 
     // What Dropbox has now: each path in the pair with its number.
-    private static Dictionary<string, string> InDropbox(TestHost world, string id)
+    internal static Dictionary<string, string> InDropbox(TestHost world, string id)
     {
         var root = world.Definition(id).RemoteRoot;
         return world.Accounts[id].Snapshot(root).Entries.Select(e => (Path: PathNames.RelativeUnderDropboxRoot(root, e.Path), e.Facts!.Id)).Where(e => !string.IsNullOrEmpty(e.Path)).ToDictionary(e => e.Path!, e => e.Id);
@@ -851,7 +1131,7 @@ internal static class ObserverMoveTests
         }
         var store = new WatchedStore(world.Store.Observed, Turn);
         (string, bool)[] round = [(place, true), (moved, true)];
-        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), reversed ? [.. Enumerable.Reverse(round)] : round, new(1, 1), world.Disk.Files, path => { listed |= path == place; return true; }, ct));
+        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), Reports(reversed ? [.. Enumerable.Reverse(round)] : round), new(1, 1), world.Disk.Files, path => { listed |= path == place; return true; }, ct));
         await Turn();
         Check.Require(Path.Exists(world.At(brought)) && Row(brought) is { Local: { Size: >= 0 }, Base: not null }, "The new item was not brought, or was forgotten");
         Check.Require(Row(place + "/other")?.Local is { Size: >= 0 } && Row(moved + "/kept")?.Local is { Size: >= 0 } && Row(place + "/kept")?.Local == null, "The two folders were not read");
@@ -918,7 +1198,7 @@ internal static class ObserverMoveTests
             return Task.CompletedTask;
         });
         (string, bool)[] round = [(place, true), (moved, true)];
-        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), reversed ? [.. Enumerable.Reverse(round)] : round, new(1, 1), world.Disk.Files, _ => true, ct));
+        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), Reports(reversed ? [.. Enumerable.Reverse(round)] : round), new(1, 1), world.Disk.Files, _ => true, ct));
         Check.Require(named == true, "The write of the moves did not name the item that stayed");
         Check.Require(Stored(item) is { Size: >= 0 } now && now.FileId == number, "The item that stayed was not read");
         Check.Require(world.Definition(id).Rules.Exclusions.Select(e => e.Path).SequenceEqual([item]), "The exclusion left the item that stayed");
@@ -955,7 +1235,7 @@ internal static class ObserverMoveTests
         else if (folder) Directory.Move(world.At(along), world.At(item));
         else File.Move(world.At(along), world.At(item));
         var pair = world.Definition(id);
-        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), [(place, true), (moved, true)], new(1, 1), world.Disk.Files, _ => true, ct));
+        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), Reports([(place, true), (moved, true)]), new(1, 1), world.Disk.Files, _ => true, ct));
         RequireRules("after the round");
         await world.Start(); await world.Settle();
         RequireRules("after the turn");
@@ -981,7 +1261,7 @@ internal static class ObserverMoveTests
         if (folder) Directory.Move(world.At(old), world.At(target)); else File.Move(world.At(old), world.At(target));
         Directory.Move(world.At(known), world.At(old));
         var listed = new List<string>();
-        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), reported ? [(old, true), (known, false), ("N", true)] : [("N", true)], new(1, 1), world.Disk.Files,
+        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), Reports(reported ? [(old, true), (known, false), ("N", true)] : [("N", true)]), new(1, 1), world.Disk.Files,
             path => { listed.Add(path); return true; }, ct));
         Check.Require(Stored(old) is { Size: >= 0 } now && now.FileId == taken.FileId && Stored(old + kept) is { Size: >= 0 }, "The folder at the old name was not read with its content");
         Check.Require(Stored(target) is { Size: >= 0 } there && there.FileId == item.FileId && Stored(known) == null && Stored(known + kept) == null, "The two items were not moved");
@@ -1012,7 +1292,7 @@ internal static class ObserverMoveTests
                 Check.Require(!PathNames.IsSelfOrUnderKey(due.Key, PathNames.Key(known)) || Stored(due.Key) != null || Stored(old + kept) is { Size: >= 0 }, "What the folder held counted as deleted: " + due.Key);
         }
         var store = new WatchedStore(world.Store.Observed, NothingDeleted);
-        Task Record((string, bool)[] round, bool watched) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(world.Definition(id), DriveType.Fixed), round, new(1, 1), world.Disk.Files, _ => watched, ct));
+        Task Record((string, bool)[] round, bool watched) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(world.Definition(id), DriveType.Fixed), Reports(round), new(1, 1), world.Disk.Files, _ => watched, ct));
         (string, bool)[] first = [(old, false), (known, false), (target, false)];
         await Record(reversed ? [.. Enumerable.Reverse(first)] : first, watched: false);
         await NothingDeleted();
@@ -1036,7 +1316,7 @@ internal static class ObserverMoveTests
         Directory.CreateDirectory(world.At("N"));
         Move(first, target);
         Move(second, first);
-        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), [("N", true)], new(1, 1), world.Disk.Files, _ => true, ct));
+        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), Reports([("N", true)]), new(1, 1), world.Disk.Files, _ => true, ct));
         Check.Require(world.Definition(id).Rules.Exclusions.Select(e => e.Path).Order(StringComparer.Ordinal).SequenceEqual([first, target]), "The exclusions did not follow both items");
         await foreach (var due in world.Store.Observed.DirtyKeysAsync(id, default))
             Check.Require(due.Key != PathNames.Key(first) && due.Key != PathNames.Key(target), "A left-out item was due: " + due.Key);
@@ -1071,7 +1351,7 @@ internal static class ObserverMoveTests
             await foreach (var due in world.Store.Observed.DirtyKeysAsync(id, default))
                 Check.Require(due.Key != PathNames.Key(file) || Row(file)?.Local != null || Row(target)?.Local is { Size: >= 0 }, "The old name counted as deleted before the new one was known");
         }
-        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(new WatchedStore(world.Store.Observed, Look), 1, pair, new(pair, DriveType.Fixed), [(again, false), (old, true), ("N", true)], new(1, 1), world.Disk.Files, _ => true, ct));
+        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(new WatchedStore(world.Store.Observed, Look), 1, pair, new(pair, DriveType.Fixed), Reports([(again, false), (old, true), ("N", true)]), new(1, 1), world.Disk.Files, _ => true, ct));
         await Look();
         Check.Require(together, "The two names of the file were not written together before the folders were merged");
         Check.Require(Row(file)?.Local == null && Row(target)?.Local is { Size: >= 0 } && Row(again)?.Local is { Size: >= 0 }, "The file was not read at its new place");
@@ -1099,7 +1379,7 @@ internal static class ObserverMoveTests
         Directory.Move(world.At(second), world.At(inner));
         foreach (var file in new[] { kept, ignored }) File.WriteAllText(world.At(file), file);
         (string, bool)[] round = [(first, true), (second, false), ("N", true)];
-        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), reversed ? [.. Enumerable.Reverse(round)] : round, new(1, 1), world.Disk.Files, _ => true, ct));
+        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(world.Store.Observed, 1, pair, new(pair, DriveType.Fixed), Reports(reversed ? [.. Enumerable.Reverse(round)] : round), new(1, 1), world.Disk.Files, _ => true, ct));
         Check.Require(world.Definition(id).Rules.Exclusions.Select(e => e.Path).Order(StringComparer.Ordinal).SequenceEqual([inner, "N/A"]), "The exclusions did not follow both folders");
         Check.Require(Stored(first) is { Size: >= 0 } && Stored(kept) is { Size: >= 0 }, "The folder at the old place was not read");
         Check.Require(Stored(inner + hidden) == null && Stored("N/A" + hidden) == null && Stored(ignored) == null, "Something that is left out or ignored was read");
@@ -1124,7 +1404,7 @@ internal static class ObserverMoveTests
         foreach (var name in names) Directory.Move(Path.Combine(world.Parent, name), Path.Combine(world.Parent, "new " + name));
         var asked = new List<long>();
         var store = new WatchedStore(world.Store.Observed, () => Task.CompletedTask, asked.AddRange);
-        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), [.. names.SelectMany(name => new[] { (name, false), ("new " + name, true) })], new(1, 1), world.Disk.Files, _ => true, ct));
+        await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), Reports([.. names.SelectMany(name => new[] { (name, false), ("new " + name, true) })]), new(1, 1), world.Disk.Files, _ => true, ct));
         Check.Require(numbers.All(number => asked.Count(a => a == number) == 1), "A file of a renamed folder was not read exactly once");
         Check.Require(names.All(name => world.Store.Pairs.Find(id, PathNames.Key("new " + name + file))?.Local is { Size: >= 0 } && world.Store.Pairs.Find(id, PathNames.Key(name + file))?.Local == null), "The folders were not renamed in the store");
     }
@@ -1152,7 +1432,7 @@ internal static class ObserverMoveTests
             }
             return Task.CompletedTask;
         });
-        Task Record(Func<string, bool> watch) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, batch, pair, new(pair, DriveType.Fixed), [(old, false), ("N", true)], new(1, 1), world.Disk.Files, watch, ct));
+        Task Record(Func<string, bool> watch) => StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, batch, pair, new(pair, DriveType.Fixed), Reports([(old, false), ("N", true)]), new(1, 1), world.Disk.Files, watch, ct));
         var ended = false;
         try { await Record(path => path != broken ? true : throw new IOException(broken)); }
         catch (IOException e) when (e.Message == broken) { ended = true; }
@@ -1183,7 +1463,7 @@ internal static class ObserverMoveTests
                 Check.Require(Stored(target) is not { Size: >= 0 } || world.Definition(id).Rules.Exclusions.Any(e => e.Path == target), "The folder was readable before its exclusion");
                 return Task.CompletedTask;
             });
-            await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), [("N", true)], new(1, 1), world.Disk.Files, _ => true, ct));
+            await StageLimit.Run("the round ends", ct => ObservationRecorder.ApplyAsync(store, 1, pair, new(pair, DriveType.Fixed), Reports([("N", true)]), new(1, 1), world.Disk.Files, _ => true, ct));
         }
         finally { File.SetUnixFileMode(world.At(closed), rights); }
         Check.Require(Stored(old) is { Size: < 0 } unread && unread.FileId == number.FileId, "A place that cannot be looked at counted as empty");
@@ -1191,7 +1471,7 @@ internal static class ObserverMoveTests
     }
 
     /// <summary>The real store, with a look at it before and after each write and merge of the recorder, and a call after the write that ends a round.</summary>
-    private sealed class WatchedStore(IObservedStore real, Func<Task> look, Action<long[]>? asked = null, Func<Task>? recorded = null) : IObservedStore
+    internal sealed class WatchedStore(IObservedStore real, Func<Task> look, Action<long[]>? asked = null, Func<Task>? recorded = null) : IObservedStore
     {
         private Task Look() => look();
         internal int Merges { get; private set; }

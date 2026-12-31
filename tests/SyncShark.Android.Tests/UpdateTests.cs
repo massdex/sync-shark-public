@@ -1,4 +1,5 @@
 using SyncShark.Android.Storage;
+using static SyncShark.Core.Store.AppSettingsEdits;
 
 namespace SyncShark.Android.Tests;
 

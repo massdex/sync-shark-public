@@ -20,6 +20,7 @@ internal sealed class FolderEdits(Host host, AccountBrowser browser)
             Outcome.Transient when result == WriteResult.Cancelled => new(ApiResult.Cancelled),
             Outcome.Done => new(ApiResult.Ok,path),
             Outcome.Changed => new(ApiResult.Conflict,Reason:Text.Get(TextKey.ClashNameTaken,(TextArg.Path,path))),
+            Outcome.Permanent when result.Error==nameof(TextKey.FailDropboxNameRejected) => new(ApiResult.Failed,Reason:Text.Get(TextKey.FailDropboxNameRejected,(TextArg.Path,path))),
             Outcome.Lost => new(ApiResult.Unknown,Reason:result.Error,Refusal:TextKey.RequestFailed),
             _ => new(ApiResult.Failed,Reason:result.Error,Refusal:TextKey.RequestFailed)
         };

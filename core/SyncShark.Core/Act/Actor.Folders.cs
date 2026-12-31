@@ -147,7 +147,7 @@ public sealed partial class Actor
         async Task<bool> Ask(CancellationToken token)=>(held=await look(token)) && (revision!=null || (await reader.ReadOneAsync(path,token)).Facts?.Id==id) && wanted();
         IReadOnlyList<WriteResult> answer;
         try {answer=await writer.DeleteAsync([new(path,revision,revision==null?id:null,token=>asked=Ask(token))],ct);}
-        catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.IsAccountMoved(e) && asked is {IsCompletedSuccessfully:true,Result:true}) {return (true,lost);}
+        catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.StopsPair(e) && asked is {IsCompletedSuccessfully:true,Result:true}) {return (true,lost);}
         await asked;
         // The pair stops here: only a delete that Dropbox confirmed still gets its answer.
         if(answer is not [{Outcome:Outcome.Done}]) ct.ThrowIfCancellationRequested();

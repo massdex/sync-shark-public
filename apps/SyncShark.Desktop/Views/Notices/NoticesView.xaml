@@ -8,7 +8,7 @@
       </h:PageHeader.Actions>
     </h:PageHeader>
     <DockPanel>
-    <ContentControl DockPanel.Dock="Top" Style="{StaticResource DeviceMessage}"/>
+    <ContentControl DockPanel.Dock="Top" Content="{Binding Devices.Message}" Tag="{Binding Devices.Refresh}" Style="{StaticResource ReadFailureHost}"/>
     <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding StoppedDrives}"><ItemsControl.ItemTemplate><DataTemplate><StackPanel>
       <TextBlock><TextBlock.Text><MultiBinding Converter="{StaticResource AccountLabel}"><Binding Path="Account"/><Binding Path="DataContext.AccountNames" RelativeSource="{RelativeSource AncestorType=ItemsControl}"/></MultiBinding></TextBlock.Text></TextBlock><TextBlock Text="{Binding Error}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
     </StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
@@ -27,10 +27,11 @@
     </TextBlock>
     <Grid>
     <ContentControl Template="{StaticResource PageLoading}" Content="{Binding ActionText}" AutomationProperties.Name="{Binding ActionText}" Focusable="False" Visibility="{Binding IsApplying,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+    <ContentControl x:Name="FirstRead" Template="{StaticResource PageLoading}" Content="{Binding Devices.WaitReason}" Focusable="False" AutomationProperties.Name="{text:Text Key=Notices}"><ContentControl.Style><Style TargetType="ContentControl"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding Devices.Loading}" Value="True"/><Condition Binding="{Binding HasItems, ElementName=NoticeList}" Value="False"/></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers></Style></ContentControl.Style></ContentControl>
     <Grid Visibility="{Binding IsApplying,Converter={StaticResource InverseBoolToVisibility}}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <DockPanel>
         <Button DockPanel.Dock="Bottom" Style="{StaticResource IconButton}" HorizontalAlignment="Left" Visibility="{Binding MorePages, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{text:Text Key=NoticeNextPage}" AutomationProperties.Name="{text:Text Key=NoticeNextPage}" Command="{Binding NextPage}"><g:CommandGlyph IconName="next"/></Button>
-        <ListBox Style="{StaticResource ActivityRows}" AutomationProperties.HelpText="{Binding EmptyText}" x:Name="NoticeList" ItemsSource="{Binding ActivityRows}" ItemTemplate="{StaticResource ActivityRow}" SelectedItem="{Binding Detail}" IsSynchronizedWithCurrentItem="False" Tag="{Binding Reading}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"/>
+        <ListBox Style="{StaticResource ActivityRows}" AutomationProperties.HelpText="{Binding EmptyText}" x:Name="NoticeList" Visibility="{Binding IsVisible,ElementName=FirstRead,Converter={StaticResource InverseBoolToVisibility}}" ItemsSource="{Binding ActivityRows}" ItemTemplate="{StaticResource ActivityRow}" SelectedItem="{Binding Detail}" IsSynchronizedWithCurrentItem="False" Tag="{Binding Reading}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"/>
       </DockPanel>
       <ContentControl x:Name="Panel" Grid.Column="1" Style="{StaticResource DetailHost}"/>
     </Grid>

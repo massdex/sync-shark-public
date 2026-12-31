@@ -12,7 +12,8 @@ internal static partial class LocalNative
     internal const uint WriteData=0x40000000; // winnt.h GENERIC_WRITE
     internal const uint MarkAccess = (uint)(FileSystemRights.ReadData | FileSystemRights.ChangePermissions);
     internal const uint DeleteAccess=(uint)FileSystemRights.Delete, Traverse=(uint)FileSystemRights.Traverse,
-        ReadAttributes=(uint)FileSystemRights.ReadAttributes, WriteAttributes=(uint)FileSystemRights.WriteAttributes;
+        ReadAttributes=(uint)FileSystemRights.ReadAttributes, WriteAttributes=(uint)FileSystemRights.WriteAttributes,
+        ChangePermissions=(uint)FileSystemRights.ChangePermissions;
     internal static bool IsReparsePoint(FileAttributes a)=>(a&FileAttributes.ReparsePoint)!=0;
     internal const int FileAttributeTagInfo=9, FileIdInfo=18; // minwinbase.h FILE_INFO_BY_HANDLE_CLASS
     internal static HeldInfo Info(SafeFileHandle handle)
@@ -55,21 +56,21 @@ internal static partial class LocalNative
         return basic;
     }
     internal static LocalFacts Facts(SafeFileHandle handle) => Facts(handle,Info(handle));
-    internal static LocalFacts Facts(SafeFileHandle handle,HeldInfo info)
-    {
-        return Facts(handle,info,out _,false);
-    }
-    internal static LocalFacts Facts(SafeFileHandle handle,HeldInfo info,out bool needsMark,bool nominate)
+    internal static LocalFacts Facts(SafeFileHandle handle,HeldInfo info) => Facts(handle,info,out _,false);
+    internal static LocalFacts Facts(SafeFileHandle handle,HeldInfo info,out bool needsMark,bool nominate) => Facts(handle,info,out needsMark,out _,nominate);
+    /// <summary>The facts, with the version that an online-only file names from the same look at it.</summary>
+    internal static LocalFacts Facts(SafeFileHandle handle,HeldInfo info,out bool needsMark,out (string Rev,string Hash,long Size)? version,bool nominate)
     {
         var attrs=info.Attributes;
-        var skip=Classify(handle,ref attrs,info.Size,out _,out needsMark,nominate);
+        var skip=Classify(handle,ref attrs,info.Size,out _,out needsMark,out version,nominate);
         return new(info.Folder,unchecked((long)info.Identity.FileId),skip is not null ? -1 : info.Folder ? 0 : info.Size,info.Folder ? 0 : info.Modified.UtcTicks,attrs) { SkipReason = skip };
     }
-    internal static TextKey? Classify(SafeFileHandle handle,ref FileAttributes attributes,long size,out bool blocks) =>
-        Classify(handle,ref attributes,size,out blocks,out _,false);
-    internal static TextKey? Classify(SafeFileHandle handle,ref FileAttributes attributes,long size,out bool blocks,out bool needsMark,bool nominate)
+    internal static TextKey? Classify(SafeFileHandle handle,ref FileAttributes attributes,long size,out bool blocks,out bool needsMark,bool nominate) =>
+        Classify(handle,ref attributes,size,out blocks,out needsMark,out _,nominate);
+    private static TextKey? Classify(SafeFileHandle handle,ref FileAttributes attributes,long size,out bool blocks,out bool needsMark,out (string Rev,string Hash,long Size)? version,bool nominate)
     {
         blocks = false; needsMark = false;
+        version = null;
         if (!attributes.HasFlag(FileAttributes.ReparsePoint))
         {
             const uint noReparseTag = 0; // winnt.h: IO_REPARSE_TAG_RESERVED_ZERO; ordinary files have no tag.
@@ -87,7 +88,7 @@ internal static partial class LocalNative
         if (folder && (!nominate || skip is not null || CloudFiles.IsInSync(attrs,tag.Tag))) return skip;
         try
         {
-            var (version, disk) = CloudFiles.CfGetPlaceholderInfo(handle,out var inSync,out var ownedFolder);
+            (version, var disk) = CloudFiles.CfGetPlaceholderInfo(handle,out var inSync,out var ownedFolder);
             if (folder) { needsMark = ownedFolder && !inSync; return skip; }
             if (version is not null) { needsMark = !blocks && !inSync; blocks = false; return null; }
             if (skip is null && !LocalFacts.IsOnlineOnlyAttributes(attributes) && disk == size)

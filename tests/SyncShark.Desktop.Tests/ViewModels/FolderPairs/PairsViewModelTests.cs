@@ -23,10 +23,10 @@ public sealed class PairsViewModelTests
     {
         var host = new ReleasedCommandHost([TestHost.Pair("one","One",@"C:\one","/one","account"), TestHost.Pair("two","Two",@"C:\two","/two","account")]);
         var page = Page(host,new RecordingDialogService());
-        page.SelectPair("one"); page.Draft = "FileName:pending.txt";
+        page.SelectPair("one"); page.Draft = IgnoreRule.Parse("FileName:pending.txt");
         await page.TogglePause.ExecuteAsync(page.Pairs.Single(r => r.Facts.Definition.Id == "two").Facts);
         Assert.True(host.Pairs.Single(p => p.Definition.Id == "two").Definition.Rules.Paused);
-        Assert.Equal("one", page.Selected!.Definition.Id); Assert.Equal("FileName:pending.txt", page.Draft);
+        Assert.Equal("one", page.Selected!.Definition.Id); Assert.Equal(IgnoreRule.Parse("FileName:pending.txt"), page.Draft);
     }
 
     [Fact]

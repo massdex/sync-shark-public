@@ -41,7 +41,7 @@ public sealed partial class HostApi
         var (app,pairs) = (listed.App,SettingsBackup.Validate(listed.App,listed.Pairs));
         var rows = new List<RestoreRow>();
         if (p.Pair == null) {
-            var saved = await SetAppSettings(new(app.FixWindowsNames,app.Theme,app.StatusIcons,app.RecycleBinTrimDays,app.MobileData,app.PinFilesHeader,app.MagicCapsule,app.DeviceName),ct);
+            var saved = await SetAppSettings(new(app.FixWindowsNames,app.Theme,app.StatusIcons,app.RecycleBinTrimDays,app.MobileData,app.PinFilesHeader,app.MagicCapsule,RecycleBinMaxGigabytes:app.RecycleBinMaxGigabytes), ct, app.Ignores);
             if (!saved.IsOk()) return saved;
             foreach (var (account,drive) in app.Drives ?? new Dictionary<string,DrivePreference>())
                 if (host.DrivePreferences?.Drives?.ContainsKey(account) != true && await Restored(drive.Title,account,() => RestoreDrive(account,drive,ct)) is { Status: not ApiResult.Ok } failed)
@@ -56,15 +56,19 @@ public sealed partial class HostApi
         // A path from another platform is never looked up: Windows would resolve it on the current drive.
         var local = chosen ?? (Path.IsPathFullyQualified(pair.LocalRoot) && host.LocalFiles.RootExists(pair.LocalRoot) ? pair.LocalRoot : null);
         return local == null ? Task.FromResult(new ApiResult(ApiResult.Missing)) : PairEndpoints.Add(host,new(pair.Name,local,pair.RemoteRoot,pair.ConnectionId,
-            OptionKeys.NewestValue,FolderStateChange.Keep,[.. pair.Rules.Ignores]),ct,pair);
+            OptionKeys.NewestValue,FolderStateChange.Keep,[.. pair.Rules.Ignores],RemoteRootId:pair.RemoteRootId),ct,pair);
     }
 
     // One pair's or drive's failure is its own; the rest still go ahead.
     private async Task<RestoreRow> Restored(string name,string account,Func<Task<ApiResult>> apply,PairDef? pair = null) {
         ApiResult result;
-        try { result = pair != null && host.Paired(pair) is {} paired ? paired : Connected(account) ? await apply()
-            : Dropbox.Connections.IsGoogle(account) ? new(ApiResult.Absent, Refusal: TextKey.GoogleFoldersOnly)
-            : new(ApiResult.Absent,Reason:Text.Get(TextKey.AccountMissing,(TextArg.Account,account))); }
+        var google = Dropbox.Connections.IsGoogle(account);
+        try { result = google && (pair == null || host.Providers.DrivesFor == null) ? new(ApiResult.Absent, Refusal: TextKey.GoogleFoldersOnly)
+            // The account, the service and the folder ID of a saved pair have to belong together; a Google Drive folder is never looked up by its name.
+            : pair != null && (google != (pair.Provider == PairDef.GoogleDrive) || google != (pair.RemoteRootId != null)) ? new(ApiResult.Refused, Refusal: TextKey.FolderUnavailable)
+            : pair != null && host.Paired(pair) is {} paired ? paired
+            : commands.Connections.Read(commands.ProductRoot).Contains(account,StringComparer.Ordinal) ? await apply()
+            : google ? new(ApiResult.Absent, Refusal: TextKey.GoogleReconnect) : new(ApiResult.Absent,Reason:Text.Get(TextKey.AccountMissing,(TextArg.Account,account))); }
         catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { result = HostDispatch.Failed(e); }
         LogFiles.Result(nameof(BackupRestore),result.Status,detail:string.Join(LogLine.FactSeparator,new[] { pair?.Id,result.Refusal?.ToString() }.OfType<string>()));
         return new(result.Status,ClientText.RestoreLine(name,result),pair?.Id,name);
@@ -78,8 +82,16 @@ public sealed partial class HostApi
         if (app.Theme is {} theme) yield return Line(ClientKey.ThemeChoice,ClientText.Get(theme.ToString()));
         if (app.StatusIcons is {} icons) yield return Line(ClientKey.StatusIconStyle,ClientText.Get(icons.ToString()));
         if (app.RecycleBinTrimDays is {} days) yield return Line(ClientKey.BinDays,days);
-        if (app.DeviceName is {} name) yield return Line(ClientKey.DeviceName,name);
+        if (app.RecycleBinMaxGigabytes is {} limit) yield return Line(ClientKey.BinLimit,limit == 0 ? ClientText.Get(ClientKey.NoLimit) : ClientText.Format(ClientKey.SizeValue,limit,ClientText.Get(ClientKey.SizeGB)));
         foreach (var choice in ClientText.PhoneChoices(app)) yield return new(ApiResult.Ok,choice);
+        var global = !host.BinRoots.Any();
+        var rules = global ? app.Ignores : app.Ignores.Except(host.AppSettings!.Ignores, IgnoreRule.ByKindAndValue).ToArray();
+        if (global || rules.Count != 0 && pairs.Any(pair => host.Paired(pair) == null))
+        {
+            var text = rules.Count == 0 ? ClientText.Get(ClientKey.EmptyIgnoreRules) : string.Join("; ", rules.Select(rule =>
+                ClientText.Format(ClientKey.HomeLine, ClientText.Get(rule.Kind.ToString()), rule.Value)));
+            yield return Line(global ? ClientKey.GlobalRulesLabel : ClientKey.RestoredPairRules, text);
+        }
         foreach (var (account,drive) in app.Drives ?? new Dictionary<string,DrivePreference>())
             yield return Line(ClientKey.AccountDrives,ClientText.BackupLine(Account(account),drive));
         foreach (var pair in pairs) yield return new(ApiResult.Ok,ClientText.BackupLine(Account(pair.ConnectionId),pair),pair.Id);

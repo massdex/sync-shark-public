@@ -36,7 +36,7 @@ public sealed partial class ReviewRegressionTests
     });
 
     // WPF constructs the mouse-originated ContextMenuOpening event internally.
-    private static ContextMenu RightClick(Button button)
+    internal static ContextMenu RightClick(Button button)
     {
         var opening = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs),
             BindingFlags.Instance | BindingFlags.NonPublic, null, [button, true, 0d, 0d], null)!;

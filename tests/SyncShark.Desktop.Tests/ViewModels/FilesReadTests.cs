@@ -22,8 +22,13 @@ public sealed class FilesReadTests
         internal ApiResult? ChangesResult;
         internal AccountInfo[] Accounts=[];
         internal Func<object,ApiResult>? Reply;
-        public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default)=>input is AccountList
-            ? Task.FromResult(new ApiResult(ApiResult.Ok,Accounts)) : Task.FromResult((Reply??throw new InvalidOperationException())(input!));
+        internal Func<CreateFolder, Task<ApiResult>>? Create;
+        public Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default) => input switch
+        {
+            AccountList => Task.FromResult(new ApiResult(ApiResult.Ok, Accounts)),
+            CreateFolder folder when Create != null && method == HostMethods.For<CreateFolder>() => Create(folder),
+            _ => Task.FromResult((Reply ?? throw new InvalidOperationException())(input!)),
+        };
         public async Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct){
             Reads.Add((input!,ct,output));
             if(input is ItemThumbnails batch){

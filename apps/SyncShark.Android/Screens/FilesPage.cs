@@ -256,7 +256,7 @@ internal sealed class FilesPage
         var results=page.FindViewById<TextView>(Resource.Id.files_results)!; results.Text=ClientText.Format(ClientKey.FilesResults,query);
         results.Visibility=query.Length==0 ? ViewStates.Gone : ViewStates.Visible;
         bool active=order!=ClientKey.Name || descending || place.Deleted || query.Length!=0;
-        var menu=page.FindViewById<ImageButton>(Resource.Id.files_menu)!; menu.SetImageDrawable(actions.Any ? ActivityIcon.Sign(ui,GlyphPaths.More) : active ? ui.GetDrawable(Resource.Drawable.ic_filter_active) : ActivityIcon.Sign(ui,GlyphPaths.Filter));
+        var menu=page.FindViewById<ImageButton>(Resource.Id.files_menu)!; menu.SetImageDrawable(actions.Any ? ActivityIcon.Sign(ui,GlyphPaths.More) : ActivityIcon.Sign(ui,GlyphPaths.Filter,chosen:active));
         menu.ContentDescription=menu.TooltipText=actions.Any ? ClientText.Get(ClientKey.MoreActions) : active ? ui.GetString(Resource.String.filters_active) : ClientText.Get(ClientKey.ActivityFilters);
     }
     private void Menu(View anchor)

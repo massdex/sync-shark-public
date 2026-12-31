@@ -22,31 +22,168 @@ public sealed class HomeCardsTests
         home.ShowActivity(false);
     }
 
+    /// <summary>A transfer shows its number, its two sides and the plan; the file, its bytes and its reason stand in the activity rows.</summary>
     [Fact]
-    public void Card_reports_observed_endpoints_and_only_measured_upload_bytes() {
+    public void A_transfer_counts_its_files_and_names_none() {
         var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account") with { Notices=1 };
-        var now=DateTimeOffset.UnixEpoch; var device=ClientText.Get("LocalDeviceNoun"); var pc=ClientText.Format("ThisDevice",device);
-        var operation=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Folder/File.txt","folder/File.txt",12,3,9L<<20,20L<<20);
-        var card=HomeActivityCard.From(operation,p,now,pc,device);
-        Assert.Equal("Uploading File.txt",card.Headline); Assert.Equal(TrayState.Working,PairStateMapper.Map([p with {Activity=operation}]));
-        Assert.Equal("Operation: Upload (This PC -> Dropbox)",card.Operation);
-        Assert.Equal("File: Folder/File.txt -> folder/File.txt",card.Note);
-        Assert.Equal(45,card.Percent); Assert.Contains(ClientText.FormatSize(9UL<<20),card.ProgressText); Assert.Equal("Contents: File 3 of 12 in this upload batch",card.Contents);
-        HomeActivityCard Card(PairActivityInfo fact) => HomeActivityCard.From(fact,p,now,pc,device);
-        var finish=Card(operation with {Kind=K.FinishUpload,BytesDone=operation.BytesTotal,PlannedChanges=12,ProcessedChanges=2});
-        Assert.Equal("Finishing upload of File.txt",finish.Headline); Assert.Equal(100,finish.Percent); Assert.Contains("; 2 of 12 plan items processed",finish.Contents);
-        var group=Card(new(K.FinishUpload,ItemCount:2)); Assert.Null(group.ProgressName); Assert.Equal("Contents: 2 files in this request",group.Contents);
+        var now=DateTimeOffset.UnixEpoch;
+        var operation=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Folder/File.txt","folder/File.txt",12,3,9L<<20,20L<<20) {Reason="Missing"};
+        HomeActivityCard Card(PairActivityInfo fact) => HomeActivityCard.From(fact,p,now,"This PC","PC");
+        var card=Card(operation);
+        Assert.Equal("Uploading 12 files",card.Headline);
+        Assert.Equal(TrayState.Working,PairStateMapper.Map([p with {Activity=operation}]));
+        Assert.Equal("Upload (This PC -> Dropbox)",card.Operation);
+        Assert.Equal((Side.Local,Side.Remote),(card.Source,card.Destination));
+        NamesNoFile(card);
+        // Without a plan nothing is measured that speaks for all its files.
+        Assert.Equal((null,null,0d),(card.ProgressText,card.ProgressName,card.Percent));
+        var planned=Card(operation with {PlannedChanges=5,ProcessedChanges=2});
+        Assert.Equal(("2 of 5","2 of 5 plan items processed",40d),(planned.ProgressText,planned.ProgressName,planned.Percent));
+        NamesNoFile(planned);
+        var finish=Card(operation with {Kind=K.FinishUpload,BytesDone=operation.BytesTotal});
+        Assert.Equal("Finishing upload of 1 file",finish.Headline);
+        NamesNoFile(finish);
+        var group=Card(new(K.FinishUpload,ItemCount:2));
+        Assert.Equal("Finishing upload of 2 files",group.Headline);
+        Assert.Null(group.ProgressName);
         var download=Card(new(K.Download,Side.Remote,Side.Local,"File.txt","File.txt",FileSize:512));
-        Assert.Equal("Contents: File size: 512 B",download.Contents); Assert.Null(download.ProgressText); Assert.Null(download.ProgressName);
-        Assert.Null(Card(operation with {Kind=K.Download}).ProgressName);
-        var wait=Card(new(K.WaitForDropbox,Side.Local,RetryAtUtc:now.AddSeconds(30)));
-        Assert.Equal("Retry in 30 s",wait.ProgressText); Assert.Null(wait.ProgressName); Assert.Equal("Reason: Dropbox rate limit; the local scan is still running",wait.Reason);
-        Assert.Null(Card(new(K.WaitForDropbox,RetryAtUtc:now)).ProgressText);
+        Assert.Equal("Downloading 1 file",download.Headline);
+        NamesNoFile(download);
         Assert.Equal("Processing this batch",Card(new(K.Apply,PlannedChanges:0)).Headline);
-        var retry=Card(new(K.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:"Connection interrupted"));
-        Assert.Equal("Reason: Connection interrupted",retry.Reason); Assert.Equal("Retry in 4 s",retry.ProgressText);
-        Assert.Null(Card(new(K.WaitForObservations,ReadSide:Side.Remote)).Note);
         Assert.Equal("Notices",Card(new(K.Idle)).Headline);
+        static void NamesNoFile(HomeActivityCard card) {
+            Assert.Equal((null,null,null),(card.Note,card.Contents,card.Reason));
+            Assert.DoesNotContain("File.txt",card.ToString());
+            Assert.DoesNotContain("MB",card.ToString());
+        }
+    }
+
+    /// <summary>A wait for Dropbox says whether the app sends or reads, what waits when the request named it, and counts down.</summary>
+    [Theory, InlineData(Side.Remote,"Waiting to send to Dropbox"), InlineData(null,"Waiting to read from Dropbox")]
+    public void A_wait_for_Dropbox_names_what_waits_and_counts_down(Side? write,string headline) {
+        var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account");
+        var now=DateTimeOffset.UnixEpoch;
+        var wait=new PairActivityInfo(K.WaitForDropbox,WriteSide:write,ReadPath:"Photos/Hillside.jpg",RetryAtUtc:now.AddSeconds(60));
+        var card=HomeActivityCard.From(wait,p,now,"This PC","PC");
+        Assert.Equal((headline,"Hillside.jpg","Dropbox is throttling requests","Retrying in 60 s"),(card.Headline,card.Note,card.Reason,card.ProgressText));
+        Assert.Null(card.ProgressName);
+        var unnamed=HomeActivityCard.From(wait with {ReadPath=null},p,now.AddSeconds(60),"This PC","PC");
+        Assert.Equal((headline,null,"Dropbox is throttling requests",null),(unnamed.Headline,unnamed.Note,unnamed.Reason,unnamed.ProgressText));
+    }
+
+    /// <summary>While a list of changes is read, the card names the list.</summary>
+    [Theory, InlineData(K.ReadLocal,null,"Change journal"), InlineData(K.CheckRemote,null,"Change list"), InlineData(K.ReadBoth,null,"Change journal; Change list"),
+     InlineData(K.WaitForObservations,Side.Local,"Change journal"), InlineData(K.WaitForObservations,Side.Remote,"Change list")]
+    public void A_read_of_changes_names_the_list(K kind,Side? side,string expected) {
+        var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account");
+        var card=HomeActivityCard.From(new(kind,side),p,DateTimeOffset.UnixEpoch,"This PC","PC");
+        Assert.Equal((null,expected),(card.Note,card.Reason));
+    }
+
+    private static readonly DateTimeOffset Began=DateTimeOffset.UnixEpoch;
+    private static readonly PairActivityInfo Reading=new(K.ReadBoth,DropboxPage:240,RepairFolder:@"C:\Pair A",RepairLocalRows:212400,RepairRemoteRows:402000,
+        RepairLocalComplete:false,RepairRemoteComplete:false,RepairStartedAtUtc:Began,RepairFirstSync:true);
+    private static HomeActivityCard Scan(PairActivityInfo fact,double seconds=0,bool drive=false) =>
+        HomeActivityCard.Summary(Views.PairsPageTests.ServicePair(drive) with {CurrentLog="log",Activity=fact},Began.AddSeconds(seconds),"This PC","PC")!;
+    private static (Side?,string,string?,double) Line(HomeActivityCard? side) => (side!.Source,side.Headline,side.ProgressText,side.Percent);
+
+    /// <summary>A first sync and a Repair have one form: what is read, for which folder, and what was found on each side.</summary>
+    [Theory, InlineData(true,@"C:\Pair A","First Sync"), InlineData(true,"Documents","First Sync: Documents"),
+     InlineData(false,@"C:\Pair A","Repair"), InlineData(false,"Documents","Repair: Documents")]
+    public void A_scan_shows_both_sides_and_its_step(bool first,string folder,string headline) {
+        var card=Scan(Reading with {RepairFirstSync=first,RepairFolder=folder});
+        Assert.Equal(headline,card.Headline);
+        Assert.Equal((Side.Local,"Reading files",$"{212400:N0} found so far",0),Line(card.Local));
+        Assert.Equal((Side.Remote,"Reading the file list",$"{402000:N0} found so far",0),Line(card.Remote));
+        Assert.Equal(("Step 1 of 2. Dropbox page 240, total not known yet.",null,null),(card.ProgressText,card.ProgressName,card.Both));
+    }
+
+    /// <summary>Only a side that was read to its end has its sign.</summary>
+    [Fact]
+    public void A_side_that_ended_has_its_sign_and_the_other_not() {
+        var local=Scan(Reading with {RepairLocalRows=251300,RepairLocalComplete=true});
+        Assert.Equal((Side.Local,"Files read",$"{251300:N0} found",100),Line(local.Local));
+        Assert.Equal(0,local.Remote!.Percent);
+        var remote=Scan(Reading with {Kind=K.ReadLocal,DropboxPage=null,RepairRemoteComplete=true});
+        Assert.Equal((Side.Remote,"File list read",$"{402000:N0} found",100),Line(remote.Remote));
+        Assert.Equal((0,"Step 1 of 2. Total not known yet."),(remote.Local!.Percent,remote.ProgressText));
+        var compared=Scan(Reading with {Kind=K.Compare,ItemCount=5,DropboxPage=null,RepairLocalComplete=true,RepairRemoteComplete=true});
+        Assert.Equal(("First Sync","Comparing both sides","Step 2 of 2"),(compared.Headline,compared.Both?.Headline,compared.ProgressText));
+        Assert.Equal((100,100),(compared.Local!.Percent,compared.Remote!.Percent));
+    }
+
+    /// <summary>A Repair of one side has no line for the other.</summary>
+    [Fact]
+    public void A_side_that_is_not_read_has_no_line() {
+        var card=Scan(Reading with {Kind=K.ReadLocal,DropboxPage=null,RepairRemoteRows=null,RepairRemoteComplete=null});
+        Assert.NotNull(card.Local);
+        Assert.Null(card.Remote);
+    }
+
+    /// <summary>The time passed is told in seconds, minutes, then hours; a start in the future counts as now.</summary>
+    [Theory, InlineData(40,"40 s"), InlineData(360,"6 min"), InlineData(3600,"1 h 0 min"), InlineData(4320,"1 h 12 min"), InlineData(93600,"26 h 0 min"), InlineData(-5,"0 s")]
+    public void The_time_passed_is_told(double seconds,string expected) =>
+        Assert.Equal("Running for "+expected,Scan(Reading,seconds).Running);
+
+    /// <summary>After the comparison the usual line has the time beside it, and no line of a side.</summary>
+    [Fact]
+    public void The_time_stands_beside_the_usual_line() {
+        var copy=new PairActivityInfo(K.Download,Side.Remote,Side.Local,ItemCount:3,PlannedChanges:20,ProcessedChanges:5,RepairStartedAtUtc:Began);
+        var card=Scan(copy,4320);
+        Assert.Equal(("Downloading 3 files","5 of 20","Running for 1 h 12 min"),(card.Headline,card.ProgressText,card.Running));
+        Assert.Equal((null,null,null),(card.Local,card.Remote,card.Both));
+        Assert.Equal(card with {Running=null},Scan(copy with {RepairStartedAtUtc=null}));
+    }
+
+    /// <summary>A wait for the service or for the next try keeps what was found and counts down in the place of the step.</summary>
+    [Theory, InlineData(K.WaitForDropbox,"Waiting to read from Dropbox"), InlineData(K.WaitForRetry,"Waiting to retry")]
+    public void A_wait_during_a_scan_keeps_both_numbers(K kind,string title) {
+        var wait=Reading with {Kind=kind,DropboxPage=null,RetryAtUtc=Began.AddSeconds(4)};
+        var card=Scan(wait);
+        Assert.Equal((title,"Retrying in 4 s"),(card.Headline,card.ProgressText));
+        Assert.Equal(($"{212400:N0} found so far",$"{402000:N0} found so far"),(card.Local?.ProgressText,card.Remote?.ProgressText));
+        Assert.Equal("Step 1 of 2. Total not known yet.",Scan(wait,4).ProgressText);
+    }
+
+    /// <summary>The form names the service of the pair.</summary>
+    [Fact]
+    public void A_scan_names_the_service_of_the_pair() {
+        var card=Scan(Reading,drive:true);
+        Assert.Equal("Step 1 of 2. Google Drive page 240, total not known yet.",card.ProgressText);
+        Assert.Equal(ClientKey.GoogleDrive,card.Remote?.Service);
+    }
+
+    /// <summary>Two pairs at once have a form each; the clock draws them only when a text changes and asks the host nothing.</summary>
+    [Fact]
+    public async Task Two_scans_have_their_own_form_and_the_same_text_draws_nothing() {
+        var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\Pair A","/A","account") with {CurrentLog="first",Activity=Reading};
+        var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"},CurrentLog="second",Activity=Reading with {RepairFirstSync=false,RepairFolder="Documents",RepairLocalRows=7}};
+        var commands=new ReleasedCommandHost([a,b]);
+        var host=new TestSupport.StatusPairsHost(commands);
+        host.Set(a,b);
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{},new RecordingDialogService(),new WpfUiDispatcher(),new RecordingExternalActions());
+        home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[a,b]),false);
+        home.ShowActivity(true);
+        await home.Notices.Load;
+        Assert.True(home.CountdownEnabled);
+        home.UpdateActivity(Began.AddMinutes(6));
+        Assert.Equal(new[]{("Pair A","First Sync",$"{212400:N0} found so far"),("Pair B","Repair: Documents","7 found so far")},
+            home.Operations.Select(o=>(o.Key,o.Value.Headline,o.Value.Local?.ProgressText ?? string.Empty)));
+        var sends=commands.Sends;
+        var drawn=0;
+        home.PropertyChanged+=(_,e)=>{
+            if(e.PropertyName==nameof(home.Operations)) drawn++;
+        };
+        home.UpdateActivity(Began.AddMinutes(6).AddSeconds(59));
+        Assert.Equal(0,drawn);
+        home.UpdateActivity(Began.AddMinutes(7));
+        Assert.Equal((1,sends),(drawn,commands.Sends));
+        Assert.All(home.Operations,o=>Assert.Equal("Running for 7 min",o.Value.Running));
+        host.Set(a with {Definition=a.Definition with {Rules=a.Definition.Rules with {Paused=true}}},b with {Activity=new(K.Idle)});
+        home.Refresh();
+        Assert.Equal(("Paused",null),(Assert.Single(home.Operations).Value.Headline,home.Operations[0].Value.Running));
+        Assert.False(home.CountdownEnabled);
+        home.ShowActivity(false);
     }
 
     /// <summary>Plan work never replaces the observed verb or pretends to measure file bytes.</summary>
@@ -55,34 +192,49 @@ public sealed class HomeCardsTests
         var pair=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account");
         HomeActivityCard Card(PairActivityInfo fact) => HomeActivityCard.From(fact,pair,DateTimeOffset.UnixEpoch,"This PC","PC");
         var plan=new PairActivityInfo(K.Apply,PlannedChanges:1000,ProcessedChanges:453);
-        Assert.Equal($"Progress: 453 of {1000:N0} plan items processed",Card(plan).ProgressText);
-        Assert.Equal("Operation: Process plan",Card(plan).Operation);
-        var upload=plan with {Kind=K.Upload,ReadPath="a",BytesDone=0,BytesTotal=10};
-        var zero=Card(upload); Assert.Equal(0,zero.Percent); Assert.NotNull(zero.ProgressName); Assert.Equal("Uploading a",zero.Headline);
-        Assert.Equal("Progress: 0 B of 10 B for this file",zero.ProgressText);
+        Assert.Equal($"453 of {1000:N0}",Card(plan).ProgressText);
+        Assert.Equal("Process plan",Card(plan).Operation);
         foreach(var total in new long?[]{null,-1,0,1}) {
-            var running=Card(plan with {PlannedChanges=total}); Assert.Null(running.ProgressName); Assert.Equal("Progress: 453 plan items processed",running.ProgressText);
-            var invalid=upload with {BytesDone=2,BytesTotal=total}; Assert.Equal(Card(plan).ProgressText,Card(invalid).ProgressText);
-            var bytes=Card(invalid with {ProcessedChanges=null}); Assert.Null(bytes.ProgressName); Assert.Equal("Progress: 2 B uploaded",bytes.ProgressText);
+            var running=Card(plan with {PlannedChanges=total});
+            Assert.Null(running.ProgressName);
+            Assert.Equal("453 plan items processed",running.ProgressText);
+            // The bytes of one file change nothing in the plan beside them.
+            var beside=Card(plan with {Kind=K.Upload,ReadPath="a",BytesDone=2,BytesTotal=total});
+            Assert.Equal(($"453 of {1000:N0}",100*(453d/1000)),(beside.ProgressText,beside.Percent));
         }
         Assert.Null(Card(plan with {ProcessedChanges=-1}).ProgressText);
-        Assert.Null(Card(upload with {BytesDone=-1,ProcessedChanges=null}).ProgressName);
-        Assert.Null(Card(plan with {Kind=K.Record,ItemCount=7}).ProgressName);
+        foreach (var kind in new[] { K.Record, K.Compare, K.WaitForDropbox })
+        {
+            var row = HomeActivityCard.From(plan with { Kind = kind }, pair, DateTimeOffset.UnixEpoch, "This PC", "PC");
+            Assert.Equal($"453 of {1000:N0}", row.ProgressText);
+            Assert.Equal($"453 of {1000:N0} plan items processed", row.ProgressName);
+            Assert.Equal(100 * (453d / 1000), row.Percent);
+        }
         Assert.Equal("Saving sync results",Card(plan with {Kind=K.Record}).Headline);
         Assert.Null(Card(new(K.Upload,ReadPath:"a",ItemIndex:2,ItemCount:3)).ProgressName);
     }
 
-    /// <summary>Only moves within a parent are renames.</summary>
-    [Theory, InlineData("A/X","a/x",true,true), InlineData("X","Y",false,true),
-     InlineData("X","A/X",null,false), InlineData("A/X","B/X",true,false)]
-    public void Move_preserves_both_paths(string oldPath,string target,bool? folder,bool rename) {
+    /// <summary>A move within a parent is a rename and shows both names; another move shows the new path.</summary>
+    [Theory, InlineData("A/X","a/x",true,"X -> x"), InlineData("X","Y",true,"X -> Y"),
+     InlineData("X","A/X",false,"X -> A/X"), InlineData("A/X","B/X",false,"X -> B/X")]
+    public void Move_preserves_both_paths(string oldPath,string target,bool rename,string note) {
         var pair=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account");
-        var fact=new PairActivityInfo(K.Move,Side.Remote,Side.Remote,oldPath,target) {IsFolder=folder,Reason="Changed on This PC"};
+        var fact=new PairActivityInfo(K.Move,Side.Remote,Side.Remote,oldPath,target) {Reason="Changed on This PC"};
         var card=HomeActivityCard.From(fact,pair,DateTimeOffset.UnixEpoch,"This PC","PC");
-        Assert.Equal(!rename?"Moving X":"Renaming X",card.Headline);
-        Assert.Equal(!rename?"Operation: Move (Dropbox)":"Operation: Rename (Dropbox)",card.Operation);
-        Assert.Equal((folder==null?"Item":folder.Value?"Folder":"File")+": "+oldPath+" -> "+target,card.Note);
-        Assert.Null(card.Contents); Assert.Equal("Reason: Changed on This PC",card.Reason);
+        Assert.Equal(!rename?"Moving 1 item":"Renaming 1 item",card.Headline);
+        Assert.Equal(!rename?"Move (Dropbox)":"Rename (Dropbox)",card.Operation);
+        Assert.Equal(note,card.Note);
+        Assert.Equal("Changed on This PC",card.Reason);
+        Assert.Equal(oldPath+" -> "+target+Environment.NewLine+card.Reason,card.Contents);
+    }
+
+    /// <summary>The tray shows only the title, so its title names the file.</summary>
+    [Fact]
+    public void The_tray_keeps_the_name_in_its_title() {
+        var pair=TestSupport.TestHost.Pair("a","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="run",Activity=new(K.Upload,ReadPath:"Folder/File.txt",ItemCount:12)};
+        using var tray=new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(null,new TestSupport.SynchronousDispatcher(),null,()=>{},_=>Task.CompletedTask,()=>{}, new RecordingDialogService(), new RecordingExternalActions());
+        tray.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[pair]),false,true);
+        Assert.Equal("Sync Shark - Uploading File.txt",tray.Tooltip);
     }
 
     /// <summary>Only a wait whose next try is still to come counts down.</summary>
@@ -114,21 +266,21 @@ public sealed class HomeCardsTests
         var folders=new PairActivityInfo(PairActivityKind.CreateFolder,WriteSide:Side.Local,ItemCount:2);
         var both=new PairActivityInfo(PairActivityKind.ReadBoth);
         HomeActivityCard Phone(PairActivityInfo a)=>HomeActivityCard.From(a,p,now,"Phone","phone");
-        Assert.Equal("Operation: Create folder (This PC)",HomeActivityCard.From(folders,p,now,ClientText.Format("ThisDevice","PC"),"PC").Operation);
-        Assert.Equal("Operation: Read (This PC and Dropbox)",HomeActivityCard.From(both,p,now,ClientText.Format("ThisDevice","PC"),"PC").Operation);
-        Assert.Equal("Contents: 2 folders in this request",Phone(folders).Contents);
-        Assert.Equal("Operation: Create folder (Phone)",Phone(folders).Operation);
-        Assert.Equal("Operation: Read (Phone and Dropbox)",Phone(both).Operation);
+        Assert.Equal("Create folder (This PC)",HomeActivityCard.From(folders,p,now,ClientText.Format("ThisDevice","PC"),"PC").Operation);
+        Assert.Equal("Read (This PC and Dropbox)",HomeActivityCard.From(both,p,now,ClientText.Format("ThisDevice","PC"),"PC").Operation);
+        Assert.Equal("Creating 2 folders",Phone(folders).Headline);
+        Assert.Equal("Create folder (Phone)",Phone(folders).Operation);
+        Assert.Equal("Read (Phone and Dropbox)",Phone(both).Operation);
         var counted=both with {ItemCount=5,DropboxPage=2};
         Assert.Equal("Checking phone and Dropbox changes",Phone(counted).Headline);
-        Assert.Equal("Contents: 5 items in this journal batch",Phone(counted).Contents);
-        Assert.Equal("Progress: 5 phone items seen; Dropbox page 2",Phone(counted with {RepairFolder=""}).ProgressText);
-        Assert.Equal("Comparing results for this pair",Phone(counted with {Kind=K.Compare,RepairFolder=""}).Headline);
-        Assert.Equal("Operation: Free space (Phone)",Phone(new(K.FreeSpace)).Operation);
-        Assert.Null(Phone(new(K.PlaceOnline)).Reason); Assert.Equal("Preparing sync",Phone(new(K.Starting)).Headline);
-        Assert.Equal("Moving items",Phone(new(K.Move,ItemCount:3)).Headline);
-        Assert.Equal("Item: Old",Phone(new(K.Move,ReadPath:"Old")).Note);
-        Assert.Equal("File: x",Phone(new(K.Delete,WritePath:"x") {IsFolder=false}).Note);
+        Assert.Equal("5 items in this journal batch; Dropbox page 2",Phone(counted).ProgressText);
+        Assert.Equal("Dropbox page 2",Phone(counted with {ItemCount=0}).ProgressText);
+        Assert.Equal("Free space (Phone)",Phone(new(K.FreeSpace)).Operation);
+        Assert.Null(Phone(new(K.PlaceOnline)).Reason);
+        Assert.Equal("Preparing sync",Phone(new(K.Starting)).Headline);
+        Assert.Equal("Moving 3 items",Phone(new(K.Move,ItemCount:3)).Headline);
+        Assert.Equal("Old",Phone(new(K.Move,ReadPath:"Old")).Note);
+        Assert.Equal("x",Phone(new(K.Delete,WritePath:"x") {IsFolder=false}).Note);
         Assert.Equal("Waiting for changes",Phone(new(K.WaitForObservations)).Headline);
     }
 
@@ -153,9 +305,13 @@ public sealed class HomeCardsTests
         const string reason="Cannot save Activity. Check the log drive and write access. Sync will retry.";
         Assert.Equal(reason,global::SyncShark.Core.Contracts.Text.Get(TextKey.WaitActivityWrite));
         var wait=new PairActivityInfo(K.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:reason);
-        Assert.Equal("Retry in 4 s; "+reason,HomeActivityCard.Summary(pair with {Activity=wait},now,"Phone","phone")?.ProgressText);
-        Assert.Equal("Reason: "+reason,HomeActivityCard.From(wait,pair,now,"Phone","phone").Reason);
-        Assert.Equal("Retry in 4 s",HomeActivityCard.Summary(pair with {Activity=wait with {WaitReason="private path"}},now,"Phone","phone")?.ProgressText);
+        // A wait of the whole pair says why; the notice of a single file has its reason.
+        foreach(var why in new[]{reason,"This PC cannot watch any more folders."}) {
+            var whole=HomeActivityCard.Summary(pair with {Activity=wait with {WaitReason=why}},now,"Phone","phone")!;
+            Assert.Equal(("Retrying in 4 s",why,why,null),(whole.ProgressText,whole.Reason,whole.Contents,whole.Note));
+        }
+        var single=HomeActivityCard.Summary(pair with {Activity=wait with {ReadPath="Folder/item.txt",IsFolder=false}},now,"Phone","phone")!;
+        Assert.Equal(("Retrying in 4 s",null,"item.txt"),(single.ProgressText,single.Reason,single.Note));
         foreach(var hidden in new[] { pair with {Running=false}, pair with {CurrentLog=null},
             pair with {Activity=null}, pair with {ProblemText="Unavailable"} })
             Assert.Null(HomeActivityCard.Summary(hidden,now,"Phone","phone"));
@@ -219,12 +375,12 @@ public sealed class HomeCardsTests
         Refresh(new(PairActivityKind.WaitForRetry,RetryAtUtc:due));
         Assert.True(home.CountdownEnabled);
         await home.Notices.Load; var sends=host.Sends; announcements=0;
-        home.UpdateActivity(due.AddSeconds(-2)); Assert.Equal("Retry in 2 s",home.Card?.ProgressText);
-        home.UpdateActivity(due.AddSeconds(-1)); Assert.Equal("Retry in 1 s",home.Card?.ProgressText);
+        home.UpdateActivity(due.AddSeconds(-2)); Assert.Equal("Retrying in 2 s",home.Card?.ProgressText);
+        home.UpdateActivity(due.AddSeconds(-1)); Assert.Equal("Retrying in 1 s",home.Card?.ProgressText);
         var headline=home.PairState; home.UpdateActivity(due); Assert.Null(home.Card?.ProgressText); Assert.Equal(headline,home.PairState); Assert.False(home.CountdownEnabled);
         Assert.Equal(sends,host.Sends); Assert.Equal(0,announcements);
         Refresh(new(PairActivityKind.WaitForRetry,RetryAtUtc:due.AddSeconds(2))); home.UpdateActivity(due);
-        Assert.Equal("Retry in 2 s",home.Card?.ProgressText);
+        Assert.Equal("Retrying in 2 s",home.Card?.ProgressText);
         Assert.True(home.CountdownEnabled);
         home.ShowActivity(false); Assert.Null(home.Card); Assert.False(home.CountdownEnabled);
         state.Pairs[id]=pair with {Activity=new(PairActivityKind.ReadFile,ReadPath:"Hidden.txt")}; home.RefreshActivity();
@@ -232,6 +388,203 @@ public sealed class HomeCardsTests
         home.ApplyStatus(new(new(ApiResult.Unavailable),null,[]),false); Assert.Null(home.Card); Assert.False(home.CountdownEnabled);
         Refresh(null); Assert.Null(home.Card);
     }
+
+    /// <summary>Home over running files whose status is told once: every later number can only come from a reading of the running rows.</summary>
+    private sealed class RunningFiles : IDisposable {
+        private readonly FakeHostState state=new();
+        private readonly ReleasedCommandHost host;
+        private readonly string[] ids;
+        private readonly List<PairActivitySlot.WorkingFile> files=[];
+        internal readonly HomeViewModel Home;
+        internal readonly List<string> Said=[];
+
+        internal RunningFiles(int capacity=10) {
+            host=ReleasedCommandHost.Sample(state);
+            state.Runs.Clear();
+            ids=[..host.Pairs.Take(2).Select(p=>p.Definition.Id)];
+            state.Pairs.Clear();
+            Home=new(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions()) {SelectedPairId=string.Empty,PreviewCapacity=capacity};
+            Home.PropertyChanged+=(_,e)=>{
+                if(e.PropertyName==nameof(Home.Operations)) Said.Add(Words());
+            };
+        }
+
+        internal PairActivitySlot.WorkingFile[] Pair(int index,K kind,int? told,params (Op Op,long Done)[] work) {
+            var id=ids[index];
+            var run=new FakeRunState("live-"+id,id,RunHistory.AutoSync,LogLine.Automatic,DateTimeOffset.UtcNow);
+            state.Runs.Add(run.RunId,run);
+            PairActivitySlot.Current.Value=run.Activity;
+            var begun=work.Select((item,number)=>{
+                var file=new PairActivitySlot.WorkingFile();
+                file.Start(item.Op,$"Folder/{number}.txt",total:item.Op==Op.DeleteLocal ? null : 1024);
+                file.Update(item.Done);
+                return file;
+            }).ToArray();
+            files.AddRange(begun);
+            state.Pairs[id]=TestSupport.TestHost.Pair(id,index==0 ? "Pair A" : "Pair B",@"C:\Pair","/Pair","account") with {CurrentLog=run.RunId,Activity=new(kind,WritePath:"Folder/0.txt",ItemCount:told,BytesTotal:1024)};
+            return begun;
+        }
+
+        internal bool Present {
+            get => host.Present;
+            set => host.Present=value;
+        }
+
+        internal string Words() => string.Join("; ",Home.Operations.Select(o=>o.Key+": "+o.Value.Headline).Order());
+
+        internal void Show() {
+            Home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),host.Pairs.ToArray()),false);
+            Home.ShowActivity(true);
+        }
+
+        /// <summary>Runs the step in the reading that first shows running rows, so that the next reading sees all of it.</summary>
+        internal void AfterFirstReading(Action step) {
+            bool done=false;
+            Home.PropertyChanged+=(_,e)=>{
+                if(done || e.PropertyName!=nameof(Home.Recent) || !Home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Any(row=>row.Line.IsWorking)) return;
+                done=true;
+                step();
+            };
+        }
+
+        internal async Task Says(string expected) {
+            await Until(()=>Words()==expected);
+            Assert.Equal(expected,Words());
+        }
+
+        internal async Task Until(Func<bool> reached) {
+            var told=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Look() {
+                if(reached()) told.TrySetResult();
+            }
+            Home.PropertyChanged+=(_,_)=>Look();
+            Look();
+            await Task.WhenAny(told.Task,Task.Delay(TimeSpan.FromSeconds(10)));
+        }
+
+        public void Dispose() {
+            Home.ShowActivity(false);
+            Home.StopHistory();
+            foreach(var file in files) file.Dispose();
+        }
+    }
+
+    /// <summary>Files that have moved before the first reading and then stand still are counted at that reading, for each pair in its own direction.</summary>
+    [Fact]
+    public async Task The_first_reading_counts_files_that_stand_still() {
+        using var running=new RunningFiles();
+        running.Pair(0,K.Download,null,(Op.Download,512),(Op.Download,512),(Op.Download,512),(Op.Download,0));
+        running.Pair(1,K.Upload,null,(Op.Upload,512),(Op.Upload,512));
+        running.Show();
+        await running.Says("Pair A: Downloading 4 files; Pair B: Uploading 2 files");
+    }
+
+    /// <summary>Even a tiny download can finish before its first progress reading. A deletion never counts.</summary>
+    [Theory, InlineData(false,3), InlineData(true,2)]
+    public async Task Downloads_count_from_the_start_until_they_end(bool ended,int expected) {
+        using var running=new RunningFiles();
+        var files=running.Pair(0,K.Download,null,(Op.Download,0),(Op.Download,0),(Op.Download,0),(Op.DeleteLocal,0));
+        if(ended) running.AfterFirstReading(files[0].Dispose);
+        running.Show();
+        await running.Says($"Pair A: Downloading {expected} files");
+    }
+
+    /// <summary>A pair that sends and receives at once counts the files of the direction it shows.</summary>
+    [Fact]
+    public async Task Up_and_down_in_one_pair_count_the_shown_direction() {
+        using var running=new RunningFiles();
+        running.Pair(0,K.Download,null,(Op.Download,512),(Op.Upload,512),(Op.Keep,512));
+        running.Show();
+        await running.Says("Pair A: Downloading 2 files");
+    }
+
+    /// <summary>A file that ends takes the number down although the oldest file stays as it is and the status still tells the old number.</summary>
+    [Fact]
+    public async Task A_file_that_ends_lowers_the_number() {
+        using var running=new RunningFiles();
+        var files=running.Pair(0,K.Download,3,(Op.Download,512),(Op.Download,512),(Op.Download,512));
+        running.AfterFirstReading(files[2].Dispose);
+        running.Show();
+        await running.Says("Pair A: Downloading 2 files");
+    }
+
+    /// <summary>Several files that were read whole in one reading change the card once.</summary>
+    [Fact]
+    public async Task One_reading_redraws_the_card_once() {
+        using var running=new RunningFiles();
+        var files=running.Pair(0,K.Upload,null,(Op.Upload,0),(Op.Upload,0),(Op.Upload,0),(Op.Upload,0));
+        running.AfterFirstReading(()=>{
+            running.Said.Clear();
+            foreach(var file in files.Take(2)) file.Update(1024);
+        });
+        running.Show();
+        await running.Says("Pair A: Uploading 2 files");
+        Assert.Equal(["Pair A: Uploading 4 files","Pair A: Uploading 2 files"],running.Said);
+    }
+
+    /// <summary>An incomplete list cannot lower the download count or change the upload count reported by status.</summary>
+    [Theory, InlineData(K.Download,Op.Download,2,ActivityFilter.FileChanges,3), InlineData(K.Download,Op.Download,10,ActivityFilter.Runs,3),
+        InlineData(K.Upload,Op.Upload,2,ActivityFilter.FileChanges,3), InlineData(K.Upload,Op.Upload,2,ActivityFilter.FileChanges,1)]
+    public async Task A_list_without_every_file_keeps_the_number_of_the_status(K kind,Op op,int capacity,string show,int told) {
+        using var running=new RunningFiles(capacity);
+        var expected=$"Pair A: {(kind==K.Upload ? "Uploading" : "Downloading")} {told} {(told==1 ? "file" : "files")}";
+        running.Pair(0,kind,told,(op,512),(op,512),(op,512));
+        running.Home.Show=show;
+        running.Show();
+        await running.Says(expected);
+        Assert.Equal(show==ActivityFilter.Runs ? 0 : capacity,running.Home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Count(row=>row.Line.IsWorking));
+        running.Home.UpdateActivity();
+        Assert.Equal(expected,running.Words());
+    }
+
+    /// <summary>While the running rows cannot be read the status number stands, and only a good reading counts the rows again.</summary>
+    [Fact]
+    public async Task A_failed_reading_leaves_the_number_of_the_status_until_a_good_one_counts_again() {
+        using var running=new RunningFiles();
+        running.Pair(0,K.Download,3,(Op.Download,512));
+        running.Show();
+        await running.Says("Pair A: Downloading 1 file");
+        running.Present=false;
+        await running.Says("Pair A: Downloading 3 files");
+        running.Home.Reload();
+        await running.Until(()=>running.Home.ErrorMessage!=null);
+        Assert.NotNull(running.Home.ErrorMessage);
+        running.Home.UpdateActivity();
+        Assert.Equal("Pair A: Downloading 3 files",running.Words());
+        // The same rows as before the failure.
+        running.Present=true;
+        running.Home.Reload();
+        await running.Says("Pair A: Downloading 1 file");
+        Assert.Null(running.Home.ErrorMessage);
+    }
+
+    private static async Task<string> UploadSays(int told,int ended,params long[] done) {
+        using var running=new RunningFiles();
+        var files=running.Pair(0,K.Upload,told,done.Select(bytes=>(Op.Upload,bytes)).ToArray());
+        long[] Rows()=>running.Home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Where(row=>row.Line.IsWorking).Select(row=>row.Line.Sequence).ToArray();
+        running.Show();
+        await running.Until(()=>Rows().Length==done.Length);
+        Assert.Equal(done.Length,Rows().Length);
+        if(ended>=0) {
+            files[ended].Dispose();
+            await running.Until(()=>Rows().Length==done.Length-1);
+            Assert.Equal(done.Length-1,Rows().Length);
+            Assert.DoesNotContain(files[ended].Sequence,Rows());
+        }
+        running.Home.UpdateActivity();
+        return running.Words();
+    }
+
+    /// <summary>An upload counts the files whose bytes are not all read yet; when all are read, the number of the status stands until they are saved.</summary>
+    [Theory, InlineData(4,"4 files",new long[]{0,0,0,0}), InlineData(4,"4 files",new long[]{512,0,0,0}), InlineData(2,"3 files",new long[]{512,512,512}),
+     InlineData(4,"1 file",new long[]{1024,1024,1024,512}), InlineData(5,"2 files",new long[]{1024,1024,1024,512,512}), InlineData(4,"4 files",new long[]{1024,1024,1024,1024})]
+    public async Task An_upload_counts_the_files_that_are_not_read_whole(int told,string expected,long[] done) =>
+        Assert.Equal("Pair A: Uploading "+expected,await UploadSays(told,-1,done));
+
+    /// <summary>A file of an upload that ends lowers the number of files the card shows.</summary>
+    [Fact]
+    public async Task A_file_of_an_upload_that_ends_lowers_the_number() =>
+        Assert.Equal("Pair A: Uploading 3 files",await UploadSays(4,3,512,512,512,512));
 
     /// <summary>All pairs shows both operations while preserving command targets and suppressing unchanged notifications.</summary>
     [Fact]
@@ -259,6 +612,45 @@ public sealed class HomeCardsTests
         host.Set(a,b with {Activity=new(PairActivityKind.Download,WritePath:"Three.txt",PlannedChanges:2)}); home.Refresh(); Assert.Equal("Pair B: Downloading 1 file",heard);
         host.Set(a,b with {Activity=null,CurrentLog=null,Running=false}); home.Refresh(); Assert.Contains("Pair B:",heard); Assert.Single(home.Operations);
         home.SelectedPairId="a"; Assert.Equal("Reading 1 file",home.PairState); home.ShowActivity(false);
+    }
+
+    /// <summary>All pairs lists the pairs at work first, then the paused, the held and the failed ones, and no pair at rest.</summary>
+    [Fact]
+    public void All_lists_working_then_paused_held_and_failed_pairs() {
+        var end=DateTime.Today.AddDays(2).AddHours(9);
+        var today=DateTime.Today.AddHours(23);
+        PairInfo Pair(string name)=>TestSupport.TestHost.Pair(name,name,@"C:\"+name,"/"+name,"account") with {CurrentLog="log",Notices=0};
+        PairInfo Paused(string name,DateTime? until) {
+            var pair=Pair(name);
+            return pair with {Running=false,Definition=pair.Definition with {Rules=pair.Definition.Rules with {Paused=true,ResumeAt=until}}};
+        }
+        var pairs=new[]{
+            Pair("Failed") with {Running=false,ProblemText="Folder missing"},
+            Pair("Held") with {Running=false,HoldReason="Waiting for the network"},
+            Pair("Rest") with {Activity=new(K.Idle)},
+            Paused("Full",DateTime.Today) with {Phase=nameof(PairPhase.DiskFull)}, Paused("Paused",null), Paused("Today",today), Paused("Later",end),
+            Pair("Waiting") with {Activity=new(K.WaitForRetry,WaitReason:"Unreadable")},
+            Pair("Working") with {Activity=new(K.ReadFile,ReadPath:"One.txt")} };
+        var host=new TestSupport.StatusPairsHost(new(pairs));
+        host.Set(pairs);
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions());
+        home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),pairs),false);
+        home.ShowActivity(true);
+        Assert.Equal(new[]{
+            ("Waiting","Waiting to retry","Unreadable"), ("Working","Reading 1 file",null),
+            ("Paused","Paused",null), ("Today",$"Paused, until {today.ToShortTimeString()}",null), ("Later",$"Paused, until {end.ToShortDateString()} {end.ToShortTimeString()}",null),
+            ("Held","Waiting for the network",null), ("Failed","Needs attention","Folder missing"), ("Full","Waiting for disk space",null) },
+            home.Operations.Select(o=>(o.Key,o.Value.Headline,o.Value.Reason)));
+        home.SelectedPairId="Later";
+        Assert.Equal($"Paused, until {end.ToShortDateString()} {end.ToShortTimeString()}",home.PairState);
+        Assert.Empty(home.Operations);
+        var until=home.PairState;
+        host.Set(pairs.Select(p=>p with {Notices=2}).ToArray());
+        home.Refresh();
+        Assert.Equal("Notices; "+until,home.PairState);
+        home.SelectedPairId="Paused";
+        Assert.Equal("Notices",home.PairState);
+        home.ShowActivity(false);
     }
 
     /// <summary>The notice preview must not issue requests for the previously selected pair.</summary>

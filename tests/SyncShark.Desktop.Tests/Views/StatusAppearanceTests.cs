@@ -40,7 +40,7 @@ public sealed partial class ReviewRegressionTests
     public void Tray_home_and_fins_agree(TrayState state,string colour,string badge) => wpf.Run(app => {
         var key=nameof(StatusIconStyle); var prior=app.Resources[key];
         try { WithView(new HomeView { DataContext=StatusHome(state) }, view => {
-            var headline=(TextBlock)view.FindName("LiveHeadline"); var mark=(ContentPresenter)((DockPanel)((StackPanel)headline.Parent).Parent).Children[0];
+            var headline=(TextBlock)view.FindName("LiveHeadline"); var mark=(ContentPresenter)((DockPanel)((StackPanel)((DockPanel)headline.Parent).Parent).Parent).Children[0];
             Assert.Equal(state,mark.Content); Assert.Same(app.FindResource("StatusMark"),mark.ContentTemplate);
             var fin=(System.Windows.Shapes.Path)mark.ContentTemplate.FindName("Fin",mark);
             var symbol=(CommandGlyph)mark.ContentTemplate.FindName("Symbol",mark);

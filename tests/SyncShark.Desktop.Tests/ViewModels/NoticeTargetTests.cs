@@ -300,7 +300,7 @@ public class NoticeTargetTests
         await vm.Load; vm.ApplyPairs(true); await vm.Load;
         Assert.Equal(["a/0","a/2"],Paths(vm)); Assert.Single(host.Batches);
         Assert.Single(host.Sent.OfType<ItemList>(),q => q.Group != null);
-        Assert.Contains("last batch may have been saved",vm.ActionText); Assert.DoesNotContain("0 notices ignored",vm.ActionText);
+        Assert.Contains("last changes may have been saved",vm.ActionText); Assert.DoesNotContain("0 notices ignored",vm.ActionText);
     }
 
     /// <summary>The first refusal ends the entire click, not just a group.</summary>
@@ -320,7 +320,7 @@ public class NoticeTargetTests
         host.Batch = q => Task.FromResult<ApiResult?>(q.After == null ? null : new(status,Reason:reason));
         await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(1,host.Bindings); Assert.Equal(2,host.Batches.Count); Assert.Equal(["a/1","a/2"],host.Targets);
-        Assert.Equal($"2 notices ignored. You can find them under Filters, Show, Ignored notices. · No further batches were sent: {expected} · 3 current notices",vm.ActionText);
+        Assert.Equal($"2 notices ignored. You can find them under Filters, Show, Ignored notices. · Stopped before sending the rest: {expected} · 3 current notices",vm.ActionText);
     }
 
     /// <summary>A hidden page waits for navigation; a null Home count never becomes a synthetic zero.</summary>
@@ -348,7 +348,7 @@ public class NoticeTargetTests
             new NoticeActionResult(new Dictionary<string,long> { [NoticeActionResult.Done] = 2 },null,q.After)));
         await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(2,host.Batches.Count); Assert.StartsWith("2 queued for retry",vm.ActionText);
-        Assert.Contains("last batch may have been saved",vm.ActionText);
+        Assert.Contains("last changes may have been saved",vm.ActionText);
     }
 
     /// <summary>Next page and Retry leave one line each; a read by the page leaves none.</summary>

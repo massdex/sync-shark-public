@@ -77,9 +77,16 @@ public interface ILocalFiles
     /// <summary>Trims expired entries and returns names of entries still present in accessible private bins.</summary>
     Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct);
 
+    /// <summary>Permanently removes the entries older than the one that reaches this many bytes, counted from the newest over all accessible private bins together,
+    /// and returns the names it removed. That entry stays, so the newest always does.</summary>
+    Task<IReadOnlySet<string>> LimitBinAsync(IEnumerable<string> pairRoots, long bytes, CancellationToken ct);
+
     /// <summary>Without a list, removes nothing and returns the complete entries each accessible private bin holds when it is read. Given that list,
     /// permanently removes exactly those entries and returns the names it removed. Null if unsupported.</summary>
     Func<IEnumerable<string>, IReadOnlySet<string>?, CancellationToken, Task<IReadOnlySet<string>>>? EmptyBin { get; }
+
+    /// <summary>Gets each size that goes into a private bin, and each that leaves it as a negative number.</summary>
+    Action<long>? BinMoved { set { } }
 
     /// <summary>Logical bytes in accessible private bins, without removing anything.</summary>
     Task<long> BinSizeAsync(IEnumerable<string> pairRoots, CancellationToken ct);

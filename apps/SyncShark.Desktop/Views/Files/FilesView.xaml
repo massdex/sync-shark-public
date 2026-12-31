@@ -20,11 +20,21 @@
  </UserControl.Resources>
  <DockPanel Margin="{StaticResource FilesMargin}">
   <s:PageHeader DockPanel.Dock="Top" x:Name="Header" Title="{t:Text Key=FilesTab}" StatusText="{Binding Status}" SearchLabel="{Binding SearchLabel}" SearchCommand="{Binding SubmitSearch}" FilterTemplate="{StaticResource FilesFilter}" FilterActive="{Binding FilterActive}"><s:PageHeader.Actions><StackPanel Orientation="Horizontal">
-    <Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=FilesUpload}" Command="{Binding UploadPicker}"><p:CommandGlyph IconName="FilterUpload"/></Button><Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=FilesUploadFolder}" Command="{Binding UploadFolder}"><p:CommandGlyph IconName="folder"/></Button>
+    <Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=FilesUpload}" Command="{Binding UploadPicker}"><p:CommandGlyph IconName="uploadFile"/></Button>
+    <Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=FilesUploadFolder}" Command="{Binding UploadFolder}"><p:CommandGlyph IconName="uploadFolder"/></Button>
+    <Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=NewFolderAction}" Click="OpenFolderEditor" Visibility="{Binding CanCreate,Converter={StaticResource BooleanToVisibilityConverter}}"><p:CommandGlyph IconName="newFolder"/></Button>
     <Button Style="{StaticResource IconButton}" Command="{Binding Back}" ToolTip="{Binding BackTip}"><p:CommandGlyph IconName="back"/></Button><Button Style="{StaticResource IconButton}" Command="{Binding Forward}" ToolTip="{Binding ForwardTip}"><p:CommandGlyph IconName="next"/></Button>
     <Button Command="{Binding ToggleView}" Style="{StaticResource FilesViewAction}"><p:CommandGlyph><p:CommandGlyph.Style><Style TargetType="p:CommandGlyph"><Setter Property="IconName" Value="grid"/><Style.Triggers><DataTrigger Binding="{Binding Grid}" Value="True"><Setter Property="IconName" Value="compactRows"/></DataTrigger></Style.Triggers></Style></p:CommandGlyph.Style></p:CommandGlyph></Button>
   </StackPanel></s:PageHeader.Actions></s:PageHeader>
-  <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Visibility="{Binding CanCreate,Converter={StaticResource BooleanToVisibilityConverter}}"><Label Target="{Binding ElementName=ChildNameBox}" Content="{t:Text Key=FolderName}"/><TextBox x:Name="ChildNameBox" MinWidth="{StaticResource ChildNameMinWidth}" Text="{Binding ChildName,UpdateSourceTrigger=PropertyChanged}"/><Button Style="{StaticResource LinkButton}" Command="{Binding NewFolder}" Content="{t:Text Key=NewFolderAction}"/></StackPanel>
+  <Popup x:Name="FolderEditor" Placement="Bottom" StaysOpen="False">
+   <Border Style="{StaticResource PopupFrame}" PreviewKeyDown="FolderKeys">
+    <StackPanel Orientation="Horizontal">
+     <Label Target="{Binding ElementName=ChildNameBox}" Content="{t:Text Key=FolderName}"/>
+     <TextBox x:Name="ChildNameBox" MinWidth="{StaticResource ChildNameMinWidth}" Text="{Binding ChildName,UpdateSourceTrigger=PropertyChanged}"/>
+     <Button Style="{StaticResource LinkButton}" Command="{Binding NewFolder}" Click="CloseFolderEditor" Content="{t:Text Key=NewFolderAction}"/>
+    </StackPanel>
+   </Border>
+  </Popup>
   <StackPanel DockPanel.Dock="Top" Margin="{StaticResource BreadcrumbMargin}"><TextBlock Text="{Binding SearchCaption}" Visibility="{Binding Searching,Converter={StaticResource BooleanToVisibilityConverter}}"/><Border Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Divider}" BorderThickness="{StaticResource ControlBorder}" CornerRadius="{StaticResource BreadcrumbRadius}" Padding="{StaticResource BreadcrumbPadding}"><DockPanel><Button DockPanel.Dock="Left" Command="{Binding Go}" CommandParameter="{Binding AccountsRoot}" ToolTip="{t:Text Key=AllAccounts}" Style="{StaticResource IconButton}"><p:CommandGlyph IconName="cloud"/></Button><ItemsControl x:Name="Breadcrumb" ItemsSource="{Binding Crumbs}" SizeChanged="CrumbSize">
  <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
  <ItemsControl.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal" Loaded="PathRealized"><p:CommandGlyph IconName="next" Width="{StaticResource BreadcrumbArrowSize}" Height="{StaticResource BreadcrumbArrowSize}"/><Button Style="{StaticResource PathSegment}" Content="{Binding Title}" Command="{Binding DataContext.Go,RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding Location}"/><ContentControl Tag="{StaticResource PathOverflow}" Visibility="Collapsed"/></StackPanel></DataTemplate></ItemsControl.ItemTemplate>

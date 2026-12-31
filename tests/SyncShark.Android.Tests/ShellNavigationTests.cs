@@ -34,7 +34,7 @@ internal static class ShellNavigationTests
         Check.Require(Text.All[TextKey.InfoNewestRemoteWon]=="The newer Dropbox version was used. The previous phone version is in the bin, unless it was online-only.", "Incorrect Android platform template");
         Check.Require(Text.Get(TextKey.ReadLocalFailed,(TextArg.Path,"{0}"),(TextArg.Message,"{1}"))=="Could not read {0} on this phone. {1}", "Argument braces were reinterpreted");
         Check.Require(Text.Get(TextKey.FailNameForbidden)=="Android cannot use this name. Rename it to sync it." &&
-            Text.Get(TextKey.FailNameForbiddenRenamed,(TextArg.Path,"a/x:.txt"))=="Renamed in Dropbox to a/x:.txt, a name Android cannot use. The phone copy keeps its old name until the name is fixed in Dropbox.",
+            Text.Get(TextKey.FailNameForbiddenRenamed,(TextArg.Path,"a/x:.txt"))=="The new Dropbox name, a/x:.txt, isn't valid on Android. The phone copy keeps its old name until you fix the name in Dropbox.",
             "A name-refusal text did not name Android");
         runner.RunOnMainSync(() => FoundationTests.Rows(main));
         runner.RunOnMainSync(() => ActivityIconTests.Run(main));
@@ -59,7 +59,7 @@ internal static class ShellNavigationTests
         await DirtyEditor(runner,main);
         await RunBack(runner,main);
         await OlderDay(runner,main);
-        await BinSize(runner,main);
+        await SettingsBinTests.Run(runner,main);
         await PauseAll(runner,main);
         await Theme(runner,main);
     }
@@ -188,7 +188,7 @@ internal static class ShellNavigationTests
         sheet.Dispose();
     }
     // The page of this screen: a second one would share its history and cancel the read that it waits for.
-    private static HistoryPage History(Main main)=>(HistoryPage)typeof(Main).GetField("history",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(main)!;
+    internal static HistoryPage History(Main main)=>(HistoryPage)typeof(Main).GetField("history",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(main)!;
     private static async Task TargetedFilters(Instrumentation runner,Main main)
     {
         await StartAt(runner,main,Resource.Id.tab_activity);
@@ -984,22 +984,6 @@ internal static class ShellNavigationTests
     }
     // The row of a settings card with this title.
     private static View? Setting(Main main,string title)=>UiWait.Tree(main.Page).FirstOrDefault(v=>v.Clickable && v.FindViewById<TextView>(Resource.Id.row_title)?.Text==title);
-    /// <summary>Settings measures the bin when the user asks and not before: a page that measures as it opens has asked before the tap, and a row that does nothing never shows the size.</summary>
-    private static async Task BinSize(Instrumentation runner,Main main)
-    {
-        var measure=Main.BinSize; int reads=0; var see=ClientText.Get(ClientKey.SeeBinSize);
-        string? Size()=>Setting(main,see)?.FindViewById<TextView>(Resource.Id.row_detail)!.Text;
-        try {
-            runner.RunOnMainSync(()=>{
-                Main.BinSize=_=>Task.FromResult((long)Interlocked.Increment(ref reads));
-                main.Navigation.SelectedItemId=Resource.Id.tab_settings;
-            });
-            UiWait.Rest(runner);
-            runner.RunOnMainSync(()=>Check.Require(reads==0 && string.IsNullOrEmpty(Size()) && Setting(main,see)!.PerformClick(),"Settings measured the bin before it was asked: "+reads));
-            await UiWait.Rendered(runner,main,()=>Size()==ClientText.Format(ClientKey.BinBytes,ClientText.FormatSize(1)),"the size of the bin after the tap");
-            Check.Require(reads==1,"One tap measured the bin "+reads+" times");
-        } finally { runner.RunOnMainSync(()=>{ Main.BinSize=measure; main.Navigation.SelectedItemId=Resource.Id.tab_home; }); }
-    }
     /// <summary>Settings pauses all pairs with each end that the tray of Windows offers, and resumes them once all are paused. Red when a choice names one pair, sends another end or more than one request.</summary>
     private static async Task PauseAll(Instrumentation runner,Main main)
     {

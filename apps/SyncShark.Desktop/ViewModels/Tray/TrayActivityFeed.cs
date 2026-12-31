@@ -132,7 +132,7 @@ internal sealed class TrayActivityFeed : IDisposable
         if (commands == null || Reopened()) return;
         _ = ActivityProgress.FollowProgress(ref sampling, reads.Token, () => {
             var now = input();
-            return (now == null ? null : opened, now?.Pairs ?? [], take, now?.Viewport.First ?? 0, now?.Viewport.Count ?? 0, display, null, moreWork);
+            return (now == null ? null : opened, now?.Pairs ?? [], take, now?.Viewport.First ?? 0, now?.Viewport.Count ?? 0, samplingFailed ? null : display, null, moreWork);
         }, commands.Call, (work, _, more) => {
             samplingFailed = false;
             moreWork = more;

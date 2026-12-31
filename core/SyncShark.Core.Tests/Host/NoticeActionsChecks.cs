@@ -43,18 +43,26 @@ internal static class NoticeActionsChecks
             new($"{nameof(UnboundRefusal)} {longPath}", () => UnboundRefusal(longPath)),
             new($"{nameof(StaleConfirmation)} {longPath}", () => StaleConfirmation(longPath)),
             new($"{nameof(DeletedFileSettles)} {longPath}", () => DeletedFileSettles(longPath)),
-            new($"{nameof(KeptVersion)} {longPath}", () => KeptVersion(longPath)) }),
+            new($"{nameof(KeptVersion)} {longPath}", () => KeptVersion(longPath, false)),
+            new($"{nameof(KeptVersion)} pending {(longPath ? "folder" : "pair")}", () => KeptVersion(longPath, true)) }),
+        .. from differs in Enum.GetValues<FirstRunPolicy>()
+           from oneSide in Enum.GetValues<OneSidePolicy>()
+           where FirstSyncRange.Refusal(differs, oneSide) == null && (differs, oneSide) != (FirstRunPolicy.LocalWins, OneSidePolicy.MatchExactly)
+           from folder in new[] { false, true }
+           select new Check($"{nameof(KeptVersion)} pending {differs} {oneSide} {(folder ? "folder" : "pair")}", () => KeptVersion(folder, true, differs, oneSide)),
         .. from side in Enum.GetValues<Side>() from scan in new[] { false, true }
            select new Check($"{nameof(AnotherReasonIsShown)}, {side}, {(scan ? "scan" : "page")}", () => AnotherReasonIsShown(side, scan)),
         new(nameof(MergeReadsItsRange), MergeReadsItsRange),
         ..from scan in new[] { false, true } select new Check($"{nameof(ReasonChangesOnThePc)} in a {(scan ? "scan" : "page")}", () => ReasonChangesOnThePc(scan)),
+        ..from scan in new[] { false, true } select new Check($"{nameof(FolderWithoutWatch)} in a {(scan ? "scan" : "page")}", () => FolderWithoutWatch(scan)),
         new(nameof(KeptVersionsAreOneReason), KeptVersionsAreOneReason),
         new(nameof(SavedByAnOlderVersion), SavedByAnOlderVersion),
         new(nameof(BatchRetryWakes), BatchRetryWakes),
         new(nameof(DriveNotices), DriveNotices),
+        new(nameof(DriveNameGroup), DriveNameGroup),
         new(nameof(DriveNames), DriveNames)]);
 
-    private const string SharedName = "Another item in Google Drive has the same name. They wait until one is renamed.";
+    private const string SharedName = "Several items in this Google Drive folder have the same name. They won't sync until their names are different.";
 
     // What waits for Drive or for a rename there offers no Retry, on its row, in its group and to a call for every notice.
     private static async Task DriveNotices()
@@ -63,13 +71,17 @@ internal static class NoticeActionsChecks
         await using var f = new HostContractChecks.Fixture(cloud => probe = new(cloud)); await f.Start();
         var id = (await f.AddPaused("Drive")).Id; var db = f.Host.Store!; var api = new HostApi(f.Host, f.Commands);
         const string unsupported = nameof(TextKey.FailDriveUnsupported), refused = nameof(TextKey.FailDriveReadOnly), names = nameof(TextKey.FailNameForbidden);
-        await NoticeRenameChecks.Seed(db, (await f.Host.Pair(id, default)), [("doc", unsupported, false), ("new", refused, false), ("twin", names + "\ttwin", false), ("a?b", names, false)]);
+        var other = await f.Host.Pair(id, default);
+        var drive = other with { Id = "drive", Name = "Drive names", Provider = PairDef.GoogleDrive, LocalRoot = f.Folder.CreateSubdirectory("Drive names").FullName, Roots = null };
+        await db.Pairs.AddAsync(drive, default);
+        await NoticeRenameChecks.Seed(db, other, [("doc", unsupported, false), ("new", refused, false)]);
+        await NoticeRenameChecks.Seed(db, drive, [("doc", unsupported, false), ("new", refused, false), ("twin", names + "\ttwin", false), ("a?b", names, false)]);
         async Task<ItemInfo[]> List(ItemList input) => [.. ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", input)).Items];
-        var all = new ItemList(id, ItemList.Notices);
+        var all = new ItemList(drive.Id, ItemList.Notices);
         var rows = (await List(all)).ToDictionary(r => r.Path!);
         foreach (var path in new[] { "doc", "new", "twin" })
             Check.Require(rows[path].Actions!.SequenceEqual([NoticeOffer.Ignore, NoticeOffer.Mute]), $"{path} offers {string.Join(", ", rows[path].Actions!)}");
-        Check.Require(rows["twin"].Text == SharedName && rows["a?b"].Text == Text.Get(TextKey.FailNameForbidden) && rows["a?b"].Actions!.Contains(NoticeOffer.Rename), "Wrong words or actions for a name: " + rows["twin"].Text);
+        Check.Require(rows["twin"].Text == SharedName && rows["a?b"].Text == Text.Get(TextKey.FailNameForbidden) && rows["a?b"].Actions!.SequenceEqual([NoticeOffer.Ignore, NoticeOffer.Mute]), "Wrong words or actions for a name: " + rows["twin"].Text);
         foreach (var reason in new[] { unsupported, refused })
         {
             var group = all with { GroupBy = ItemList.ByReason, Group = reason };
@@ -96,6 +108,59 @@ internal static class NoticeActionsChecks
         await probe!.BeforeFirstTurn(f, id, async () => { await f.Call(1, "retry-all", "--pair", id, "--confirm"); return true; }, started: true);
     }
 
+    // A Drive pair cannot rename even a single refused name and, of two waiting versions, offers none of this PC. Listing the group needs no second read to look for twins.
+    private static Task DriveNameGroup()
+    {
+        var looks = 0;
+        var look = Sql.Get(SqlKey.NoticeReasonPage).Split('$')[0];
+        return Harness.SqlTrace.TraceOpened(sql =>
+        {
+            if (sql.StartsWith(look, StringComparison.Ordinal)) Interlocked.Increment(ref looks);
+        }, async () =>
+        {
+            const string names = nameof(TextKey.FailNameForbidden);
+            await using var f = new HostContractChecks.Fixture();
+            await f.Start();
+            var other = await f.Host.Pair((await f.AddPaused("Other")).Id, default);
+            var db = f.Host.Store!;
+            var api = new HostApi(f.Host, f.Commands);
+            var drive = other with { Id = "drive", Name = "Drive", Provider = PairDef.GoogleDrive, LocalRoot = f.Folder.CreateSubdirectory("Drive").FullName, Roots = null };
+            await db.Pairs.AddAsync(drive, default);
+            foreach (var pair in new[] { other, drive }) await NoticeRenameChecks.Seed(db, pair, [("twin", names + "\ttwin", false), ("a?b", names, false), ("waiting.txt", nameof(TextKey.FailChooseVersion), false), ("kept.txt", nameof(TextKey.InfoNewestRemoteWon) + "\tone", false)]);
+            async Task<(string[] Actions, int Looks)> Group(PairDef pair, string view = ItemList.Notices)
+            {
+                var before = Volatile.Read(ref looks);
+                var page = ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", new ItemList(pair.Id, view, GroupBy: ItemList.ByReason)));
+                return (page.Items.Single(g => g.Code == names).Actions!, Volatile.Read(ref looks) - before);
+            }
+            var plain = await Group(other);
+            var mixed = await Group(drive);
+            Check.Require(plain.Actions.Contains(NoticeOffer.Rename), "The names of a Dropbox pair offer less than before");
+            Check.Require(mixed.Actions.SequenceEqual([NoticeOffer.Ignore]), "The names of a Drive pair offer as a group: " + string.Join(", ", mixed.Actions));
+            var all = new ItemList(drive.Id, ItemList.Notices);
+            var rows = ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", all)).Items;
+            var parts = ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", all with { GroupBy = ItemList.ByCharacter })).Items;
+            var driveActions = new Dictionary<string, string[]>
+            {
+                ["twin"] = [NoticeOffer.Ignore, NoticeOffer.Mute],
+                ["a?b"] = [NoticeOffer.Ignore, NoticeOffer.Mute],
+                ["waiting.txt"] = [NoticeOffer.ChooseDropbox, NoticeOffer.Ignore, NoticeOffer.Mute],
+                ["kept.txt"] = [NoticeOffer.UseThisVersion, NoticeOffer.Ignore, NoticeOffer.Mute]
+            };
+            Check.Require(rows.Count == driveActions.Count && rows.All(row => driveActions.TryGetValue(row.Path!, out var actions) && row.Actions!.SequenceEqual(actions)) &&
+                parts.Single(group => group.Code == "?").Actions is ["ignore"], "A Drive notice offers an action Drive cannot take: " + string.Join("; ", rows.Select(row => row.Path + "=" + string.Join(",", row.Actions!))));
+            var dropboxRows = ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", new ItemList(other.Id, ItemList.Notices))).Items.ToDictionary(row => row.Path!);
+            Check.Require(dropboxRows["waiting.txt"].Actions!.SequenceEqual([NoticeOffer.ChooseDevice, NoticeOffer.ChooseDropbox, NoticeOffer.Ignore, NoticeOffer.Mute]) &&
+                dropboxRows["kept.txt"].Actions!.SequenceEqual([NoticeOffer.UseThisVersion, NoticeOffer.Ignore, NoticeOffer.Mute]), "A Dropbox pair lost a version action: " + string.Join(", ", dropboxRows["waiting.txt"].Actions!) + " / " + string.Join(", ", dropboxRows["kept.txt"].Actions!));
+            Check.Require(mixed.Looks == plain.Looks, $"The Drive group took {mixed.Looks} looks, the other {plain.Looks}");
+            Check.Require(await db.Pairs.IgnoreAsync(drive.Id, "twin", default), "Setup: the shared name was not ignored");
+            Check.Require((await Group(drive)).Actions.SequenceEqual([NoticeOffer.Ignore]), "A single Drive name offers a Dropbox action");
+            Check.Require(await db.Pairs.IgnoreAsync(other.Id, "twin", default), "Setup: the other name was not ignored");
+            var hidden = await Group(drive, ItemList.Ignored);
+            Check.Require(hidden.Actions.SequenceEqual([NoticeOffer.Restore]) && hidden.Looks == (await Group(other, ItemList.Ignored)).Looks, $"The hidden Drive group offers {string.Join(", ", hidden.Actions)} after {hidden.Looks} looks");
+        });
+    }
+
     private static Task DriveNames()
     {
         var drive = Dropbox.DriveProviderChecks.Pair(); const string names = nameof(TextKey.FailNameForbidden);
@@ -104,6 +169,22 @@ internal static class NoticeActionsChecks
         foreach (var (path, argument) in new[] { ("F/" + spelled, (string?)null), ("F/old", "F/" + spelled) })
             Check.Require(Render.Reason(drive, names, path, argument) == expected, "A Drive name is shown as " + Render.Reason(drive, names, path, argument));
         var pair = drive with { Provider = "Dropbox", ConnectionId = "" };
+        var words = new[] {
+            (TextKey.InfoNewestRemoteWon, "The newer Google Drive version was used. The previous PC version is in the private recovery bin, unless it was online-only.",
+                "The newer Dropbox version was used. The previous PC version is in the private recovery bin, unless it was online-only."),
+            (TextKey.InfoTieRemoteWon, "Google Drive's version was kept. We couldn't tell which was newer. This PC's version is in Sync Shark's bin for a limited time, unless it was online-only.",
+                "Dropbox's version was kept. We couldn't tell which was newer. This PC's version is in Sync Shark's bin for a limited time, unless it was online-only."),
+            (TextKey.InfoAppearedOnPc, "A/{1} is on this PC while the item is set to Only in Google Drive. Sync Shark is not syncing it.",
+                "A/{1} is on this PC while the item is set to Only in Dropbox. Sync Shark is not syncing it."),
+            (TextKey.InfoAppearedInDropbox, "A/{1} is also in Google Drive. The item is set to Only on this PC, so Sync Shark is not syncing it.",
+                "A/{1} is in Dropbox while the item is set to Only on this PC. Sync Shark is not syncing it."),
+            (TextKey.FailChooseVersion, "Sync Shark couldn't compare this file's versions when you turned its folder back on. Both stay until you choose one. If you use Google Drive's version, the one on this PC goes to Sync Shark's bin. Nothing is changed in Google Drive.",
+                "Sync Shark couldn't compare this file's versions when you turned its folder back on. Both stay until you choose one, even if you edit them. Deleting one can delete both. The replaced version is kept temporarily in Sync Shark's bin or Dropbox history.") };
+        foreach (var (owner, google) in new[] { (pair, false), (drive, true) })
+        {
+            var wrong = words.Where(row => Render.Reason(owner, row.Item1.ToString(), "A/{1}") != (google ? row.Item2 : row.Item3));
+            Check.Require(!wrong.Any(), owner.Provider + ": " + string.Join(", ", wrong.Select(row => row.Item1)));
+        }
         Check.Require(Render.Reason(pair, names, "F/" + spelled) == Text.Get(TextKey.FailNameForbidden) &&
             Render.Reason(pair, names, "old", "a:") == Text.Get(TextKey.FailNameForbiddenRenamed, (TextArg.Path, "a:")), "A Dropbox name notice changed its words");
         return Task.CompletedTask;
@@ -144,6 +225,60 @@ internal static class NoticeActionsChecks
         Check.Require((await Visible(First)).Length == 0 && Row("Link").LastError == detail, "The same reason showed an ignored notice again");
         Check.Require((await Visible(Unread)).SequenceEqual(["Link", "Plan"]) && Row("Plan").LastError == refused && Row("Link").LastError == refused,
             "A new reason on the PC stayed ignored, or the same reason or a mute ended");
+    }
+
+    // Only the words of an unread folder's one notice say that no watch is left for it: that cause comes and goes without a try, and an ignored notice stays ignored.
+    private static async Task FolderWithoutWatch(bool scan)
+    {
+        const string shown = "Shown", hidden = "Hidden", bare = nameof(TextKey.FailLocalUnreadable);
+        string[] both = [shown, hidden];
+        await using var f = await Loop.SyncedPair.Synced(shown + "/", hidden + "/");
+        async Task Observe(Func<string, LocalSeen> seen)
+        {
+            if (!scan) { await f.Observe([.. both.Select(seen)]); return; }
+            await using var repair = await f.db.Observed.OpenRepairAsync(f.pair.Id, false, null, default);
+            await repair.AddLocalAsync([.. both.Select(seen)], default);
+            await repair.MergeAsync(true, false, default);
+        }
+        Func<string, LocalSeen> Unread(TextKey? why) => path => new(path, LocalFacts.Unread(true, why, f.Seen(path).Facts!.FileId));
+        async Task<Notice> Visible()
+        {
+            var notices = await f.db.Notices.NoticesAsync(f.pair.Id, default).ToArrayAsync();
+            Check.Require(notices is [{ Path: shown, Error: bare }], "Not the one notice that was left: " + string.Join(", ", notices.Select(n => n.Path + " " + n.Error)));
+            return notices[0];
+        }
+        // The last try left a wait that does not end by itself here.
+        Task Wait(string[] paths, string? note = null) => f.db.Base.RecordAsync(f.pair.Id, [.. paths.Select(path => f.Row(path)!).Select(row => new Recorded(row, RecordKind.Failed, row.Local, row.Remote, null, note ?? row.LastError, long.MaxValue))], default);
+        async Task<bool> Due() => await f.db.Observed.DirtyKeysAsync(f.pair.Id, default).CountAsync(d => d.NextTryMs <= f.db.NowMs) == both.Length;
+        // One folder was never tried; the last try of the other one failed for another reason, whose wait ends.
+        await Wait([hidden], nameof(TextKey.FailLocalInUse));
+        await Observe(Unread(TextKey.RootLocalNoWatchLeft)); await Observe(Unread(null));
+        Check.Require(f.Row(shown) is { Local.Size: -1, Tries: 0, LastError: bare }, "Setup: the unread folder was tried before: " + f.Row(shown));
+        Check.Require(await Due(), "An unread folder that was never tried, or was tried for another reason, is not due");
+        await f.Turns();
+        Check.Require(f.Row(shown) is { Tries: > 0, LastError: bare }, "The unread folder got no first try: " + f.Row(shown));
+        Check.Require(await f.db.Pairs.IgnoreAsync(f.pair.Id, hidden, default), "Setup: nothing was hidden");
+        foreach (var why in new TextKey?[] { TextKey.RootLocalNoWatchLeft, null, TextKey.RootLocalNoWatchLeft })
+        {
+            await Wait(both);
+            var before = await Visible();
+            await Observe(Unread(why));
+            var now = await Visible();
+            Check.Require((now.Tries, now.NextTryMs) == (before.Tries, before.NextTryMs), "The cause alone brought the next try forward");
+            Check.Require((await f.db.Pairs.RetryAsync(f.pair.Id, shown, default, bare)).Found && (await f.db.Pairs.RetryAsync(f.pair.Id, hidden, default)).Found, "Retry does not find the notice");
+            // A report stores the folder without the cause before it is listed.
+            await Observe(Unread(null)); await Observe(Unread(why));
+            Check.Require(await Due(), "A report took back the press of Retry");
+            await f.Turns();
+            now = await Visible();
+            var stored = why == null ? bare : SavedNotice.Of(bare, nameof(TextKey.RootLocalNoWatchLeft));
+            Check.Require(both.All(path => f.Row(path)!.LastError == stored), "A try changed the cause: " + string.Join(", ", both.Select(path => f.Row(path)!.LastError)));
+            Check.Require(Render.Reason(now, f.pair) == Text.Get(why == null ? TextKey.FailLocalUnreadable : TextKey.FolderNotWatched), "The wrong words: " + Render.Reason(now, f.pair));
+            Check.Require(NoticeActions.For(f.pair, now.Error, false, null).Contains(NoticeOffer.Retry), "Retry is not offered");
+        }
+        await Wait(both);
+        await Observe(f.Seen);
+        Check.Require(both.All(path => f.Row(path)!.LastError == null) && await Due(), "A folder that was read kept its notice or its wait");
     }
 
     // Ignored while a program has the files open; then the PC finds links in their place, or Dropbox gives no details of them.
@@ -503,7 +638,7 @@ internal static class NoticeActionsChecks
     }
 
     // The pair is paused throughout: like the other notice actions, this one works on it.
-    private static async Task KeptVersion(bool longPath)
+    private static async Task KeptVersion(bool longPath, bool covered, FirstRunPolicy differs = FirstRunPolicy.LocalWins, OneSidePolicy oneSide = OneSidePolicy.MatchExactly)
     {
         await using var n = await OneNotice.Open(longPath); var (f, db, pair, leaf, path) = n;
         const string won = nameof(TextKey.InfoNewestRemoteWon);
@@ -518,6 +653,23 @@ internal static class NoticeActionsChecks
             return entry;
         }
         async Task<ItemInfo> Listed(string view = ItemList.Notices) => ApiExchange.Required<Page<ItemInfo>>(await n.Api.Call("item.list", new ItemList(pair.Id, view))).Items.Single();
+
+        var folder = covered ? PathNames.Parent(leaf) : longPath ? "Other" : null;
+        await db.Pairs.SetRulesAsync(pair.Id, rules => rules with {
+            FirstSyncs = folder == null ? [] : [new(folder, differs, oneSide, Scanned: true)],
+            FirstSynced = folder != ""
+        }, default);
+        if (covered && (differs, oneSide) == (FirstRunPolicy.LocalWins, OneSidePolicy.MatchExactly))
+        {
+            var kept = await Conflict("mine");
+            var before = db.Pairs.VisibleNotice(pair.Id, leaf)!;
+            var refused = await Shown();
+            Check.Require(refused.Status == ApiResult.Refused && refused.ShownReason() == "The first sync of this folder hasn't finished yet. Try again when it's done." &&
+                await File.ReadAllTextAsync(path) == "Dropbox " + pair.Id && db.Pairs.VisibleNotice(pair.Id, leaf) == before &&
+                await File.ReadAllTextAsync(Path.Combine(Convergence.PcUser.Bin, kept, PathNames.Name(leaf))) == "mine",
+                $"A pending first sync did not protect the file, record, notice and kept version: {refused}");
+            return;
+        }
 
         await Conflict("old", named: false);
         Check.Require(!(await Listed()).Actions!.Contains(NoticeOffer.UseThisVersion), "A notice from before entries were named offers its version");

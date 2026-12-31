@@ -60,11 +60,24 @@ internal abstract class VisualCapture(Instrumentation runner, Main main, string 
 
     private void Reveal(Func<View?> target, Rect rect) =>
         runner.RunOnMainSync(() => { var v = target()!; v.GetDrawingRect(rect); v.RequestRectangleOnScreen(rect, true); });
+
+    // The view tree scrolls before the display shows it. Returns once Android has submitted a frame drawn after the scroll;
+    // the view is drawn again even if it did not move, so the frame always comes.
+    private Task Drawn(string step, Func<View?> scrolled) => StageLimit.Run(step + " drawn", token => {
+        var submitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        runner.RunOnMainSync(() => {
+            var v = scrolled()!;
+            v.ViewTreeObserver!.RegisterFrameCommitCallback(new Java.Lang.Runnable(() => submitted.TrySetResult()));
+            v.Invalidate();
+        });
+        return submitted.Task.WaitAsync(token);
+    });
+
     protected async Task Capture(string name, Func<bool> ready)
     {
         await Ready(ready, name);
         var scroller = Scroller();
-        if (scroller != null) ScrollToTop(scroller);
+        if (scroller != null) { ScrollToTop(scroller); await Drawn(name, () => scroller); }
         var shown = await Settled(name, ready);
         try {
             scroller = Scroller();
@@ -72,6 +85,7 @@ internal abstract class VisualCapture(Instrumentation runner, Main main, string 
                 Save(shown, page == 1 ? name : $"{name}-{page}");
                 if (scroller == null || !ScrollPage(scroller, PageStep(scroller), out var position)) return;
                 if (page == MaxPagesPerScreen) throw new InvalidOperationException($"{name}: still scrollable after {MaxPagesPerScreen} captures");
+                await Drawn($"{name}-{page + 1}", () => scroller);
                 var previous = shown;
                 shown = await Settled($"{name}-{page + 1}", () => ready() && Offset(scroller) == position, previous);
                 previous.Dispose();
@@ -80,7 +94,8 @@ internal abstract class VisualCapture(Instrumentation runner, Main main, string 
     }
 
     // The display shows a frame some time after the view tree that drew it. A capture counts only when two consecutive
-    // screenshots match while its state still holds, and a later page only when it also differs from the page before it.
+    // screenshots match while its state still holds; after a scroll, Drawn comes first, and a later page counts only when
+    // it also differs from the page before it.
     protected Task<Bitmap> Settled(string step, Func<bool> ready, Bitmap? previous = null) => StageLimit.Run<Bitmap>(step, token => {
         Bitmap? last = null;
         try {
@@ -124,6 +139,7 @@ internal abstract class VisualCapture(Instrumentation runner, Main main, string 
         await Ready(() => target() != null, name);
         using var rect = new Rect();
         Reveal(target, rect);
+        await Drawn(name, target);
         using var shot = await Settled(name, () => target() is {} v && v.GetGlobalVisibleRect(rect) && rect.Height() == v.Height && rect.Width() == v.Width);
         Save(shot, name);
     }

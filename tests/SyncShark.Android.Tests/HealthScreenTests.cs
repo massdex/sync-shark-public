@@ -44,9 +44,9 @@ internal static class HealthScreenTests
             Check.Require(said == (open, fine), "The numbers are " + said);
         }
         int problem = Resource.String.health_problem, warning = Resource.String.health_warning, ok = Resource.String.health_ok;
-        Says("2 problems · 1 warning", "6 checks fine", problem, warning, problem, ok, ok, ok, ok, ok, ok);
-        Says("1 problem · 2 warnings", "1 check fine", warning, problem, warning, ok);
-        Says("All OK", "3 checks fine", ok, ok, ok);
+        Says("2 problems · 1 warning", "6 checks passed", problem, warning, problem, ok, ok, ok, ok, ok, ok);
+        Says("1 problem · 2 warnings", "1 check passed", warning, problem, warning, ok);
+        Says("All OK", "3 checks passed", ok, ok, ok);
     }
 
     // The page names the pair; the report that is copied and exported counts it.
