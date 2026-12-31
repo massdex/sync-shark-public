@@ -52,10 +52,10 @@ internal static class NativeWrites
         return (free,(long)sectors*sectorBytes);
     }
     /// <summary>The bytes a volume gets back when this name of a file is discarded: what the file takes up there, which is less than its size
-    /// when it is sparse or compressed. None while it has another name, or is read-only and so refuses.</summary>
+    /// when it is sparse or compressed. None while it has another name.</summary>
     internal static long Released(SafeFileHandle handle,HeldInfo info)
     {
-        if(info.Links!=1 || info.Attributes.HasFlag(FileAttributes.ReadOnly)) return 0;
+        if(info.Links!=1) return 0;
         const int FileCompressionInfo=8; // minwinbase.h FILE_INFO_BY_HANDLE_CLASS
         var compression=new long[2]; // winbase.h FILE_COMPRESSION_INFO: the bytes on the volume, then the format and its units.
         if(!GetFileInformationByHandleEx(handle,FileCompressionInfo,compression,(uint)(compression.Length*sizeof(long)))) throw LocalNative.Native(Marshal.GetLastWin32Error());
@@ -63,7 +63,7 @@ internal static class NativeWrites
     }
     internal static void Discard(SafeFileHandle handle, bool ignoreReadOnly = false)
     {
-        uint delete=ignoreReadOnly ? 0x11u : 1u; // winnt.h DELETE | IGNORE_READONLY_ATTRIBUTE on explicit confirmation
+        uint delete=ignoreReadOnly ? 0x11u : 1u; // winnt.h FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE
         bool done=ignoreReadOnly
             ? SetFileInformationByHandle(handle,21,ref delete,sizeof(uint))  // minwinbase.h FileDispositionInfoEx
             : SetFileInformationByHandle(handle,4,ref delete,sizeof(byte)); // minwinbase.h FileDispositionInfo

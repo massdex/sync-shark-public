@@ -51,15 +51,17 @@ internal static class MovedIntoRangeCheck
         select new Check(name, async () =>
         {
             await using var f = await SyncedPair.Synced(File, New + "/x");
+            await f.HoldClock();
             const string to = "N/f";
             await Watched(f, to, online, async () =>
             {
                 Refuse(f, false);
                 f.cloud.Faults.Add(new(nameof(IRemoteWriter.MoveAsync), 0, 1, FaultKind.RateLimited));
                 System.IO.File.Move(f.At(File), f.At(to));
-                await f.Observe(new(File, null), f.Seen(to)); await f.Turns();
+                await f.Observe(new(File, null), f.Seen(to));
+                await f.BusyTurns();
                 await f.RequireSent([], File);
-                Check.Require(f.cloud.Faults.PendingCount == 0, "The move did not reach the busy account");
+                await f.NamedWaitPasses(File);
                 Refuse(f, again == New);
                 var range = await SyncAgain(f, again, oneSide);
                 if (listedFirst) await Listed(f, range);
@@ -113,6 +115,7 @@ internal static class MovedIntoRangeCheck
         var since = DateTimeOffset.UtcNow; var range = new FirstSyncRange(folder, differs, oneSide, since); var key = PathNames.Key(folder);
         Task Save(PairRules rules, RangeEffect effect) => f.db.Pairs.SaveRulesAsync<int>(f.pair.Id, null, (_, _, _) => (rules, [effect], 0), default);
         await Save(new([new(folder, Kept.Both, since)], []), new(key, BaseClear.Unclean, false));
+        f.TimePasses(TimeSpan.FromTicks(1)); // Each save of the settings needs a time of its own.
         await Save(new([], []) { FirstSyncs = [range] }, new(key, oneSide == OneSidePolicy.RespectDeletes ? BaseClear.None : BaseClear.All, true));
         return range;
     }
@@ -150,7 +153,9 @@ internal static class MovedIntoRangeCheck
     private static async Task Turns(SyncedPair f, string to)
     {
         await f.Observe(Directory.Exists(f.At(Old)) ? [f.Seen(Old), f.Seen(to)] : [f.Seen(to)]);
-        await f.Turns(); await Task.Yield();
+        await f.Turns();
+        await Task.Yield();
+        f.TimePasses(f.cloud.RetryAfter);
     }
 
     /// <summary>Runs the check on an account that says after each deletion whether the moved file is still in it; with online the PC holds the file without its content.</summary>

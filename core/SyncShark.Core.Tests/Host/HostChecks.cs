@@ -1,5 +1,6 @@
 using SyncShark.Cases.Tests.Convergence;
 using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
 using SyncShark.Core.Tests.Convergence;
@@ -227,7 +228,8 @@ internal static class HostChecks
             await OpenDuringActivityDenial();
         }
         await PauseScope();
-        await FolderGoneAtStart();
+        await FolderGoneAtStart(TextKey.FailRootChanged, TextKey.FailRootChanged);
+        await FolderGoneAtStart(TextKey.RootLocalNoWatchLeft, TextKey.LocalRootMissing);
         await Check.All(
             new(nameof(LinkToAnotherDrive), LinkToAnotherDrive),
             new(nameof(LinkThatRefuses), LinkThatRefuses),
@@ -241,21 +243,46 @@ internal static class HostChecks
         await ResumeOnePair(f, a, b);
         await RetryOneItem(f, a, probe!);
         await InterruptedRepairs(f, a, probe!);
+        if (PlaceholdersChecks.RegistrationAvailable(Path.GetTempPath(), nameof(RenameNotSent)))
+            await Check.All(
+                new("RenameNotSentWithTheLink", () => RenameNotSent(linkEnded: false, "body", "renamed", "body")),
+                new("RenameNotSentWithoutTheLink", () => RenameNotSent(linkEnded: true, "body", "renamed", "body")),
+                new("MoveNotSentWithoutTheLink", () => RenameNotSent(linkEnded: true, "body", "Inner/moved", "body", "Inner/other")),
+                new("FolderNotSentWithTheLink", () => RenameNotSent(linkEnded: false, "Inner", "Renamed", "Inner/one", "Inner/two")),
+                new("FolderNotSentWithoutTheLink", () => RenameNotSent(linkEnded: true, "Inner", "Renamed", "Inner/one", "Inner/two")),
+                new("RenameNotSentLinkLostTwice", () => RenameNotSent(linkEnded: true, "body", "renamed", ["body", "kept"], stopped: true)),
+                new(nameof(DeletionNotSentWithoutTheLink), DeletionNotSentWithoutTheLink),
+                new(nameof(LeftOutWithoutTheLink), () => LeftOutWithoutTheLink(syncedMeanwhile: false)),
+                new("SyncedAgainWhileRestoring", () => LeftOutWithoutTheLink(syncedMeanwhile: true)),
+                new(nameof(StopWhileRestoring), StopWhileRestoring),
+                new(nameof(ReplacedAfterPlacing), ReplacedAfterPlacing),
+                new(nameof(RenamedInPortions), RenamedInPortions),
+                new(nameof(StopBetweenSaves), StopBetweenSaves),
+                new(nameof(RestoreStatements), RestoreStatements),
+                new(nameof(StopWhileRemoving), StopWhileRemoving),
+                new(nameof(LinkOfAnotherPair), LinkOfAnotherPair),
+                new("SavedPairAtTheFolder", () => SavedPairNear(pair => pair.LocalRoot)),
+                new("SavedPairInsideTheFolder", () => SavedPairNear(pair => Path.Combine(pair.LocalRoot, "Inner"))),
+                new("SavedPairAroundTheFolder", () => SavedPairNear(pair => Path.GetDirectoryName(pair.LocalRoot)!)),
+                new(nameof(LinkThatWindowsKeeps), LinkThatWindowsKeeps),
+                new(nameof(FolderOfTheRemovedPairGone), FolderOfTheRemovedPairGone),
+                new(nameof(NoLinkLeft), NoLinkLeft),
+                new(nameof(LinkEndedButStillNoted), LinkEndedButStillNoted));
     }
 
-    // The program starts while the folder on the PC is gone: the notice that the Dropbox folder was replaced stays.
-    private static async Task FolderGoneAtStart()
+    // A missing folder replaces a local watch failure, never a notice about the Dropbox folder.
+    private static async Task FolderGoneAtStart(TextKey prior, TextKey expected)
     {
         await using var f = new HostContractChecks.Fixture(); await f.Start();
         var pair = await f.AddPaused("Pair A"); var away = pair.LocalRoot + ".away";
-        await f.Host.Store!.Pairs.SetPairErrorAsync(pair.Id, nameof(TextKey.FailRootChanged), default);
+        await f.Host.Store!.Pairs.SetPairErrorAsync(pair.Id, prior.ToString(), default);
         await f.Host.Store.Pairs.SetPausedAsync([pair.Id], false, default);
         Directory.Move(pair.LocalRoot, away);
         try {
             await f.Restart();
             await HostWaits.Until("the pair waited to read its folder again", () => f.Host.Loop(pair.Id)?.Activity?.Kind == PairActivityKind.WaitForRetry);
             var shown = f.Host.Store!.Pairs.Find(pair.Id)!.LastError;
-            Check.Require(shown == nameof(TextKey.FailRootChanged), $"The start replaced the notice about the Dropbox folder with {shown ?? "no notice"}");
+            Check.Require(shown == expected.ToString(), $"Missing folder after {prior}: expected {expected}, got {shown ?? "no notice"}");
         } finally { Directory.Move(away, pair.LocalRoot); }
     }
 
@@ -396,7 +423,7 @@ internal static class HostChecks
     {
         const string failure = "fixture reader failure";
         var journal = new FailingJournal(); List<string> readers = []; string apps, own;
-        await using var f = new HostContractChecks.Fixture(observe: (root, store) => { readers.Add(root); return new VolumeFeed(root, store, new SyncShark.Host.Host.DiagnosticLog(), journal); });
+        await using var f = new HostContractChecks.Fixture(observe: (root, store) => { readers.Add(root); return new VolumeFeed(root, store, new SyncShark.Host.DiagnosticLog(), journal); });
         var appFolder = f.Folder.CreateSubdirectory("app").FullName;
         using (LogFiles.OpenApp(appFolder)) {
             await f.Start();
@@ -627,6 +654,473 @@ internal static class HostChecks
             Check.Require(f.Cloud.Faults.PendingCount == 1 && SyncRoot.Binding(pair) == null && !File.Exists(Path.Combine(pair.LocalRoot, "cold")) &&
                 (await f.Cloud.ReadOneAsync("/B/cold", default)).Facts == cold && (await host.List(default)).Count == 0, "Now downloaded or changed remote data");
         } finally { await CleanRoots(f); }
+    }
+
+    /// <summary>A running pair whose files are online-only.</summary>
+    private static async Task<PairDef> OnlineOnlyPair(HostContractChecks.Fixture f, params string[] files)
+    {
+        var pair = await f.AddPaused("Pair A");
+        foreach (var folder in files.Select(PathNames.Folder).Where(folder => folder.Length != 0).Distinct()) f.Cloud.User.CreateFolder("/Pair A/" + folder.TrimEnd('/'));
+        foreach (var file in files) f.Cloud.User.Create("/Pair A/" + file, [1, 2]);
+        await f.Host.Rules(pair, r => r with { NewFilesOnlineOnly = true }, default);
+        await f.Call(0, "resume");
+        await HostWaits.Idle(f.Host, pair.Id);
+        Check.Require(files.All(file => OnlineOnly(pair, file)), "Setup: a file is not online-only");
+        return f.Host.Store!.Pairs.Find(pair.Id)!;
+    }
+    private static bool OnlineOnly(PairDef pair, string file) => LocalFacts.IsPointer(LocalStat.Read(Path.Combine(pair.LocalRoot, file)));
+
+    /// <summary>The program stops right after the save that removes the pair, before anything is done to its folder. The host of the fixture is stopped then.</summary>
+    private static async Task StopInRemoval(HostContractChecks.Fixture f, PairDef pair)
+    {
+        await f.Stop();
+        var removing = false;
+        var host = new SyncShark.Host.Host(_ => Task.FromResult<(IRemoteReader, IRemoteWriter, IAccountFiles?)>((f.Cloud, f.Cloud, null)), f.Host.LocalFiles, HostContractChecks.Fixture.Observe)
+        {
+            PublishTopology = _ =>
+            {
+                if (removing) throw new InvalidOperationException("The program stops here");
+            }
+        };
+        host.Attach(await SyncShark.Core.Store.Db.OpenAsync(f.PathToStore, host.LocalFiles, default), null, f.PathToStore, f.LogFolder, () => { });
+        await host.StartAsync(default);
+        removing = true;
+        var stopped = false;
+        try { await host.Remove(pair.Id, OptionKeys.NowValue, default); }
+        catch (InvalidOperationException) { stopped = true; }
+        var left = await host.List(default);
+        await host.StopAsync(default);
+        Check.Require(stopped && left.All(p => p.Id != pair.Id), "Setup: the removal was not stopped after its save");
+    }
+
+    /// <summary>A pair with an online-only file and one with contents, whose removal was stopped with the link still there.</summary>
+    private static async Task LeftLinked(Func<HostContractChecks.Fixture, PairDef, Task> work)
+    {
+        await using var f = new HostContractChecks.Fixture(registerShellRoots: true);
+        await f.Start();
+        var pair = await OnlineOnlyPair(f, "body");
+        try {
+            Write(pair, "kept");
+            await InDropbox(f, pair, "kept");
+            await HostWaits.Idle(f.Host, pair.Id);
+            await StopInRemoval(f, pair);
+            Check.Require(SyncRoot.Binding(pair) == true && OnlineOnly(pair, "body") && !OnlineOnly(pair, "kept"), "Setup: the link or a file went with the stopped removal");
+            await work(f, pair);
+        } finally {
+            await CleanRoots(f);
+            if (SyncRoot.Binding(pair) == true) CloudFiles.Unregister(pair.Id);
+        }
+    }
+    /// <summary>The removed pairs whose link is still to be ended, as the closed or open database has them.</summary>
+    private static long LinksLeft(HostContractChecks.Fixture f)
+    {
+        using var database = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={f.PathToStore};Pooling=False");
+        database.Open();
+        using var count = database.CreateCommand();
+        count.CommandText = "SELECT count(*) FROM removed_link";
+        return (long)count.ExecuteScalar()!;
+    }
+
+    // The program stops right after the save that removes a pair. Notices a folder that Windows still counts as linked after the next start, so that it cannot
+    // be paired again, a file with contents that goes with the link, and anything that the start changes in Dropbox.
+    private static Task StopWhileRemoving() => LeftLinked(async (f, pair) =>
+    {
+        HashSet<(string, RemoteFacts?)> Dropbox() => [.. f.Cloud.Snapshot("/Pair A").Entries.Select(e => (e.Path, e.Facts))];
+        var before = Dropbox();
+        await f.Restart();
+        var (linked, files, dropbox) = (SyncRoot.Binding(pair), PcFiles(pair), Dropbox());
+        var again = await f.Bound(pair with { Id = ResourceNames.NewId(), LastError = null, Rules = new([], [], FirstSyncs: [new("", FirstRunPolicy.NewestWins, OneSidePolicy.CopyOnly)]) });
+        await f.Host.Add(again, default);
+        PairDef Added() => f.Host.Store!.Pairs.Find(again.Id)!;
+        await HostWaits.Until("the folder paired again is idle or refused", () => Added().LastError != null || f.Host.Progress(again.Id)?.Phase == PairPhase.Idle);
+        Check.Require(Added().LastError == null && SyncRoot.Binding(again) == true, $"The folder of the removed pair cannot be paired again: {Added().LastError}");
+        Check.Require(linked == null && files.SetEquals(["kept"]) && File.ReadAllText(Path.Combine(pair.LocalRoot, "kept")) == "kept", $"After the start the link is {linked} and the PC has: {string.Join(", ", files)}");
+        Check.Require(before.Count >= 2 && dropbox.SetEquals(before) && Dropbox().SetEquals(before), "The end of the link changed Dropbox");
+        Check.Require(LinksLeft(f) == 0, "The ended link is still to be ended");
+    });
+
+    // Another pair has linked the folder since. Notices a start that ends the link of that pair, or that asks about ours for ever.
+    private static Task LinkOfAnotherPair() => LeftLinked(async (f, pair) =>
+    {
+        Check.Require(LinksLeft(f) == 1, "The stopped removal did not leave its row");
+        CloudFiles.Unregister(pair.Id);
+        var other = pair with { Id = ResourceNames.NewId() };
+        CloudFiles.Register(other);
+        try {
+            await f.Restart();
+            Check.Require(SyncRoot.Binding(other) == true, "The start ended the link of another pair");
+            Check.Require(LinksLeft(f) == 0, "A link that is gone is still to be ended");
+        } finally { CloudFiles.Unregister(other.Id); }
+    });
+
+    // A saved pair has the same folder, or one inside or around it. Notices a link that is ended under that pair, and one that is forgotten because of it.
+    private static Task SavedPairNear(Func<PairDef, string> place) => LeftLinked(async (f, pair) =>
+    {
+        var saved = pair with { Id = ResourceNames.NewId(), Name = "Pair B", LocalRoot = Directory.CreateDirectory(place(pair)).FullName, RemoteRoot = "/Pair B", Rules = new([], [], Paused: true) };
+        await using (var db = await SyncShark.Core.Store.Db.OpenAsync(f.PathToStore, f.Host.LocalFiles, default)) await db.Pairs.AddAsync(saved, default);
+        await f.Restart();
+        Check.Require(SyncRoot.Binding(pair) == true && OnlineOnly(pair, "body") && LinksLeft(f) == 1, "The start ended or forgot the link beside a saved pair");
+        await f.Host.Remove(saved.Id, null, default);
+        await f.Restart();
+        Check.Require(SyncRoot.Binding(pair) == null && LinksLeft(f) == 0, "The link stayed when no saved pair was near it any more");
+    });
+
+    // Windows refuses to end the link while another program is connected to it. Notices a refusal that keeps the program or a pair from starting, that is
+    // tried or told twice, and a link that a later start no longer ends.
+    private static Task LinkThatWindowsKeeps() => LeftLinked(async (f, pair) =>
+    {
+        var log = f.Folder.CreateSubdirectory("App").FullName;
+        var connection = CloudFiles.CfConnectSyncRoot(pair.LocalRoot, (_, _, _, _, _) => { }, _ => { }, new DiagnosticLog());
+        try {
+            using (LogFiles.OpenApp(log))
+            {
+                await f.Restart();
+                var other = await f.Add("Pair B");
+                await HostWaits.Idle(f.Host, other.Id);
+                Check.Require(SyncRoot.Binding(pair) == true && LinksLeft(f) == 1, "Setup: Windows ended the link of a connected folder");
+                var told = RunLogChecks.ProcessLines(log).Where(line => line.Contains("EndRemovedLinks", StringComparison.Ordinal)).ToArray();
+                Check.Require(told is [var line] && line.Contains(pair.Id, StringComparison.Ordinal), "The log says of the refusal: " + string.Join("; ", told));
+            }
+        } finally { CloudFiles.CfDisconnectSyncRoot(connection); }
+        await f.Restart();
+        Check.Require(SyncRoot.Binding(pair) == null && LinksLeft(f) == 0, "A later start did not end the link");
+    });
+
+    // Notices a start that fails, or that asks for ever, because the folder of the removed pair is gone.
+    private static Task FolderOfTheRemovedPairGone() => LeftLinked(async (f, pair) =>
+    {
+        Directory.Delete(pair.LocalRoot, true);
+        try {
+            await f.Restart();
+            Check.Require(f.Host.StartupState == HostInfo.Ready && LinksLeft(f) == 0, "The link of a folder that is gone is still to be ended");
+        } finally {
+            Directory.CreateDirectory(pair.LocalRoot);
+            CloudFiles.Unregister(pair.Id);
+        }
+    });
+
+    // Notices an ordinary removal that leaves a link to be ended, one that writes about a link where there was none, and a stopped one that notes such a link.
+    private static async Task NoLinkLeft()
+    {
+        await using (var f = new HostContractChecks.Fixture(registerShellRoots: true))
+        {
+            await f.Start();
+            var pair = await OnlineOnlyPair(f, "body");
+            await f.Host.Remove(pair.Id, OptionKeys.NowValue, default);
+            Check.Require(SyncRoot.Binding(pair) == null && LinksLeft(f) == 0, "An ordinary removal left its link or its row");
+        }
+        await using var plain = new HostContractChecks.Fixture();
+        await plain.Start();
+        var removed = await plain.AddPaused("Pair A");
+        var written = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Heard(string sql)
+        {
+            if (sql.Contains("removed_link", StringComparison.Ordinal)) written.Enqueue(sql);
+        }
+        await Harness.SqlTrace.TraceOpened(Heard, () => plain.Host.Remove(removed.Id, null, default));
+        Check.Require(plain.Host.Store!.Pairs.Find(removed.Id) == null && written.IsEmpty, "The removal of a pair without a link was not done, or wrote about one: " + string.Join("; ", written));
+        var unlinked = await plain.AddPaused("Pair B");
+        await StopInRemoval(plain, unlinked);
+        Check.Require(SyncRoot.Binding(unlinked) == null && LinksLeft(plain) == 0, "A pair without a link left a row");
+        await plain.Restart();
+    }
+
+    // The link has ended, but the save that forgets it fails. Notices a removal that is done and told as failed, and a later start that keeps asking for the link.
+    private static async Task LinkEndedButStillNoted()
+    {
+        await using var f = new HostContractChecks.Fixture(registerShellRoots: true);
+        await f.Start();
+        var pair = await OnlineOnlyPair(f, "body");
+        Store.SettingsFileChecks.Raw(f.Host.Store!, "CREATE TRIGGER refuse BEFORE DELETE ON removed_link BEGIN SELECT RAISE(ABORT,'refused'); END");
+        var said = await f.Call(0, "pairs", "remove", "--pair", pair.Id, "--choice", OptionKeys.NowValue);
+        Check.Require(said.TrimEnd() == Text.Get(TextKey.ResultPairRemoved, (TextArg.Pair, pair.Name)), "The removal says: " + said);
+        Check.Require((await f.Host.List(default)).Count == 0 && SyncRoot.Binding(pair) == null && LinksLeft(f) == 1, "Setup: the pair or its link stayed, or the save did not fail");
+        Store.SettingsFileChecks.Raw(f.Host.Store!, "DROP TRIGGER refuse");
+        await f.Restart();
+        Check.Require(LinksLeft(f) == 0, "The next start did not forget the ended link");
+    }
+
+    /// <summary>The files that Dropbox has now, with their numbers.</summary>
+    private static Dictionary<string, string> InDropbox(HostContractChecks.Fixture f) => f.Cloud.Snapshot("/Pair A").Entries
+        .Where(e => e.Facts is { IsFolder: false }).ToDictionary(e => PathNames.RelativeUnderDropboxRoot("/Pair A", e.Path)!, e => e.Facts!.Id);
+
+    // Dropbox refuses the change once, and the pair is paused before it can be sent again. Then the pair starts again, with its link or after Windows lost it.
+    private static async Task ChangeNotSent(HostContractChecks.Fixture f, PairDef pair, string call, bool linkEnded, Func<Task> change, Func<Task>? between = null)
+    {
+        const int refusals = 5; // The pair is paused after the first; the others only keep a quick retry from sending the change.
+        for (var i = 1; i <= refusals; i++) f.Cloud.Faults.Add(new(call, 0, i, FaultKind.LostBeforeWrite));
+        var before = InDropbox(f);
+        await change();
+        await HostWaits.Until("the change was refused once", () => f.Cloud.Faults.PendingCount < refusals);
+        await f.Call(0, "pause", "--pair", pair.Id);
+        Check.Require(f.Cloud.Faults.PendingCount != 0 && InDropbox(f).ToHashSet().SetEquals(before), "Setup: the change reached Dropbox");
+        while (f.Cloud.Faults.Begin(call) <= refusals) { } // The refusals that are left are passed.
+        if (between != null) await between();
+        await Reopen(f, pair, linkEnded);
+    }
+    private static async Task Reopen(HostContractChecks.Fixture f, PairDef pair, bool linkEnded)
+    {
+        await f.Host.DetachAccount([pair], pair.ConnectionId);
+        if (linkEnded) LoseLink(pair);
+        await f.Call(0, "resume", "--pair", pair.Id);
+        await HostWaits.Idle(f.Host, pair.Id);
+    }
+    private static void LoseLink(PairDef pair)
+    {
+        CloudFiles.Unregister(pair.Id);
+        Check.Require(PcFiles(pair).Count == 0, "Setup: the online-only names did not go with the link");
+    }
+
+    // Windows loses the link of the paused pair, and its files are put back as at a start. Something happens right after the first save of the results.
+    private static async Task RestoreThen(HostContractChecks.Fixture f, PairDef pair, Func<Task> work)
+    {
+        await f.Host.DetachAccount([pair], pair.ConnectionId);
+        LoseLink(pair);
+        CloudFiles.Register(pair);
+        var db = f.Host.Store!;
+        var saves = 0;
+        async Task Then(Task record)
+        {
+            await record;
+            await work();
+        }
+        var store = Loop.BusyPairEndCheck.Told.Of(db.Base, (name, _, real) =>
+            name == nameof(SyncShark.Core.Store.IBaseStore.RecordAsync) && saves++ == 0 ? Then((Task)real()!) : real());
+        SyncShark.Core.Act.Actor actor = new(pair, () => new(db.Pairs.Find(pair.Id)!, DriveType.Fixed), db.Observed, store, PcUser.Device(), f.Cloud, f.Cloud,
+            SettingsParser.Load(), new DiagnosticLog(), TimeProvider.System, () => { }, null);
+        await actor.RestoreAsync(default);
+    }
+
+    // An online-only item has a new name on the PC that Dropbox does not have yet when Windows loses the link of the pair. Notices a file that the next start
+    // deletes in Dropbox or gives its old name back, because its name went with the link. With the link kept the new name is sent. Stopped: the program
+    // stops when the restoring has saved its results and nothing is listed yet, and Windows loses the link once more.
+    private static Task RenameNotSent(bool linkEnded, string from, string to, params string[] files) => RenameNotSent(linkEnded, from, to, files, stopped: false);
+    private static async Task RenameNotSent(bool linkEnded, string from, string to, string[] files, bool stopped)
+    {
+        await using var f = new HostContractChecks.Fixture(registerShellRoots: true);
+        await f.Start();
+        try {
+            var pair = await OnlineOnlyPair(f, files);
+            async Task Stop()
+            {
+                var saved = false;
+                try { await RestoreThen(f, pair, () => throw new OperationCanceledException()); }
+                catch (OperationCanceledException) { saved = true; }
+                Check.Require(saved && PcFiles(pair).Count == files.Length, "Setup: the restoring did not stop after its save");
+            }
+            string Renamed(string file) => file == from ? to : file.StartsWith(from + "/", StringComparison.Ordinal) ? to + file[from.Length..] : file;
+            var expected = InDropbox(f).ToDictionary(e => Renamed(e.Key), e => e.Value);
+            await ChangeNotSent(f, pair, nameof(IRemoteWriter.MoveAsync), linkEnded, () => Move(Path.Combine(pair.LocalRoot, from), Path.Combine(pair.LocalRoot, to)), stopped ? Stop : null);
+            var id = expected.Values.ToHashSet();
+            await HostWaits.Until("the new name was sent or a file is gone in Dropbox", () => InDropbox(f) is var now && (now.ToHashSet().SetEquals(expected) || !now.Values.ToHashSet().SetEquals(id)));
+            await HostWaits.Idle(f.Host, pair.Id);
+            var left = InDropbox(f);
+            Check.Require(left.ToHashSet().SetEquals(expected), "Dropbox has other files after the start: " + string.Join(", ", left.Keys));
+            Check.Require(expected.Keys.All(file => OnlineOnly(pair, file)) && PcFiles(pair).SetEquals(expected.Keys), "The PC has other files after the start: " + string.Join(", ", PcFiles(pair)));
+        } finally { await CleanRoots(f); }
+    }
+    // The running pair can still have a folder open that it has just read; Windows refuses its new name until then.
+    private static Task Move(string from, string to) => HostWaits.Until("Windows took the new name", () =>
+    {
+        try { Directory.Move(from, to); }
+        catch (IOException) { return false; }
+        return true;
+    });
+    private static HashSet<string> PcFiles(PairDef pair) =>
+        [.. Directory.EnumerateFiles(pair.LocalRoot, "*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(pair.LocalRoot, file).Replace('\\', '/'))];
+
+    // The user deleted an online-only file while the link stood. Notices a deletion that the restoring takes back, or one that takes another file along.
+    private static async Task DeletionNotSentWithoutTheLink()
+    {
+        await using var f = new HostContractChecks.Fixture(registerShellRoots: true);
+        await f.Start();
+        try {
+            var pair = await OnlineOnlyPair(f, "body", "kept");
+            await ChangeNotSent(f, pair, nameof(IRemoteWriter.DeleteAsync), linkEnded: true, () =>
+            {
+                File.Delete(Path.Combine(pair.LocalRoot, "body"));
+                return Task.CompletedTask;
+            });
+            await HostWaits.Until("the deletion was sent", () => !InDropbox(f).ContainsKey("body"));
+            await HostWaits.Idle(f.Host, pair.Id);
+            Check.Require(InDropbox(f).Keys.SequenceEqual(["kept"]) && OnlineOnly(pair, "kept") && PcFiles(pair).SetEquals(["kept"]), "The start changed the file that was not deleted");
+        } finally { await CleanRoots(f); }
+    }
+
+    // A folder with an online-only file is left out, then Windows loses the link. Notices a file that comes back on the PC, and one that syncing the folder
+    // again deletes in Dropbox because the lost name reads as a deletion; also when the user syncs it again between two saves of the restoring.
+    private static async Task LeftOutWithoutTheLink(bool syncedMeanwhile)
+    {
+        await using var f = new HostContractChecks.Fixture(registerShellRoots: true);
+        await f.Start();
+        try {
+            var pair = await OnlineOnlyPair(f, "Inner/body", "kept");
+            var before = InDropbox(f);
+            Task Save(string state) => new FolderStatesSave(f.Host).SaveFolders(f.Host.Store!.Pairs.Find(pair.Id)!, [new("Inner", state, null, FolderStateChange.Respect)], false, default);
+            await Save(FolderStateChange.NotSynced);
+            await HostWaits.Idle(f.Host, pair.Id);
+            Check.Require(f.Host.Store!.Pairs.Find(pair.Id, PathNames.Key("Inner/body")) is { Base: not null } && OnlineOnly(pair, "Inner/body"), "Setup: the left-out file lost its record or its name");
+            await f.Call(0, "pause", "--pair", pair.Id);
+            var saved = false;
+            if (syncedMeanwhile) await RestoreThen(f, pair, async () =>
+            {
+                await Save(FolderStateChange.Synced);
+                saved = true;
+            });
+            // The start that put the files back goes on: the position from before is kept, so that no second restoring hides what the first one did.
+            await Reopen(f, pair, linkEnded: !syncedMeanwhile);
+            Check.Require(saved == syncedMeanwhile, "Setup: the folder was not synced again between the two saves");
+            if (!syncedMeanwhile)
+            {
+                Check.Require(PcFiles(pair).SetEquals(["kept"]) && OnlineOnly(pair, "kept"), "The PC has other files after the start: " + string.Join(", ", PcFiles(pair)));
+                await Save(FolderStateChange.Synced);
+            }
+            await HostWaits.Until("the folder synced again", () => f.Host.Store!.Pairs.Find(pair.Id)!.Rules.FirstSyncs.Count == 0);
+            await HostWaits.Idle(f.Host, pair.Id);
+            Check.Require(InDropbox(f).ToHashSet().SetEquals(before) && OnlineOnly(pair, "Inner/body"), "Syncing the folder again deleted the file in Dropbox or left it away from the PC; in Dropbox: " + string.Join(", ", InDropbox(f).Keys));
+        } finally { await CleanRoots(f); }
+    }
+
+    /// <summary>A linked folder whose files the store has as synced online-only files, none of which is there, with what restores them.</summary>
+    private static async Task Restoring(int files, Func<SyncShark.Core.Store.Db, PairDef, SyncShark.Core.Act.Actor, Task> work, int? portion = null, Action<int>? saving = null, Action<string>? logged = null)
+    {
+        using var pc = new PcUser();
+        var pair = LocalWalkChecks.Pair(pc.Root) with { Id = ResourceNames.NewId() };
+        var folder = Directory.CreateTempSubdirectory();
+        try {
+            await using var db = await SyncShark.Core.Store.Db.OpenAsync(Path.Combine(folder.FullName, ResourceNames.DatabaseFile), default);
+            await db.Pairs.AddAsync(pair, default);
+            var numbers = Enumerable.Range(1, files).ToArray();
+            await db.Observed.ApplyLocalAsync(pair.Id, [.. numbers.Select(n => new LocalSeen("file" + n, Lost(n)))], null, default);
+            await db.Observed.ApplyRemoteAsync(pair.Id, [.. numbers.Select(n => new RemoteSeen("file" + n, new(false, "id" + n, "rev", new string('0', 64), 2, 1)))], null, default);
+            var rows = numbers.Select(n => db.Pairs.Find(pair.Id, PathNames.Key("file" + n))!).ToArray();
+            await db.Base.RecordAsync(pair.Id, [.. rows.Select(r => new SyncShark.Core.Store.Recorded(r, SyncShark.Core.Store.RecordKind.Synced, r.Local, r.Remote, null, null, 0))], default);
+            var cloud = new FakeDropbox(TimeProvider.System);
+            var settings = SettingsParser.Load();
+            settings = settings with { StoreBatchRows = portion ?? settings.StoreBatchRows };
+            var store = Loop.BusyPairEndCheck.Told.Of(db.Base, (name, args, real) =>
+            {
+                if (name == nameof(SyncShark.Core.Store.IBaseStore.RecordAsync)) saving?.Invoke(((IReadOnlyList<SyncShark.Core.Store.Recorded>)args[1]!).Count);
+                return real();
+            });
+            var log = logged == null ? null : Loop.BusyPairEndCheck.Told.Of<ILog>(new DiagnosticLog(), (name, args, real) =>
+            {
+                if (name == nameof(ILog.Line)) logged((string)args[0]!);
+                return real();
+            });
+            CloudFiles.Register(pair);
+            try { await work(db, pair, new(pair, () => new(pair, DriveType.Fixed), db.Observed, store, PcUser.Device(), cloud, cloud, settings, new DiagnosticLog(), TimeProvider.System, () => { }, log)); }
+            finally { CloudFiles.Unregister(pair.Id); }
+        } finally { folder.Delete(true); }
+    }
+    private static LocalFacts Lost(long number) => new(false, number, 2, DateTime.UnixEpoch.Ticks, FileAttributes.ReparsePoint | FileAttributes.Offline);
+
+    // Counts what the restoring asks of the store. Notices a statement for each file that has nothing waiting.
+    private static async Task RestoreStatements()
+    {
+        const int few = 10, many = 1000; // Two sizes far enough apart that one statement for each row shows.
+        var counted = new List<int>();
+        foreach (var files in new[] { few, many })
+            await Restoring(files, async (_, pair, actor) =>
+            {
+                var statements = 0;
+                await Harness.SqlTrace.TraceOpened(sql => { if (sql.Contains("item", StringComparison.Ordinal)) Interlocked.Increment(ref statements); }, () => actor.RestoreAsync(default));
+                Check.Require(PcFiles(pair).Count == files, "Setup: not every file was put back");
+                counted.Add(statements);
+            });
+        Console.WriteLine($"Statements of the restoring: {counted[0]} for {few} online-only files, {counted[1]} for {many}");
+        Check.Require(counted[0] > 0 && counted[0] == counted[1], "The restoring asks the store again for each file that has nothing waiting");
+    }
+
+    // Every file has a new name on the PC that Dropbox does not have.
+    private static Task RenameAll(SyncShark.Core.Store.Db db, PairDef pair, int files) =>
+        db.Observed.ApplyLocalAsync(pair.Id, [.. Enumerable.Range(1, files).SelectMany(n => new LocalSeen[] { new("file" + n, null), new("Moved" + n, Lost(n)) })], null, default);
+    private const int ResultsOfAFile = 2; // One for the old name of a renamed file and one for the new.
+    private static int Following(SyncShark.Core.Store.Db db, PairDef pair, int files) => Enumerable.Range(1, files).Count(n =>
+        LocalStat.Read(Path.Combine(pair.LocalRoot, "Moved" + n)) is { } there && db.Pairs.Find(pair.Id, PathNames.Key("file" + n))!.Base?.LocalFileId == there.FileId);
+
+    // Counts what the restoring of renamed files holds and saves. Notices results that are held until the end, a save that has nothing to do, and a file
+    // that is saved twice or not at all because the rows are still being read while a portion is saved.
+    private static async Task RenamedInPortions()
+    {
+        const int few = 10, many = 1000; // Two sizes far enough apart that holding every result shows; the smaller one is also a portion that both fill.
+        foreach (var portion in new[] { SettingsParser.Load().StoreBatchRows, few })
+            foreach (var files in new[] { few, many })
+            {
+                var held = new List<int>();
+                var commits = 0;
+                await Restoring(files, async (db, pair, actor) =>
+                {
+                    await RenameAll(db, pair, files);
+                    await Harness.SqlTrace.TraceOpened(sql => { if (sql.StartsWith("COMMIT", StringComparison.Ordinal)) Interlocked.Increment(ref commits); }, () => actor.RestoreAsync(default));
+                    Check.Require(PcFiles(pair).Count == files && Following(db, pair, files) == files, "Not every renamed file was put back with its record");
+                }, portion, held.Add);
+                Console.WriteLine($"Restoring {files} renamed files in portions of {portion}: {held.Max()} results held at most, {commits} commits");
+                Check.Require(held.Sum() == files * ResultsOfAFile && held.Max() == Math.Min(files * ResultsOfAFile, portion), $"The restoring holds {held.Max()} results of {held.Sum()} for {files} files");
+                Check.Require(commits == held.Count && commits == (files * ResultsOfAFile + portion - 1) / portion, $"The restoring of {files} files commits {commits} times");
+            }
+    }
+
+    // The program stops between two saves. Notices a file that the next start does not go on with, or whose record it changes again.
+    private static async Task StopBetweenSaves()
+    {
+        const int files = 3, portion = 2;
+        var saves = 0;
+        await Restoring(files, async (db, pair, actor) =>
+        {
+            await RenameAll(db, pair, files);
+            var stopped = false;
+            try { await actor.RestoreAsync(default); }
+            catch (OperationCanceledException) { stopped = true; }
+            Check.Require(stopped && Following(db, pair, files) == portion / ResultsOfAFile, "The first portion was not saved before the stop");
+            await actor.RestoreAsync(default);
+            Check.Require(Following(db, pair, files) == files && PcFiles(pair).Count == files, "The next start did not go on with the rest");
+        }, portion, _ =>
+        {
+            saves++;
+            if (saves == 2) throw new OperationCanceledException();
+        });
+    }
+
+    // The program stops when a file with a new name was put back and its record not yet written; or another file has the new name by then, also an
+    // online-only one. Notices a record that does not tell of the move after the next start, and one that takes the other file for the moved one.
+    private static Task StopWhileRestoring() => Restoring(3, async (db, pair, actor) =>
+    {
+        ItemRow Old(int n) => db.Pairs.Find(pair.Id, PathNames.Key("file" + n))!;
+        await db.Observed.ApplyLocalAsync(pair.Id, [new("file1", null), new("Moved", Lost(1)), new("file2", null), new("Taken", Lost(2)), new("file3", null), new("Online", Lost(3))], null, default);
+        var (first, second, third) = (Old(1), Old(2), Old(3));
+        CloudFiles.CfCreatePlaceholders(pair.LocalRoot, "Moved", (first.Base!.RemoteRev!, first.Base.RemoteHash!, 2), DateTimeOffset.UnixEpoch);
+        File.WriteAllText(Path.Combine(pair.LocalRoot, "Taken"), "another file");
+        CloudFiles.CfCreatePlaceholders(pair.LocalRoot, "Online", ("another", third.Base!.RemoteHash!, 2), DateTimeOffset.UnixEpoch);
+        await actor.RestoreAsync(default);
+        var there = LocalStat.Read(Path.Combine(pair.LocalRoot, "Moved"))!;
+        Check.Require(Old(1) is { Local: null, Base: { } follows } && follows == first.Base with { LocalFileId = there.FileId } && Old(1).Remote == first.Remote, $"The record of the moved file does not follow it: {Old(1)}");
+        Check.Require(Old(2) is { Local: null, Base: null } && Old(2).Remote == second.Remote, $"The record of the old file follows another file: {Old(2)}");
+        Check.Require(Old(3) is { Local: null, Base: null } && Old(3).Remote == third.Remote, $"The record of the old file follows an online-only file of another version: {Old(3)}");
+        await actor.RestoreAsync(default);
+        Check.Require(Old(1).Base == first.Base with { LocalFileId = there.FileId } && PcFiles(pair).SetEquals(["Moved", "Taken", "Online"]), "A second restoring changed what the first one did");
+    });
+
+    // Right after a file was put back at its new name, another online-only file of another version takes the name. Notices a record that follows the other file.
+    private static async Task ReplacedAfterPlacing()
+    {
+        var root = "";
+        var replaced = 0;
+        await Restoring(1, async (db, pair, actor) =>
+        {
+            root = pair.LocalRoot;
+            var before = db.Pairs.Find(pair.Id, PathNames.Key("file1"))!;
+            await RenameAll(db, pair, 1);
+            await actor.RestoreAsync(default);
+            Check.Require(replaced == 1 && PcFiles(pair).SetEquals(["Moved1", "Away"]), "Setup: no other file took the name");
+            var old = db.Pairs.Find(pair.Id, PathNames.Key("file1"))!;
+            Check.Require(old is { Local: null, Base: null } && old.Remote == before.Remote, $"The record of the old file follows the file that took the name: {old}");
+        }, logged: line =>
+        {
+            if (!line.Contains("Moved1", StringComparison.Ordinal) || replaced++ != 0) return;
+            File.Move(Path.Combine(root, "Moved1"), Path.Combine(root, "Away"));
+            CloudFiles.CfCreatePlaceholders(root, "Moved1", ("another", new string('0', 64), 2), DateTimeOffset.UnixEpoch);
+        });
     }
 
     private static async Task CleanRoots(HostContractChecks.Fixture f)

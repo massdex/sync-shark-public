@@ -13,8 +13,11 @@ public interface IPairStore
     IAsyncEnumerable<PairDef> After(string after,CancellationToken ct);
     /// <summary>Adds a pair and invalidates affected local cursors in the same transaction.</summary>
     Task AddAsync(PairDef pair, CancellationToken ct, IEnumerable<string>? invalidate = null);
-    /// <summary>Removes a pair and invalidates affected local cursors in the same transaction.</summary>
+    /// <summary>Removes a pair and invalidates affected local cursors in the same transaction. When its own is among them, its Windows link is still to be ended.</summary>
     Task RemoveAsync(string pairId, CancellationToken ct, IEnumerable<string>? invalidate = null);
+    /// <summary>The removed pairs, with their id and folder alone, whose Windows link was not yet seen to have ended.</summary>
+    IReadOnlyList<PairDef> RemovedLinks();
+    Task RemovedLinkEndedAsync(string pairId, CancellationToken ct);
     /// <summary>Edit the writer's current rules. Only a change saves; a null pending result keeps existing debt. A live edit publishes the folded request after commit.</summary>
     Task SetRulesAsync(string pairId, Func<PairRules, PairRules> edit, CancellationToken ct, Func<PairDef, PendingRepair?>? pending = null, Action<PendingRepair?>? publish = null);
     Task SetNameAsync(string pairId, string name, CancellationToken ct);

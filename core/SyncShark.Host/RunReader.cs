@@ -13,7 +13,7 @@ internal sealed class RunReader(Host host, LogFiles files, string? downloaded = 
     internal void Evict(string id) => lastRepairs.TryRemove(id, out _);
     internal async Task<(SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string id,CancellationToken ct) {
         if (!lastRepairs.TryGetValue(id,out var prior)) {
-            prior = await files.History(host.Logs,id,host.Settings.StreamCopyBufferBytes,ct);
+            prior = await History(files,host.Logs,id,host.Settings.StreamCopyBufferBytes,ct);
             if (prior.Complete) lastRepairs.TryAdd(id,prior);
         }
         var live = host.CurrentLog(id)?.Snapshot.Last;
@@ -45,6 +45,32 @@ internal sealed class RunReader(Host host, LogFiles files, string? downloaded = 
             if(string.CompareOrdinal(key,input.After)>0) yield return (key,row);
         }
     }
+    internal static async Task<(SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(LogFiles files,string folder,string pair,int buffer,CancellationToken ct) {
+        SyncShark.Cli.Shared.Api.RepairSpan? latest = null; DateTimeOffset? success = null; bool complete = true;
+        try {
+            foreach (var (id,file) in files.Retained(folder,pair)) {
+                long from = 0; (long Position, DateTimeOffset Time)? start = null;
+                try {
+                    await foreach (var (line,valid,next) in files.Positioned(file.FullName,0,file.Length,buffer,ct)) {
+                        var position = from; from = next;
+                        // shortcut: a tear may hide a Repair boundary; recover its span only after a fresh start.
+                        if (valid && line == null) { start = null; continue; }
+                        if (!valid || !RunEvent.TryParseStored(line,out var at,out var evt)) { complete = false; start = null; }
+                        else if (evt.FullRepair) {
+                            if (evt.Outcome == LogLine.InProgressOutcome) start = (position,at);
+                            if (evt.Outcome == LogLine.EndedOutcome) {
+                                if (start is {} marker && (latest == null || at >= latest.EndTime)) latest = new(id,marker.Position,next,at,evt.RepairEnd,marker.Time);
+                                if (evt.SuccessfulRepairEnd && (success == null || at > success)) success = at;
+                                start = null;
+                            }
+                        }
+                    }
+                } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { complete = false; }
+            }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { complete = false; }
+        return (latest,success,complete);
+    }
+
     internal static string NewestFirst(DateTime at,string log) => (DateTime.MaxValue.Ticks-at.Ticks).ToString("D19",System.Globalization.CultureInfo.InvariantCulture)+":"+log;
     internal static int Size(LogLineInfo row) => JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length + 1;
     internal static int Envelope(bool since,bool older) => ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Unrepresentable,

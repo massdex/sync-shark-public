@@ -33,6 +33,7 @@ public sealed class CommandText
     public static string? Refusal(string word) => Outcomes.TryGetValue(word, out var key) ? Text.Get(key) : null;
     /// <summary>The ignore rules of a pair, one to a line, with a heading; the last is the one that holds in every pair, with its reason.</summary>
     public static string Ignores(PairDef pair) => string.Join(Environment.NewLine, pair.Rules.Ignores.Select(IgnoreRule.Format)
+        .Concat((pair.Rules.GlobalIgnores ?? []).Select(rule => IgnoreRule.Format(rule) + "  " + CliSyntax.Verb(CommandKeys.SettingsIgnores)))
         .Append(IgnoreRule.Format(IgnoreRule.Reserved) + "  " + Text.Get(TextKey.ReservedFolderReason)).Select(rule =>
         Text.Get(TextKey.ResultIgnoreRuleLine, (TextArg.Value, rule))).Prepend(
         Text.Get(TextKey.ResultIgnoreRulesHeader, (TextArg.Pair, pair.Name))));

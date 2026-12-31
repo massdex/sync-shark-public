@@ -32,8 +32,8 @@ internal sealed class BatchEvidence(ExpectedPair expected, bool walksEveryStart)
                 if (resuming && item.Path.Length == 0) RejectedStage ??= stage;
             }
             if (item.Kind != RunEventKind.Effect) return;
-            if (Enum.TryParse<Op>(item.What, out var op) && op.IsMove() && Enum.TryParse<Side>(item.Outcome, out var side))
-                Moves.Add(new(side, op, item.Detail, item.Path));
+            if (Enum.TryParse<Op>(item.What, out var op) && (expected.EveryEffect || op.IsMove()) && Enum.TryParse<Side>(item.Outcome, out var side))
+                Moves.Add(op.IsMove() ? new(side, op, item.Detail, item.Path) : new(side, op, item.Path));
             var reason = item.Detail.Split('\t', 2)[0];
             foreach (var notice in expected.Notices)
                 if (notice.Path == item.Path && reason == notice.Cause.ToString()) Notices.Add(notice);

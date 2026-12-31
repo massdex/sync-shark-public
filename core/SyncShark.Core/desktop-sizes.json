@@ -192,6 +192,7 @@
   "RenameLabelPadding": [0, 4, 0, 2],
   "SettingsTabsMargin": [0, 14, 0, 0],
   "AppearanceWidth": 150,
+  "BinDaysWidth": 78,
   "StatusPreviewSize": 32,
   "StatusPreviewMargin": [0, 0, 10, 0],
   "StatusStyleMinWidth": 180,

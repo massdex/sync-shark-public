@@ -15,7 +15,7 @@ public sealed class PathScope
     /// <summary>Computes scope with an explicit drive classification.</summary>
     public PathScope(PairDef pair, DriveType driveType)
     {
-        ignores = [.. pair.Rules.Ignores, IgnoreRule.Reserved];
+        ignores = pair.Rules.InForce();
         Rules = pair.Rules;
         var root = PathNames.NormalizeLocalPath(pair.LocalRoot);
         // Where a backslash is no separator it can be part of a name, so there the device folder is asked as its names are stored.
@@ -42,7 +42,8 @@ public sealed class PathScope
     }
     /// <summary>The pair's left-out folders and files.</summary>
     public IReadOnlyList<Exclusion> Exclusions => Rules.Exclusions;
-    internal PairRules Rules { get; }
+    /// <summary>The rules that this scope was made from.</summary>
+    public PairRules Rules { get; }
     /// <summary>True when key is at or under a rule or, on the PC, in a recovery or recycle bin.</summary>
     public bool CoversKey(Side side, string key) => excluded.ResponsibilityOverlaps(key, false) || side == Side.Local && InLocalBin(key);
     internal bool InLocalBin(string key) => localBin.ResponsibilityOverlaps(key,false) ||

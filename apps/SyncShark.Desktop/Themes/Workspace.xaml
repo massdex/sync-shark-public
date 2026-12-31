@@ -292,6 +292,13 @@
     </Style>
     <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator" BasedOn="{StaticResource {x:Type Separator}}" />
     <Style TargetType="Popup"><Setter Property="AllowsTransparency" Value="True"/></Style>
+    <Style x:Key="PopupFrame" TargetType="Border">
+      <Setter Property="CornerRadius" Value="{StaticResource FilterPopupRadius}"/>
+      <Setter Property="Background" Value="{DynamicResource RaisedSurface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Divider}"/>
+      <Setter Property="BorderThickness" Value="{StaticResource ControlBorder}"/>
+      <Setter Property="Padding" Value="{StaticResource FilterPopupPadding}"/>
+    </Style>
     <Style TargetType="ToolTip">
       <Setter Property="Foreground" Value="{DynamicResource Ink}" />
       <Setter Property="Background" Value="{DynamicResource RaisedSurface}" />
@@ -544,15 +551,13 @@
     </Style>
     <Style TargetType="local:AccountConnectButton" BasedOn="{StaticResource LinkButton}"/>
     <conv:AccountLabelConverter x:Key="AccountLabel" />
-    <Style x:Key="HomePairPicker" TargetType="ComboBox" BasedOn="{StaticResource IconPicker}"><Setter Property="ToolTip"><Setter.Value><MultiBinding Converter="{StaticResource AccountLabel}"><Binding Path="Selected.Definition.ConnectionId"/><Binding Path="DataContext.Accounts.Names" RelativeSource="{RelativeSource AncestorType=Window}"/><Binding Path="Selected.Definition.Name"/></MultiBinding></Setter.Value></Setter><Style.Triggers><DataTrigger Binding="{Binding SelectedPairId}" Value=""><Setter Property="ToolTip" Value="{t:Text Key=AllPairs}"/></DataTrigger></Style.Triggers></Style>
+    <Style x:Key="HomePairPicker" TargetType="ComboBox" BasedOn="{StaticResource IconPicker}"><Setter Property="ToolTip"><Setter.Value><MultiBinding Converter="{StaticResource AccountLabel}"><Binding Path="Selected.Definition.ConnectionId"/><Binding Path="DataContext.Accounts.PairNames" RelativeSource="{RelativeSource AncestorType=Window}"/><Binding Path="Selected.Definition.Name"/></MultiBinding></Setter.Value></Setter><Style.Triggers><DataTrigger Binding="{Binding SelectedPairId}" Value=""><Setter Property="ToolTip" Value="{t:Text Key=AllPairs}"/></DataTrigger></Style.Triggers></Style>
     <Style x:Key="AccountPicker" TargetType="ComboBox" BasedOn="{StaticResource IconPicker}"><Style.Resources><DataTemplate x:Key="PickerFooter"><StackPanel><local:AccountConnectButton Command="{Binding DataContext.ConnectAccount}" HorizontalContentAlignment="Left" AutomationProperties.Name="{t:Text Key=AddAccount}"><TextBlock Text="{Binding Source={t:Text Key=AddAccount},StringFormat={}{0}…}"/></local:AccountConnectButton>
         <local:AccountConnectButton Command="{Binding DataContext.Accounts.ConnectGoogle}" HorizontalContentAlignment="Left" Content="{t:Text Key=ConnectGoogleDrive}"/>
       </StackPanel></DataTemplate></Style.Resources><Setter Property="Tag" Value="person"/><Setter Property="TextSearch.TextPath" Value="Value"/><Setter Property="SelectedValuePath" Value="Key"/><Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
       <Setter Property="ItemTemplate"><Setter.Value><DataTemplate><StackPanel Orientation="Horizontal"><local:CommandGlyph IconName="person" Margin="{StaticResource MenuIconMargin}"/><TextBlock Text="{Binding Value}"/></StackPanel></DataTemplate></Setter.Value></Setter></Style>
     <DataTemplate x:Key="ReadFailure"><StackPanel Orientation="Horizontal" AutomationProperties.LiveSetting="Polite"><TextBlock VerticalAlignment="Center" Text="{Binding}" TextWrapping="Wrap"/><Button Style="{StaticResource LinkButton}" Margin="{StaticResource ReadRetryMargin}" Content="{t:Text Key=Retry}" Command="{Binding Tag,RelativeSource={RelativeSource AncestorType=ContentControl}}"/></StackPanel></DataTemplate>
     <Style x:Key="ReadFailureHost" TargetType="ContentControl"><Setter Property="ContentTemplate" Value="{StaticResource ReadFailure}"/><Style.Triggers><Trigger Property="Content" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style>
-    <!-- That the picked device's activity is loading, or why it may be incomplete; nothing for this device. -->
-    <Style x:Key="DeviceMessage" TargetType="ContentControl" BasedOn="{StaticResource ReadFailureHost}"><Setter Property="Content" Value="{Binding DataContext.Runs.Devices.Message,RelativeSource={RelativeSource AncestorType=Window},FallbackValue={x:Null}}"/><Setter Property="Tag" Value="{Binding DataContext.Runs.Retry,RelativeSource={RelativeSource AncestorType=Window},FallbackValue={x:Null}}"/></Style>
     <!-- The mark on a sign whose choice is not the usual one. -->
     <Style x:Key="ChoiceDot" TargetType="Ellipse"><Setter Property="Width" Value="{StaticResource FilterDotSize}"/><Setter Property="Height" Value="{StaticResource FilterDotSize}"/><Setter Property="Margin" Value="{StaticResource FilterDotMargin}"/><Setter Property="HorizontalAlignment" Value="Right"/><Setter Property="VerticalAlignment" Value="Top"/><Setter Property="IsHitTestVisible" Value="False"/><Setter Property="Fill" Value="{DynamicResource FocusBrush}"/></Style>
     <ControlTemplate x:Key="EmptyRows" TargetType="ItemsControl"><TextBlock HorizontalAlignment="Center" Margin="{StaticResource EmptyRowsMargin}" Text="{Binding (AutomationProperties.HelpText),RelativeSource={RelativeSource TemplatedParent}}"/></ControlTemplate>
@@ -613,7 +618,11 @@
 <Style x:Key="SortOptionList" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="ItemContainerStyle" Value="{StaticResource SortOption}"/></Style>
 <Style x:Key="TileStyle" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="{StaticResource TilePadding}"/><Setter Property="AutomationProperties.Name" Value="{Binding Name}"/><Setter Property="AutomationProperties.HelpText" Value="{Binding Help}"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
 <Style xmlns:files="clr-namespace:Massdex.SyncShark.Desktop.Views.Files" x:Key="TileStyleList" TargetType="files:FilesList" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="ItemContainerStyle" Value="{StaticResource TileStyle}"/></Style>
-<Style x:Key="DriveFolderRows" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="AutomationProperties.Name" Value="{Binding Name}"/></Style></Setter.Value></Setter></Style>
+<Style x:Key="DriveFolderRows" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource Border}"/><Setter Property="BorderThickness" Value="{StaticResource ControlBorder}"/><Setter Property="Padding" Value="{StaticResource TreePadding}"/>
+  <Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="{StaticResource TreeItemPadding}"/><Setter Property="ToolTip" Value="{Binding (AutomationProperties.Name),RelativeSource={RelativeSource Self}}"/>
+    <Setter Property="AutomationProperties.Name"><Setter.Value><MultiBinding StringFormat="{t:Text Key=DeviceDetail}"><Binding Path="Name"/><Binding Path="Id"/></MultiBinding></Setter.Value></Setter>
+  </Style></Setter.Value></Setter>
+</Style>
 <Style x:Key="FileBands" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Focusable" Value="False"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></Setter.Value></Setter></Style>
 <!-- A card paints its own surface over the whole row and marks the selection with its border, so its container marks nothing. -->
 <Style x:Key="PairCards" TargetType="ListBox" BasedOn="{StaticResource ListRows}"><Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value></Setter></Style></Setter.Value></Setter></Style>

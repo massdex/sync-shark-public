@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using System.Text.Json;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
@@ -14,12 +15,13 @@ namespace SyncShark.Core.Tests.Host;
 internal static class HostContractChecks
 {
     // No installed store, pipe or credentials. Conditional open precedes serving, then startup.
-    /// <summary>A started host whose one connected account calls Dropbox through <paramref name="http"/>.</summary>
-    internal static async Task<(Fixture Fixture, DropboxProvider Provider, HostApi Api, Commands Commands, string Account)> OverWire(HttpClient http)
+    /// <summary>A started host whose one connected account calls Dropbox through <paramref name="http"/>; its writes do too only with <paramref name="writes"/>.</summary>
+    internal static async Task<(Fixture Fixture, DropboxProvider Provider, HostApi Api, Commands Commands, string Account)> OverWire(HttpClient http, bool writes = false)
     {
         var scope = DropboxProviderChecks.BoundApi(http, TimeProvider.System).WithFixedToken("fixture", "42");
         var provider = new DropboxProvider(scope, new Dispatcher(scope));
-        var fixture = new Fixture(_ => provider, accountFiles: provider); await fixture.Start();
+        var fixture = new Fixture(_ => provider, accountFiles: provider, writer: writes ? provider : null);
+        await fixture.Start();
         var (api, commands, account) = fixture.Connected(scope);
         return (fixture, provider, api, commands, account);
     }
@@ -52,7 +54,7 @@ internal static class HostContractChecks
             Host = createHost();
         }
         /// <summary>The change journal of a drive, watched as the installed host does.</summary>
-        internal static VolumeFeed Observe(string root, IObservedStore store) => new VolumeFeed(root, store, new Server.DiagnosticLog());
+        internal static VolumeFeed Observe(string root, IObservedStore store) => new VolumeFeed(root, store, new DiagnosticLog());
         internal Task Stop() => HostWaits.Comes("the fixture's host stopped", Host.StopAsync(default));
         public async Task Restart() { await Stop(); Host = createHost(); await Start(); }
         public string LogFolder => Path.Combine(Folder.FullName, ResourceNames.LogsFolder);
@@ -187,10 +189,10 @@ internal static class HostContractChecks
         var api=new HostApi(f.Host,f.Commands); var proposed=ApiExchange.Optional<FolderStates>(await api.Call("pair.acceptRoots",change with {Preview=true}));
         Check.Require(proposed?.Rows.Single() is { Outcome: FolderStateOutcome.RemovePc, Counts: FolderStateOutcome.NotKnown } && f.Host.Store.Pairs.Find(created.Id)!.LocalRoot==pc,"Preview consulted the old mapping or changed its root");
         var changed=ApiExchange.Optional<PairDef>(await api.Call("pair.acceptRoots",change));
-        Check.Require(changed is {FirstSyncDone:false} && changed.LocalRoot==other && changed.Rules.Exclusions.Count==0 && changed.Rules.Removals.Single()==new PendingRemoval("Held.txt",Side.Local) && File.ReadAllText(keep)=="keep","Local-only move did not replace the whole scope, or disturbed the old file");
+        Check.Require(changed is {FirstSyncDone:false} && changed.LocalRoot==other && changed.Rules.Ignores.SequenceEqual(expected) && changed.Rules.Exclusions.Count==0 && changed.Rules.Removals.Single()==new PendingRemoval("Held.txt",Side.Local) && File.ReadAllText(keep)=="keep","Local-only move did not replace the whole scope, or disturbed the old file");
 
     }
-    /// <summary>A pair added without a list, as the command line adds it, gets the default ignore rules; an empty list stays empty, and nothing else leaves those files out.</summary>
+    /// <summary>Both an omitted list and an empty one inherit the same global defaults without storing them as own rules.</summary>
     public static async Task AddDefaultIgnores()
     {
         await using var f = new Fixture(); await f.Start();
@@ -201,8 +203,8 @@ internal static class HostContractChecks
         Check.Require(Store.SettingsFileChecks.Seven.All(rule => printed.Contains(IgnoreRule.Format(rule),StringComparison.Ordinal)),"The command line does not list the default rules: " + printed);
         await using var reopened = await Db.OpenAsync(f.PathToStore,default);
         var pairs = (await reopened.Pairs.ListAsync(default)).ToDictionary(p => p.Name);
-        Check.Require(pairs["Pair A"].Rules.Ignores.SequenceEqual(Store.SettingsFileChecks.Seven) && pairs["Pair B"].Rules.Ignores.Count == 0,"An omitted list is not the default rules, or an empty one did not stay empty");
-        Check.Require(new PathScope(pairs["Pair A"]).Excludes("desktop.ini",null,false) && !new PathScope(pairs["Pair B"]).Excludes("desktop.ini",null,false),"A file is left out by something else than the pair's own rules");
+        Check.Require(pairs.Count == 2 && pairs.Values.All(p => p.Rules.Ignores.Count == 0), "An inherited rule became a pair rule");
+        Check.Require(pairs.Values.All(p => new PathScope(p).Excludes("desktop.ini", null, false) && new PathScope(p).Hides("a/node_modules/b", null, false)), "A new pair missed inherited rules");
     }
     /// <summary>A preview of adding or moving a pair changes nothing, so no client that waits for a change reloads.</summary>
     public static async Task PairPreviewsWakeNobody()
@@ -368,7 +370,7 @@ internal static class HostContractChecks
     }
 
     // The file is already behind the cursor. Only the last release may list it again.
-    private static async Task HeldIgnore(bool network, bool paused, bool networkFirst, CancellationToken ct)
+    private static async Task HeldIgnore(bool network, bool paused, bool networkFirst, CancellationToken ct, bool global = false)
     {
         var cloud = new FakeDropbox(TimeProvider.System); var reader = new Loop.PairLoopChecks.Reader(cloud);
         await using var f = new Fixture(_ => reader, cloud, databaseName: "fixture.db");
@@ -379,7 +381,12 @@ internal static class HostContractChecks
         var kept = rule with { Value = "kept.txt" }; byte[] bytes = [1, 2];
         foreach (var item in new[] { rule, kept }) cloud.User.Create(pair.RemoteRoot + "/" + item.Value, bytes);
         async Task Update(PairUpdate change) => Check.Require((await api.Call("pair.update", change, ct)).IsOk(), "Held edit failed");
-        await Update(new(id, IgnoreRuleDelta: new(rule, true)));
+        if (global)
+        {
+            await Update(new(other.Id, [rule]));
+            await f.Call(0, "settings", "ignores", "--rules", string.Join(';', IgnoreRule.Defaults.Append(rule).Select(IgnoreRule.Format)));
+        }
+        else await Update(new(id, IgnoreRuleDelta: new(rule, true)));
         await Update(new(id, IgnoreRuleDelta: new(kept, true)));
         Check.Require(db.Pairs.RepairOwed(id) == null, "Adding an ignore while held requested a scan");
         await host.SetRunnersHeldAsync(false, ct); await HostWaits.Idle(host, id);
@@ -388,7 +395,8 @@ internal static class HostContractChecks
             await db.Observed.RemoteCursorAsync(id, ct) == cloud.Snapshot(pair.RemoteRoot).Cursor, "Ignore did not cover the initial listing");
         if (network) await host.SetRunnersHeldAsync(true, ct);
         if (paused) await f.Call(0, "pause", "--pair", id);
-        if (!network) {
+        if (global) await f.Call(0, "settings", "ignores", "--rules", string.Join(';', IgnoreRule.Defaults.Select(IgnoreRule.Format)));
+        else if (!network) {
             await f.Call(0, "ignores", "set", "--pair", id, "--rules", "none");
             await Update(new(id, [kept]));
         }
@@ -412,28 +420,147 @@ internal static class HostContractChecks
         Check.Require(reader.Calls[nameof(reader.ListAsync)] == lists + 1, "Release without edits repeated the listing");
     }
 
-    // Hold the real runner at attachment, after its opening scan and before any turn can refresh its scope.
+    private static async Task GlobalIgnores()
+    {
+        await using var f = new Fixture();
+        await f.Start();
+        var pair = await f.AddPaused("Paused");
+        var db = f.Host.Store!;
+        var api = new HostApi(f.Host, f.Commands);
+        var rule = new IgnoreRule(IgnoreRule.KindName.FolderName, "cache");
+        var both = IgnoreRule.Ordered(IgnoreRule.Defaults.Append(rule));
+        Task<ApiResult> Save(IgnoreRule[] ignores, IgnoreRule[]? originalIgnores = null) =>
+            api.Call("host.setSettings", new HostSettings(Ignores: ignores, OriginalIgnores: originalIgnores));
+        Check.Require((await api.Call("host.setSettings", new HostSettings(OriginalIgnores: []))).Status == ApiResult.Invalid &&
+            (await Save([null!])).Status == ApiResult.Invalid && (await Save([rule with { Value = ".." }])).Status == ApiResult.Refused,
+            "An incomplete or malformed settings edit was accepted");
+        Check.Require((await Save(both)).IsOk() && db.Pairs.RepairOwed(pair.Id) == null &&
+            new PathScope(db.Pairs.Find(pair.Id)!).Hides("nested/CACHE/x", null, false), "A global addition missed the paused pair or asked for work");
+        await db.Pairs.SetNameAsync(pair.Id, "Renamed", default);
+        await db.Pairs.SetPausedAsync([pair.Id], false, default);
+        Check.Require(db.Pairs.Find(pair.Id)!.Rules.Ignores.Count == 0, "A rename or pause copied global rules");
+        await db.Pairs.SetRulesAsync(pair.Id, r => r with { Ignores = [rule with { Value = "Cache" }] }, default);
+        Check.Require((await Save([.. IgnoreRule.Defaults])).IsOk() && db.Pairs.RepairOwed(pair.Id) == null, "An own rule already covered the removed global rule");
+        var first = db.AppSettings.Ignores.ToArray();
+        var second = db.AppSettings.Ignores.ToArray();
+        Check.Require((await Save(both, first)).IsOk(), "Could not save the global ignore rules with the opened list");
+        var merged = await Save([], second);
+        Check.Require(merged.IsOk() && ApiExchange.Optional<AppSettings>(merged)?.Ignores.SequenceEqual([rule]) == true &&
+            db.AppSettings.Ignores.SequenceEqual([rule]), "The second settings reply did not contain both editors' changes");
+        Check.Require((await Save(first)).IsOk(), "Could not restore the opened list");
+        var edits = await Task.WhenAll(Save(both, [.. IgnoreRule.Defaults]), Save([], [.. IgnoreRule.Defaults]));
+        Check.Require(edits.All(r => r.IsOk()) && (await f.Call(0, "settings", "ignores")).Trim() == IgnoreRule.Format(rule),
+            "Concurrent removal of the defaults and addition of a folder did not merge");
+        await db.Pairs.SetRepairOwedAsync(pair.Id, () => null, true, default);
+        Check.Require((await Save(both)).IsOk(), "Could not prepare a removal");
+        Store.SettingsFileChecks.Raw(db, "CREATE TRIGGER refuse BEFORE UPDATE ON settings_save BEGIN SELECT RAISE(ABORT,'refuse'); END");
+        Check.Require((await Save([])).Status == ApiResult.Failed && db.Pairs.RepairOwed(pair.Id) == null && db.AppSettings.Ignores.SequenceEqual(both),
+            "Failed commit published a request or changed the list");
+        Store.SettingsFileChecks.Raw(db, "DROP TRIGGER refuse");
+        Check.Require((await Save([])).IsOk(), "A signed-out pair refused a removal");
+        await using var reopened = await Db.OpenAsync(f.PathToStore, default);
+        Check.Require(reopened.Pairs.RepairOwed(pair.Id) is { Requested: true } && !new PathScope(reopened.Pairs.Find(pair.Id)!).Hides("desktop.ini", null, false),
+            "Stopping after save lost a removal or the request");
+    }
+
+    // A drive shares one observer. Hold each attachment before its first turn, in the order the pairs start.
+    private static Fixture HoldAttachments(Channel<Func<PathScope>> attached) =>
+        new(databaseName: "fixture.db", observe: (root, store) =>
+            new Loop.PairLoopChecks.JournalFree(Fixture.Observe(root, store), store, _ => { }) {
+                Walks = 1,
+                Attaching = (read, token) => {
+                    Check.Require(attached.Writer.TryWrite(read), "An attachment overtook the preceding pair");
+                    return Task.Delay(Timeout.Infinite, token);
+                }
+            });
+
+    private static async Task RunningIgnores(bool remove, bool overlap, bool fail, CancellationToken ct)
+    {
+        var attached = Channel.CreateBounded<Func<PathScope>>(1);
+        await using var f = HoldAttachments(attached);
+        await f.Start();
+        var paused = await f.AddPaused("Paused");
+        var db = f.Host.Store!;
+        var api = new HostApi(f.Host, f.Commands);
+        var rule = new IgnoreRule(IgnoreRule.KindName.FileName, "global.txt");
+        Task<ApiResult> Save(bool include) => api.Call("host.setSettings",
+            new HostSettings(Ignores: include ? [.. IgnoreRule.Defaults, rule] : [.. IgnoreRule.Defaults]), ct);
+        if (remove) Check.Require((await Save(true)).IsOk(), "Could not prepare global removal");
+        var running = new Dictionary<string, Func<PathScope>>();
+        foreach (var name in new[] { "First", "Second" })
+        {
+            var pair = await f.AddPaused(name);
+            if (overlap) await db.Pairs.SetRulesAsync(pair.Id, r => r with { Ignores = [rule with { Value = "GLOBAL.TXT" }] }, ct);
+            await f.Host.Pause(db.Pairs.Find(pair.Id), false, ct);
+            running.Add(pair.Id, await HostWaits.FromPair(f.Host, pair.Id, "observer attached", attached.Reader.ReadAsync(ct).AsTask()));
+        }
+        if (fail) Store.SettingsFileChecks.Raw(db, "CREATE TRIGGER refuse BEFORE UPDATE ON settings_save BEGIN SELECT RAISE(ABORT,'refuse'); END");
+        var first = f.Host.Loop(running.Keys.First())!;
+        if (overlap) first.RequestRepair(false, nameof(VolumeFeed));
+        var pending = await first.SaveRepairAsync(ct);
+        if (overlap) Check.Require(pending is { Requested: false }, "The earlier request was not saved");
+        var reply = await Save(!remove);
+        Check.Require(fail ? reply.Status == ApiResult.Failed : reply.IsOk(), "Unexpected global save result");
+        var hidden = fail ? remove : !remove;
+        Check.Require(new PathScope(db.Pairs.Find(paused.Id)!).Hides(rule.Value, null, false) == hidden &&
+            (db.Pairs.RepairOwed(paused.Id) != null) == (remove && !fail) && f.Host.Loop(paused.Id) == null, "Wrong paused scope or debt");
+        foreach (var (id, read) in running)
+        {
+            var owed = db.Pairs.RepairOwed(id);
+            var prior = first == f.Host.Loop(id) ? pending : null;
+            Check.Require(read().Hides(rule.Value, null, false) == (hidden || overlap) &&
+                (fail || overlap ? owed == prior : owed is { Requested: true, UserOnly: false }) &&
+                await f.Host.Loop(id)!.SaveRepairAsync(ct) == owed, "Observer, stored request and live request disagree");
+        }
+    }
+
+    private static async Task GlobalDuringScan()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        var probe = new HostChecks.Probe(cloud);
+        var listing = probe.Hold(nameof(probe.ListAsync));
+        await using var f = new Fixture(_ => probe, cloud);
+        await f.Start();
+        var pair = await f.Add("Scanning");
+        await HostWaits.FromPair(f.Host, pair.Id, "the opening listing began", listing.Entered.Task);
+        await f.Call(0, "settings", "ignores", "--rules", "FileName:first;FileName:second");
+        Check.Require(await f.Host.Loop(pair.Id)!.SaveRepairAsync(default) is { Requested: true }, "The running scan missed its successor");
+        listing.Release.TrySetResult();
+        await HostWaits.Idle(f.Host, pair.Id);
+        Check.Require(probe.Lists == 2 && f.Host.Store!.Pairs.RepairOwed(pair.Id) == null, "Expected exactly one more listing");
+    }
+
     private static async Task RuleEdits(bool running, CancellationToken ct)
     {
-        var attached = new TaskCompletionSource<Func<PathScope>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var f = new Fixture(databaseName: "fixture.db", observe: (root, store) =>
-            new Loop.PairLoopChecks.JournalFree(Fixture.Observe(root, store), store, _ => { }) {
-                Walks = 1, Attaching = (read, token) => { attached.TrySetResult(read); return resume.Task.WaitAsync(token); }
-            });
-        await f.Start(); var pair = await f.AddPaused("Rules"); var id = pair.Id; var db = f.Host.Store!;
-        var a = new IgnoreRule(IgnoreRule.KindName.FileName, "alpha"); var b = a with { Value = "bravo" }; var c = a with { Value = "charlie" };
+        var attached = Channel.CreateBounded<Func<PathScope>>(1);
+        await using var f = HoldAttachments(attached);
+        await f.Start();
+        var pair = await f.AddPaused("Rules");
+        var id = pair.Id;
+        var db = f.Host.Store!;
+        var a = new IgnoreRule(IgnoreRule.KindName.FileName, "alpha");
+        var b = a with { Value = "bravo" };
+        var c = a with { Value = "charlie" };
         await db.SetAppSettingsAsync(true, null, null, null, ct);
         await db.Pairs.SetRulesAsync(id, r => r with { Ignores = [a,b], Exclusions = [new("kept")], FirstSynced = false }, ct);
         if (running) await f.Host.Pause(db.Pairs.Find(id), false, ct);
-        var scope = running ? await HostWaits.FromPair(f.Host, id, "the pair attached its observer", attached.Task) : null;
+        var scope = running ? await HostWaits.FromPair(f.Host, id, "the pair attached its observer", attached.Reader.ReadAsync(ct).AsTask()) : null;
         var trace = new List<SqlKey>();
         var prefixes = new[] { SqlKey.OnePair, SqlKey.SetState, SqlKey.NameNoticesDue, SqlKey.RepairOwed }.ToDictionary(key => key, key => Sql.Get(key).Split('$')[0]);
-        try { await TraceOpened(sql => { foreach (var (key, prefix) in prefixes) if (sql.StartsWith(prefix, StringComparison.Ordinal)) trace.Add(key); }, async () => {
+        await TraceOpened(sql => {
+            foreach (var (key, prefix) in prefixes)
+                if (sql.StartsWith(prefix, StringComparison.Ordinal)) trace.Add(key);
+        }, async () => {
             var api = new HostApi(f.Host, f.Commands);
             Task<ApiResult> Send(PairUpdate change) => api.Call(ApiWire.CallFrame("pair.update", change, api.instance), ct);
             var seed = db.Pairs.Find(id)!;
             await EqualEdits(f, seed, scope, Send, trace, ct);
+            var globals = IgnoreRule.Defaults.Select(IgnoreRule.Format);
+            await f.Call(0, "settings", "ignores", "--rules", string.Join(';', globals.Append("FileName:ALPHA")));
+            Check.Require((await Send(new(id, [b]))).IsOk() && db.Pairs.RepairOwed(id) == null, "Own removal under the inherited rule asked for a scan");
+            Check.Require((await Send(new(id, [a, b]))).IsOk() && db.Pairs.RepairOwed(id) == null, "An overlapping addition asked for a scan");
+            await f.Call(0, "settings", "ignores", "--rules", string.Join(';', globals));
+            Check.Require(db.Pairs.RepairOwed(id) == null, "Removing a redundant global asked for a scan");
             (PairUpdate Change, PairRules Expected)[] edits = [
                 (new(id, FixWindowsNames: PairUpdate.On), seed.Rules with { FixWindowsNames = true }),
                 (new(id, [c]), seed.Rules with { Ignores = [c] }),
@@ -444,7 +571,10 @@ internal static class HostContractChecks
             foreach (var (change, expected) in edits)
                 foreach (var settle in new[] { true, false })
                     await RuleOverlap(f, seed, change, expected, settle, scope, Send, trace, ct);
-        }); } finally { resume.TrySetResult(); }
+            await f.Call(0, "settings", "ignores", "--rules", string.Join(';', globals.Append("FileName:global.txt")));
+            if (scope != null)
+                Check.Require(scope().Hides("global.txt", null, false) && db.Pairs.RepairOwed(id) is { Requested: true }, "The live observer missed a global edit");
+        });
     }
 
     // The rules the running observer reads its next page with are those saved for the pair.
@@ -656,7 +786,7 @@ internal static class HostContractChecks
             var api = new HostApi(host, commands);
             var db = await host.OpenStore(default);
             var pair = LocalFeed.LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("Existing")).FullName) with {
-                Id = ResourceNames.NewId(), ConnectionId = Connections.CreateConnectionId("fixture-one"), Rules = new([], [], Paused: true)
+                Id = ResourceNames.NewId(), ConnectionId = Connections.CreateConnectionId("fixture-one"), Rules = new([], [], Paused: true) { GlobalIgnores = IgnoreRule.Defaults }
             };
             await db.Pairs.AddAsync(pair, default);
             var saved = File.ReadAllBytes(SettingsFile.PathFor(path)); var generation = host.Changes.Generation;
@@ -665,6 +795,13 @@ internal static class HostContractChecks
             Check.Require((await Send(api, "pair.add", add with { Preview = true }, api.instance)).IsOk() &&
                 (await Send(api, "pair.acceptRoots", move with { Preview = true }, api.instance)).IsOk(), "A pair preview required a provider");
             await GoogleFileRequests(api, google, add, move, pc.At("missing.json"));
+            // Only a program that opens Google Drive for pairs says so; another one sends the answer without that field.
+            foreach (var offered in new[] { false, true }) {
+                host.Providers.DrivesFor = offered ? _ => throw new InvalidOperationException() : null;
+                var account = System.Text.Json.JsonSerializer.SerializeToElement((await api.Call("account.list", new AccountList())).Value, ApiWire.Json)[0];
+                Check.Require(account.TryGetProperty("pairs", out var pairs) == offered && (!offered || pairs.GetBoolean()), "The account list told the wrong use of a Google Drive account");
+            }
+            host.Providers.DrivesFor = null;
             foreach (var request in new[] { new DeviceList(), new DeviceList(google) }) {
                 var listed = await api.Call("device.list", request);
                 Check.Require(listed.IsOk() && ApiExchange.Required<DeviceInfo[]>(listed).Length == 0, "Google made the device list incomplete");
@@ -682,7 +819,8 @@ internal static class HostContractChecks
     {
         // Opening the missing argument or upload source first would give a file error, not the account refusal.
         (string Method, object Input)[] requests = [
-            ("pair.add", add), ("pair.acceptRoots", move), ("item.stat", new ItemStat(google, Path: "doc")),
+            ("pair.add", add), ("pair.acceptRoots", move), ("pair.add", add with { Remote = "/", RemoteRootId = "folder" }),
+            ("pair.acceptRoots", move with { Remote = "/", RemoteRootId = "folder" }), ("item.stat", new ItemStat(google, Path: "doc")),
             ("folder.children", new FolderChildren(null, null, "", Paged: true, Account: google)),
             ("item.search", new ItemSearch(google, "", "doc")), ("folder.create", new CreateFolder(google, "", "Child")),
             ("item.move", new ItemMove(google, [new(new("doc", "id:doc"), new("folder", "id:folder"), "doc")])),
@@ -766,14 +904,39 @@ internal static class HostContractChecks
         string[] expected = [Said("link",ours,Text.Get(TextKey.FailRemoteUnreadable)),Said("upload",ours,ours,ours),Said("download",ours),Said("new folder",ours),
             Said("refused upload",ours,Text.Get(TextKey.DropboxRefused,(TextArg.Path,free),(TextArg.Message,"")).TrimEnd()),Said("folder download",Text.Get(TextKey.FilesZipRefused))];
         Check.Require(said.SequenceEqual(expected),"Not in our words: " + string.Join("; ",said.Except(expected)));
+        // A pair removed with Download while a file cannot be fetched: the walk names the file, the removal the folder.
+        const string cause = "The cloud operation was unsuccessful";
+        var walk = Caught(() => new InvalidDataException(Text.Get(TextKey.ReadLocalFailed,(TextArg.Path,"file"),(TextArg.Message,cause)),new IOException(cause)));
+        var removal = HostDispatch.Failed(Caught(() => new ItemFailedException("folder",TextKey.DownloadIncomplete,walk)));
+        Check.Require(removal is { Status: ApiResult.Failed, Refusal: TextKey.RequestFailed } && removal.Reason == ours,"The removal said a technical text: " + removal.Reason);
+        var named = HostDispatch.Failed(Caught(() => new ItemFailedException("folder",TextKey.DownloadHashMismatch,null)));
+        Check.Require(named is { Status: ApiResult.Failed, Refusal: null } && named.Reason == Text.Get(TextKey.DownloadHashMismatch,(TextArg.Path,"folder")),"Our own sentence was replaced: " + named.Reason);
         var lines = RunLogChecks.ProcessLines(f.Folder.FullName);
-        foreach (var text in new[] { FailingLinks.Raw,new System.ComponentModel.Win32Exception(32).Message,new System.ComponentModel.Win32Exception(33).Message,"path/conflict/file_ancestor",FailingLinks.Zip }) // winerror.h ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+        foreach (var text in new[] { cause,named.Reason!,FailingLinks.Raw,new System.ComponentModel.Win32Exception(32).Message,new System.ComponentModel.Win32Exception(33).Message,"path/conflict/file_ancestor",FailingLinks.Zip }) // winerror.h ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
             Check.Require(lines.Any(line => line.Contains(text,StringComparison.Ordinal)),"The log lost: " + text);
         // An upload whose answer was lost stays unknown, in our words, although its file was read to the end.
         f.Cloud.Faults.Add(new(nameof(IRemoteWriter.UploadAsync),0,1,FaultKind.LostAfterWrite));
         var unknown = new List<ItemOutcome>();
         await api.Call(ApiWire.CallFrame("item.upload",new ItemUpload(account,[new(free,"lost.txt")]),api.instance),default,row => { unknown.Add((ItemOutcome)row!); return Task.CompletedTask; });
         Check.Require(unknown is [{ Status: ApiResult.Unknown, Reason: {} doubt }] && doubt == ours,"A lost answer was not left unknown in our words: " + unknown.SingleOrDefault());
+    }
+
+    private static Exception Caught(Func<Exception> make)
+    {
+        try { throw make(); }
+        catch (Exception e) { return e; }
+    }
+
+    // A refused command says a technical text in our general sentence, also when a sentence of ours holds it.
+    private static void TechnicalCauses()
+    {
+        static ApiResult Failed(Func<Exception> make) => HostDispatch.Failed(Caught(make));
+        var cause = new IOException(FailingLinks.Zip);
+        var held = Failed(() => new InvalidDataException(Text.Get(TextKey.ReadLocalFailed, (TextArg.Path, "folder"), (TextArg.Message, cause.Message)), cause));
+        Check.Require(held is { Status: ApiResult.Refused, Refusal: TextKey.RequestFailed } && held.Reason == Text.Get(TextKey.RequestFailed), "A technical cause reached the client: " + held.Reason);
+        var own = Text.Get(TextKey.ReadLocalFailed, (TextArg.Path, "folder"), (TextArg.Message, Text.Get(TextKey.FailLocalNoSpace)));
+        var kept = Failed(() => new InvalidDataException(own, new IOException(Text.Get(TextKey.FailLocalNoSpace))));
+        Check.Require(kept is { Status: ApiResult.Refused, Refusal: null } && kept.Reason == own, "A cause in our own words was replaced: " + kept.Reason);
     }
 
     private sealed class FailingLinks : IAccountFiles
@@ -1005,14 +1168,23 @@ internal static class HostContractChecks
 
     public static async Task Run()
     {
+        await Check.Within("global removal on resume", ct => HeldIgnore(false, true, false, ct, global: true));
+        await GlobalIgnores();
         foreach (var id in LogFilesChecks.PairIds) await IndexedHistory(id);
-        foreach (var running in new[] { false, true })
-            await Check.Within($"rule edits kept their order (running: {running})", ct => RuleEdits(running, ct));
+        await Check.All(
+            new("global addition, two running and one paused", () => RunningIgnores(false, false, false, default)),
+            new("global removal, two running and one paused", () => RunningIgnores(true, false, false, default)),
+            new("global removal under own rule keeps the first pending request", () => RunningIgnores(true, true, false, default)),
+            new("failed global save", () => RunningIgnores(false, false, true, default)),
+            new(nameof(GlobalDuringScan), GlobalDuringScan),
+            new("paused rule edits", () => Check.Within("paused rule edits", ct => RuleEdits(false, ct))),
+            new("running rule edits", () => Check.Within("running rule edits", ct => RuleEdits(true, ct))));
         await GoogleFoldersOnly();
         await Check.Within("Google account admission", GoogleAdmission);
         await RefusedCatalog();
         await BrokenUploadDelivery();
         await SingleFileFailures();
+        TechnicalCauses();
         await Check.Within("an accepted Repair outlived a network hold", RepairAcceptance);
         await Check.Within("a running Repair was cancelled", CancelRepair);
         foreach (var (network, paused, networkFirst) in new[] { (true, false, false), (false, true, false), (true, true, false), (true, true, true) })

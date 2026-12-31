@@ -339,6 +339,166 @@ public sealed class ShellConnectionGateTests
         Assert.Contains("specific reason", shell.ConnectionDetail);
     }
 
+    /// <summary>A start answer that still explains an absent host stays through later looks; a host that answers clears it.</summary>
+    [Theory]
+    [InlineData(HostStartStatus.Failed, ClientKey.HostUnavailableHeading, "The host start failed with a specific reason.")]
+    [InlineData(HostStartStatus.Uncertain, ClientKey.StartUncertainTitle, "The start may have taken effect.")]
+    public async Task A_start_answer_stays_while_looks_find_no_host_until_the_host_answers(HostStartStatus status, ClientKey title, string reason)
+    {
+        var host = TestHost.CreateHost();
+        host.SetReachability(HostReachability.NotRunning);
+        var proxy = new TestHostProxy(host)
+        {
+            StartHook = _ => Task.FromResult(new HostStartResult(status, reason)),
+        };
+        using var shell = Create(proxy);
+        await shell.LoadAsync();
+        await shell.StartHostCommand.ExecuteAsync();
+        await shell.RefreshAsync();
+        await shell.RefreshAsync();
+        Assert.Equal(ClientText.Get(title), shell.ConnectionTitle);
+        Assert.Equal(reason, shell.ConnectionDetail);
+        host.SetReachability(HostReachability.Ok);
+        await shell.RefreshAsync();
+        Assert.False(shell.ShowConnectionPanel);
+        host.SetReachability(HostReachability.NotRunning);
+        await shell.RefreshAsync();
+        Assert.Equal(ClientText.Get(ClientKey.HostNotRunningHeading), shell.ConnectionTitle);
+        Assert.Equal(ClientText.Get(ClientKey.ConnectionNotRunningDetail), shell.ConnectionDetail);
+    }
+
+    /// <summary>A second press on Start drops the old failure from the panel while the new start runs.</summary>
+    [Fact]
+    public async Task A_second_start_clears_the_failed_answer_from_the_panel_while_it_runs()
+    {
+        var host = TestHost.CreateHost();
+        host.SetReachability(HostReachability.NotRunning);
+        var second = new TaskCompletionSource<HostStartResult>();
+        var starts = 0;
+        var proxy = new TestHostProxy(host)
+        {
+            StartHook = _ =>
+            {
+                starts++;
+                return starts == 1
+                    ? Task.FromResult(new HostStartResult(HostStartStatus.Failed, "The first start failed."))
+                    : second.Task;
+            },
+        };
+        using var shell = Create(proxy);
+        await shell.LoadAsync();
+        await shell.StartHostCommand.ExecuteAsync();
+        Assert.Equal("The first start failed.", shell.ConnectionDetail);
+
+        var running = shell.StartHostCommand.ExecuteAsync();
+
+        Assert.Equal(2, starts);
+        Assert.Equal(ClientText.Get(ClientKey.HostNotRunningHeading), shell.ConnectionTitle);
+        Assert.Equal(ClientText.Get(ClientKey.ConnectionNotRunningDetail), shell.ConnectionDetail);
+        second.SetResult(new HostStartResult(HostStartStatus.Failed, "The second start failed."));
+        await running;
+    }
+
+    /// <summary>A host that answers starting supersedes a failed start answer with its own reason and no Start.</summary>
+    [Fact]
+    public async Task A_starting_host_supersedes_a_failed_start_answer()
+    {
+        var host = TestHost.CreateHost();
+        host.SetReachability(HostReachability.NotRunning);
+        var proxy = new TestHostProxy(host)
+        {
+            StartHook = _ => Task.FromResult(new HostStartResult(HostStartStatus.Failed, "The start failed.")),
+        };
+        using var shell = Create(proxy);
+        await shell.LoadAsync();
+        await shell.StartHostCommand.ExecuteAsync();
+        Assert.Equal("The start failed.", shell.ConnectionDetail);
+
+        proxy.StatusHook = _ => Task.FromResult<StatusRead>(new(new("ok"), new("fixture", ApiWire.Version, [], "starting", "Waiting for storage", 0), []));
+        await shell.RefreshAsync();
+
+        AssertStartingHostAnswerStays(shell);
+    }
+
+    /// <summary>An uncertain start answer stays when the host answers starting, as before.</summary>
+    [Fact]
+    public async Task An_uncertain_start_answer_stays_when_the_host_answers_starting()
+    {
+        var host = TestHost.CreateHost();
+        host.SetReachability(HostReachability.NotRunning);
+        var proxy = new TestHostProxy(host)
+        {
+            StartHook = _ => Task.FromResult(new HostStartResult(HostStartStatus.Uncertain, "The start may have taken effect.")),
+        };
+        using var shell = Create(proxy);
+        await shell.LoadAsync();
+        await shell.StartHostCommand.ExecuteAsync();
+        proxy.StatusHook = _ => Task.FromResult<StatusRead>(new(new("ok"), new("fixture", ApiWire.Version, [], "starting", "Waiting for storage", 0), []));
+        await shell.RefreshAsync();
+
+        Assert.Equal(ClientText.Get(ClientKey.StartUncertainTitle), shell.ConnectionTitle);
+        Assert.Equal("The start may have taken effect.", shell.ConnectionDetail);
+        Assert.True(shell.ShowStartButton);
+        Assert.True(shell.StartHostCommand.CanExecute(null));
+    }
+
+    /// <summary>A stopping host that names a reason shows that reason and offers no Start.</summary>
+    [Fact]
+    public async Task A_stopping_host_shows_its_reason_without_start()
+    {
+        var proxy = new TestHostProxy(TestHost.CreateHost());
+        proxy.StatusHook = _ => Task.FromResult<StatusRead>(new(new("ok"), new("fixture", ApiWire.Version, [], "stopping", "Waiting to stop", 0), []));
+        using var shell = Create(proxy);
+        await shell.LoadAsync();
+
+        Assert.True(shell.ShowConnectionPanel);
+        Assert.Equal("Waiting to stop", shell.ConnectionDetail);
+        Assert.False(shell.ShowStartButton);
+        Assert.False(shell.StartHostCommand.CanExecute(null));
+    }
+
+    /// <summary>A failed start ending while a starting host already answered leaves the host's reason showing.</summary>
+    [Fact]
+    public async Task A_failed_start_ending_after_a_starting_answer_keeps_the_hosts_reason()
+    {
+        var host = TestHost.CreateHost();
+        host.SetReachability(HostReachability.NotRunning);
+        var starting = new StatusRead(new("ok"), new("fixture", ApiWire.Version, [], "starting", "Waiting for storage", 0), []);
+        var reread = new TaskCompletionSource<StatusRead>();
+        var rereadStarted = new TaskCompletionSource<bool>();
+        var started = new TaskCompletionSource<HostStartResult>();
+        var calls = 0;
+        var proxy = new TestHostProxy(host) { StartHook = _ => started.Task };
+        using var shell = Create(proxy);
+        await shell.LoadAsync();
+        var running = shell.StartHostCommand.ExecuteAsync();
+
+        proxy.StatusHook = _ =>
+        {
+            calls++;
+            if (calls == 1) return Task.FromResult(starting);
+            rereadStarted.TrySetResult(true);
+            return reread.Task;
+        };
+        await shell.RefreshAsync();
+        Assert.Equal("Waiting for storage", shell.ConnectionDetail);
+
+        started.SetResult(new HostStartResult(HostStartStatus.Failed, "The start failed."));
+        await rereadStarted.Task;
+
+        AssertStartingHostAnswerStays(shell);
+        reread.SetResult(starting);
+        await running;
+    }
+
+    private static void AssertStartingHostAnswerStays(ShellViewModel shell)
+    {
+        Assert.Equal(ClientText.Get(ClientKey.HostUnavailableHeading), shell.ConnectionTitle);
+        Assert.Equal("Waiting for storage", shell.ConnectionDetail);
+        Assert.False(shell.ShowStartButton);
+        Assert.False(shell.StartHostCommand.CanExecute(null));
+    }
+
     private static ShellViewModel Create(TestHostProxy host)
     {
         return new ShellViewModel(host, new SynchronousDispatcher(),

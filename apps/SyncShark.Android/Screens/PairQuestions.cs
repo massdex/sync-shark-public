@@ -195,11 +195,11 @@ internal sealed class PairQuestions
     /// <summary>A Dropbox folder as the user sees it.</summary>
     internal static string DropboxPlace(string address) => address == FolderPicker.Location ? ClientText.Get(ClientKey.DropboxTop) : address.Trim('/');
 
-    private static Task<int> Plain(ScreenActivity ui,ClientKey title,string text,ClientKey main,string alternate)
+    internal static Task<int> Plain(ScreenActivity ui,ClientKey title,string text,ClientKey main,string? alternate = null)
     {
         var box = new PairQuestions(ui);
         box.AddLine(box.about,text).Id = Id.Message;
-        return box.Ask(() => box.Name((ClientText.Get(title),ClientText.Get(main)),false),alternate);
+        return box.Ask(() => box.Name((ClientText.Get(title),ClientText.Get(main)),alternate == null),alternate);
     }
 
     // The folders of both sides, one line each; with another pair only those that are different there. Whole: everything in Dropbox is ticked.
@@ -277,7 +277,7 @@ internal sealed class PairQuestions
 
     private async Task<int> Ask(Action content,string? alternate = null,bool cancel = true)
     {
-        if (ui.IsFinishing || ui.IsDestroyed || ui.Token.IsCancellationRequested) return Cancelled;
+        if (ui.IsFinishing || ui.IsDestroyed || ui.Token.IsCancellationRequested || ui.Away != null) return Cancelled; // What it asks for is refused over another device.
         fill = content; Fill();
         void Close(object? sender,EventArgs e) => answer.TrySetResult(Cancelled);
         if (alternate != null) sheet.SetNegativeButton(alternate,(_,_) => answer.TrySetResult(Alternate)).SetNeutralButton(ClientText.Get(ClientKey.Cancel),Close);

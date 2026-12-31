@@ -10,22 +10,24 @@ namespace SyncShark.Host.Presentation;
 public static class FolderChangeText
 {
     /// <summary>The words for a folder state.</summary>
-    public static string StateName(string state, string device) => state switch {
+    public static string StateName(string state, string device, ClientKey service = ClientKey.Dropbox) => state switch {
         FolderStateChange.Synced => ClientText.Get(ClientKey.FolderSynced), FolderStateChange.PcOnly => ClientText.Format(ClientKey.FolderDeviceOnly, device),
-        FolderStateChange.DropboxOnly => ClientText.Get(ClientKey.FolderDropboxOnly), FolderStateChange.NotSynced => ClientText.Get(ClientKey.FolderNotSynced),
+        FolderStateChange.DropboxOnly => ClientText.Get(ClientKey.FolderDropboxOnly, service), FolderStateChange.NotSynced => ClientText.Get(ClientKey.FolderNotSynced),
         _ => throw Unusable(ApiResult.Malformed) };
 
     /// <summary>What a previewed outcome does with the item at <paramref name="path"/>; empty for none, because a sync can still remove a copy later.</summary>
-    public static string Explanation(string outcome, string path, string device) => outcome switch {
+    public static string Explanation(string outcome, string path, string device, ClientKey service = ClientKey.Dropbox) => outcome switch {
         FolderStateOutcome.None => string.Empty, FolderStateOutcome.StopSync => ClientText.Get(ClientKey.FolderKeepBoth),
-        FolderStateOutcome.RemovePc => ClientText.Format(ClientKey.FolderRecycleDevice, device, PathNames.Name(path)),
-        FolderStateOutcome.RemoveDropbox => string.Join(' ', ClientText.Format(ClientKey.FolderRemoveDropbox, device, PathNames.Name(path)), ClientText.Get(ClientKey.CheckDeletedFiles)),
-        FolderStateOutcome.CopyToPc => ClientText.Format(ClientKey.FolderCopyDropbox, device), FolderStateOutcome.CopyToDropbox => ClientText.Format(ClientKey.FolderCopyDevice, device),
+        FolderStateOutcome.RemovePc => string.Format(ClientText.Get(ClientKey.FolderRecycleDevice, service), device, PathNames.Name(path)),
+        FolderStateOutcome.RemoveDropbox => service == ClientKey.GoogleDrive ? ClientText.Get(ClientKey.DriveRemoveFolder) : string.Join(' ', ClientText.Format(ClientKey.FolderRemoveDropbox, device, PathNames.Name(path)), ClientText.Get(ClientKey.CheckDeletedFiles)),
+        FolderStateOutcome.CopyToPc => string.Format(ClientText.Get(ClientKey.FolderCopyDropbox, service), device),
+        FolderStateOutcome.CopyToDropbox => ClientText.Format(service == ClientKey.GoogleDrive ? ClientKey.DriveCopyDevice : ClientKey.FolderCopyDevice, device),
         FolderStateOutcome.SyncAgain => ClientText.Get(ClientKey.FolderRejoin), _ => throw Unusable(ApiResult.Malformed) };
 
     /// <summary>The file count and size of a previewed row that removes or copies, labelled current, last known or not known; empty for any other. A removal says that it takes ignored files too.</summary>
-    public static string Counts(FolderStateOutcome info)
+    public static string Counts(FolderStateOutcome info, ClientKey service = ClientKey.Dropbox)
     {
+        if (service == ClientKey.GoogleDrive && info.Outcome == FolderStateOutcome.RemoveDropbox) return string.Empty;
         bool removes = info.Outcome is FolderStateOutcome.RemoveDropbox or FolderStateOutcome.RemovePc, last = info.Counts == FolderStateOutcome.LastKnown;
         if (!removes && info.Outcome is not (FolderStateOutcome.CopyToPc or FolderStateOutcome.CopyToDropbox)) return string.Empty;
         if (info is not { Files: {} files, Bytes: {} bytes }) return ClientText.Get(removes ? ClientKey.AnyCopyWithIgnored : ClientKey.FolderUnknown);
@@ -44,10 +46,13 @@ public static class FolderChangeText
 
     /// <summary>The same, and that a removal comes after the sync with the warning for that time, or what
     /// happens to the files of a one-side folder that is ticked again.</summary>
-    public static string Nested(FolderStateOutcome info)
+    public static string Nested(FolderStateOutcome info) => Nested(info, ClientKey.Dropbox);
+
+    /// <summary>The preview hint for the pair's service.</summary>
+    public static string Nested(FolderStateOutcome info, ClientKey service)
     {
-        string[] after = info.SyncsFirst() ? [Text.Get(TextKey.FolderSyncsFirst), Text.Get(TextKey.FolderLeaveUnchanged)]
-            : info is { Outcome: FolderStateOutcome.CopyToPc or FolderStateOutcome.CopyToDropbox } ? [ClientText.Get(ClientKey.KeepEverythingEffect), ClientText.Get(ClientKey.FirstSyncNewestEffect)] : [];
+        string[] after = info.SyncsFirst() && !(service == ClientKey.GoogleDrive && info.State == FolderStateChange.PcOnly) ? [Text.Get(TextKey.FolderSyncsFirst), Text.Get(TextKey.FolderLeaveUnchanged)]
+            : info is { Outcome: FolderStateOutcome.CopyToPc or FolderStateOutcome.CopyToDropbox } ? [FirstSyncChoice.KeepEffect(DeviceWords.Device, service), ClientText.Get(ClientKey.FirstSyncNewestEffect, service)] : [];
         return string.Join(Environment.NewLine, after.Prepend(Replaces(info)).Where(line => line.Length != 0));
     }
 

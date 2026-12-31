@@ -215,8 +215,6 @@ internal sealed class RefusedMoveCheck : IAsyncDisposable
         }
         Check.Require(work[0].All(t => t.Steps > 0) && work[0].SequenceEqual(work[1]), "The work of a turn grew with its waiting renames");
     }
-    private delegate int Progress(nint context);
-    [System.Runtime.InteropServices.DllImport("e_sqlite3")] private static extern void sqlite3_progress_handler(nint db, int steps, Progress count, nint context);
     /// <summary>Reads one batch and counts its statements and the steps inside them.</summary>
     private async Task<((int Statements, int Steps) Cost, IReadOnlyList<ItemRow> Rows)> Work(int limit)
     {

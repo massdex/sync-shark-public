@@ -7,6 +7,7 @@ internal sealed class BaseStore(Db db) : IBaseStore
 {
     public IAsyncEnumerable<ItemRow> RestoreRowsAsync(string pairId, CancellationToken ct) =>
         db.Stream(SqlKey.RestoreRows, StoreConnection.Row, [("p", pairId)], ct);
+    public Task ForgetAsync(string pairId, IReadOnlyList<string> keys, CancellationToken ct) => db.Write(c => keys.Sum(key => ClearBase(c, pairId, key, all: true, kept: below => below != key)), ct);
     public Task RecordAsync(string pairId, IReadOnlyList<Recorded> results, CancellationToken ct) => db.Write(c =>
     {
         // Rows under a rule stay as they were at the Save: an effect that finishes afterwards, a move included, records nothing there.
@@ -84,6 +85,9 @@ internal sealed class BaseStore(Db db) : IBaseStore
         var stands = ranged && a.Kind == RecordKind.Synced && row.Base is { } last && (row.Local == null || row.Remote == null) && a.Local is { } made && made.IsFolder != last.IsFolder;
         var note = a.Note ?? (stands && row.LastError is { } told && NoticeKeys.Informs(told) ? told : null);
         var nextPath = a.NewPath == null ? null : PathNames.Composed(a.NewPath);
+        // The same new capitals on both sides are the agreed ones from here on: the next rename is told from them.
+        var agreed = nextPath ?? (a.Kind == RecordKind.Synced && row is { Local: not null, Remote: not null, LocalName: { } both } && both == row.RemoteName &&
+            !row.Path.EndsWith(both, StringComparison.Ordinal) ? PathNames.Composed(PathNames.Folder(row.Path) + both) : null);
         var statement = a.Kind switch
         {
             RecordKind.Synced or RecordKind.Unbase => SqlKey.Record,
@@ -93,7 +97,7 @@ internal sealed class BaseStore(Db db) : IBaseStore
             RecordKind.ExportOnly => SqlKey.ExportOnly,
             RecordKind.Split => SqlKey.Split,
             _ => throw new ArgumentOutOfRangeException(nameof(a))};
-        using var cmd = c.Cmd(statement, ("p", p), ("k", row.Key), ("note", note), ("old_error", row.LastError), ("old_tries", row.Tries), ("next", a.NextTryMs), ("dirty", a.Kind == RecordKind.Unbase || a.Kind == RecordKind.Synced && a.Again), ("new", nextPath), ("path", row.Path),
+        using var cmd = c.Cmd(statement, ("p", p), ("k", row.Key), ("note", note), ("old_error", row.LastError), ("old_tries", row.Tries), ("next", a.NextTryMs), ("dirty", a.Kind == RecordKind.Unbase || a.Kind == RecordKind.Synced && a.Again), ("new", agreed), ("path", row.Path),
             // The observer can tell the replacing file only after its record: the same baseline once more leaves the notice of the version that won.
             ("moved", MovedEdited(row.LastError)), ("replaced", !cleared && (NoticeKeys.ReplacedLocal(row.LastError) || row.LastError == nameof(TextKey.InfoNewestPcWon))));
         StoreConnection.Facts(cmd, row.Local, row.Remote, row.LocalName, row.RemoteName, "old_");

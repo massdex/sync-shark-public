@@ -49,13 +49,17 @@ internal sealed class PairStore(Db db) : IPairStore
     public PairDef? Find(string id) { using var c = db.Connect(); return Find(c, id); }
     public PendingRepair? RepairOwed(string pairId) {
         using var c = db.Connect();
-        return c.Scalar(SqlKey.RepairOwed, ("p", pairId)) is string value ? JsonSerializer.Deserialize<PendingRepair>(value, Json) : null;
+        return RepairOwed(c, pairId);
     }
+    internal static PendingRepair? RepairOwed(StoreConnection c, string pairId) =>
+        c.Scalar(SqlKey.RepairOwed, ("p", pairId)) is string value ? JsonSerializer.Deserialize<PendingRepair>(value, Json) : null;
     public Task<PendingRepair?> SetRepairOwedAsync(string pairId, Func<PendingRepair?> pending, bool clear, CancellationToken ct, Action<PendingRepair?>? take = null) => db.Write(c => {
         var request = pending();
-        if (clear == (request == null)) c.Exec(SqlKey.SetRepairOwed, ("p", pairId), ("v", request == null ? null : JsonSerializer.Serialize(request, Json)));
+        if (clear == (request == null)) SetRepairOwed(c, pairId, request);
         return request;
     }, ct, take);
+    internal static void SetRepairOwed(StoreConnection c, string pairId, PendingRepair? request) =>
+        c.Exec(SqlKey.SetRepairOwed, ("p", pairId), ("v", request == null ? null : JsonSerializer.Serialize(request, Json)));
     public async IAsyncEnumerable<PairDef> After(string after, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var settings = db.Settings;
@@ -72,11 +76,18 @@ internal sealed class PairStore(Db db) : IPairStore
     public Task RemoveAsync(string pairId, CancellationToken ct, IEnumerable<string>? invalidate = null) => db.Write(c =>
     {
         ForgetCursors(c, invalidate);
+        if (invalidate?.Contains(pairId) == true) c.Exec(SqlKey.SaveRemovedLink, ("p", pairId), ("root", c.Settings.Pairs[pairId].LocalRoot));
         var n = c.Exec(SqlKey.RemovePair, ("p", pairId));
         c.Settings = c.Settings.Without(pairId);
         DropFinished(c);
         return n;
     }, ct);
+    public IReadOnlyList<PairDef> RemovedLinks()
+    {
+        using var c = db.Connect();
+        return c.Rows(SqlKey.RemovedLinks, r => new PairDef((string)r["pair_id"], "", (string)r["local_root"], "", "", "", new([], []), null, null));
+    }
+    public Task RemovedLinkEndedAsync(string pairId, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.RemovedLinkEnded, ("p", pairId)), ct);
     private static void DropFinished(StoreConnection c)
     {
         if ((long)c.Scalar(SqlKey.Unfinished)! == 0)
@@ -116,7 +127,7 @@ internal sealed class PairStore(Db db) : IPairStore
         if (!paused && pair.Rules is { Paused: true, ResumeAt: null } && pair.LastError == nameof(TextKey.PairNotSyncing))
             c.Exec(SqlKey.SetError, ("p", id), ("v", null));
         return 1;
-    }), ct);
+    }), ct, stands: c => pairIds.All(id => One(c, id).Rules is var rules && rules.Paused == paused && rules.ResumeAt == resumeAt));
     public Task SetNameAsync(string pairId, string name, CancellationToken ct) => Update(pairId, pair => pair with { Name = name }, ct);
     public Task SetPairErrorAsync(string pairId, string? error, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.SetError, ("p", pairId), ("v", error)), ct);
     public Task<bool> TrySetPairErrorAsync(string pairId, string? expected, string? error, CancellationToken ct) => db.Write(c =>

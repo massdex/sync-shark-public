@@ -14,7 +14,7 @@ namespace SyncShark.Android.Tests;
 /// <summary>The actions of the Files page: what is offered, what is sent, what is said about it, and what outlives the screen.</summary>
 internal static class FilesActionsTests
 {
-    internal static readonly Func<Screen,Task>[] Cases=[OpensPlace,Ticks,HeldRow,Delete,Move,RenamedDestination,SearchInFolder,TopFolder,Rename,LostDestination,SaysWhy,LinksAndRetry,GoneAccount,LinkElsewhere,DeleteElsewhere,FeedOver,TwoAtOnce,Deleted,Restores,LatePage,DeleteAgain,RestoreAgain,SameDestinationAgain,Repaints,ManyJobs,OpenSheet,ClipFault,Downloads,Uploads,LateUpload,Versions,Previewed];
+    internal static readonly Func<Screen,Task>[] Cases=[OpensPlace,Ticks,HeldRow,Delete,DeleteNeedsVersion,Move,RenamedDestination,SearchInFolder,TopFolder,Rename,LostDestination,SaysWhy,LinksAndRetry,GoneAccount,LinkElsewhere,DeleteElsewhere,FeedOver,TwoAtOnce,Deleted,Restores,LatePage,DeleteAgain,RestoreAgain,SameDestinationAgain,Repaints,ManyJobs,OpenSheet,ClipFault,Downloads,Uploads,LateUpload,Versions,Previewed];
     private const string First="First account",Second="Second account",Link="https://example.invalid/a";
     private static string T(ClientKey key)=>ClientText.Get(key);
     private static string Totals(ClientKey label,int done,int failed,int unknown,int cancelled)=>ClientText.Format(ClientKey.FilesActionTotals,T(label),done,failed,unknown,cancelled);
@@ -125,6 +125,16 @@ internal static class FilesActionsTests
         // One item, from its own sheet; and Dismiss takes the result away.
         Check.Require(await Details(s,"c")==Labels(ClientKey.FilesOnline,ClientKey.FilesLink,ClientKey.FilesDownload,ClientKey.Rename,ClientKey.FilesMove,ClientKey.Copy,ClientKey.FilesDelete,ClientKey.FilesVersions),"Wrong offers for one file");
         Press(s,await Sheet(s,()=>Jobs(s).GetChildAt(0)!.PerformClick()),ClientKey.FilesDismiss); await Says(s);
+    }
+
+    /// <summary>Delete is offered only when each chosen file has its version; a folder needs none, and the other actions stay.</summary>
+    private static async Task DeleteNeedsVersion(Screen s)
+    {
+        s.Answer=Lists(_=>[Item("a"),Item("b",true),Item("c") with { Rev=null }]);
+        await s.Open(First); await s.Shows("b|a|c","");
+        Check.Require(await Details(s,"c")==Labels(ClientKey.FilesOnline,ClientKey.FilesLink,ClientKey.FilesDownload,ClientKey.Rename,ClientKey.FilesMove,ClientKey.Copy,ClientKey.FilesVersions),"Wrong offers for a file without its version");
+        Hold(s,"a"); s.Tap("b"); s.Do(()=>Check.Require(Buttons(Bar(s))==Labels(ClientKey.FilesMove,ClientKey.Copy,ClientKey.FilesDelete),"No Delete for a file with its version and a folder"));
+        s.Tap("c"); s.Do(()=>Check.Require(Buttons(Bar(s))==Labels(ClientKey.FilesMove,ClientKey.Copy),"Wrong actions once a file without its version is chosen too")); s.Back(true);
     }
 
     /// <summary>Moved items wait for a folder that can take them, keep waiting when the phone is turned, and are sent once with the folder's ID.</summary>
@@ -530,7 +540,7 @@ internal static class FilesActionsTests
         s.Do(()=>{ s.Main.Message(null); s.Page.Stop(); FilesJobs.Start(ClientKey.FilesLink,"other","Other",new ItemLink("other",["a","b"]),s.Request); });
         await s.Until(()=>FilesJobs.All[^1].Job is { Running:false },"the action without its page"); Check.Require(results().Length==2,"The failed copy without the page is not in the log");
         s.Do(()=>Check.Require(s.Banner=="" && FilesJobs.All[^1].Totals==Totals(ClientKey.FilesLink,0,2,0,0),"The action without its page: "+s.Banner));
-        s.Do(s.Page.Open); await s.Until(()=>s.Banner==s.Main.GetString(Resource.String.request_not_completed),"the failed copy said on return");
+        s.Do(s.Page.Open); await s.Until(()=>s.Banner==string.Format(s.Main.GetString(Resource.String.pair_action),T(ClientKey.FilesLink),s.Main.GetString(Resource.String.request_not_completed)),"the failed copy said with its name on return");
     }
 
     /// <summary>Runs with the page of the case as the one that Main has, which gets the answers of the windows.</summary>

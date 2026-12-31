@@ -48,6 +48,20 @@ public static class OtherDevices
         return [.. rows.Select(n => new ItemInfo(n.Path, n.Code, RunEventText.ShortReason(n.Code, device) ?? ClientText.Get(ClientKey.Notices)))];
     }
 
+    /// <summary>Whether two messages describe the device, its pairs and its report alike. They never share an object, so all is compared by value; how far the reading is, its history and its problem do not count.</summary>
+    public static bool SameReport(DeviceActivity? one, DeviceActivity? other) => one == null || other == null ? one == other :
+        one.Device with { Pairs = other.Device.Pairs, Problem = null } == other.Device with { Problem = null } && one.Device.Pairs.SequenceEqual(other.Device.Pairs) &&
+        (one.ChangedAt, one.ChangedAt?.Offset) == (other.ChangedAt, other.ChangedAt?.Offset) &&
+        (one.Report is { } rows && other.Report is { } others ? rows.Count == others.Count && rows.Zip(others).All(pair =>
+            pair.First with { Preview = pair.Second.Preview } == pair.Second && pair.First.Preview.SequenceEqual(pair.Second.Preview)) : one.Report == other.Report);
+
+    /// <summary>Why something of a device is missing, in words; null when nothing is.</summary>
+    public static string? ProblemText(DeviceInfo device) => device.Problem switch {
+        TextKey.RequestFailed => ClientText.Format(ClientKey.HomeLine, ClientText.Get(ClientKey.Refresh), Text.Get(TextKey.RequestFailed)),
+        { } key => Text.Get(key),
+        null => null
+    };
+
     /// <summary>A device's shown name, the times of its report and of its newest downloaded line, and its folder; before its first answer no times.</summary>
     public static string Describe(string name, DeviceInfo device, DeviceActivity? last) => string.Join(Environment.NewLine, new[] {
         name,

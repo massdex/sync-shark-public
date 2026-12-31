@@ -14,7 +14,6 @@ public sealed class CompiledWordingTests
     private static readonly Dictionary<string, HashSet<string>> NonUiSites = new(StringComparer.Ordinal)
     {
         ["Massdex.SyncShark.Desktop.App.InTray"] = ["--tray"],
-        ["Massdex.SyncShark.Desktop.App.OnStartup"] = ["Software\\Microsoft\\Windows\\CurrentVersion\\Run"],
         ["Massdex.SyncShark.Desktop.ExplorerRequest.Parse"] = ["--explorer"],
         ["Massdex.SyncShark.Desktop.Host.Contracts.StatusRead.get_Installing"] = ["unavailable"],
         ["Massdex.SyncShark.Desktop.Host.IHostClient.ReadLines"] = ["unsupported"],
@@ -65,6 +64,7 @@ public sealed class CompiledWordingTests
         ["Massdex.SyncShark.Desktop.ViewModels.Files.Location.ToString"] = ["Location"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderChangeRow..cctor"] = ["both", "synced"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderChangeRow.set_Outcome"] = ["Outcome"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderNode.set_Name"] = ["Name"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderSave..ctor"] = ["Outcome"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderSave.Confirm"] = ["stale"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderTreeBrowser.set_Search"] = ["Search"],
@@ -144,7 +144,7 @@ public sealed class CompiledWordingTests
         ["SyncShark.Cli.Shared.ReleaseUpdates.DownloadChecksumAsync"] = ["SHA256SUMS"],
         ["SyncShark.Cli.Shared.ReleaseUpdates.Get"] = ["SyncShark-Desktop"],
         ["SyncShark.Cli.Shared.ReleaseUpdates.get_DownloadRoot"] = ["F1B32785-6FBA-4FCF-9D55-7B8E7F157091"],
-        ["SyncShark.Cli.Shared.ReleaseUpdates.Launch"] = [".", "CommandLine", "ConnectServer", "Create", "CreateFlags", "CurrentDirectory", "ExecMethod_", "Get", "InParameters", "Item", "Methods_", "ProcessId", "ProcessStartupInformation", "ReturnValue", "SpawnInstance_", "WbemScripting.SWbemLocator", "Win32_Process", "Win32_ProcessStartup", "\"", "root\\cimv2"],
+        ["SyncShark.Cli.Shared.ReleaseUpdates.Launch"] = [".", "CommandLine", "ConnectServer", "Create", "CreateFlags", "CurrentDirectory", "ExecMethod", "Get", "InParameters", "Item", "Methods_", "ProcessId", "ProcessStartupInformation", "Properties_", "ReturnValue", "SpawnInstance_", "Value", "WbemScripting.SWbemLocator", "Win32_Process", "Win32_ProcessStartup", "\"", "root\\cimv2"],
         ["SyncShark.Cli.Shared.ReleaseUpdates.IsSetupName"] = [".exe", "SyncShark-Setup-v"],
         ["SyncShark.Cli.Shared.ReleaseUpdates.SetupName"] = ["-", ".exe", "SyncShark-Setup-v", "arm64", "x64"],
         ["SyncShark.Host.Presentation.ActivityAdmission.ValidQuery"] = ["Runs"],
@@ -157,6 +157,7 @@ public sealed class CompiledWordingTests
         ["SyncShark.Host.Presentation.ActivityReader.Prime"] = ["Running", "Runs"],
         ["SyncShark.Host.Presentation.ActivityReader.Project"] = ["Running"],
         ["SyncShark.Host.Presentation.ActivityReader.ReadThrough"] = ["Running"],
+        ["SyncShark.Host.Presentation.ClientText.WithService"] = ["{Service}"],
         ["SyncShark.Host.Presentation.DropboxFolderLink.File"] = ["?preview="],
         ["SyncShark.Host.Presentation.FileJob.Send"] = ["ok"],
         ["SyncShark.Host.Presentation.FirstSyncChoice.Effect"] = ["match", "respect"],
@@ -271,9 +272,9 @@ public sealed class CompiledWordingTests
             used.UnionWith(SourceTextFenceTests.CatalogKeys(System.Xml.Linq.XDocument.Load(file)));
         var generator = File.ReadAllText(Path.Combine(app, "..", "..", "ExplorerMenu", "Generate-ExplorerMenu.ps1"));
         foreach (Match key in Regex.Matches(generator, @"\$(?:text|windows)\.(\w+)")) used.Add(key.Groups[1].Value);
-        // Shared presentation, the Desktop name client wording and the Android client (the catalog's other reader) through the typed
+        // The Host, the Desktop name client wording and the Android client (the catalog's other reader) through the typed
         // ClientKey, which compiles to a number, so read their source.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation"), "*.cs")
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(app, "..", "..", "core", "SyncShark.Host"), "*.cs", SearchOption.AllDirectories).Where(AuthoredSource)
             .Concat(Directory.EnumerateFiles(app, "*.cs", SearchOption.AllDirectories).Where(AuthoredSource))
             .Concat(Directory.EnumerateFiles(Path.Combine(app, "..", "..", "ExplorerMenu"), "*.cs"))
             .Concat(Directory.EnumerateFiles(Path.Combine(app, "..", "SyncShark.Android"), "*.cs", SearchOption.AllDirectories).Where(AuthoredSource)))
@@ -287,6 +288,7 @@ public sealed class CompiledWordingTests
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.ThemeMode>());
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.RenameOutcome>().Select(outcome => "Rename" + outcome));
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.IgnoreRule.KindName>());
+        used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.IgnoreRule.KindName>().Select(kind => nameof(PairDraft.RuleExample) + kind));
         // The Notices filter's short reason labels: one per notice reason, which the host names by its text key.
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.TextKey>().Select(reason => "NoticeShort" + reason));
         used.UnionWith(Enum.GetNames<global::SyncShark.Cli.Shared.Api.FileGroup>().Select(group => nameof(global::SyncShark.Cli.Shared.Api.FileGroup) + group));

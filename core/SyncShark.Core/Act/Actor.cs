@@ -5,10 +5,10 @@ using SyncShark.Core.LocalFeed;
 #endif
 namespace SyncShark.Core.Act;
 
-/// <summary>Applies one pair’s planned operations, recording effects in the run log and optional application log.</summary>
+/// <summary>Applies one pair’s planned operations, recording effects in the run log and optional application log. It takes <paramref name="storing"/>, the lock of the pair's Dropbox feed, while it changes capitals in Dropbox.</summary>
 public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObservedStore observed, IBaseStore store, ILocalFiles files,
     IRemoteReader reader, IRemoteWriter writer, EngineSettings settings, ILog sink, TimeProvider clock, Action relist, ILog? appLog = null, Func<PathScope>? savedScope = null,
-    Action<Exception>? activityFailed = null) : ILog
+    Action<Exception>? activityFailed = null, SemaphoreSlim? storing = null) : ILog
 {
     private ILog log => this;
     void ILog.Line(string text) {
@@ -54,6 +54,8 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         _ when side==Side.Remote && e is RefusedReadException {Reply:{Outcome:Outcome.Transient} retry} => RemoteError(s,retry),
         // The connection dropped, or the answer broke off or cannot be parsed: Dropbox said nothing about the item.
         _ when side==Side.Remote && e is HttpRequestException {StatusCode:null} or HttpIOException or System.Text.Json.JsonException or RefusedReadException {Reply.Outcome:Outcome.Lost} => Waiting(s,e),
+        // The look at the end of the content met a limit, which says nothing about the item. The record's line is its only trace.
+        HttpRequestException {StatusCode:System.Net.HttpStatusCode.TooManyRequests} when s.Op==Op.Download => Status(s,RecordKind.Waiting,nameof(System.Net.HttpStatusCode.TooManyRequests)),
         ChangedUnderneathException or FileNotFoundException => Status(s,RecordKind.Refused),
         IOException io when LocalErrors.Missing(io.HResult) || (io.HResult & ushort.MaxValue) is LocalErrors.ErrorFileExists or LocalErrors.ErrorAlreadyExists => Status(s,RecordKind.Refused),
         ItemFailedException { Cause: TextKey.RecycleUnavailable, RefusedHash: {} hash } when s.Row.Local is { IsFolder: false, Size: >= 0 } =>
@@ -95,7 +97,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 WriteResult.LogRefusal(log,s.Op.ToString(),s.Row.Path,e);
                 ready.Add(new(s.Row,null,new(true,null,null)));
             }
-            catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.IsAccountMoved(e)) { errors.Add(side==Side.Remote && e is HttpRequestException http ? Waiting(s,http) : Report(s,side,Error(s,e,side),e)); }
+            catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.StopsPair(e)) { errors.Add(side==Side.Remote && e is HttpRequestException http ? Waiting(s,http) : Report(s,side,Error(s,e,side),e)); }
         }
         await Record(errors,ct); return ready;
     }
@@ -125,6 +127,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 file.Start(s.Op,path);
                 using(Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:path) {IsFolder=l?.IsFolder}))
                 {
+                    await SaveBeforeReplacing(s,ct);
                     var copy = await files.Recycle(pair,path,l!,ct,reader.NewHash);
                     return Deleted(s,side) with { Recovery = !replacement && remote == null ? copy : null };
                 }
@@ -133,6 +136,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
 #if WINDOWS
             case Op.PlaceOnline:
                 file.Start(s.Op,path);
+                await SaveBeforeReplacing(s,ct);
                 using(Show(new(PairActivityKind.PlaceOnline,WriteSide:Side.Local,WritePath:path))) return PlaceOnline(s);
 #endif
             case Op.MoveLocal: case Op.RenameCaseLocal:
@@ -143,6 +147,9 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             default: throw new ArgumentOutOfRangeException(nameof(s));
         }
     }
+    // What loses a conflict on this device goes only after the database has taken a save for its row. Its record, facts and notice stay, so a stop from here on decides the same conflict again.
+    private Task SaveBeforeReplacing(Step s,CancellationToken ct) => NoticeKeys.ReplacedLocal(s.Note)
+        ? store.RecordAsync(pair.Id,[new(s.Row,RecordKind.Refused,s.Row.Local,s.Row.Remote,null,null,0)],ct) : Task.CompletedTask;
     // Whether a file and a folder of this name meet. The steps of one group share their parents, so each parent is read once for them.
     private async Task<bool> Staged(string folder,Dictionary<string,bool> known,CancellationToken ct)
     {
@@ -153,7 +160,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
     // Only a Windows Cloud Files root is ever owned; elsewhere the settled facts are recorded as read.
     private Recorded Settle(Step s,bool ownedRoot,string path,LocalFacts? local,RemoteFacts? remote) =>
 #if WINDOWS
-        Done(s,ownedRoot && local is {Size:>=0} && remote is {Size:>=0} && local.IsFolder==remote.IsFolder && !LocalFacts.IsPointer(local) &&
+        Done(s,ownedRoot && local is {Size:>=0} && remote is {Size:>=0} && local.IsFolder==remote.IsFolder &&
             (remote.IsFolder || remote is {Rev:not null,Hash:not null}) ? ExplorerMarks.Badge(pair,unticked,s.Op,path,local,remote) : local,remote);
 #else
         Done(s,local,remote);
@@ -192,7 +199,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         // A Keep of a changed version is started already and stays the same row under its own operation.
         if(file.Sequence==0) file.Start(s.Op,path,total:remote.Size);
         else file.Total=remote.Size;
-        var reading=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),path,FileSize:remote.Size)
+        var reading=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),path,BytesTotal:remote.Size,FileSize:remote.Size)
             {Reason=Text.Get(l==null?TextKey.ReasonAddLocal:TextKey.ReasonUpdateLocal)});
         Stream body;
         // A full disk stops only the open: the link ends before the body is read, so a started write finishes under ct.
@@ -208,6 +215,8 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         return Place(s, path, remote, ownedRoot, Replacing, reading, body, ct, file);
         async Task<bool> Replacing()
         {
+            await SaveBeforeReplacing(s,ct);
+            if(Stale) throw new ChangedUnderneathException(path); // Left out while the new version was read or the row was saved.
             if(!l!.IsFolder)
             {
                 // The checked PC file is replaced by the recorded Dropbox version (a who-wins choice): drop the record first, or a stop
@@ -225,10 +234,13 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         }
     }
     private async Task<Recorded> Place(Step s, string path, RemoteFacts remote, bool ownedRoot, Func<Task<bool>> replacing,
-        IDisposable? reading, Stream body, CancellationToken ct, WorkingFile file)
+        OperationScope? reading, Stream body, CancellationToken ct, WorkingFile file)
     {
         using var transferring = reading; await using var stream = body; using var hash = reader.NewHash();
-        var (facts, kept) = await files.Place(pair, path, remote, s.Row.Local, stream, hash, replacing, ct, reader.NewHash, file.Update);
+        var (facts, kept) = await files.Place(pair, path, remote, s.Row.Local, stream, hash, replacing, ct, reader.NewHash, bytes => {
+            file.Update(bytes);
+            reading?.Update(bytes);
+        });
         return Naming(kept, Settle(s, ownedRoot, path, facts, remote));
     }
     // A notice that this device's version was replaced names its bin entry, so that the user can take that version back.

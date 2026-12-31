@@ -9,23 +9,22 @@ public enum ClientKey
     FilesCurrent, FilesSortBy, FilesDirection, FilesSortUp, FilesSortDown, FilesProvider,
     FilesSpace, FilesSpaceFormat, FilesAscending, FilesDescending, FilesReading, FilesSearching,
     FilesSoFar, FilesEmpty, FilesNoResults, FilesPartialSearch, FilesPartial, FilesFailure,
-    HomeOneFile, HomeFileCount, HomeOneFolder, HomeFolderCount, HomeOneItem, HomeCreateCount, HomeFraction, HomeTransferCount,
+    HomeOneFile, HomeFileCount, HomeOneFolder, HomeFolderCount, HomeOneItem, HomeCreateCount, HomeFraction,
     HomeLine, HomeOperation, HomeProcessBatch, HomeProcessPlan,
     HomeReadAction, HomeCompareAction, HomeFinishAction, HomeCreateAction, HomeFreeAction,
-    HomeWaitAction, HomeRenameFile, HomeContents, HomeProgress,
-    HomeJoined, HomeJournal, HomeRequestFiles, HomeRequestFolders,
-    HomeRequestItems, HomeObservations, HomeScanContinues, HomeRepairRoot, HomeRepairSeen,
-    HomeCompareFolder, HomeCompareRoot, HomeScanRows, HomeProcessed, HomeUploaded,
+    HomeWaitAction, HomeRenameFile, HomeJoined, HomeJournal, HomeObservations, HomeProcessed,
+    HomeFirstSync, HomeReadingFiles, HomeFilesRead, HomeReadingList, HomeListRead, HomeFoundSoFar, HomeFound,
+    HomeStepRead, HomeStepPage, HomeStepCompare, HomeCompareBoth, HomeRunning, HomeSeconds, HomeMinutes, HomeHours,
     FilesSelected, FilesMore, FilesAncestors, HomeStarting, HomeCheckRemote, HomeReadLocal,
-    HomeReadBoth, HomeCompare, HomeCompareCount, HomeReadFile, HomeReadFileFile, HomeUpload,
+    HomeReadBoth, HomeCompare, HomeReadFile, HomeReadFileFile, HomeUpload,
     HomeUploadFile, HomeDownload, HomeDownloadFile, HomeFinishUpload, HomeFinishUploadFile, HomeCreateFolder,
     HomeCreateFolderFile, HomeMove, HomeMoveFile, HomeDelete,
     HomeDeleteFile, HomeFreeSpace, HomeFreeSpaceFile, HomePlaceOnline, HomePlaceOnlineFile,
-    HomeCurrentItem, HomePlanProgress, HomeDetailPair, HomeRecordCount,
-    HomeRemotePage, HomeRepairFolder, HomeFileSize, HomeRecord,
+    HomePlanProgress, HomeDetailPair,
+    HomeRemotePage, HomeRecord,
     HomeWaitForRemote, HomeWaitForObservations, HomeWaitForDropbox, HomeWaitForRetry, HomeIdle, HomeWatching,
     HomeBothSides,
-    HomeBatch, HomeBytes, HomeTransferProgress, HomeRetryIn,
+    HomeRetryingIn, HomeWaitToSend, HomeWaitToRead, HomeChangeList,
     HomeLiveUnavailable, DayCount,
     AboutTab, NoticeRetryAll, NoticeIgnoreAll, IgnoreOneNotice, NoticeUnhideAll, NoticeNextPage,
     NoticeGroupFailed, NoticeItemCount, NoticeKeepDropboxOnly, NoticeKeptDropboxOnly, NoticeChanged, NoticeOnDevice,
@@ -40,7 +39,7 @@ public enum ClientKey
     SizeEB, EffectCreateRemoteFolder, EffectCreateLocalFolder, NoticeUnreadable, NoticeRefreshFailed, EffectUpload,
     EffectDownload, EffectDeleteLocal, EffectDeleteRemote, PreviousPath, EffectMoveLocal, EffectMoveRemote,
     EffectRenameCaseRemote, EffectRenameCaseLocal, EffectPlaceOnline, EffectRelease, EffectKeep, FailedFetch, FailedReconcilePin,
-    ActivityItemFailed, ActivityListingWait, ActivityRateWait, ActivitySessionWait, WaitApply,
+    ActivityItemFailed, ActivityListingWait, ActivitySessionWait, WaitApply,
     ActivityWaitTitle, ActivityFailureTitle, WaitingForDiskSpace,
     NoticeSearch, NoticeUnhide, Pairs, AllAccounts, HomeChanges, HomeCounting,
     HomePartial, HomeUploads, HomeDownloads, HomeDeletions, HomeMoves, HomePausePair,
@@ -51,7 +50,7 @@ public enum ClientKey
     FileGroupPresentations, FileGroupPdf, FileGroupImages, FileGroupVideo, FileGroupAudio, FileGroupArchives,
     FileGroupCodeText, FileGroupOther, FileGroupFolders, ActivityOperation, ActivityOutcome, AddAccount,
     AccountConfigured, AccountStorageFormat, RefreshAccount, StatusIconStyleHint, StatusTabHint,
-    AccountPairCountHint, AccountStorageHint, AutomaticSyncHint, CopyConnectionId, PairThisComputer,
+    AccountPairCountHint, AccountStorageHint, AutomaticSyncHint, CopyConnectionId,
     PairStorage, PairPauseHalfHour, PairPauseTomorrow, PairPauseIndefinitely, StatusIconStyle, Colour,
     Symbol, Combined, ChooseFile, KeepOnDevice, FreeSpace,
     System, Light, Dark, Amoled, HighContrast,
@@ -65,7 +64,7 @@ public enum ClientKey
     FolderDropboxOnly, FolderNotSynced, FolderPartlyTicked, FolderCurrent, FolderRemoveDropbox,
     FolderRecycleDevice, FolderKeepBoth, FolderCopyDevice, FolderCopyDropbox, FolderRejoin, ConfirmFolders,
     FolderOutcome, FolderBroken, SyncAgain, NoticeSyncAgain, KeepNotSynced, FirstDiffers,
-    FirstOneSide, RespectDeletes, KeepEverything, MatchDeviceEffect, MatchDropboxEffect, MatchAddedMeanwhile, RespectEffect,
+    FirstOneSide, RespectDeletes, KeepEverything, MatchDeviceEffect, MatchDropboxEffect, RejoinLeaveAlone, RespectEffect,
     KeepEverythingEffect, MatchExactly, FolderRemovalCounts, FolderOneFile, FolderCounts, FolderLastKnown, FolderUnknown,
     FolderReplaced, Exclusions, Add, Remove, FileExtension, FileName,
     FilesUpload, FilesUploadFolder, FilesMove, FilesMoveHere, FilesCopyHere, FilesLink, FilesVersions, FilesRestore, FilesDownload, FilesDelete, FilesDeleteQuestion, FilesRestoreQuestion, FilesPending, FilesActionTotals, FilesVersion, FilesProblem, FilesNoMove, FilesPreview, FilesPageCount, FilesRetryFailed, FilesDismiss, FilesMoreVersions, FilesDeletedWebsite, FilesPlayPause, FilesSeek,
@@ -120,9 +119,11 @@ public enum ClientKey
     BinDays,
     /// <summary>Explains why a retention period was rejected.</summary>
     BinDaysInvalid,
-    /// <summary>The device's name, in Settings and in the question before a restore.</summary>
+    /// <summary>The largest size of the recovery bin: its name in a list and beside its field, the words for none, and why an input was rejected.</summary>
+    BinLimit, MaximumSize, NoLimit, BinLimitInvalid,
+    /// <summary>The device's name, in Settings.</summary>
     DeviceName,
-    RecoveryBinTitle, BinBytes, SeeBinSize, EmptyBinNow, EmptyBinWarning,
+    RecoveryBinTitle, BinLocation, KeepFilesFor, KeepFilesDays, EmptyBinNow, EmptyBinWarning,
     ExportDiagnostics, DiagnosticsSaved, DiagnosticsFailed,
     UpdatesTitle, CheckForUpdates, UpdateNow, UpdateChecking, UpdateDownloading,
     UpdateFailed,
@@ -162,6 +163,18 @@ public enum ClientKey
     BackupDrive,
     /// <summary>A pair in the question before a restore: name, local folder, account and Dropbox folder.</summary>
     BackupPair,
+    /// <summary>The rules for all pairs, in Settings and in the question before a restore on a device without pairs.</summary>
+    GlobalRulesLabel,
+    /// <summary>Rules from the copy that only restored pairs gain.</summary>
+    RestoredPairRules,
+    /// <summary>An explicitly empty list, not the defaults.</summary>
+    EmptyIgnoreRules,
+    /// <summary>The pair's own rules, the ones it inherits, and the way to those.</summary>
+    PairRulesLabel, FromSettings, EditInSettings, AllListedAbove,
+    /// <summary>A rule that stands in both lists: beside its kind, and what its bin does.</summary>
+    AlsoInSettings, RemoveFromPairOnly,
+    /// <summary>The question before a Save after which rules no longer apply.</summary>
+    RemoveIgnoreRule, RemoveIgnoreRules, RemovePairRulesHint, RemoveGlobalRulesHint,
     /// <summary>Outcome of adding or restoring a pair that is already here.</summary>
     AlreadyPaired,
     /// <summary>The phone's choice to sync on mobile data, in its Settings and in the question before a restore.</summary>
@@ -170,13 +183,13 @@ public enum ClientKey
     PinFilesHeader,
     /// <summary>The choice to show sync in the pill of Honor phones, in the phone's Settings and in the question before a restore.</summary>
     MagicCapsule,
-    NewFolderAction, RuleExample, ActivityRateWaited, OneCurrentNotice, RemovePairMenu, RejoinDeleted, CheckDeletedFiles, IgnoredInside, RunFailed,
+    NewFolderAction, RuleExampleFolderName, RuleExampleFileName, RuleExampleFileExtension, RuleExampleFileNamePrefix, ActivityRateWaited, OneCurrentNotice, RemovePairMenu, RejoinDeleted, CheckDeletedFiles, IgnoredInside, RunFailed,
     RunUploaded, RunDownloaded, RunDeleted, RunMoved, RunNoChanges,
-    HomeFirstSyncChecking, HomeFilesChecked, HomeFirstSyncRunning, HomeNow, HomeNoticeDropboxKept, HomeNoticeFailed, HomeNoticeBin,
+    HomeFirstSyncRunning, HomeNow, HomeNoticeDropboxKept, HomeNoticeFailed, HomeNoticeBin,
     HomeOffline, HomeDiskFull, EmptyFileChangesToday, HomeChangesToday, CancelRepair, RemovePairHistory, RemovePair, PauseQuestion, PauseChanges,
     PauseEnds, PauseEndsTomorrow, PairName, ChooseFolder, ChangeFolder, ChangeFolderSpoken, NotSavedYet, FolderIn, FolderInDropbox, WillSync,
     WillNotSync, StaysOnDevice, WillBeRemovedFromDropbox, WillStayOnDevice, StillBeingRemoved, FirstSyncDeviceEffect, FirstSyncSameFiles,
-    FirstSyncKeptSide, FirstSyncChooseSide, RulesHint, RuleFolders, WindowsRulesDetail, CreatePairTitle, WillSyncTitle, CreateWholeTitle,
+    FirstSyncKeptSide, FirstSyncChooseSide, RulesHint, WindowsRulesDetail, CreatePairTitle, WillSyncTitle, CreateWholeTitle,
     CreateWholeHint, CreateRemoveTitle, CreateRemove, StayInDropboxCount, StayOnDeviceCount, RemovedFromDeviceCount, RemovedFromDropboxCount,
     FolderCountsOnce, RespectMayRemove, CreatingPair, RemoveFromDropboxTitle, RemoveFromDropbox, RemoveFromDeviceTitle, RemoveFromDevice,
     FolderRemoveAny, FolderLastKnownFiles, AnyCopyWithIgnored, RemovedWithoutCopying, FoundOnlyInDropbox, FoundOnlyOnDevice, NothingFromDevice,
@@ -184,15 +197,20 @@ public enum ClientKey
     UntilNow, OldFolderKept, StillBeingRemovedTitle, StillBeingRemovedHint, Ok, LeaveRemoves, DiscardNewPairTitle, DiscardNewPairHint, SaveAndRemove,
     PickerTick, DropboxTop, AllOfDropbox, PickerUntick, ClearFilters, PreviousLocations, OnThisDevice, InDropbox, FailedDropboxNoPermissionThen,
     RunWatchingSince, FailedThen, LastStart, WaitBegan, Yesterday, GoToDay, ClearFiltersHint, NoticeNoAction,
-    TryBinAgain, IgnoreHint, MuteHint, MutedNow, MutedFolderNow, Undo, IgnoreQuestion, IgnoreQuestionHint, IgnoreOneQuestion, IgnoreOneQuestionHint, NoticesNoMatch, ConnectAnotherAccount, InstalledVersion, BinWhenFull,
+    TryBinAgain, IgnoreHint, MuteHint, MutedNow, MutedFolderNow, Undo, IgnoreQuestion, IgnoreQuestionHint, IgnoreOneQuestion, IgnoreOneQuestionHint, NoticesNoMatch, ConnectAnotherAccount, InstalledVersion,
     /// <summary>Google Drive</summary>
     GoogleDrive,
     /// <summary>Connect Google Drive</summary>
     ConnectGoogleDrive,
-    /// <summary>Choose your Google Desktop client file.</summary>
+    /// <summary>Choose the JSON file for your Google desktop app client.</summary>
     GoogleClientFile,
-    /// <summary>This gives Sync Shark read access to all your Drive files. Nothing will sync.</summary>
+    /// <summary>This gives Sync Shark read access to all your Drive files.</summary>
     GoogleReadAccess,
+    /// <summary>What a Google Drive pair does not yet do, before one is made or moved to a Drive folder.</summary>
+    GoogleDriveTrialWarning,
+    /// <summary>Read-only consequences, notices and the account named when adding a pair fails.</summary>
+    DriveKeepEverything, DriveMatchDevice, DriveRemoveFolder, DriveCopyDevice, DriveRemoveRules,
+    DriveChooseVersion, DriveNewestRemoteWon, DriveTieRemoteWon, DriveAppearedOnPc, DriveAppearedInDrive, DriveAddInterrupted,
     /// <summary>Disconnect all Google Drive accounts before installing an older version or your Dropbox accounts will not load.</summary>
     GoogleDowngrade,
     /// <summary>Connecting to Google Drive.</summary>
@@ -218,11 +236,11 @@ public enum ClientKey
     /// <summary>The device choice and the page of another device in Activity.</summary>
     DeviceChoice, DeviceDetail, DeviceLatest, DeviceNoMatch, DeviceFolder,
     /// <summary>What another device last reported of its pairs and notices, on the pages that show it.</summary>
-    DeviceReport, DeviceNoReport, DevicePreview,
+    DeviceReport, DeviceNoReport, DevicePreview, DeviceWait, DeviceRetryIn,
 #if WINDOWS
     // Texts of client-strings-windows.json: only Windows has these things.
     ExplorerOutsidePair, ExplorerOpenFailed, ExplorerInvalid, ExplorerIcon, OpenLocalFolder, FailedMarkAgreedRoot,
-    StartWithWindows, StartWithWindowsHint, SyncAtSignIn, TrayAtSignIn, SyncSharkTrayFormat, CloseWindow, BinLocation, InstalledApps,
+    StartWithWindows, StartWithWindowsHint, SyncAtSignIn, TrayAtSignIn, SyncSharkTrayFormat, CloseWindow, InstalledApps,
     DriveChooseUnused, DriveLetter, DriveTitle,
     /// <summary>Status while enabling an account drive.</summary>
     DriveSettingUp,
@@ -238,5 +256,9 @@ public enum ClientKey
     OnlineOnlyDownload, OnlineOnlyDownloadAfter, OnlineOnlyDownloadTitle, OnlineOnlyDownloadOne, OnlineOnlyDownloadMany,
     /// <summary>What the device's name in Settings is for.</summary>
     DeviceNameHint,
+    /// <summary>What tells this PC's changes; a phone has none.</summary>
+    HomeChangeJournal,
+    /// <summary>What an ignore rule means for files that are only online.</summary>
+    RulesHintOnlineOnly,
 #endif
 }

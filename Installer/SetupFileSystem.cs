@@ -42,7 +42,7 @@ public sealed class SetupFileSystem : IDisposable
     /// <summary>Volume serial and file index of the held object, stable across renames.</summary>
     public string Identity { get; private set; }
 
-    private SetupFileSystem(string path, bool isDirectory, bool writable, bool mutable = false, bool claim = false)
+    private SetupFileSystem(string path, bool isDirectory, bool writable, bool mutable = false, bool claim = false, bool pair = false)
     {
         Path = System.IO.Path.GetFullPath(path);
         this.isDirectory = isDirectory;
@@ -54,10 +54,18 @@ public sealed class SetupFileSystem : IDisposable
         // Windows opens a cross-directory rename target for write; never share delete.
         FileShare share = claim ? FileShare.None : isDirectory ? FileShare.ReadWrite : FileShare.Read;
         handle = CreateFile(Path, access, (uint)share, IntPtr.Zero, (uint)(claim ? FileMode.OpenOrCreate : FileMode.Open), OpenReparsePoint | BackupSemantics, IntPtr.Zero);
-        if (handle.IsInvalid) { var error = new Win32Exception(); handle.Dispose(); throw error; }
+        if (handle.IsInvalid)
+        {
+            var error = new Win32Exception();
+            handle.Dispose();
+            // winerror.h: file/path not found, invalid drive, device not ready. Never suppress a failed identity read.
+            int code = error.NativeErrorCode;
+            if (pair && (code == 2 || code == 3 || code == 15 || code == 21)) throw new DirectoryNotFoundException(path, error);
+            throw error;
+        }
         try
         {
-            Identity = IdentityOf(handle, Path, isDirectory);
+            Identity = IdentityOf(handle, Path, isDirectory, pair);
         }
         catch { handle.Dispose(); throw; }
     }
@@ -65,8 +73,8 @@ public sealed class SetupFileSystem : IDisposable
     /// <summary>Opens a directory read-only without following reparse points; sharing blocks its deletion while held.</summary>
     public static SetupFileSystem OpenDirectory(string path) { return new SetupFileSystem(path, true, false); }
 
-    /// <summary>Holds every directory from the volume root down to path, outermost first, optionally creating missing ones.</summary>
-    public static List<SetupFileSystem> OpenAncestry(string path, bool create)
+    /// <summary>Holds directories outermost first. Only read-only pair inspection accepts non-redirecting reparse marks.</summary>
+    public static List<SetupFileSystem> OpenAncestry(string path, bool create, bool pair = false)
     {
         var chain = new Stack<string>();
         for (var entry = new DirectoryInfo(System.IO.Path.GetFullPath(path)); entry != null; entry = entry.Parent) chain.Push(entry.FullName);
@@ -77,7 +85,7 @@ public sealed class SetupFileSystem : IDisposable
             {
                 string folder = chain.Pop();
                 if (create && !Exists(folder)) Directory.CreateDirectory(folder);
-                held.Add(OpenDirectory(folder));
+                held.Add(new SetupFileSystem(folder, true, false, pair: pair));
             }
             return held;
         }
@@ -222,16 +230,31 @@ public sealed class SetupFileSystem : IDisposable
     public void Verify() { Information(handle, Path, isDirectory); }
 
     // Borrow the exclusive writer's handle; the name alone cannot prove which file it created.
-    internal static string IdentityOf(SafeFileHandle handle, string path, bool isDirectory = false)
+    internal static string IdentityOf(SafeFileHandle handle, string path, bool isDirectory = false, bool pair = false)
     {
-        FileInformation info = Information(handle, path, isDirectory);
+        FileInformation info = Information(handle, path, isDirectory, pair);
         return info.Volume.ToString("X8") + ":" + info.IndexHigh.ToString("X8") + info.IndexLow.ToString("X8");
     }
 
-    private static FileInformation Information(SafeFileHandle handle, string path, bool isDirectory)
+    private static FileInformation Information(SafeFileHandle handle, string path, bool isDirectory, bool pair = false)
     {
         FileInformation result;
         if (!GetFileInformationByHandle(handle, out result)) throw new Win32Exception();
+        // Pair directories are inspected, never deleted. A cloud marker does not redirect the path like a junction.
+        if (pair && (result.Attributes & ReparsePointAttribute) != 0)
+        {
+            const int fileAttributeTagInfo = 9; // minwinbase.h: FILE_ATTRIBUTE_TAG_INFO is two DWORDs.
+            const int nameSurrogate = 0x20000000; // winnt.h: IsReparseTagNameSurrogate
+            const int size = sizeof(uint) + sizeof(uint);
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (!GetFileInformationByHandleEx(handle, fileAttributeTagInfo, buffer, size)) throw new Win32Exception();
+                int tag = Marshal.ReadInt32(buffer, sizeof(uint));
+                if (tag != 0 && (tag & nameSurrogate) == 0) result.Attributes &= ~(ReparsePointAttribute | OfflineAttribute);
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
         if (((result.Attributes & DirectoryAttribute) != 0) != isDirectory ||
             (result.Attributes & ReparsePointAttribute) != 0 ||
             (!isDirectory && result.Links != 1) || (result.Attributes & OfflineAttribute) != 0)
@@ -263,4 +286,7 @@ public sealed class SetupFileSystem : IDisposable
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int informationClass, IntPtr information, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, IntPtr information, uint size);
+    /// <summary>dwmapi.h: attribute 20, DWMWA_USE_IMMERSIVE_DARK_MODE, takes a four-byte BOOL. A refusal is only returned.</summary>
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 }

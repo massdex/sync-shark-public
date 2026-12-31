@@ -317,7 +317,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         if (state is not (TrayState.Working or TrayState.Waiting)) return fallback;
         var pair = pairs?.FirstOrDefault(p => p.Running && p.Activity is {} a && PairStateMapper.ActivityState(a.Kind) == state);
-        return pair?.Activity is {} activity ? HomeActivityCard.From(activity, pair, DateTimeOffset.Now, ClientText.Format(ClientKey.ThisDevice, DesktopText.Device), DesktopText.Device).Headline
+        return pair?.Activity is {} activity ? HomeActivityCard.From(activity, pair, DateTimeOffset.Now, ClientText.Format(ClientKey.ThisDevice, DesktopText.Device), DesktopText.Device, nameInTitle: true).Headline
             : state == TrayState.Working ? ClientText.Get(ClientKey.HomeLiveUnavailable) : fallback;
     }
 

@@ -248,9 +248,9 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
     {
         if (!accounts.ContainsKey(add.Account)) return new(ApiResult.Refused, Reason: FakeHostText.AccountNotConnected);
         if (add.Ignores?.Any(i => i?.Value == null) == true) return new(ApiResult.Invalid, Refusal: TextKey.InvalidIgnoreValue);
-        if (IgnoreRule.Edit([], null, add.Ignores ?? IgnoreRule.Defaults, out var ignores) is { } invalid) return new(ApiResult.Refused, Refusal: invalid);
+        if (IgnoreRule.Edit([], null, add.Ignores ?? [], out var ignores) is { } invalid) return new(ApiResult.Refused, Refusal: invalid);
         var definition = new PairDef(Guid.NewGuid().ToString("N"), add.Name, add.Local, add.Remote, DropboxProtocol.ProviderId, add.Account,
-            new([], ignores, FirstSyncs: [HostRules.FirstSync(add.FirstSync, add.OneSide)]), null, null);
+            new([], ignores, FirstSyncs: [HostRules.FirstSync(add.FirstSync, add.OneSide)]) { GlobalIgnores = IgnoreRule.Defaults }, null, null);
         var scope = Scope(definition, add.Rows);
         if (add.Preview) return new(ApiResult.Ok, scope);
         definition = definition with { Rules = scope.Rules };

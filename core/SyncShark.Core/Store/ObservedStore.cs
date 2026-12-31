@@ -29,8 +29,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         // A folder move's set-based statements ask the scope which descendants a rule keeps, and compare stored names with the path's leaf.
         c.Connection.CreateFunction<string, bool>("rule_covers", key => scope.CoversKey(Side.Remote, key), isDeterministic: true);
         c.Connection.CreateFunction<string, string>("path_name", PathNames.Name, isDeterministic: true);
-        // A reason that names its item is the same one in any capitals that are one path.
-        c.Connection.CreateFunction<string?, string?, bool>("same_path", PathNames.Same, isDeterministic: true);
+        // A reason that names its item is the same one in any capitals that are one path, and an unread folder has the same one with or without a watch left for it.
+        c.Connection.CreateFunction<string?, string?, bool>("same_path", static (a, b) => PathNames.Same(a == Unwatched ? LocalUnread : a, b == Unwatched ? LocalUnread : b), isDeterministic: true);
         return scope;
     }
 
@@ -59,6 +59,27 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
 
     private const string Skipped = nameof(TextKey.FailSkipped), LocalUnread = nameof(TextKey.FailLocalUnreadable), RemoteUnread = nameof(TextKey.FailRemoteUnreadable);
     private static readonly string AnySkip = SavedNotice.Of(Skipped, "*"); // The SQL pattern of a skip with any detail.
+    private static readonly string Unwatched = SavedNotice.Of(LocalUnread, nameof(TextKey.RootLocalNoWatchLeft));
+    // Only a folder already observed under its intermediate name can carry its children with it.
+    private string RemoteParent(StoreConnection c, string p, string path)
+    {
+        var start = 0;
+        while (path.IndexOf(suffix, start, StringComparison.Ordinal) is var at && at >= 0)
+        {
+            var end = at + suffix.Length;
+            if (end == path.Length) break;
+            start = at + 1;
+            if (path[end] != PathNames.PathSeparator[0]) continue;
+            var name = PathNames.Name(path[..end]);
+            if (PathNames.CaseHopOf(name, suffix) == null) continue;
+            var folder = c.Find(p, PathNames.Fold(path[..at]));
+            if (folder?.Remote is not { IsFolder: true } || !PathNames.Same(folder.RemoteName, name)) continue;
+            path = string.Concat(folder.Path, path.AsSpan(end));
+            start = folder.Path.Length + 1;
+        }
+        return path;
+    }
+
     private int Apply(StoreConnection c, Microsoft.Data.Sqlite.SqliteCommand cmd, string p, PathScope scope, string path, LocalFacts? l, RemoteFacts? r, Side side, bool stage,
         bool needsMark = false, Microsoft.Data.Sqlite.SqliteCommand? deletedNames = null)
     {
@@ -67,6 +88,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
             return l != null || r != null || stage ? 0 : MarkAbsent(c, p, path, side);
         var local = side == Side.Local;
         path = PathNames.Composed(local ? LocalPath(path) : PathNames.NormalizeInventoryPath(path));
+        if (!local && suffix.Length != 0) path = RemoteParent(c, p, path);
         var leaf = PathNames.Name(path);
         if (StageNames.IsStage(leaf) || scope.Hides(local ? path : null, local ? null : path, l?.IsFolder ?? r?.IsFolder))
             return 0;
@@ -111,7 +133,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         StoreConnection.Bind(cmd, "path", path);
         StoreConnection.Bind(cmd, "use", InUse);
         StoreConnection.Bind(cmd, "amb", Ambiguous);
-        StoreConnection.Bind(cmd, "unread", l?.SkipReason is { } why && why != TextKey.SkipUnreadable
+        StoreConnection.Bind(cmd, "unread", l?.SkipReason == TextKey.RootLocalNoWatchLeft ? Unwatched : l?.SkipReason is { } why && why != TextKey.SkipUnreadable
             ? SavedNotice.Of(Skipped, Text.Get(why, (TextArg.Path, path)))
             : l?.Size == -1 ? LocalUnread
             : r is { Size: -1 } ? SavedNotice.OfDrive(r, (c, p, k, path), static i => i.c.Find(i.p, i.k)?.Path ?? i.path) ?? RemoteUnread : null);
@@ -132,7 +154,6 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         bool local = side == Side.Local; // A skip reason is a PC fact; Dropbox clears only its own unread mark.
         StoreConnection.Bind(cmd, "clearUnread", local ? LocalUnread : RemoteUnread);
         StoreConnection.Bind(cmd, "clearSkipped", local ? Skipped : null);
-        StoreConnection.Bind(cmd, "clearSkipDetail", local ? AnySkip : null);
         if (gone) StoreConnection.Bind(cmd, "kindDiffers", nameof(TextKey.FailKindDiffers)); // Read again, both are still there.
     }
 

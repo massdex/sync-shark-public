@@ -22,8 +22,10 @@ internal abstract class ActivityView
     private View latest = null!;
     private View? nothing;
     private FrameLayout note = null!, content = null!;
-    private (bool Reading,bool Unreadable,bool Retry)? noted;
+    private (string? Said,Action? Retry)? noted;
     private (string Text,string? Action)? emptied;
+    /// <summary>Whether the page warns that the working files cannot be read: the same words as for a failed page, but without Retry.</summary>
+    protected bool WorkUnread=>noted is ({} said,null) && said==ClientText.Get(ClientKey.ActivityUnreadable);
 
     protected void Build(Main owner, HistoryPage queryState)
     {
@@ -63,52 +65,69 @@ internal abstract class ActivityView
 
     protected void ShowStatus(ActivityPage? page,bool unreadable,Action? retry)
     {
+        var away=ui.Away;
+        bool newer=away?.Newer==true; // Its rows need an update of this app.
         bool older=history.LastDay!=null && !history.HasDetail;
         latest.Visibility=older ? ViewStates.Visible : ViewStates.Gone;
         ShowDay();
-        head.Visibility=older || !string.IsNullOrEmpty(day.Text) ? ViewStates.Visible : ViewStates.Gone;
-        var notes=(page==null,unreadable,retry!=null);
+        head.Visibility=!newer && (older || !string.IsNullOrEmpty(day.Text)) ? ViewStates.Visible : ViewStates.Gone;
+        string? said=null;
+        Action? again=null;
+        if(away!=null && ui.Snapshot.Items==null) { // Without the host nothing is read: the words of Home, and its way out.
+            said=Runtime.SyncService.StorageReason ?? (ui.Snapshot.Failed ? ClientText.Get(ClientKey.Unavailable) : ui.GetString(Resource.String.loading_pairs));
+            if(ui.Snapshot.Failed) again=Runtime.SyncService.Status.Refresh;
+        } else if(newer || away?.Problem!=null) {
+            said=newer ? away!.Said?.Text : away!.Problem;
+            if(!newer) again=ui.FollowAgain;
+        } else if(unreadable) {
+            said=ClientText.Get(ClientKey.ActivityUnreadable);
+            again=retry;
+        } else if(page==null || away?.Loading==true) said=ClientText.Get(ClientKey.ActivityReading);
+        var notes=(said,again);
         if(noted!=notes) {
             noted=notes;
             note.RemoveAllViews();
-            if(unreadable && retry!=null) note.AddView(InlineFolderLoad.Failed(ui,ClientText.Get(ClientKey.ActivityUnreadable),retry));
-            else if(unreadable || page==null) note.AddView(new TextView(ui) {Text=ClientText.Get(unreadable ? ClientKey.ActivityUnreadable : ClientKey.ActivityReading)});
+            if(said!=null) note.AddView(again!=null ? InlineFolderLoad.Failed(ui,said,again) : new TextView(ui) {Text=said});
         }
-        ShowNothing(!unreadable && page is {Rows.Length:0,OlderAvailable:false} ? page : null);
+        ShowNothing(said==null && page is {Rows.Length:0,OlderAvailable:false} ? page : null);
+        list.Visibility=newer || nothing!=null ? ViewStates.Gone : ViewStates.Visible;
     }
 
-    // Without a filter the list is empty because nothing happened; with one, because of the filter.
+    // Without a filter the list is empty because nothing happened; with one, because of the filter. Of another device only what was downloaded is known.
     private void ShowNothing(ActivityPage? page)
     {
         var earlier=page?.Next.PreviousDay;
         bool filtered=history.HasDetail || history.Filtered;
         (string Text,string? Action)? wanted=page==null ? null : filtered
-            ? (ClientText.Get(ClientKey.ActivityNoMatch),history.HasDetail ? null : ClientText.Get(ClientKey.ClearFilters))
-            : (ClientText.Get(ClientKey.EmptyFileChangesToday),earlier is {} last ? ClientText.Format(ClientKey.GoToDay,ActivityRows.DayText(last)) : null);
+            ? (ClientText.Get(ui.Away!=null ? ClientKey.DeviceNoMatch : ClientKey.ActivityNoMatch),history.HasDetail ? null : ClientText.Get(ClientKey.ClearFilters))
+            : (ClientText.Get(ui.Away!=null ? ClientKey.DeviceNoMatch : ClientKey.EmptyFileChangesToday),earlier is {} last ? ClientText.Format(ClientKey.GoToDay,ActivityRows.DayText(last)) : null);
         if(emptied==wanted) return;
         emptied=wanted;
         if(nothing!=null) content.RemoveView(nothing);
         nothing=wanted is {} empty ? EmptyState.Show(content,empty.Text,null,empty.Action,filtered ? history.Clear : ()=>GoTo(earlier)) : null;
-        list.Visibility=nothing==null ? ViewStates.Visible : ViewStates.Gone;
     }
 
     // One function: the same few answers about the row, whether it is a run, failed, was deleted and still has its pair, decide which facts and buttons the one sheet shows and in which order.
     private void Detail(HistoryRow row)
     {
         var (line,run,name)=row; var item=line.Event;
-        var sheet=DetailSheet.Create(ui,ActivityRows.Title(row),out var body,out var actions,
+        var sheet=DetailSheet.Create(ui,adapter.Title(row),out var body,out var actions,
             run==null && !ActivityRows.Waits(row) ? ActivityIcon.Item(ui,line,false) : null);
-        var pair=history.Pairs.FirstOrDefault(p=>p.Definition.Id==line.Pair)?.Definition;
+        bool away=ui.Away!=null;
+        // A pair of another device has no place on this phone, even when a pair here has the same ID.
+        var pair=away ? null : history.Pairs.FirstOrDefault(p=>p.Definition.Id==line.Pair)?.Definition;
         var reason=RunEventText.Reason(item);
-        Field(body,ClientText.Get(ClientKey.ActivityOutcome),run==null ? RunEventText.ActionText(item,DeviceWords.Device,DeviceWords.Bin) : RunLineText.Outcome(run));
+        Field(body,ClientText.Get(ClientKey.ActivityOutcome),run==null ? RunEventText.ActionText(item,ui.Words.Device,ui.Words.Bin) : RunLineText.Outcome(run));
         if(adapter.Began(row) is {} began) Paragraph(body,began);
-        if(reason is {} failure) {
-            Paragraph(body,RunEventText.Sentence(failure,item.Path));
-            Paragraph(body,ClientText.Get(ClientKey.FailedThen),true);
+        // The whole sentence is written for this phone and its notices; another device has the short words, or else what it recorded.
+        var why=reason is not {} failure ? null : away ? RunEventText.ShortReason(failure.ToString(),ui.Words.Device) : RunEventText.Sentence(failure,item.Path);
+        if(why!=null) {
+            Paragraph(body,why);
+            if(!away) Paragraph(body,ClientText.Get(ClientKey.FailedThen),true);
         }
         bool deleted=RunEventText.IsCompletedEffect(item) && ActivityMatch.Tried(item)==nameof(ClientKey.FilterDelete);
         // Where the copy that went can still be found.
-        if(deleted) Paragraph(body,item.Outcome==nameof(Side.Local) ? ClientText.Format(ClientKey.BinRecovery,DeviceWords.Device) : ClientText.Get(ClientKey.CheckDeletedFiles),true);
+        if(deleted) Paragraph(body,item.Outcome==nameof(Side.Local) ? ClientText.Format(ClientKey.BinRecovery,ui.Words.Device) : ClientText.Get(ClientKey.CheckDeletedFiles),true);
         Field(body,ClientText.Get(ClientKey.Pair),name);
         if(run!=null) {
             bool ended=run.Outcome is not (RunHistory.Running or RunHistory.Unexpected);
@@ -125,13 +144,14 @@ internal abstract class ActivityView
                 else if(deleted) Field(body,ClientText.Get(ClientKey.PreviousLocations),DevicePlace(ui,pair,item.Path)+"\n"+DropboxPlace(pair,item.Path));
                 else Places(ui,body,pair,item.Path);
             } else Field(body,ClientText.Get(ClientKey.RelativePathTitle),item.Path);
-            if(reason==null) Field(body,ClientText.Get(RunEventText.HasMovePaths(item) ? ClientKey.PreviousPath : ClientKey.ActivityDetails),item.Detail);
+            if(why==null) Field(body,ClientText.Get(RunEventText.HasMovePaths(item) ? ClientKey.PreviousPath : ClientKey.ActivityDetails),item.Detail);
         }
         sheet.Show();
 
         MaterialButton Opens() {
             var events=DetailSheet.Styled(ui,ClientText.Get(ClientKey.RunEvents),Resource.Attribute.materialButtonStyle);
-            events.Click+=(_,_)=>{ sheet.Dismiss(); history.DrillDown(line,run); };
+            var still=ui.StillShown();
+            events.Click+=(_,_)=>{ sheet.Dismiss(); if(still()) history.DrillDown(line,run); };
             return events;
         }
     }

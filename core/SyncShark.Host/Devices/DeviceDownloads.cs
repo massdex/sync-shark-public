@@ -62,6 +62,7 @@ internal sealed class DeviceDownloads(string account, string id)
             }
             if (!tail || lines.Length < end - start) Renew(device);
             Held[number] = (revision, lines.Length);
+            device.History++;
             Latest = null;
         }
 
@@ -72,6 +73,7 @@ internal sealed class DeviceDownloads(string account, string id)
     }
 
     internal readonly string Account = account, Id = id;
+    internal long History;
     internal readonly SemaphoreSlim Bringing = new(1);
     private readonly SemaphoreSlim alone = new(1);
     private readonly CancellationTokenSource dropped = new();

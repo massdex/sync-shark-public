@@ -55,7 +55,7 @@ internal static class HealthChecks
         [Resource.String.health_account_ok] = Resource.String.health_account_checked,
         [Resource.String.health_account_missing] = Resource.String.no_accounts,
         [Resource.String.health_wifi_ok] = Resource.String.health_wifi_free,
-        [Resource.String.health_paused] = Resource.String.health_paused_by_you
+        [Resource.String.health_paused] = Resource.String.health_pair_paused
     };
 
     private static readonly (StatusTone Tone, int Text) UnknownAccount = (StatusTone.Waiting, Resource.String.health_account_unknown);

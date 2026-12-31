@@ -7,6 +7,11 @@ public partial class SettingsView : UserControl {
     private void GeneralLoaded(object sender,System.Windows.RoutedEventArgs e) {
         if (DataContext is ViewModels.Settings.SettingsViewModel settings) settings.Approval.Action.Execute(null);
     }
+    private ViewModels.Settings.RecoveryBin? bin; // The view has lost its data when it learns that it was left.
+    private void BinShown(object sender, System.Windows.DependencyPropertyChangedEventArgs e) {
+        bin = (DataContext as ViewModels.Settings.SettingsViewModel)?.Bin ?? bin;
+        bin?.Show((bool)e.NewValue);
+    }
     private void DeviceNameLostFocus(object sender, System.Windows.RoutedEventArgs e) {
         if (DataContext is ViewModels.Settings.SettingsViewModel settings) settings.CommitDeviceName();
     }

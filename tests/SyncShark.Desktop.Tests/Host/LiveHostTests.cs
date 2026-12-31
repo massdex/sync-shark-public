@@ -20,24 +20,11 @@ public sealed class LiveHostTests
         Assert.Equal(status, (await live.Call(HostMethods.HostGet, new Empty())).Status);
     }
 
-    /// <summary>Only the tray start of Windows, beside its own start of sync, expects a host that is not there yet.</summary>
-    [Theory, InlineData("--tray", true, true), InlineData("--tray", false, false), InlineData("--explorer", true, false), InlineData(null, true, false)]
-    public void Only_the_tray_that_Windows_starts_beside_sync_expects_the_host(string? argument, bool syncEntry, bool expected)
-    {
-        var runKey = @"Software\" + Guid.NewGuid();
-        try
-        {
-            if (syncEntry) WindowsStartup.Sync.Set(true, runKey);
-            Assert.Equal(expected, App.StartedWithHost(argument == null ? [] : [argument], runKey));
-        }
-        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(runKey, throwOnMissingSubKey: false); }
-    }
-
-    /// <summary>A tray that asked before the host was there finds it by itself, and shows its pairs.</summary>
+    /// <summary>An app opened without the tray argument asks before the host is there, then finds it and shows its pairs.</summary>
     [Fact]
-    public async Task A_tray_that_asks_before_the_host_is_there_connects_by_itself()
+    public async Task An_app_opened_without_the_tray_argument_finds_a_late_host_by_itself()
     {
-        using var live = Absent(startedWithHost: true);
+        using var live = Absent();
         var host = TestHost.CreateHost();
         // No pair is known until the second look brings one.
         var pairs = new StatusPairsHost(host.Commands);
@@ -45,7 +32,9 @@ public sealed class LiveHostTests
         ShellViewModel? shell = null;
         (bool Panel, bool Start, int Pairs)? first = null;
         var proxy = new TestHostProxy(live) { StatusHook = ct => {
-            if (looks++ == 0) return live.GetStatusAsync(ct);
+            if (looks++ == 0) {
+                return live.GetStatusAsync(ct);
+            }
             // What the first look left on the screen, taken as the next one begins: it may begin before the load returns.
             first ??= (shell!.ShowConnectionPanel, shell.StartHostCommand.CanExecute(null), shell.PairsPage.Pairs.Count);
             pairs.Set(TestHost.Pair("late", "Late pair", @"D:\Parent", "/Parent", "account"));
@@ -53,7 +42,11 @@ public sealed class LiveHostTests
         } };
         using var opened = shell = new ShellViewModel(proxy, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), pairs);
         var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        shell.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(shell.ShowStartButton) && !shell.ShowStartButton) connected.TrySetResult(); };
+        shell.PropertyChanged += (_, e) => {
+            if (e.PropertyName == nameof(shell.ShowStartButton) && !shell.ShowStartButton) {
+                connected.TrySetResult();
+            }
+        };
         await shell.LoadAsync();
         await Task.WhenAny(connected.Task, Task.Delay(TimeSpan.FromSeconds(10)));
         Assert.Multiple(
@@ -62,28 +55,11 @@ public sealed class LiveHostTests
             () => Assert.False(shell.StartHostCommand.CanExecute(null)));
     }
 
-    /// <summary>A tray without the start of sync, and an app opened by hand, look once and leave the start to the user.</summary>
-    [Fact]
-    public async Task An_app_that_expects_no_host_does_not_look_again()
-    {
-        using var alone = Absent(startedWithHost: false);
-        using var expecting = Absent(startedWithHost: true);
-        var again = 0;
-        alone.HostChanged += (_, _) => again++;
-        var wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        expecting.HostChanged += (_, _) => wake.TrySetResult();
-        Assert.Equal(ApiResult.NotRunning, (await alone.GetStatusAsync(default)).Reply.Status);
-        // The other one asked later with the same wait: when it looks again, this one would have done so too.
-        Assert.Equal(ApiResult.NotRunning, (await expecting.GetStatusAsync(default)).Reply.Status);
-        await wake.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal(0, again);
-    }
-
     /// <summary>While the host does not come, every look offers Start, and the tray itself starts nothing.</summary>
     [Fact]
     public async Task A_host_that_never_comes_leaves_Start_to_the_user()
     {
-        using var live = Absent(startedWithHost: true);
+        using var live = Absent();
         int looks = 0, starts = 0;
         var third = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var proxy = new TestHostProxy(live) {
@@ -96,12 +72,12 @@ public sealed class LiveHostTests
         Assert.True(shell.StartHostCommand.CanExecute(null)); Assert.Equal(0, starts);
     }
 
-    // A session on a pipe that nobody serves; it looks again after a short wait where it does so at all.
-    private static LiveHost Absent(bool startedWithHost)
+    // A session on a pipe nobody serves; a short first reconnect wait keeps each case fast.
+    private static LiveHost Absent()
     {
         var name = Guid.NewGuid().ToString("N");
         var settings = SettingsParser.Load();
-        return new(Path.Combine(Path.GetTempPath(), name), name, loaded: settings with { Backoff = settings.Backoff with { InitialBackoffSeconds = 0.05 } }, startedWithHost: startedWithHost);
+        return new(Path.Combine(Path.GetTempPath(), name), name, loaded: settings with { Backoff = settings.Backoff with { InitialBackoffSeconds = 0.05 } });
     }
 
     /// <summary>A busy open stays pending through a full probe and still authenticates the next listener.</summary>

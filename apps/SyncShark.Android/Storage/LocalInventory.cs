@@ -39,6 +39,13 @@ public static class LocalInventory
     public static LocalFacts? Read(PairDef pair, string path) => !RelativePaths.IsRespelled(path) ? LookupComposed(pair, path).Facts :
         ResolveRange(pair, PathNames.Key(path), out _) is { } name ? Read(Path.Combine(pair.LocalRoot, name)) : null; // No device holds the recorded spelling.
 
+    // Null when the name cannot be read: that is no evidence of absence.
+    internal static bool? IsGone(PairDef pair, string path)
+    {
+        try { return Read(pair, path) == null; }
+        catch (Exception e) when (LocalErrors.IsManagedIoFailure(e)) { return null; }
+    }
+
     // An inotify name can be distinct from both its composed and decomposed spellings.
     internal static LocalSeen Lookup(PairDef pair, string path) =>
         Read(Path.Combine(pair.LocalRoot, path)) is { } facts ? new(path, facts) : LookupComposed(pair, path, missed: path);
@@ -101,7 +108,7 @@ public static class LocalInventory
     }
 
     // What a folder lists, each name with its kind. A DirectoryInfo looks up every name too, so one refused look-up ends its whole listing.
-    private static FileSystemEnumerable<(string Name, bool IsFolder)> Items(string folder) => new(folder,
+    internal static FileSystemEnumerable<(string Name, bool IsFolder)> Items(string folder) => new(folder,
         static (ref FileSystemEntry entry) => (entry.FileName.ToString(), entry.IsDirectory), new() { AttributesToSkip = default, IgnoreInaccessible = false });
 
     private static (string Name, bool IsFolder)? Match(string parent, string key)
@@ -136,12 +143,14 @@ public static class LocalInventory
         ct.ThrowIfCancellationRequested();
         var full = Path.Combine(pair.LocalRoot, folder);
         IEnumerator<(string Name, bool IsFolder)>? iterator = null;
+        TextKey? refusal = null;
         try { iterator = Items(full).GetEnumerator(); }
         catch (Exception e) when ((exact || folder != start) && LocalErrors.IsManagedIoFailure(e)) { unlisted?.Invoke(folder, e); }
         using var entries = iterator;
         // Without a watch nothing would report a later change, so the folder stays unread until it can be watched.
-        if (entries != null && !watch(folder)) iterator = null;
-        else if (entries != null)
+        try { if (entries != null && !watch(folder)) iterator = null; }
+        catch (ItemFailedException e) { (iterator, refusal) = (null, e.Cause); }
+        if (entries != null && iterator != null)
         {
             while (true)
             {
@@ -163,6 +172,6 @@ public static class LocalInventory
                     await foreach (var child in Entries(pair, scope, path, facts.FileId, start, exact, named, watch, unlisted, ct).ConfigureAwait(false)) yield return child;
             }
         }
-        if (iterator == null) yield return new(folder, LocalFacts.Unread(true, listedId: id));
+        if (iterator == null) yield return new(folder, LocalFacts.Unread(true, refusal, id));
     }
 }

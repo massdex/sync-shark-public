@@ -2804,18 +2804,6 @@
     },
     {
       "key": [
-        "apps/SyncShark.Android/Screens/HomePage.Status.cs",
-        "long-member",
-        "SyncShark.Android:SyncShark.Android.Screens.HomePage",
-        "BuildStatus()"
-      ],
-      "hash": "ae390ebd3815~506742cfae11~04e8cc83ee36~6679fbce0e4f~683287536027~b4d1",
-      "size": 41,
-      "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
         "apps/SyncShark.Android/Storage/SelectedFiles.cs",
         "long-member",
         "SyncShark.Android:SyncShark.Android.Storage.SelectedFiles",

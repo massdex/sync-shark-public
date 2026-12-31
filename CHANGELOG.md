@@ -12,6 +12,38 @@ numbers do not always descend: a few versions were tagged after later numbers
 had already shipped, and their position here follows when their code actually
 landed.
 
+## Unreleased
+
+### Recovery bin
+
+- Set a maximum size for the Recovery Bin in Settings, or leave it blank for no limit. It is 100 GB unless you change it.
+- When Sync Shark starts, it removes the oldest items until the bin is at about its maximum size. It can stay slightly over, by up to one item. If your bin is larger than 100 GB, the first start after the update already removes the oldest items.
+
+### Android
+
+- Home updates the number of files transferring as it reads their progress, including when small uploads finish reading before a large one.
+- Edit ignore rules for all pairs in Settings. Each pair shows the rules it inherits and its own rules. Save asks before a removal lets files sync again.
+- Home, Pairs and Activity have a device button at the top. Choose another device there, and these pages show that device, and so does Notices when you open it there. Files and Settings do not change.
+- A Windows PC with Sync Shark 0.4.115 or later is in the list once it has shared its activity through the same Dropbox account. Its pairs and notices need 0.4.116; before that you see only its activity. Android phones are not in the list yet.
+- You can only look at another device, not change anything on it.
+- When you choose a device, it is asked for its latest activity. Refresh behind the device button asks again.
+- While another device is read for the first time, the page says that it is loading or that Dropbox is making it wait.
+- The device button has a dot while another device is shown. Press and hold it to see the device's name and, if known, when its report last changed and its latest downloaded activity.
+- Notices of another device shows only the ones that device sent, sometimes none, and says how many there are in all.
+- A file or folder that you move or rename on the phone while Sync Shark is still reading other changes is no longer taken for a deletion.
+- A folder that Sync Shark is not allowed to read is no longer taken for a file, so an ignore rule for file names no longer hides it.
+- In Files, Delete is offered for a file only when its version in Dropbox is known.
+- Starting a new first sync from a notice is skipped if the phone already shows that the pair has recovered.
+- During a first sync or a Repair, Home shows how far the phone and Dropbox have been read, when the two are compared, and the time that has passed.
+- With All Pairs chosen, Home shows for each busy pair what it is doing.
+- When Sync Shark only looks through the phone for changes, Home says "Checking phone changes" instead of "Repair".
+- If Activity cannot read the files that are syncing, its warning no longer goes at the next update of the page.
+- In Settings, Bin on This Phone is now Recovery Bin: one group with the days that files are kept, where they are, and the size.
+- The size of the bin is shown without a tap. Tap it to count again.
+- With large text, a path of only one name starts at its first word.
+- Messages in Health Check, App Updates and other places are clearer.
+- App Updates shows speed and time left only while the download runs.
+
 ## Android 0.1.12
 
 - Action menus in the lists of pairs, notices, Activity entries and accounts open from the bottom, and long labels wrap.

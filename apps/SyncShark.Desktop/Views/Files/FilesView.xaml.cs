@@ -40,7 +40,7 @@ public partial class FilesView : UserControl
         attached.PropertyChanged -= Changed;
         attached.Media.PropertyChanged -= Changed;
         ClearPreview();
-        CancelImages();
+        LeaveFolder();
         attached = null;
     }
 
@@ -56,14 +56,23 @@ public partial class FilesView : UserControl
             case nameof(Model.Grid):
                 UpdateRows();
                 break;
-            case nameof(Model.Crumbs):
-                CancelImages();
+            case nameof(Model.Visible) when Model.Visible:
+                QueueImages();
                 break;
             case nameof(Model.Visible):
-                if (Model.Visible) QueueImages();
-                else CancelImages();
+            case nameof(Model.Crumbs):
+                LeaveFolder();
+                break;
+            case nameof(Model.ShowDeleted):
+                CancelImages();
                 break;
         }
+    }
+
+    private void LeaveFolder()
+    {
+        FolderEditor.IsOpen = false;
+        CancelImages();
     }
 
     private void BodySize(object sender, SizeChangedEventArgs e)

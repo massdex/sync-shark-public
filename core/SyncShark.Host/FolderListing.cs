@@ -8,6 +8,10 @@ internal sealed class FolderListing(Host host, AccountBrowser browser)
 {
     internal async Task<ApiResult> Children(Commands commands, FolderChildren p, Func<object?,Task> sendPage, CancellationToken ct)
     {
+        // A Google Drive pair not created yet lists the selected folder by its ID and the path in it, as a pair with no records.
+        if (p is { ParentId: {} selected, Account: {} account, Pair: null, Side: SetExclusion.Remote, IncludeDeleted: null }
+            && Dropbox.Connections.IsGoogle(account) && !string.IsNullOrWhiteSpace(selected))
+            return await ListPairChildren(p, new PairDef("", "", "", "/", PairDef.GoogleDrive, account, new([], []), null, null) { RemoteRootId = selected }, sendPage, ct);
         if (p.ParentId is {} parent) {
             if (p is not { Account: {} id, Path: "", Paged: true, Pair: null, Side: null, IncludeDeleted: null, SingleSide: false, StrictMissing: false }
                 || !Dropbox.Connections.IsGoogle(id) || parent.Length != 0 && string.IsNullOrWhiteSpace(parent)) return new(ApiResult.Invalid);
@@ -44,9 +48,19 @@ internal sealed class FolderListing(Host host, AccountBrowser browser)
         foreach (var rule in pair.Rules.Exclusions)
             if (PathNames.Same(PathNames.Parent(rule.Path), path)) ruled.TryAdd(PathNames.Name(rule.Path), rule);
         var observed = new HashSet<string>(PathNames.Comparer);
-        var buffer = new FolderChildPage(p.Paged, sendPage);
+        // What a Google Drive sign-in listed counts only while the account is still opened with that sign-in, as in the folder picker.
+        object? source = null;
+        bool Stale() => source != null && !host.Providers.StillBound(pair, source);
+        var buffer = new FolderChildPage(p.Paged, rows => Stale() ? throw new InvalidOperationException(Text.Get(TextKey.AccountChangeStale)) : sendPage(rows));
         bool checkedOther = false;
-        return await PairChildren.ListChildren(host.RootReader, p.Side!, path, pair, buffer, Add, ct);
+        var result = await PairChildren.ListChildren(Root, p.Side!, path, pair, buffer, Add, ct);
+        return Stale() ? new(ApiResult.Stale, Refusal: TextKey.AccountChangeStale) : result;
+
+        async Task<IRemoteReader> Root(PairDef opened, CancellationToken token) {
+            var (reader, _, account) = await host.Providers.ProviderAsync(opened, token);
+            if (opened.Provider == PairDef.GoogleDrive) source = account;
+            return reader;
+        }
 
         async ValueTask Add(string name, bool folder) {
             if (!p.SingleSide && folder && ruled.ContainsKey(name) && !checkedOther) {

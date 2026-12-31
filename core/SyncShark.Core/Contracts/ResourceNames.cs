@@ -29,7 +29,8 @@ public static class ResourceNames
     public static string DownloadNotes(string database) => Path.Combine(Path.GetDirectoryName(database)!,"downloads");
     /// <summary>Absolute log directory under the same product root.</summary>
     public static string LogDirectory(string localAppData) => Path.Combine(localAppData,ProductFolder,LogsFolder);
-    internal static string RecoveryRoot(string localAppData) => Path.Combine(localAppData, ProductFolder, "Recovery");
+    /// <summary>The recovery bin on the drive of this local application data.</summary>
+    public static string RecoveryRoot(string localAppData) => Path.Combine(localAppData, ProductFolder, "Recovery");
     /// <summary>Folder under the product folder that holds the file images of mounted drives.</summary>
     public const string DriveImagesFolder = "Drive images";
     internal const string VolumeBinPrefix = "SyncShark-Recovery-";

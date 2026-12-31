@@ -3,13 +3,15 @@ namespace SyncShark.Core.Contracts;
 /// <summary>Keys of the user-visible templates in engine-strings.json.</summary>
 public enum TextKey
 {
-    FilesDestinationUnbound, FilesItemChanged, FilesIntoItself, FilesMoveIncomplete, FilesRestoreNoHistory, FilesRestoreLive, FilesZipRefused,
+    FilesDestinationUnbound, FilesItemChanged, FilesIntoItself, FilesMoveIncomplete, FilesDeleteNeedsVersion, FilesRestoreNoHistory, FilesRestoreLive, FilesZipRefused,
     FinPath,
     SkipOnlineOnly, SkipLink, SkipSpecial,
     FailChanged,
     DownloadIncomplete,
     RecycleUnavailable,
     NoticeDeleteRefused, NoticeDeleteAction, NoticeRetryRefusal, KeptVersionGone, KeptVersionFileChanged,
+    /// <summary>The kept version must wait for a first sync set to Match exactly with the PC winning.</summary>
+    KeptVersionFirstSyncPending,
     /// <summary>Ignored-list caption for an item muted independently of its current issue.</summary>
     MutedItem,
     NoticeItemActions, NoticePathRequired, NoticeRestoreAction,
@@ -97,7 +99,10 @@ public enum TextKey
     ReasonDeletion,
     ReasonParent,
     ReasonChangedLocal,
-    ReasonChangedRemote,
+    ReasonChangedRemote, ReasonChangedBoth,
+    ReasonEditedLocal, ReasonEditedRemote, ReasonEditedBoth,
+    ReasonSelection,
+    ReasonRestore,
     HumanDirectionUpload,
     HumanDirectionDownload,
     HumanSideLocal,
@@ -149,6 +154,7 @@ public enum TextKey
     FailDriveRestored,
     FailKindDiffers,
     FailLocalUnreadable,
+    FolderNotWatched,
     FailRemoteUnreadable,
     FailRootChanged,
     FailRootUnbound,
@@ -272,7 +278,7 @@ public enum TextKey
     CloudIdentityInvalid,
     /// <summary>A missed file has two versions and needs a choice.</summary>
     FailChooseVersion,
-    /// <summary>Choose a valid Google Desktop client file.</summary>
+    /// <summary>Choose a valid JSON file for your Google desktop app client.</summary>
     GoogleClientInvalid,
     /// <summary>Google Drive sign-in failed. Try again.</summary>
     GoogleSignInFailed,
@@ -294,7 +300,7 @@ public enum TextKey
     FolderListIncomplete,
     /// <summary>This folder is unavailable.</summary>
     FolderUnavailable,
-    /// <summary>Google Drive can only list folders for now.</summary>
+    /// <summary>This action isn't available for Google Drive.</summary>
     GoogleFoldersOnly,
     /// <summary>The account change did not finish. Refresh Connections.</summary>
     AccountChangeStale,
@@ -310,12 +316,12 @@ public enum TextKey
     DeviceHistoryIncomplete,
     /// <summary>The other device sends a format this version cannot read.</summary>
     DeviceFormatNewer,
-    /// <summary>Google Drive changed while it was being read. Sync Shark reads it again.</summary>
+    /// <summary>Google Drive changed during the check. Sync Shark will check again.</summary>
     GoogleDriveChanged,
     /// <summary>Google documents, shortcuts and files without a checksum can't be synced yet.</summary>
     FailDriveUnsupported,
     /// <summary>Sync Shark doesn't write to Google Drive yet. This change stays on the PC.</summary>
     FailDriveReadOnly,
-    /// <summary>Another item in Google Drive has the same name. They wait until one is renamed.</summary>
+    /// <summary>Several items in this Google Drive folder have the same name. They won't sync until their names are different.</summary>
     DriveNameShared,
 }

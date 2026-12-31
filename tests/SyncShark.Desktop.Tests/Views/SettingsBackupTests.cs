@@ -67,9 +67,9 @@ public sealed class SettingsBackupTests(WpfTestApp wpf)
         check(new SettingsViewModel(themes, new RecordingExternalActions(), host, dialogs: dialogs), host, dialogs);
     }));
 
-    /// <summary>While another device is picked, a restore on Settings asks once for the missing local folder and adds pair b.</summary>
-    [Fact]
-    public void A_restore_on_Settings_asks_for_the_missing_folder_while_another_device_is_picked() => wpf.Run(app => XamlSmokeTests.WithThemes(app, ThemeMode.Light, themes =>
+    /// <summary>Settings keeps its questions while it is in front, so a restore's folder chooser opens there also while another device is picked; over a page that shows that device it stays closed, and its row says what a skipped folder says.</summary>
+    [Theory, InlineData(false, true), InlineData(true, false)]
+    public void A_folder_is_asked_for_on_Settings_and_never_over_another_devices_page(bool leaves, bool asks) => wpf.Run(app => XamlSmokeTests.WithThemes(app, ThemeMode.Light, themes =>
     {
         var dialogs = new RecordingDialogService { FileToPick = Chosen, FolderToPick = Folder };
         var host = new DeviceHost();
@@ -85,6 +85,7 @@ public sealed class SettingsBackupTests(WpfTestApp wpf)
                 restored.Add((id, restore.Local));
                 return new(ApiResult.Ok, new Page<RestoreRow>([new(ApiResult.Ok, "Same: Pair added", id, "Same")], null));
             }
+            if (leaves) Go(shell.Navigation[0].ViewModel); // The user leaves while the answer is on its way.
             return new(ApiResult.Partial, new Page<RestoreRow>([new(ApiResult.Missing, "Same: missing", "b", "Same")], null));
         };
         shell.Runs.Devices.IsOpen = true;
@@ -93,9 +94,9 @@ public sealed class SettingsBackupTests(WpfTestApp wpf)
         shell.Settings!.Backup.Restore.Execute(null);
         Assert.True(shell.Runs.Devices.Away);
         Assert.Single(dialogs.Confirmations);
-        Assert.Equal([Listed[2].Text], dialogs.FolderTitles);
-        Assert.Equal([("b", Folder)], restored);
-        Assert.Equal("Same: Pair added", shell.Settings.Backup.Result);
+        Assert.Equal(asks ? [Listed[2].Text] : [], dialogs.FolderTitles);
+        Assert.Equal(asks ? [("b", Folder)] : [], restored);
+        Assert.Equal(asks ? "Same: Pair added" : "Same: Skipped", shell.Settings.Backup.Result);
     }));
 
     /// <summary>The chosen folder gets the settings file, and the row says where.</summary>

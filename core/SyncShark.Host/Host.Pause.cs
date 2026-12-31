@@ -43,9 +43,14 @@ public sealed partial class Host
         return pairs.SetRulesAsync(pair.Id, rules => {
             before = rules;
             return edit(rules);
-        }, ct, next =>
-            before!.Ignores.Except(next.Rules.Ignores).Any()
-                ? PairLoop.Fold(pairs.RepairOwed(next.Id), true, null) : null);
+        }, ct, next => SetIgnores(next, before!, () => pairs.RepairOwed(next.Id)).Request);
+    }
+    internal (PendingRepair? Request, Action? Publish) SetIgnores(PairDef next, PairRules before, Func<PendingRepair?> owed)
+    {
+        if (LiveMember(next.Id)?.Loop is {} loop) return loop.PrepareRules(next, before);
+        // A stopped pair needs a listing only when a formerly hidden name can now be seen.
+        return before.InForce().Except(next.Rules.InForce(), IgnoreRule.ByKindAndValue).Any()
+            ? (PairLoop.Fold(owed(), true, null), null) : default;
     }
     internal Task Launch(PairDef pair, CancellationToken ct, bool requested = false, Action<RunLog,PairLoop>? onRunner = null)
     {

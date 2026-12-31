@@ -96,7 +96,11 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             await EditSample(before, restart: false); await EditSample(before, restart: true);
             await Successor(before);
         }
-        await OpeningEdit(); await TakeRace(); await FailedWrites(); await BlockedJournal();
+        await OpeningEdit(false);
+        await OpeningEdit(true);
+        await TakeRace();
+        await FailedWrites();
+        await BlockedJournal();
         string reserved = IgnoreRule.Reserved.Value;
         foreach (var place in new[] { "PC folder", "PC file", "Dropbox folder" })
         {
@@ -381,6 +385,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
     }
 
     // No initial cursors. The first two walks lose their start before Dropbox answers even once. Stop the second recovery and reopen the store.
+    // A file of the size and time that Dropbox listed counts as equal, whatever it holds: an edit in Dropbox then replaces it, and its bytes go to the bin.
     private static async Task ExpiredDuringFirstSync(bool owned)
     {
         using var pc = new PcUser(); var (cloud, seed) = await FirstSyncPair(pc);
@@ -390,12 +395,14 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         var removed = cloud.User.Create("/Parent/removed", [1]);
         var stale = cloud.User.Create("/Parent/edited", [2]);
         cloud.User.Create("/Parent/remote", [3]);
+        var listed = cloud.User.Create("/Parent/alike", [6]);
         var saved = cloud.HeadCursor(pair.RemoteRoot);
         var reader = new PairLoopChecks.Reader(cloud, async (cursor, ct) => {
             if (scans < 4) await Task.Delay(Timeout.Infinite, ct);
             return await cloud.ContinueAsync(cursor, ct);
         });
         var path = pc.At("pair/removed"); var edited = pc.At("pair/edited");
+        var alike = pc.At("pair/alike");
         RemoteFacts? displaced = null;
         if (owned) CloudFiles.Register(pair);
         try
@@ -406,10 +413,11 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             Check.Require(LocalFacts.IsPointer(LocalStat.Read(path)) == owned, "Wrong starting residency");
             await RunUntilStop(false);
             await RunUntilStop(true);
-            TreeEntry[] expected = [new("edited", [4]), new("remote", [5, 6])];
+            TreeEntry[] expected = [new("alike", [10, 11]), new("edited", [4]), new("remote", [5, 6])];
             TreeCompare.Equal(expected, PcUser.Local(pair.LocalRoot), "PC after journal loss");
             TreeCompare.Equal(expected, TreeCompare.Remote(cloud, pair.RemoteRoot).Tree, "Dropbox after journal loss");
             Check.Require(Bytes(cloud, removed) is [1] && Bytes(cloud, stale) is [2] && Bytes(cloud, displaced) is [7, 8], "Lost the original versions");
+            Check.Require(Bytes(cloud, listed) is [6] && pc.RecoveredVersions().Contains(VersionLedger.Id([9])), "The PC's file that counted as equal is not in the bin");
         }
         finally { if (owned) CloudFiles.Unregister(pair.Id); }
 
@@ -424,12 +432,16 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
                 journal.Tail = journal.Tail with { NextUsn = journal.Tail.NextUsn + 1 };
                 if (scans != 1) return;
                 File.Delete(path);
-                File.WriteAllBytes(edited, [4]); File.SetLastWriteTimeUtc(edited, DateTimeOffset.FromUnixTimeSeconds(stale.Modified).UtcDateTime);
+                File.WriteAllBytes(edited, [4]);
+                File.SetLastWriteTimeUtc(edited, DateTimeOffset.FromUnixTimeSeconds(stale.Modified).UtcDateTime.AddHours(1));
+                File.WriteAllBytes(alike, [9]);
+                File.SetLastWriteTimeUtc(alike, DateTimeOffset.FromUnixTimeSeconds(listed.Modified).UtcDateTime);
                 displaced = cloud.User.Edit("/Parent/edited", [7, 8]); cloud.User.Edit("/Parent/remote", [5, 6]);
+                cloud.User.Edit("/Parent/alike", [10, 11]);
             });
             await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log, journal);
             var root = owned ? new SyncRoot(pair, log) : null;
-            var loop = new PairLoop(pair, db, volume, PcUser.Device(), _ => new((reader, cloud)), SettingsParser.Load(), log, TimeProvider.System,
+            var loop = new PairLoop(pair, db, volume, pc.Files, _ => new((reader, cloud)), SettingsParser.Load(), log, TimeProvider.System,
                 root == null ? null : () => root.State(true), root == null ? null : root.SetBound);
             if (root != null) root.Entry = loop;
             var pump = volume.RunAsync(stop.Token); var run = loop.RunAsync(stop.Token);
@@ -450,8 +462,9 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
                 $"Owned {owned}, restart {restart}: {scans} scans, position {position}, lists {reader.Calls[nameof(reader.ListAsync)]}");
             if (!restart) Check.Require(await db.Observed.RemoteCursorAsync(pair.Id, default) == saved &&
                 db.Pairs.Find(pair.Id, PathNames.Key("removed")) is { Base: not null, Local: null } &&
-                db.Pairs.Find(pair.Id)!.Rules.FirstSyncs is [{ Scanned: true }] && db.Pairs.Find(pair.Id, PathNames.Key("edited")) is { Local: not null, Base: null },
-                "A lost observation discarded the completed listing or recorded agreement with stale Dropbox data");
+                db.Pairs.Find(pair.Id)!.Rules.FirstSyncs is [{ Scanned: true }] && db.Pairs.Find(pair.Id, PathNames.Key("edited")) is { Local: not null, Base: null } &&
+                db.Pairs.Find(pair.Id, PathNames.Key("alike")) is { Local: not null, Base: not null },
+                "A lost observation discarded the completed listing, recorded agreement on a file that differs from it, or recorded none on a file of its size and time");
         }
     }
 
@@ -624,24 +637,33 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
     }
     // The edit comes while the opening pair is read, after its old rules were taken. It stays in force before the first turn reads the rules again:
     // the file it lets in takes a Keep while the scan starts, and that scan finds it.
-    private static async Task OpeningEdit()
+    private static async Task OpeningEdit(bool global)
     {
         using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc); pair = pair with { Id = Guid.NewGuid().ToString("N") };
-        var rules = new RulesAtRead<Exclusion>(); var path = pc.At("pair/" + FileName); File.WriteAllText(path, "hidden");
+        var rules = new RulesAtRead<Exclusion>();
+        var name = global ? "desktop.ini" : FileName;
+        var path = pc.At("pair/" + name);
+        File.WriteAllText(path, "hidden");
         CloudFiles.Register(pair);
         try {
-            await using var f = await Open(pc, cloud, pair with { Rules = pair.Rules with { Ignores = [Hidden] } });
+            await using var f = await Open(pc, cloud, global ? pair : pair with { Rules = pair.Rules with { Ignores = [Hidden] } });
             f.time.AdvanceSave();
             await f.db.Write(c => { c.Settings = c.Settings.With(pair.Id, c.Settings.Pairs[pair.Id] with { Exclusions = rules }); return 0; }, default);
             f.time.AdvanceSave();
             rules.Read = () => {
                 rules.Read = null;
-                f.loop.UpdateRulesAsync(r => r with { Ignores = [] }, default).GetAwaiter().GetResult();
+                var edit = global
+                    ? f.db.SetAppSettingsAsync(false, null, null, null, default, ignores: [],
+                        setIgnores: (next, before, _) => f.loop.PrepareRules(next, before))
+                    : f.loop.UpdateRulesAsync(r => r with { Ignores = [] }, default);
+                edit.GetAwaiter().GetResult();
             };
-            f.onLine = fields => { if (fields is ["Stage", nameof(PairLoop.RequestRepair), ..]) f.loop.Pin(FileName, true); };
+            f.onLine = fields => {
+                if (fields is ["Stage", nameof(PairLoop.RequestRepair), ..]) f.loop.Pin(name, true);
+            };
             await f.Complete(Expected());
             Check.Require(File.GetAttributes(path).HasFlag(LocalFacts.Pinned), "Opening Find overwrote the published scope");
-            Check.Require((await cloud.ReadOneAsync(pair.RemoteRoot + "/" + FileName, default)).Facts != null, "The scan went by the rules the pair opened with");
+            Check.Require((await cloud.ReadOneAsync(pair.RemoteRoot + "/" + name, default)).Facts != null, "The scan went by the rules the pair opened with");
         }
         finally { CloudFiles.Unregister(pair.Id); }
     }

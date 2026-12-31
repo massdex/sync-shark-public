@@ -7,7 +7,6 @@ using Android.Widget;
 using Google.Android.Material.Button;
 using SyncShark.Cli.Shared;
 using SyncShark.Host.Presentation;
-using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using NoticeKeys = SyncShark.Core.Contracts.NoticeKeys;
 
 namespace SyncShark.Android.Screens;
@@ -27,8 +26,7 @@ internal sealed class NoticeRows(ScreenActivity ui,Notices notices,NoticeActions
     protected override void Bind(View row,Target target)
     {
         var item=target.Item;
-        var ui=row.Context!;
-        ListRow.Bind(row,ActivityIcon.Item(ui,target.Line,true),target.Title,RunEventText.ShortReason(item.Code,DeviceWords.Device) ?? item.Text);
+        ListRow.Bind(row,ActivityIcon.Item(ui,target.Line,true),target.Title,RunEventText.ShortReason(item.Code,ui.Words.Device) ?? item.Text);
         row.FindViewById<ImageView>(Resource.Id.row_icon)!.ImageTintList=null;
         PathLabel.Show(row.FindViewById<TextView>(Resource.Id.row_title)!,target.Title);
         ActivityRows.Reason(row,!target.Informs && item.Code!=global::SyncShark.Core.Contracts.Text.MutedItemCode);
@@ -51,6 +49,11 @@ internal sealed class NoticeRows(ScreenActivity ui,Notices notices,NoticeActions
         var sheet=DetailSheet.Create(ui,target.Title,out var body,out var buttons,ActivityIcon.Item(ui,target.Line,false));
         foreach(var text in new[]{item.Text,item.Detail}.OfType<string>().Where(said=>said.Length!=0))ActivityView.Paragraph(body,text);
         ActivityView.Field(body,ClientText.Get(ClientKey.Pair),pair.Name);
+        if(ui.Away!=null) { // Its folders are not places of this phone.
+            ActivityView.Field(body,ClientText.Get(ClientKey.RelativePathTitle),item.Path);
+            sheet.Show();
+            return;
+        }
         bool refused=actions.Refused(target);
         // Only a row with a path offers to delete its version.
         if(refused)ActivityView.Field(body,ClientText.Format(ClientKey.OnThisDevice,ui.GetString(Resource.String.phone)),ActivityView.DevicePlace(ui,pair,item.Path ?? string.Empty));

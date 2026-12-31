@@ -32,6 +32,10 @@ public static class LogLine
     public const string InProgressOutcome = "InProgress";
     /// <summary>Separates the named facts in a stage or operation detail.</summary>
     public const string FactSeparator = "; ";
+    /// <summary>A refused operation left this item unchanged.</summary>
+    public const string NotChanged = nameof(NotChanged);
+    /// <summary>Number of items submitted in a single operation.</summary>
+    public const string CountFact = "count=";
     /// <summary>Formats the four operation totals in the order used by the diagnostics log.</summary>
     public static string OperationCounts(long done, long failed, long unknown, long cancelled) =>
         string.Create(CultureInfo.InvariantCulture, $"done={done}{FactSeparator}failed={failed}{FactSeparator}unknown={unknown}{FactSeparator}cancelled={cancelled}");

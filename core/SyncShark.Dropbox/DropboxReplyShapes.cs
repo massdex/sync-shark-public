@@ -12,7 +12,7 @@ internal static class DropboxReplyShapes
         Func<int, JsonElement, WriteResult> success)
     {
         var entries = DropboxErrors.Field(reply, Entries);
-        var upload = launchRoute == UploadSessionFinishBatch;
+        var upload = launchRoute is UploadSessionFinishBatch or UploadSessionAppendBatch;
         var terminal = upload ? DropboxErrors.Field(reply,
             Tag).ValueKind == JsonValueKind.Undefined : DropboxErrors.Union(reply) == TagComplete;
         if (terminal && entries.ValueKind == JsonValueKind.Array

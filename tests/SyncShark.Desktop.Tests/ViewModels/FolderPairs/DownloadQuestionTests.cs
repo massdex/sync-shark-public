@@ -40,7 +40,7 @@ public sealed class DownloadQuestionTests
     [Fact]
     public void The_question_names_each_pair_its_files_and_their_size()
     {
-        const string first = "This change needs online-only files to be downloaded first:", last = "Downloaded files stay on this PC and are no longer online-only.";
+        const string first = "Download these online-only files before making this change:", last = "Downloaded files stay on this PC and are no longer online-only.";
         Assert.Equal([first, "Pair A: 1 file, 5 B", last], One.Split(Environment.NewLine));
         Assert.Equal([first, $"Pair A: {1204:N0} files, {3.4:0.#} GB", "Pair B: 2 files, 7 KB", last], Several.Split(Environment.NewLine));
     }
