@@ -42,8 +42,9 @@ public interface IPairStore
     /// <summary>The changes at or under each key that still wait to sync, to the PC and to Dropbox; one indexed range aggregate for each key.</summary>
     IReadOnlyList<(long ToPc, long ToDropbox)> Waits(PairDef pair, IEnumerable<string> keys);
     /// <summary>The keys in or under which something still waits to sync: an item that will be tried, whatever its notice says, or a
-    /// first sync that has not looked there yet. An item that is not tried again, as a name Windows cannot use, does not wait. One read over the pair's due index, however many keys.</summary>
-    IReadOnlySet<string> StillToSync(string pairId, IReadOnlyCollection<string> keys);
+    /// first sync that has not looked there yet. An item that is not tried again, as a name Windows cannot use, does not wait. One read over the pair's due index, however many keys.
+    /// What a waiting removal leaves on the kept side does not hold up the <paramref name="starting"/> of that removal alone: a Save can take the removal back, and then the item syncs first.</summary>
+    IReadOnlySet<string> StillToSync(string pairId, IReadOnlyCollection<string> keys, bool starting = false);
     Task FinishRemovalAsync(string pairId, PendingRemoval removal, string? notice, CancellationToken ct);
     /// <summary>Return matches in input order in one write: null queues retry, true hides, false restores. Character groups require the listed path and error detail to match.
     /// A retried row comes back as <see cref="RetryAsync"/> gives it.</summary>

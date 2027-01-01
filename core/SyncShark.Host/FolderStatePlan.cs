@@ -117,6 +117,13 @@ public sealed class FolderStatePlan
             var within = removals.Within(key);
             replaced = [.. within.Where(r => !r.Started && r != removal).Select(r => r.Path)];
             foreach (var ended in within.Where(r => !(r.Started && (waits || target is null or Kept.Both)))) removals.Remove(ended);
+            // A first sync still open there never takes from a folder that was shown as kept on one side. It is scanned as far as that one is.
+            if (target == null && removal != null && (ranges.Nearest(key) ?? ranges.At("")) is { } open)
+            {
+                var first = open with { Path = row.Path, Differs = FirstRunPolicy.NewestWins, OneSide = OneSidePolicy.KeepEverything, Since = now };
+                ranges.Remove(first); // The folder's own one goes, whatever it says.
+                ranges.Add(first);
+            }
             if (target == null) outcome = Rejoin(row, facts);
             else if (target == Kept.Both) outcome = StopSync(row, own, above?.Kept, facts);
             else

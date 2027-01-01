@@ -1770,8 +1770,8 @@
         "SyncShark.Host:SyncShark.Host.FolderStatePlan",
         "One(Row,ItemRow?,Facts,Func<Row, ItemRow?, string?, string?>?)"
       ],
-      "hash": "b75f03890d88~a1b8f2eaa663~4263d22c053c~75097f97233c~9b56a844e78d~0409",
-      "size": 46,
+      "hash": "e477cba402fc~8c87152e312d~1a657527bc4e~75c99fa9e420~c5b471020e9e~c952",
+      "size": 53,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -3342,8 +3342,8 @@
         "SyncShark.Core:SyncShark.Core.Act.Actor",
         ""
       ],
-      "hash": "29da4212cdde~75ab019728b9~e446552368df~d6c699267645~6ed05e4ac4fd~ac50",
-      "size": 331,
+      "hash": "475739d6833d~ed8103c52477~aec49d2965c3~d6ae55f8913c~1de8f2da0970~b705",
+      "size": 333,
       "members": [
         "Actor:BelowFailed(Step,string,Side,Dictionary<(Side, string), string?>)",
         "Actor:Completed(Step,Side,Recorded,Exception?,bool)",
@@ -3383,8 +3383,8 @@
         "",
         ""
       ],
-      "hash": "2ac28ceeddc2~829905e7f10d~e11feaba1334~27abf4d1f771~efa03c363d2b~e1e9",
-      "size": 338,
+      "hash": "3e47978dfc79~a5a8c7d35ea6~d00b1517fe8c~f3e47307de4a~ed6cd25b73e6~96f5",
+      "size": 340,
       "members": [
         "Actor:BelowFailed(Step,string,Side,Dictionary<(Side, string), string?>)",
         "Actor:Completed(Step,Side,Recorded,Exception?,bool)",
@@ -3791,8 +3791,8 @@
         "SyncShark.Core:SyncShark.Core.Loop.BatchPlanner",
         "static Turn(PairLoop,Actor,DueBatch,IRemoteReader,RemoteFeed.RemoteFeed,bool,bool,DateTimeOffset,Db,EngineSettings,ILog,PairActivitySlot,CancellationToken,TimeSpan?,HashSet<string>?)"
       ],
-      "hash": "04cacccc6d16~9bf384428a97~1fcdb858295e~fbeab10e4b14~12c4430bdd7c~14e7",
-      "size": 59,
+      "hash": "1dbf52968ef5~cae6ba56561e~989a8b855449~5b54daa8953a~accead5c4fa6~834c",
+      "size": 61,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -3803,7 +3803,7 @@
         "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
         ""
       ],
-      "hash": "7b44cd9be0bd~deb42c5647e3~3e9a48686821~25e1a6856377~58cca0610cbf~1888",
+      "hash": "d481ddb552c0~f97e062692f4~e599259a6abc~785afbdd9911~00a19ab0488e~19d6",
       "size": 378,
       "members": [
         "PairLoop:AttachAsync(JournalPosition,CancellationTokenSource,bool,CancellationToken)",
@@ -3855,7 +3855,7 @@
         "",
         ""
       ],
-      "hash": "e6a392eb8523~c6df902c646d~2e646cb3e674~4f3c35eee966~672b5ca3e717~019d",
+      "hash": "b05e4c337d1b~379831c599db~ac5e68c1b92e~24e0b8891be6~9985ead19f03~018b",
       "size": 384,
       "members": [
         "PairLoop:AttachAsync(JournalPosition,CancellationTokenSource,bool,CancellationToken)",
@@ -4072,8 +4072,8 @@
         "SyncShark.Core:SyncShark.Core.Store.ObservedStore",
         ""
       ],
-      "hash": "e7c91064ca82~22dbd401a71d~be97e9c8da07~72ed4fd075b9~790b411ec4ea~ba32",
-      "size": 458,
+      "hash": "fcd91a792c06~4bcf521cc949~70f236bfbe88~2d718c59a95f~03d69e0f06a0~3ee9",
+      "size": 460,
       "members": [
         "ObservedStore:Apply(StoreConnection,Microsoft.Data.Sqlite.SqliteCommand,string,PathScope,string,LocalFacts?,RemoteFacts?,Side,bool,bool,Microsoft.Data.Sqlite.SqliteCommand?)",
         "ObservedStore:ApplyLocalAsync(string,IReadOnlyList<(ItemRow Read, LocalSeen Seen)>,CancellationToken)",
@@ -4136,8 +4136,8 @@
         "",
         ""
       ],
-      "hash": "02baacb1d26a~dd411ed20f4d~bbf99ae133a4~f1baf9dabab0~72eb51c4698b~7dde",
-      "size": 463,
+      "hash": "6a2049602674~9b62cc2ce962~ace5a44b45fa~7c93610d7c2b~c3b29a0fa97e~f0bc",
+      "size": 465,
       "members": [
         "ObservedStore:Apply(StoreConnection,Microsoft.Data.Sqlite.SqliteCommand,string,PathScope,string,LocalFacts?,RemoteFacts?,Side,bool,bool,Microsoft.Data.Sqlite.SqliteCommand?)",
         "ObservedStore:ApplyLocalAsync(string,IReadOnlyList<(ItemRow Read, LocalSeen Seen)>,CancellationToken)",
@@ -4213,8 +4213,8 @@
         "SyncShark.Core:SyncShark.Core.Store.PairStore",
         ""
       ],
-      "hash": "ffef71469bac~d9ccecca83b0~ec1e1925aaa5~cde460034b33~342e74eeb750~17d6",
-      "size": 341,
+      "hash": "20b6feef4b33~404069e9a935~5e24938e7b96~510f72f8147b~e7fc2ee97778~b6df",
+      "size": 359,
       "members": [
         "PairStore:AcceptRootsAsync(PairDef,RootIds,FirstSyncRange?,CancellationToken,IEnumerable<string>?)",
         "PairStore:AddAsync(PairDef,CancellationToken,IEnumerable<string>?)",
@@ -4245,7 +4245,7 @@
         "PairStore:SetRepairOwedAsync(string,Func<PendingRepair?>,bool,CancellationToken,Action<PendingRepair?>?)",
         "PairStore:SetRulesAsync(string,Func<PairRules, PairRules>,CancellationToken,Func<PairDef, PendingRepair?>?,Action<PendingRepair?>?)",
         "PairStore:SettleAsync(string,FirstSyncRange,CancellationToken)",
-        "PairStore:StillToSync(string,IReadOnlyCollection<string>)",
+        "PairStore:StillToSync(string,IReadOnlyCollection<string>,bool)",
         "PairStore:TrySetPairErrorAsync(string,string?,string?,CancellationToken)",
         "PairStore:Update(string,Func<PairDef, PairDef?>,CancellationToken,Func<PairDef, PendingRepair?>?,Action<PendingRepair?>?)",
         "PairStore:VisibleNotice(string,string)",
@@ -4263,6 +4263,7 @@
         "PairStore:static Find(StoreConnection,string)",
         "PairStore:static ForgetCursors(StoreConnection,IEnumerable<string>?)",
         "PairStore:static Ignore(StoreConnection,string,string,bool,string?,Notice?,bool)",
+        "PairStore:static LeaveAside(StoreConnection,string,IEnumerable<Exclusion>)",
         "PairStore:static MoveExclusions(StoreConnection,string,IEnumerable<(string From, string To, bool Copy, bool Tree)>)",
         "PairStore:static MoveExclusions(StoreConnection,string,string,string,bool,bool)",
         "PairStore:static NameNoticesDue(StoreConnection,string)",
@@ -4284,8 +4285,8 @@
         "",
         ""
       ],
-      "hash": "c20884a9676c~01a02853f6ac~2aca81d5fcb1~9fe6f9feb46c~8d75c4e6a4a2~d3ba",
-      "size": 346,
+      "hash": "188cc2577899~72407f0f9a97~03870740cdc6~879f84d1648b~c26204064a63~d30a",
+      "size": 364,
       "members": [
         "PairStore:AcceptRootsAsync(PairDef,RootIds,FirstSyncRange?,CancellationToken,IEnumerable<string>?)",
         "PairStore:AddAsync(PairDef,CancellationToken,IEnumerable<string>?)",
@@ -4316,7 +4317,7 @@
         "PairStore:SetRepairOwedAsync(string,Func<PendingRepair?>,bool,CancellationToken,Action<PendingRepair?>?)",
         "PairStore:SetRulesAsync(string,Func<PairRules, PairRules>,CancellationToken,Func<PairDef, PendingRepair?>?,Action<PendingRepair?>?)",
         "PairStore:SettleAsync(string,FirstSyncRange,CancellationToken)",
-        "PairStore:StillToSync(string,IReadOnlyCollection<string>)",
+        "PairStore:StillToSync(string,IReadOnlyCollection<string>,bool)",
         "PairStore:TrySetPairErrorAsync(string,string?,string?,CancellationToken)",
         "PairStore:Update(string,Func<PairDef, PairDef?>,CancellationToken,Func<PairDef, PendingRepair?>?,Action<PendingRepair?>?)",
         "PairStore:VisibleNotice(string,string)",
@@ -4334,6 +4335,7 @@
         "PairStore:static Find(StoreConnection,string)",
         "PairStore:static ForgetCursors(StoreConnection,IEnumerable<string>?)",
         "PairStore:static Ignore(StoreConnection,string,string,bool,string?,Notice?,bool)",
+        "PairStore:static LeaveAside(StoreConnection,string,IEnumerable<Exclusion>)",
         "PairStore:static MoveExclusions(StoreConnection,string,IEnumerable<(string From, string To, bool Copy, bool Tree)>)",
         "PairStore:static MoveExclusions(StoreConnection,string,string,string,bool,bool)",
         "PairStore:static NameNoticesDue(StoreConnection,string)",

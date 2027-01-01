@@ -13,7 +13,7 @@ internal static class RenamedFolderCheck
     private const uint OldName = 0x1000, NewName = 0x2000;
     private static readonly string[] Held = ["f", "g", "h"];
 
-    public static Task Run() => Check.All([.. new Func<Task>[] { OldNameTaken, HalvesInTwoReads, OldNameAlone, OnlyRenamed, Replaced, MovedOutOfReplaced, RefusedThenRead, FileDeletedBefore, MovedOut, LeftOut, LeftOutNeverSynced, OntoGoneFolder, CapitalsOnly }
+    public static Task Run() => Check.All([.. new Func<Task>[] { OldNameTaken, HalvesInTwoReads, OldNameAlone, OnlyRenamed, Replaced, MovedOutOfReplaced, RefusedThenRead, FileDeletedBefore, MovedOut, LeftOut, LeftOutNeverSynced, OntoGoneFolder, CapitalsOnly, IntoWaitingFolder }
         .Select(check => new Check(check.Method.Name, check))]);
 
     /// <summary>Runs an action after each write of observed changes, and another one before each listing of an unread folder, before the reader goes on.</summary>
@@ -75,6 +75,43 @@ internal static class RenamedFolderCheck
     }
 
     private static void Rename(SyncedPair f, string to = "B") => Directory.Move(f.At("A"), f.At(to));
+
+    // A file is moved on one side into a folder that waits to leave the other one. The move is to be tried again later, but the file changes at its old name on
+    // the other side: both names are decided at once, and what only the kept side has at the new one stays there.
+    private static Task IntoWaitingFolder()
+    {
+        return Check.All([.. new[] { Side.Local, Side.Remote }.Select(emptied => new Check(emptied.ToString(), () => One(emptied)))]);
+
+        static async Task One(Side emptied)
+        {
+            await using var f = await SyncedPair.Synced("a", "F/same");
+            if (emptied == Side.Local) f.cloud.User.Move("/Parent/a", "/Parent/F/a");
+            else
+            {
+                File.Move(f.At("a"), f.At("F/a"));
+                await f.Observe(f.Seen("a"), f.Seen("F/a"));
+            }
+            await f.ObserveDropbox();
+            var (from, to) = (f.Row("a")!, f.Row("F/a")!);
+            var later = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds();
+            await f.db.Base.RecordAsync(f.pair.Id, [new(from, RecordKind.Failed, from.Local, from.Remote, null, nameof(TextKey.RecycleFailed), later, to)], default);
+            await f.Publish(f.db.Pairs.SetRulesAsync(f.pair.Id, r => r with { Removals = [new("F", emptied)] }, default));
+            if (emptied == Side.Local)
+            {
+                File.WriteAllBytes(f.At("a"), [2, 3]);
+                await f.Observe(f.Seen("a"));
+            }
+            else
+            {
+                f.cloud.User.Edit("/Parent/a", [2, 3]);
+                await f.ObserveDropbox();
+            }
+            var batch = DueBatch.Read(f.db, f.pair.Id, f.db.NowMs, int.MaxValue, default).Batch;
+            Check.Require(batch.Rows.Any(r => r.Path == "F/a"), $"{emptied}: the new name did not come with the old one");
+            await f.Turns();
+            await f.RequireSent([emptied == Side.Local ? "Upload a" : "Download a"]);
+        }
+    }
 
     private static async Task OldNameTaken()
     {

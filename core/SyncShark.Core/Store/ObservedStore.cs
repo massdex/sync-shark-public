@@ -26,6 +26,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         c.Connection.CreateFunction<string, string>("key_ancestors", key => System.Text.Json.JsonSerializer.Serialize(PathNames.Ancestors(key)), isDeterministic: true);
         // Rows owned by a pending range are decided only after that range's scan has completed (its record says Scanned).
         c.Connection.CreateFunction<string, bool>("held", key => scope.Range(key) is { Scanned: false }, isDeterministic: true);
+        c.Connection.CreateFunction<string, bool, bool, bool>("stays_alone", scope.StaysAlone, isDeterministic: true);
         // A folder move's set-based statements ask the scope which descendants a rule keeps, and compare stored names with the path's leaf.
         c.Connection.CreateFunction<string, bool>("rule_covers", key => scope.CoversKey(Side.Remote, key), isDeterministic: true);
         c.Connection.CreateFunction<string, string>("path_name", PathNames.Name, isDeterministic: true);

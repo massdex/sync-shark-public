@@ -1,5 +1,6 @@
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Tests.Host;
 using SyncShark.Core.Tests.LocalFeed;
@@ -16,7 +17,8 @@ internal static class UntickSyncsFirstChecks
     private static readonly byte[] Newer = [4, 5, 6, 7];
 
     public static Task Run() => Check.All([.. new Func<Task>[] { InSync, ToldWhileItLeaves, EditOnEitherSide, EditDuringTheCheck, OpenFile, OpenSharedFile, NewOpenFile, OpenInDeletedFolder, NewInDeletedFolder, ClosedBeforeItIsRead,
-        FileThatCannotSync, AfterRestart, NewPair, AnotherFolder, Above, OtherCopyAbsent, MissingOnEmptiedSide, FolderAboveDeleted, OnlineOnly }.Select(check => new Check(check.Method.Name, check))]);
+        FileThatCannotSync, AfterRestart, StaysAwayOverARestart, ComesWhenTickedAgain, NewPair, AnotherFolder, Above, OtherSideOneFolderHigher, TickedAgainUnderOpenFirstSync, OtherCopyAbsent, PlacedInSpite,
+        RenamedWhileWaiting, LeftAsideComesBack, OneStepBesideNewFile, MissingOnEmptiedSide, FolderAboveDeleted, OnlineOnly }.Select(check => new Check(check.Method.Name, check))]);
 
     // In sync: the rule and the removal are there with the Save. One check at Dropbox, one removal.
     private static Task InSync() => UntickChecks.BothWays(async c =>
@@ -77,14 +79,24 @@ internal static class UntickSyncsFirstChecks
         await c.Save("F");
         c.Waits("F");
         await c.Pause(false);
-        await HostWaits.FromPair(c.F.Host, c.Id, "the start asks Dropbox", Entered(c.Reader));
+        await StartAsks(c);
         c.Change(c.PcEmptied, "F/edit.txt", Newer); await c.Seen(c.PcEmptied, "F/edit.txt", 4);
         c.Waits("F");
         gate.SetResult();
         await c.LeftOut("F", "G");
         await c.Require("F/edit.txt", null, 4); await c.Require("F/same.txt", null, 3);
-        static async Task<bool> Entered(GatedReader reader) { await reader.ProbeEntered.Task; return true; }
     });
+
+    // The start of the removal waits at its question to Dropbox.
+    private static Task StartAsks(UntickChecks.Case c)
+    {
+        return HostWaits.FromPair(c.F.Host, c.Id, "the start asks Dropbox", Entered());
+        async Task<bool> Entered()
+        {
+            await c.Reader.ProbeEntered.Task;
+            return true;
+        }
+    }
 
     // The user saved a PC file, and the program still has it open, locked or, as editors do, shared for reading, writing and deleting.
     private static async Task OpenFile() { await StillOpen("F/open.txt", FileShare.None); await EditForOpenFile(); }
@@ -257,13 +269,57 @@ internal static class UntickSyncsFirstChecks
         await c.Require("F/edit.txt", null, 4); await c.Require("F/same.txt", null, 3);
     });
 
+    private static Task StaysAwayOverARestart() => WaitsOverARestart(tickedAgain: false);
+    private static Task ComesWhenTickedAgain() => WaitsOverARestart(tickedAgain: true);
+
+    // One file cannot sync for now, so the folder waits. What only the kept side has in it stays away all that time, and comes once the folder is ticked again.
+    private static Task WaitsOverARestart(bool tickedAgain) => UntickChecks.BothWays(async c =>
+    {
+        const string alone = "F/alone.txt";
+        await c.Start("F/open.txt", "F/same.txt");
+        using (await CannotSync(c, "F/open.txt"))
+        {
+            await c.Pause(true);
+            c.Change(false, alone, Bytes);
+            await c.Save("F");
+            await c.Pause(false);
+            await c.Seen(false, alone, 3);
+            await StaysAway();
+            await c.F.Restart();
+            await StaysAway();
+            if (tickedAgain) await ExclusionLoopChecks.Save(c.F, c.Id, "F", FolderStateChange.Synced);
+        }
+        if (tickedAgain) await Until(() => Pair(c.F, c.Id).Rules is { Exclusions.Count: 0, Removals.Count: 0 } && Row(c.F, c.Id, alone)?.Base != null && Row(c.F, c.Id, "F/open.txt")?.LastError == null && Idle(c.F, c.Id), c.State + ": the folder syncs again");
+        else await c.LeftOut("F");
+        await c.Require(alone, tickedAgain ? 3 : null, 3);
+        await c.Require("F/open.txt", tickedAgain ? 4 : null, 4);
+        await c.Require("F/same.txt", tickedAgain ? 3 : null, 3);
+        Check.Require(c.Crossed(true, alone) == tickedAgain, $"{c.State}: ticked again {tickedAgain}, and the file went across {!tickedAgain}");
+
+        async Task StaysAway()
+        {
+            var tries = Row(c.F, c.Id, "F/open.txt")!.Tries;
+            await Until(() => Row(c.F, c.Id, "F/open.txt")!.Tries > tries, c.State + ": the open file is tried again");
+            c.Waits("F");
+            await c.Require(alone, null, 3);
+        }
+    });
+
+    // A PC file that a program holds cannot take its Dropbox edit: it is tried again until the program lets go.
+    private static async Task<IDisposable> CannotSync(UntickChecks.Case c, string file)
+    {
+        var held = new FileStream(c.OnPc(file), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        c.F.Cloud.User.Edit($"/{UntickChecks.Case.Name}/{file}", Newer);
+        await Until(() => Row(c.F, c.Id, file)?.LastError == nameof(TextKey.RecycleFailed), $"{c.State}: {file} cannot sync");
+        return held;
+    }
+
     // The first sync runs with the choices of the pair, also with Match exactly in favour of the emptied side: outside the folder the loser's file goes,
     // inside it nothing goes on the side that keeps it.
     private static Task NewPair() => UntickChecks.BothWays(async c =>
     {
         foreach (var oneSide in new[] { FolderStateChange.Keep, FolderStateChange.Match })
         {
-            if (c.Id != "") { await c.F.Host.Remove(c.Id, null, default); Directory.Delete(c.OnPc(""), true); c.F.Cloud.User.Delete("/" + UntickChecks.Case.Name); }
             var match = oneSide == FolderStateChange.Match; var own = OwnContents();
             await c.New(oneSide, c.PcEmptied ? OptionKeys.PcValue : OptionKeys.DropboxValue, ["F/both.txt", "F/emptied.txt", "both.txt"], ["F/both.txt", "F/kept.txt", "both.txt", "loser.txt"], own);
             // The Dropbox revisions the first sync replaces, or the removal takes out of Dropbox.
@@ -276,9 +332,10 @@ internal static class UntickSyncsFirstChecks
             await c.Require("F/both.txt", null, 16); await c.Require("F/emptied.txt", null, 16); await c.Require("F/kept.txt", null, 16); await c.Require("both.txt", 16, 16);
             await c.Require("loser.txt", match ? null : 16, match ? null : 16);
             foreach (var path in new[] { "F/both.txt", "F/emptied.txt", "both.txt" }) await c.Holds(path, own(true, path));
+            Check.Require(c.Crossed(false, "F/emptied.txt") && !c.Crossed(true, "F/kept.txt"), $"{c.State}, {oneSide}: what only the kept side had went across, or what only the emptied side had did not");
             await c.Holds("F/kept.txt", own(false, "F/kept.txt")); if (!match) await c.Holds("loser.txt", own(false, "loser.txt"));
             // The PC's copies of F, or, where F stays on the PC, the PC's versions that lost.
-            await RecoverableAndGone(c, c.PcEmptied ? [("F/both.txt", own(true, "F/both.txt")), ("F/emptied.txt", own(true, "F/emptied.txt")), ("F/kept.txt", own(false, "F/kept.txt"))]
+            await RecoverableAndGone(c, c.PcEmptied ? [("F/both.txt", own(true, "F/both.txt")), ("F/emptied.txt", own(true, "F/emptied.txt"))]
                 : [("F/both.txt", own(false, "F/both.txt")), ("both.txt", own(false, "both.txt")), .. match ? new[] { ("loser.txt", own(false, "loser.txt")) } : []], revisions);
         }
     });
@@ -292,6 +349,10 @@ internal static class UntickSyncsFirstChecks
         var replaced = c.F.Cloud.Snapshot($"/{UntickChecks.Case.Name}/F").Entries.Single(e => PathNames.Same(e.Path, $"/{UntickChecks.Case.Name}/F/both.txt")).Facts!.Rev!;
         var edited = c.F.Cloud.User.Edit($"/{UntickChecks.Case.Name}/F/dropbox.txt", own(true, "dropbox.txt"));
         Directory.CreateDirectory(Path.Combine(other, "F")); foreach (var name in new[] { "both.txt", "pc.txt" }) File.WriteAllBytes(Path.Combine(other, "F", name), own(true, name));
+        // Only the side that keeps the folder has this one. Until the pair gets the other folder it goes on syncing the first one, this edit too.
+        await Until(() => Row(c.F, c.Id, "F/dropbox.txt")?.Local?.Size == 16 && Idle(c.F, c.Id), c.State + ": the edit is synced with the first folder");
+        var alone = c.PcEmptied ? "F/dropbox.txt" : "F/pc.txt";
+        var crossings = c.Crossings(true, alone);
         await c.Move(other);
         await Until(() => Pair(c.F, c.Id).FirstSyncDone, c.State + ": the first sync");
         // What the removal takes out of Dropbox, by the revision recorded before it goes, and what the first sync replaced.
@@ -300,14 +361,14 @@ internal static class UntickSyncsFirstChecks
             : [
                 ("F/dropbox.txt", own(true, "dropbox.txt"), edited.Rev!),
                 ("F/both.txt", own(true, "both.txt"), RecordedRevision(c, "F/both.txt", own(true, "both.txt"))),
-                ("F/pc.txt", own(true, "pc.txt"), RecordedRevision(c, "F/pc.txt", own(true, "pc.txt"))),
                 ("F/both.txt", Bytes, replaced),
             ];
         await c.LeftOut("F");
         foreach (var (name, size) in new[] { ("dropbox.txt", 16), ("both.txt", 16), ("pc.txt", 16) }) await c.Require("F/" + name, null, size);
         Check.Require(File.Exists(before), c.State + ": the folder the pair left was changed");
+        Check.Require(c.Crossings(true, alone) == crossings, $"{c.State}: {alone} went across to be removed again");
         foreach (var name in new[] { "both.txt", "pc.txt", "dropbox.txt" }) await c.Holds("F/" + name, own(true, name));
-        await RecoverableAndGone(c, c.PcEmptied ? [("F/both.txt", own(true, "both.txt")), ("F/pc.txt", own(true, "pc.txt")), ("F/dropbox.txt", own(true, "dropbox.txt"))] : [], recovered);
+        await RecoverableAndGone(c, c.PcEmptied ? [("F/both.txt", own(true, "both.txt")), ("F/pc.txt", own(true, "pc.txt"))] : [], recovered);
     });
 
     // A content for each file and each side, all of one size.
@@ -366,17 +427,230 @@ internal static class UntickSyncsFirstChecks
         await c.Require("P/F/a.txt", 3, 3);
     });
 
-    // The folder is new on the side that keeps it: it goes across and is taken off there again.
+    // The folder waits to leave one side when a folder above it is to leave the other one: what the first side never had goes there first.
+    private static Task OtherSideOneFolderHigher() => UntickChecks.BothWays(async c =>
+    {
+        const string alone = "P/F/alone.txt";
+        await c.Start("P/a.txt", "P/F/b.txt", "G/x.txt");
+        await ExclusionLoopChecks.Save(c.F, c.Id, "G", FolderStateChange.NotSynced);
+        var gate = c.Reader.SecondProbe = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await c.Pause(true);
+        c.Change(false, alone, Bytes);
+        await c.Save("P/F");
+        await c.Pause(false);
+        await StartAsks(c);
+        await c.Seen(false, alone, 3);
+        c.Waits("P/F");
+        await c.Require(alone, null, 3);
+        c.Reader.SecondProbe = null;
+        await ExclusionLoopChecks.Save(c.F, c.Id, "P", c.PcEmptied ? FolderStateChange.PcOnly : FolderStateChange.DropboxOnly);
+        gate.SetResult();
+        await c.Removed();
+        foreach (var file in new[] { alone, "P/F/b.txt", "P/a.txt" }) await c.Require(file, 3, null);
+        Check.Require(Pair(c.F, c.Id).Rules.Exclusions.Single(e => e.Path != "G") == new Exclusion("P", c.PcEmptied ? Kept.Local : Kept.Remote), c.State + ": the folder above is not left out");
+    });
+
+    // The first sync of the pair is open, and its choices would take what only the kept side has. Ticked again before its removal, the folder loses nothing.
+    // Each choice is a run of its own in each direction, so one failing hides neither the other choice nor the other side.
+    private static Task TickedAgainUnderOpenFirstSync() => Check.All(
+        new Check(FolderStateChange.Match, () => TickedAgainUnderOpenFirstSync(FolderStateChange.Match)),
+        new Check(FolderStateChange.Respect, () => TickedAgainUnderOpenFirstSync(FolderStateChange.Respect)));
+
+    // Every failure of the body names its choice beside the side the run is for.
+    private static Task TickedAgainUnderOpenFirstSync(string oneSide) => UntickChecks.BothWays(async c =>
+    {
+        try
+        {
+            await TickedAgainUnderOpenFirstSync(c, oneSide);
+        }
+        catch (Exception error)
+        {
+            throw new InvalidDataException($"{oneSide}: {error.Message}", error);
+        }
+    });
+
+    private static async Task TickedAgainUnderOpenFirstSync(UntickChecks.Case c, string oneSide)
+    {
+        const string alone = "F/alone.txt";
+        var respect = oneSide == FolderStateChange.Respect;
+        if (respect && c.PcEmptied) return; // Only Dropbox tells what was deleted there.
+        if (respect) c.F.Cloud.Clock = (TimeSpan.Zero, TimeSpan.Zero); // Without the time at Dropbox no file counts as deleted after its last change.
+        var own = OwnContents();
+        await c.New(oneSide, c.PcEmptied ? OptionKeys.PcValue : OptionKeys.DropboxValue, ["F/both.txt"], ["F/both.txt", alone], (emptied, path) =>
+        {
+            if (path == alone && respect)
+            {
+                c.F.Cloud.User.Create($"/{UntickChecks.Case.Name}/{alone}", own(emptied, path));
+                c.F.Cloud.User.Delete($"/{UntickChecks.Case.Name}/{alone}");
+            }
+            if (path == alone) c.Hold();
+            return own(emptied, path);
+        });
+        await c.UnderWay();
+        Check.Require(Pair(c.F, c.Id).Rules.FirstSyncs is [{ Path: "", Scanned: true }], $"{c.State}, {oneSide}: the first sync is not open");
+        c.Waits("F");
+        await c.Require(alone, null, 16);
+        var before = c.KeptCopy(alone);
+        await ExclusionLoopChecks.Save(c.F, c.Id, "F", FolderStateChange.Synced);
+        c.Release();
+        await Until(() => Pair(c.F, c.Id).Rules is { FirstSyncs.Count: 0, Removals.Count: 0 } && Idle(c.F, c.Id), $"{c.State}, {oneSide}: the first sync ends");
+        await c.Require(alone, 16, 16);
+        await c.Require("F/both.txt", 16, 16);
+        Check.Require(c.KeptCopy(alone) == before, $"{c.State}, {oneSide}: the kept file was replaced");
+    }
+
+    // The folder is new on the side that keeps it, and its file is under way when the folder is unticked: the file is not placed on the other side.
     private static Task OtherCopyAbsent() => UntickChecks.BothWays(async c =>
     {
         await c.Start("x.txt");
         c.Hold();
-        c.Change(false, "F/new.txt", Bytes); await c.Seen(false, "F/new.txt", 3);
+        c.Change(false, "F/new.txt", Bytes);
+        await c.UnderWay();
         await c.Save("F");
         c.Waits("F");
         c.Release();
         await c.LeftOut("F");
         await c.Require("F/new.txt", null, 3);
+        Check.Require(c.Crossed(false, "x.txt") != c.Crossed(true, "x.txt") && !c.Crossed(true, "F/new.txt"), c.State + ": the file went across after the untick");
+    });
+
+    // Its content is being read already when the folder is unticked: it is still placed, and then it leaves with the folder.
+    private static Task PlacedInSpite() => UntickChecks.BothWays(async c =>
+    {
+        if (!c.PcEmptied) return;
+        await c.Start("x.txt");
+        using ManualResetEventSlim reading = new(), goOn = new();
+        c.F.Cloud.DuringDownload = () =>
+        {
+            c.F.Cloud.DuringDownload = null;
+            reading.Set();
+            goOn.Wait(Check.HangLimit);
+        };
+        c.Change(false, "F/new.txt", Bytes);
+        await Until(() => reading.IsSet, "the content is being read");
+        var before = c.KeptCopy("F/new.txt");
+        await c.Save("F");
+        c.Waits("F");
+        goOn.Set();
+        await c.LeftOut("F");
+        await c.Require("F/new.txt", null, 3);
+        Check.Require(c.Crossed(true, "F/new.txt") && !Directory.Exists(c.OnPc("F")) && c.KeptCopy("F/new.txt") == before, "The file was not placed, its folder stayed on the PC, or the kept file was replaced");
+    });
+
+    // A name that Windows cannot use is changed from its notice while the folder waits.
+    private static Task RenamedWhileWaiting() => UntickChecks.BothWays(async c =>
+    {
+        const string unusable = "F/bad?.txt";
+        await c.Start("F/open.txt");
+        c.F.Cloud.User.Create($"/{UntickChecks.Case.Name}/{unusable}", Newer);
+        await Until(() => SavedNotice.Read(Row(c.F, c.Id, unusable)?.LastError).Reason == nameof(TextKey.FailNameForbidden), c.State + ": the name is reported");
+        string renamed;
+        using (await CannotSync(c, "F/open.txt"))
+        {
+            await c.Save("F");
+            c.Waits("F");
+            var row = Row(c.F, c.Id, unusable)!;
+            var asked = SyncShark.Core.Decide.RenameChecks.Resolve(row.Path, row.LastError, key => c.F.Host.Store!.Pairs.Find(c.Id, key))!;
+            renamed = PathNames.Folder(unusable) + asked.NewName;
+            var outcomes = await c.F.Host.Loop(c.Id)!.RenameAsync([asked], default);
+            Check.Require(outcomes is [RenameOutcome.Done] && await InDropbox(c.F, $"/{UntickChecks.Case.Name}/{renamed}"), $"{c.State}: the rename was answered with {string.Join(",", outcomes ?? [])}");
+            c.Waits("F");
+        }
+        await c.LeftOut("F");
+        await c.Require(renamed, null, 4);
+        await c.Require("F/open.txt", null, 4);
+        Check.Require(!c.Crossed(true, renamed), c.State + ": the renamed file went across to be removed again");
+    });
+
+    // What only the kept side had at the untick is left aside: once the folder is left out nothing waits for it, also after a restart and an edit. Each way
+    // that ends, moves, narrows or replaces the rule brings it across, once.
+    private static Task LeftAsideComesBack() => UntickChecks.BothWays(async c =>
+    {
+        string[] folders = ["Again", "Items", "Above/F", "Below", "Old", "Reset"];
+        string[] alone = ["Again/alone.txt", "Items/alone.txt", "Items/alone2.txt", "Above/F/alone.txt", "Below/alone.txt", "Below/Sub/alone.txt", "Old/alone.txt", "Reset/alone.txt"];
+        await c.Start([.. folders.Select(folder => folder + "/same.txt"), "x.txt"]);
+        await c.Pause(true);
+        foreach (var file in alone) c.Change(false, file, Bytes);
+        await c.Save(folders);
+        await c.Pause(false);
+        await c.Removed();
+        await NothingWaits("after the removal");
+        await c.F.Restart();
+        c.Change(false, "Again/alone.txt", Newer);
+        c.Change(false, "x.txt", Newer);
+        await c.Seen(true, "x.txt", 4);
+        await NothingWaits("after a restart and an edit");
+
+        await To("Again", FolderStateChange.Synced);
+        await Comes("Again/alone.txt", 4);
+        await To("Items/alone.txt", FolderStateChange.Synced);
+        await Comes("Items/alone.txt", 3);
+        await Waits("one of two is ticked", "Items/alone2.txt");
+        await To("Items/alone2.txt", FolderStateChange.Synced);
+        await Comes("Items/alone2.txt", 3);
+        await c.Save("Above");
+        await c.Removed();
+        await Waits("the folder above left", "Above/F/alone.txt");
+        await To("Above", FolderStateChange.Synced);
+        await Comes("Above/F/alone.txt", 3);
+        await To("Below/Sub", FolderStateChange.NotSynced);
+        await To("Below", FolderStateChange.Synced);
+        await Comes("Below/alone.txt", 3);
+        await Waits("a folder in it stays out", "Below/Sub/alone.txt");
+        await To("Below/Sub", FolderStateChange.Synced);
+        await Comes("Below/Sub/alone.txt", 3);
+        c.F.Cloud.PageSize = 100; // Dropbox tells both names of a renamed folder in one page.
+        if (c.PcEmptied) c.F.Cloud.User.Move($"/{UntickChecks.Case.Name}/Old", $"/{UntickChecks.Case.Name}/New");
+        else Directory.Move(c.OnPc("Old"), c.OnPc("New"));
+        await Until(() => Pair(c.F, c.Id).Rules.Exclusions.Any(e => e.Path == "New") && Idle(c.F, c.Id), c.State + ": the rule follows its folder");
+        await Waits("the folder was renamed", "New/alone.txt");
+        await To("New", FolderStateChange.Synced);
+        await Comes("New/alone.txt", 3);
+        var api = new HostApi(c.F.Host, c.F.Commands);
+        var reset = await api.Call("pair.acceptRoots", new AcceptRoots(c.Id, OptionKeys.FirstSyncValue, OptionKeys.PcValue, FolderStateChange.Keep));
+        Check.Require(reset.IsOk(), $"{c.State}: the pair did not start over: {reset.Status} {reset.ShownReason()}");
+        await To("Reset", FolderStateChange.Synced);
+        await Comes("Reset/alone.txt", 3);
+
+        Task To(string path, string state) => ExclusionLoopChecks.Save(c.F, c.Id, path, state);
+        async Task Comes(string path, int size)
+        {
+            await Until(() => Pair(c.F, c.Id).Rules.FirstSyncs.Count == 0 && Row(c.F, c.Id, path)?.Base != null && Idle(c.F, c.Id), $"{c.State}: {path} comes across");
+            await c.Require(path, size, size);
+            Check.Require(c.Crossings(true, path) == 1, $"{c.State}: {path} went across {c.Crossings(true, path)} times");
+        }
+        async Task NothingWaits(string when)
+        {
+            await Waits(when, alone);
+            foreach (var file in alone) Check.Require(!c.Crossed(true, file), $"{c.State}, {when}: {file} went across");
+        }
+        async Task Waits(string when, params string[] files)
+        {
+            await Until(() => Idle(c.F, c.Id), $"{c.State}, {when}: the pair is idle");
+            var due = Store.ExclusionStoreChecks.Marked(c.F.Host.Store!, c.Id).Intersect(files).ToArray();
+            Check.Require(due.Length == 0, $"{c.State}, {when}: still marked as due are {string.Join(", ", due)}");
+        }
+    });
+
+    // A folder in sync leaves in one step, also when the side that keeps it has a new file and a new folder in it: nothing of them is in the folder that goes.
+    private static Task OneStepBesideNewFile() => UntickChecks.BothWays(async c =>
+    {
+        string[] files = ["F/a.txt", "F/b.txt", "F/Sub/c.txt"], added = ["F/new.txt", "F/New/d.txt"];
+        string[] before;
+        using (LogFiles.OpenApp(c.F.Folder.FullName)) // The pair tells there of each step of a removal.
+        {
+            await c.Start(files);
+            await c.Pause(true);
+            foreach (var file in added) c.Change(false, file, Bytes);
+            before = [.. files.Concat(added).Select(c.KeptCopy)];
+            await c.Save("F");
+            await c.Pause(false);
+            await c.LeftOut("F");
+        }
+        foreach (var file in files.Concat(added)) await c.Require(file, null, 3);
+        Check.Require(files.Concat(added).Select(c.KeptCopy).SequenceEqual(before), c.State + ": a kept file was replaced");
+        var steps = RunLogChecks.ProcessLines(c.F.Folder.FullName).Where(line => line.Contains(LogLine.FieldSeparator + nameof(Actor.RemoveAsync) + LogLine.FieldSeparator)).ToArray();
+        Check.Require(steps.Length == 1 && steps[0].Contains(LogLine.FieldSeparator + "F" + LogLine.FieldSeparator), $"{c.State}: the folder left in {steps.Length} steps:{Environment.NewLine}{string.Join(Environment.NewLine, steps)}");
     });
 
     // While the untick waits the user deletes in the folder on the side that is emptied: the kept copies stay the very same.

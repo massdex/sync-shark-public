@@ -61,6 +61,20 @@ internal static class FolderStatePlanChecks
             Check.Require(stored.Removals.SequenceEqual(saved.Rules.Removals), state + ": the removal changed in the store");
             var back = Plan(pair, root, "Up/A", FolderStateChange.Synced);
             Check.Require(back.Rules is { Exclusions.Count: 0, Removals.Count: 0, FirstSyncs.Count: 0 } && back.Effects.Count == 0 && back.Row.Outcome == FolderStateOutcome.None, state + ": ticking the folder again did more than end the removal");
+            // Under a first sync that is still open it never goes by those choices, and it is scanned as far as the nearest one is.
+            foreach (var scanned in new[] { true, false })
+            {
+                FirstSyncRange whole = new("", FirstRunPolicy.LocalWins, OneSidePolicy.MatchExactly, null, !scanned);
+                FirstSyncRange up = new("Up", FirstRunPolicy.DropboxWins, OneSidePolicy.RespectDeletes, Earlier, !scanned);
+                FirstSyncRange own = new("Up/A", FirstRunPolicy.DropboxWins, OneSidePolicy.MatchExactly, Earlier, scanned);
+                foreach (var open in new FirstSyncRange[][] { [whole with { Scanned = scanned }], [whole, up with { Scanned = scanned }], [whole, up, own] })
+                {
+                    var under = Plan(pair with { Rules = pair.Rules with { FirstSyncs = open } }, root, "Up/A", FolderStateChange.Synced);
+                    Check.Require(under.Rules.FirstSyncs.SequenceEqual([.. open.Where(r => r.Path != "Up/A"), new("Up/A", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Now, scanned)]),
+                        $"{state}: ticked again under {open[^1]}: {string.Join(", ", under.Rules.FirstSyncs)}");
+                    Check.Require(under.Rules is { Exclusions.Count: 0, Removals.Count: 0 } && under.Effects.Count == 0 && under.Row.Outcome == FolderStateOutcome.None, state + ": ticking the folder again under an open first sync cleared records or said more than that");
+                }
+            }
             Check.Require(Plan(pair, root, "Up/A", state).Rules.Removals.SequenceEqual(saved.Rules.Removals), state + ": the same Save again changed the removal");
             Check.Require(Plan(pair, root, "Up/A", FolderStateChange.NotSynced, caught: true) is { Rules: { Removals.Count: 0, Exclusions: [{ Kept: Kept.Both }] }, Effects: [{ Clear: BaseClear.Unclean }] }, state + ": stopping sync was refused or lost the records");
             foreach (var inside in new[] { FolderStateChange.Synced, FolderStateChange.NotSynced, state })

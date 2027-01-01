@@ -12,6 +12,12 @@ numbers do not always descend: a few versions were tagged after later numbers
 had already shipped, and their position here follows when their code actually
 landed.
 
+## 0.4.124
+
+### Syncing
+
+- When you untick a folder on one side, files in it that were never in sync and that only the side you keep has are no longer copied to the other side first and then removed there. They come across when you tick the folder again.
+
 ## 0.4.123
 
 ### Recovery bin

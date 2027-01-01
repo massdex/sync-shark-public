@@ -1,6 +1,7 @@
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host;
+using SQLitePCL;
 
 namespace SyncShark.Core.Tests.Store;
 
@@ -24,6 +25,10 @@ internal static class ExclusionStoreChecks
             await EndOfRemoval(Path.Combine(temp.FullName, "ended.db"), temp.FullName);
             await NoticeOrder(Path.Combine(temp.FullName, "order.db"), temp.FullName);
             await StillToSync(Path.Combine(temp.FullName, "waits.db"), temp.FullName);
+            foreach (var emptied in new[] { Side.Local, Side.Remote }) await KeptAlone(Path.Combine(temp.FullName, $"alone{emptied}.db"), temp.FullName, emptied);
+            await Check.All([.. new[] { Side.Local, Side.Remote }.SelectMany(emptied => new[] { "started", "absent", "not synced" }.Select(how =>
+                new Check($"{emptied}, {how}", () => LeftAside(Path.Combine(temp.FullName, $"aside{emptied}{how}.db"), temp.FullName, emptied, how, oneSide: how != "not synced"))))]);
+            foreach (var top in new[] { "", "P" }) await PlainRanges(Path.Combine(temp.FullName, $"plain{top}.db"), temp.FullName, top);
             await ManyFoldersChecks.Run(Path.Combine(temp.FullName, "many.db"), temp.FullName);
             await PageCost(Path.Combine(temp.FullName, "page.db"), temp.FullName);
         }
@@ -228,6 +233,213 @@ internal static class ExclusionStoreChecks
         await db.Pairs.SetRulesAsync("w", r => r with { FirstSyncs = [] }, default);
         var asked = await StoreTrace.Of(() => { Waits("A", "AB", "None"); return Task.CompletedTask; });
         Check.Require(asked.Connections == 1, $"Asking for three folders opened {asked.Connections} connections");
+    }
+
+    // In a folder that waits to leave one side, only a read item without a record that this side lacks is not due, not counted and not waited for.
+    private static async Task KeptAlone(string path, string root, Side emptied)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        await db.Pairs.AddAsync(new("p", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
+        var numbers = new List<string>();
+        // Stores a file, or without a size a folder, on the side that keeps the folder, on the emptied one, or on both.
+        async Task Seen(string item, bool kept, bool other, long? size = 1)
+        {
+            if (!numbers.Contains(item)) numbers.Add(item);
+            var id = numbers.IndexOf(item) + 1;
+            if (emptied == Side.Local ? other : kept) await db.Observed.ApplyLocalAsync("p", [new(item, new(size == null, id, size ?? 0, 1))], null, default);
+            if (emptied == Side.Local ? kept : other)
+                await db.Observed.ApplyRemoteAsync("p", [new(item, size == null ? CloudFolder with { Id = "id" + id } : CloudFile with { Id = "id" + id, Size = (long)size })], null, default);
+        }
+        Task Leave(params string[] folders) => db.Pairs.SetRulesAsync("p", r => r with { Removals = [.. folders.Select(f => new PendingRemoval(f, emptied))] }, default);
+        async Task Due(string when, params string[] expected)
+        {
+            var due = DueBatch.Read(db, "p", db.NowMs, int.MaxValue, default).Batch.Rows.Select(r => r.Path).Order(StringComparer.Ordinal).ToArray();
+            var counted = await DueBatch.CountWaiting(db, db.Pairs.Find("p")!, db.NowMs, default);
+            Check.Require(due.SequenceEqual(expected) && counted == expected.Length, $"{emptied}, {when}: due are {string.Join(", ", due)}, counted {counted}");
+        }
+        int Waits(string folder, bool starting) => db.Pairs.StillToSync("p", [PathNames.Key(folder)], starting).Count;
+        await Seen("P", true, false, null);
+        await Seen("P/F", true, false, null);
+        await Seen("P/F/alone", true, false);
+        await Seen("P/Beside", true, false);
+        await Seen("P/F/emptied", false, true);
+        await Seen("P/F/both", true, true);
+        await Seen("P/F/synced", true, true);
+        var row = db.Pairs.Find("p", PathNames.Key("P/F/synced"))!;
+        await db.Base.RecordAsync("p", [new(row, RecordKind.Synced, row.Local, row.Remote, null, null, 0)], default);
+        if (emptied == Side.Local) await db.Observed.ApplyLocalAsync("p", [new("P/F/synced", null)], null, default);
+        else await db.Observed.ApplyRemoteAsync("p", [new("P/F/synced", null)], null, default);
+        string[] all = ["P", "P/Beside", "P/F", "P/F/alone", "P/F/both", "P/F/emptied", "P/F/synced"];
+        await Due("before the untick", all);
+        await Leave("P/F");
+        await Due("while the folder waits", "P", "P/Beside", "P/F/both", "P/F/emptied", "P/F/synced");
+        Check.Require(Waits("P/F", true) == 1, $"{emptied}: the removal starts before the folder has synced");
+        await Leave();
+        await Due("ticked again", all);
+
+        // With nothing but such items the folder waits for nothing, until one of them cannot be read.
+        await db.Pairs.AddAsync(new("other", "Pair B", root, "", "dropbox", "account", new([], []), null, null), default);
+        await Seen("G", true, false, null);
+        await Seen("G/alone", true, false);
+        FirstSyncRange whole = new("", FirstRunPolicy.NewestWins, OneSidePolicy.MatchExactly, Scanned: true), part = new("G", FirstRunPolicy.LocalWins, OneSidePolicy.MatchExactly, Scanned: true);
+        await db.Pairs.SetRulesAsync("p", r => r with { FirstSyncs = [whole, part] }, default);
+        await Leave("G", "P");
+        Check.Require((Waits("G", true), Waits("G", false)) == (0, 1), $"{emptied}: the start waits for what stays away, or a Save takes it for synced");
+        Check.Require(!await db.Pairs.SettleAsync("p", whole, default) && await db.Pairs.SettleAsync("p", part, default), $"{emptied}: what stays away holds the first sync of its folder");
+        foreach (var name in new[] { "P/F/both", "P/F/emptied", "P/F/synced" })
+        {
+            var due = db.Pairs.Find("p", PathNames.Key(name))!;
+            await db.Base.RecordAsync("p", [new(due, RecordKind.Synced, due.Local, due.Remote, null, null, 0)], default);
+        }
+        await Due("with nothing but what stays away");
+        Check.Require(await db.Observed.NextDueAsync("p", default) == null, $"{emptied}: a next try is planned for what stays away");
+        Check.Require(await db.Pairs.SettleAsync("p", whole, default), $"{emptied}: what stays away holds the first sync of the pair");
+        await Seen("G/unread", true, false, -1);
+        Check.Require(Waits("G", true) == 1, $"{emptied}: the removal starts although an item could not be read");
+    }
+
+    /// <summary>The items that are marked as due, whether a rule leaves them out or not.</summary>
+    internal static string[] Marked(Db db, string p)
+    {
+        using var c = db.Connect();
+        using var cmd = c.Connection.CreateCommand();
+        cmd.CommandText = "SELECT path FROM item WHERE pair_id=$p AND dirty=1 ORDER BY path";
+        cmd.Parameters.AddWithValue("$p", p);
+        using var rows = cmd.ExecuteReader();
+        var found = new List<string>();
+        while (rows.Read()) found.Add(rows.GetString(0));
+        return [.. found];
+    }
+
+    // From the Save that leaves a folder out, what one side alone has in it without a record is not marked as due, so no read of due items passes it. What
+    // could not be read, what both sides have and what has a record keep their mark. Ticked again, whole or in part, or renamed first, it is due again.
+    private static async Task LeftAside(string path, string root, Side emptied, string how, bool oneSide)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        var steps = new List<(long Due, long Next)>();
+        foreach (var size in new[] { 20, 200 })
+        {
+            var p = "p" + size;
+            var at = $"{emptied}, {how}, {size}";
+            await db.Pairs.AddAsync(new(p, p, root, "", "dropbox", "account", new([], []), null, null), default);
+            long id = 0;
+            LocalSeen Local(string item, bool folder, long length = 1) => new(item, new(folder, ++id, folder ? 0 : length, 1));
+            RemoteSeen Remote(string item, bool folder, long length = 1) => new(item, folder ? CloudFolder with { Id = p + ++id } : CloudFile with { Id = p + ++id, Size = length });
+            Task Kept(params (string Item, bool Folder, long Length)[] seen) => emptied == Side.Local ? db.Observed.ApplyRemoteAsync(p, [.. seen.Select(s => Remote(s.Item, s.Folder, s.Length))], null, default)
+                : db.Observed.ApplyLocalAsync(p, [.. seen.Select(s => Local(s.Item, s.Folder, s.Length))], null, default);
+            Task Other(params (string Item, bool Folder)[] seen) => emptied == Side.Local ? db.Observed.ApplyLocalAsync(p, [.. seen.Select(s => Local(s.Item, s.Folder))], null, default)
+                : db.Observed.ApplyRemoteAsync(p, [.. seen.Select(s => Remote(s.Item, s.Folder))], null, default);
+            string[] alone = [.. Enumerable.Range(0, size).Select(i => "F/alone" + i)];
+            await Kept([("F", true, 0), ("F/In", true, 0), ("F/In/alone", false, 1), .. alone.Select(a => (a, false, 1L)), ("F/both", false, 1), ("F/recorded", false, 1), ("F/unread", false, -1), ("T", false, 1)]);
+            await Other(("F/both", false), ("F/recorded", false));
+            if (how != "absent") await Other(("F", true));
+            if (how == "started")
+            {
+                var row = db.Pairs.Find(p, PathNames.Key("F/recorded"))!;
+                await db.Base.RecordAsync(p, [new(row, RecordKind.Synced, row.Local, row.Remote, null, null, 0, Again: true)], default);
+            }
+            string[] stay = [.. how != "absent" ? new[] { "F" } : [], "F/both", "F/recorded", "F/unread", "T"];
+            var kept = emptied == Side.Local ? SyncShark.Core.Contracts.Kept.Remote : SyncShark.Core.Contracts.Kept.Local;
+            var key = PathNames.Key("F");
+            await db.Pairs.SaveRulesAsync<int>(p, null, (pair, find, _) =>
+            {
+                if (!oneSide) return (pair.Rules with { Exclusions = [new("F")] }, [new(key, BaseClear.All, false)], 0);
+                var (rules, effect) = pair.Rules.KeepOneSide("F", kept, find(key));
+                Check.Require(rules.Removals.Any(r => r.Started) == (how == "started"), at + ": the setup has another removal");
+                return (rules, effect == null ? [] : [effect], 0);
+            }, default);
+            void Marks(string when, params string[] expected)
+            {
+                var marked = Marked(db, p);
+                Check.Require(marked.ToHashSet().SetEquals(expected), $"{at}, {when}: marked as due are {marked.Length}: {string.Join(", ", marked.Take(12))}");
+            }
+            Marks("left out", stay);
+            using (var c = db.Connect())
+            {
+                ObservedStore.Scope(c, p);
+                long Count(SqlKey sql, params (string, object?)[] args)
+                {
+                    using var cmd = c.Cmd(sql, args);
+                    long counted = 0;
+                    raw.sqlite3_progress_handler(c.Connection.Handle!, 1, _ => { counted++; return 0; }, null);
+                    using (var rows = cmd.ExecuteReader()) while (rows.Read()) { }
+                    raw.sqlite3_progress_handler(c.Connection.Handle!, 0, null, null);
+                    return counted;
+                }
+                steps.Add((Count(SqlKey.Due, ("p", p), ("now", db.NowMs), ("limit", 100)), Count(SqlKey.NextDue, ("p", p), ("after", long.MinValue))));
+            }
+            if (!oneSide) continue;
+            foreach (var removal in db.Pairs.Find(p)!.Rules.Removals) await db.Pairs.FinishRemovalAsync(p, removal, null, default);
+            Marks("after the removal", stay);
+
+            // One file is ticked: each other item gets a rule of its own, and nothing under those rules is marked. Then the next one, then a folder.
+            async Task Tick(string item, IReadOnlyList<string> children) => await db.Pairs.SaveRulesAsync<int>(p, null, (pair, find, _) =>
+            {
+                var (rules, effects, _) = FolderStatePlan.Evaluate([new(item, FolderStateChange.Synced)], SettingsParser.Load(), pair, [], DateTimeOffset.UnixEpoch, false, _ => children);
+                return (rules, effects, 0);
+            }, default);
+            await Tick(alone[0], [.. alone.Select(PathNames.Name), "In", "both", "recorded", "unread"]);
+            Marks("one file is ticked", [.. stay, "F", alone[0]]);
+            await Tick(alone[1], []);
+            Marks("another one is ticked", [.. stay, "F", alone[0], alone[1]]);
+            // The user renames the folder that is still left out on the side that has it. Its new name and what is in it come before the rule.
+            var (folder, inner) = (db.Pairs.Find(p, PathNames.Key("F/In"))!, db.Pairs.Find(p, PathNames.Key("F/In/alone"))!);
+            if (emptied == Side.Local) await db.Observed.ApplyRemoteAsync(p, [new("F/In", null), new("F/Out", folder.Remote), new("F/Out/alone", inner.Remote)], null, default);
+            else await db.Observed.ApplyLocalAsync(p, [new("F/In", null), new("F/Out", folder.Local), new("F/Out/alone", inner.Local)], null, default);
+            Check.Require(db.Pairs.Find(p)!.Rules.Exclusions.Any(e => e.Path == "F/Out"), at + ": the rule did not follow its folder");
+            Check.Require(!Marked(db, p).Any(m => m.StartsWith("F/Out", StringComparison.Ordinal)), $"{at}: the renamed folder is marked as due: {string.Join(", ", Marked(db, p).Take(12))}");
+            await Tick("F/Out", []);
+            Check.Require(Marked(db, p).Contains("F/Out/alone"), at + ": a file of the renamed folder did not become due with the tick");
+        }
+        Check.Require(steps[0] == steps[1], $"{emptied}, {how}: the reads of due items grow with what is left aside: {steps[0]} and {steps[1]} steps");
+    }
+
+    // A first sync that decides as none does ends after the one above it, and holds that one only by its work.
+    private static async Task PlainRanges(string path, string root, string top)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        await db.Pairs.AddAsync(new("p", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
+        const string Item = "P/F/a";
+        FirstSyncRange above = new(top, FirstRunPolicy.LocalWins, OneSidePolicy.MatchExactly, Scanned: true);
+        FirstSyncRange plain = new("P/F", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, DateTimeOffset.UnixEpoch, true);
+        var own = plain with { OneSide = OneSidePolicy.RespectDeletes };
+        Task Set(params FirstSyncRange[] ranges) => db.Pairs.SetRulesAsync("p", r => r with { FirstSyncs = ranges }, default);
+        Task Record(RecordKind kind, string? note = null, long next = 0)
+        {
+            var row = db.Pairs.Find("p", PathNames.Key(Item))!;
+            return db.Base.RecordAsync("p", [new(row, kind, row.Local, row.Remote, null, note, next)], default);
+        }
+        // Asks each first sync in turn whether it ends, and then which are left.
+        async Task Ends(string when, string left, params (FirstSyncRange Range, bool Ends)[] asked)
+        {
+            foreach (var (range, ends) in asked)
+                Check.Require(await db.Pairs.SettleAsync("p", range, default) == ends, $"'{top}', {when}: the first sync of '{range.Path}' {(ends ? "does not end" : "ends")}");
+            var open = string.Join(" ", db.Pairs.Find("p")!.Rules.FirstSyncs.Select(r => $"'{r.Path}'"));
+            Check.Require(open == left, $"'{top}', {when}: open are {open}");
+        }
+        var both = $"'P/F' '{top}'";
+        await db.Observed.ApplyLocalAsync("p", [new(Item, File)], null, default);
+        await db.Observed.ApplyRemoteAsync("p", [new(Item, CloudFile)], null, default);
+        await Set(plain, above);
+        await Ends("an item is due", both, (plain, false), (above, false));
+        await Record(RecordKind.Failed, nameof(TextKey.FailLocalInUse), db.NowMs + 1);
+        await Ends("an item is tried again", both, (plain, false), (above, false));
+        await Record(RecordKind.Synced);
+        await Set(plain with { Scanned = false }, above);
+        await Ends("the folder was not scanned", both, (above, false));
+        await Set(plain, above);
+        await Ends("everything has synced", "", (plain, false), (above, true), (plain, true));
+        await db.Observed.ApplyLocalAsync("p", [new(Item, File with { MtimeTicks = File.MtimeTicks + 1 })], null, default);
+        await Record(RecordKind.Failed, nameof(TextKey.FailNameForbidden), long.MaxValue);
+        await Set(plain, above);
+        await Ends("an item is not tried again", "", (plain, false), (above, true), (plain, true));
+        // One with choices of its own holds those above it until it ends, and waits for none of them.
+        await Set(own, above);
+        await Ends("it has choices of its own", "", (above, false), (own, true), (above, true));
+        if (top.Length != 0) return;
+        var between = plain with { Path = "P" };
+        await Set(above, between, own);
+        await Ends("three are in each other", "", (above, false), (between, false), (own, true), (between, false), (above, true), (between, true));
     }
 
     // Another Dropbox folder starts the pair afresh, as pair add does: no record of the old folder survives, its own rules stay.
