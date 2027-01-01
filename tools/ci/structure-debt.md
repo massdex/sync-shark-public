@@ -7,10 +7,10 @@
 <!-- spec-source: f2b0739c3a9a~a44c2acff822~faa46309af90~2d22204b4192~128e60d3fe66~fb69 -->
 
 ## core/SyncShark.Core/Act/Actor.Batch.cs
-<!-- spec-source: 2ac28ceeddc2~829905e7f10d~e11feaba1334~27abf4d1f771~efa03c363d2b~e1e9 -->
+<!-- spec-source: 3e47978dfc79~a5a8c7d35ea6~d00b1517fe8c~f3e47307de4a~ed6cd25b73e6~96f5 -->
 
 ## core/SyncShark.Core/Loop/PairLoop.Ranges.cs
-<!-- spec-source: e6a392eb8523~c6df902c646d~2e646cb3e674~4f3c35eee966~672b5ca3e717~019d -->
+<!-- spec-source: b05e4c337d1b~379831c599db~ac5e68c1b92e~24e0b8891be6~9985ead19f03~018b -->
 
 ## core/SyncShark.Core/Loop/PairLoop.cs
 <!-- spec-source: 398207002f3a~a1f3c1963ca5~6777d668293d~8b202c93dce1~63f738527704~4656 -->
@@ -19,13 +19,13 @@
 <!-- spec-source: e3296cbba6e4~2bdf705eb006~79c9ff3d9797~f81096be762d~f0d1f4fe77da~e589 -->
 
 ## core/SyncShark.Core/Store/ObservedStore.cs
-<!-- spec-source: 02baacb1d26a~dd411ed20f4d~bbf99ae133a4~f1baf9dabab0~72eb51c4698b~7dde -->
+<!-- spec-source: 6a2049602674~9b62cc2ce962~ace5a44b45fa~7c93610d7c2b~c3b29a0fa97e~f0bc -->
 
 ## core/SyncShark.Host/Devices/DeviceHistory.cs
 <!-- spec-source: 753f84c222ad~6f71fe70a10b~6658a3c9a3b0~f3e45e65f5d6~11e5abd2f96d~e537 -->
 
 ## core/SyncShark.Host/Host.cs
-<!-- spec-source: b623c88c66f0~bea12d39c798~b73ae3eec4df~084593889fbf~903f030bdbc4~5310 -->
+<!-- spec-source: cbf3c976aa20~6cbe50b4055c~9e8af11b5da8~70be81ab5f70~81583a0fbcd9~7fcd -->
 
 ## core/SyncShark.Host/Presentation/ActivityReader.cs
 <!-- spec-source: 82661bf3f40a~b0d19224c67d~10c292abf690~4cb2312f2deb~e0da931f87b4~79c2 -->
@@ -37,7 +37,7 @@
 <!-- spec-source: 3cbf306b8167~3cb151321269~eaa2d6bb45db~0e50c569691e~2a657477547c~a8be -->
 
 ## core/SyncShark.Core/Store/PairStore.cs
-<!-- spec-source: c20884a9676c~01a02853f6ac~2aca81d5fcb1~9fe6f9feb46c~8d75c4e6a4a2~d3ba -->
+<!-- spec-source: 188cc2577899~72407f0f9a97~03870740cdc6~879f84d1648b~c26204064a63~d30a -->
 
 ## core/SyncShark.Host/Devices/ActivitySender.cs
 <!-- spec-source: 9b4f72e93d48~f8f8f2d784fc~656345bea05d~572c5819d0c8~89532af25afc~9993 -->

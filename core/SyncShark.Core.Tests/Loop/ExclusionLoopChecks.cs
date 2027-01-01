@@ -456,11 +456,16 @@ internal static class ExclusionLoopChecks
         public readonly TaskCompletionSource ReadEntered = new(TaskCreationOptions.RunContinuationsAsynchronously), ProbeEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public volatile Action<RemotePage>? FeedRead;
         public volatile TaskCompletionSource? DownloadHold;
+        public volatile bool DownloadWaits;
         public volatile bool ProbeFails;
         // A held download waits before it asks Dropbox.
         public override async Task<Stream> DownloadAsync(string path, string rev, CancellationToken ct)
         {
-            if (DownloadHold is { } hold) await hold.Task.WaitAsync(ct);
+            if (DownloadHold is { } hold)
+            {
+                DownloadWaits = true;
+                await hold.Task.WaitAsync(ct);
+            }
             return await base.DownloadAsync(path, rev, ct);
         }
         public (string Path, TaskCompletionSource Gate)? ReadGate;

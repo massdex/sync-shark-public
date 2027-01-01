@@ -12,6 +12,12 @@ numbers do not always descend: a few versions were tagged after later numbers
 had already shipped, and their position here follows when their code actually
 landed.
 
+## 0.4.124
+
+### Syncing
+
+- When you untick a folder on one side, Sync Shark skips files that never synced and exist only on the side you keep. They sync when you tick the folder again. Transfers already in progress can finish.
+
 ## 0.4.123
 
 ### Recovery bin

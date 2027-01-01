@@ -84,6 +84,9 @@ public sealed class PathScope
     internal bool Leaves(Side side, string key) => (side == Side.Local ? localLeaving : remoteLeaving).Overlaps(key);
     /// <summary>True when the row is missing on the side that a waiting removal empties: the copy kept on the other side is not a deletion.</summary>
     internal bool Keeps(ItemRow r) => r.Local == null && Leaves(Side.Local, r.Key) || r.Remote == null && Leaves(Side.Remote, r.Key);
+    /// <summary>True when only the side that keeps the folder has the item: nothing of it goes to the side that a waiting removal empties.</summary>
+    // Asked only for an item without a record: with one, a folder ticked again would take what is missing there for deleted.
+    internal bool StaysAlone(string key, bool local, bool remote) => local != remote && (local ? remoteLeaving : localLeaving).Covers(key);
     // A tombstone has no kind. Discard it only if neither kind can be in scope.
     internal bool Ignores(string path, bool? folder) => inReserved ? path.Length != 0 : folder is bool known ? IgnoreRule.IsIgnored(path, known, ignores) :
         IgnoreRule.IsIgnored(path, false, ignores) && IgnoreRule.IsIgnored(path, true, ignores);

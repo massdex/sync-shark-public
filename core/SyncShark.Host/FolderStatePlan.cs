@@ -117,6 +117,13 @@ public sealed class FolderStatePlan
             var within = removals.Within(key);
             replaced = [.. within.Where(r => !r.Started && r != removal).Select(r => r.Path)];
             foreach (var ended in within.Where(r => !(r.Started && (waits || target is null or Kept.Both)))) removals.Remove(ended);
+            // A folder shown as kept on one side and ticked again before its removal starts keeps everything, also inside it: the nearest first
+            // sync still open above it, or of the whole pair, scans for it, and every first sync still open on it or inside it keeps everything.
+            if (target == null && removal != null)
+            {
+                if ((ranges.Nearest(key) ?? ranges.At("")) is { } open) ranges.Add(open with { Path = row.Path, Differs = FirstRunPolicy.NewestWins, OneSide = OneSidePolicy.KeepEverything, Since = now });
+                foreach (var range in ranges.RemoveWithin(key)) ranges.Add(range with { Differs = FirstRunPolicy.NewestWins, OneSide = OneSidePolicy.KeepEverything, Since = now });
+            }
             if (target == null) outcome = Rejoin(row, facts);
             else if (target == Kept.Both) outcome = StopSync(row, own, above?.Kept, facts);
             else

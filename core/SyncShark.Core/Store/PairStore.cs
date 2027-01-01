@@ -104,12 +104,14 @@ internal sealed class PairStore(Db db) : IPairStore
         var moves = places.Where(m => m.Key != PathNames.Key(m.To)).ToArray();
         (c.SettingsSources ??= []).UnionWith(moves.Select(m => (p, m.Key)));
         Save(c, pair with { Rules = next });
+        var added = next.Exclusions.Except(pair.Rules.Exclusions).ToArray();
         // What is left out shows no reason why it cannot be read; the row at its new name can have been stored with one before the rule came.
-        using (var clear = c.Cmd(SqlKey.ClearUnread, ("p", p), ("keys", JsonSerializer.Serialize(next.Exclusions.Except(pair.Rules.Exclusions).Select(e => PathNames.Key(e.Path))))))
+        using (var clear = c.Cmd(SqlKey.ClearUnread, ("p", p), ("keys", JsonSerializer.Serialize(added.Select(e => PathNames.Key(e.Path))))))
         {
             ObservedStore.BindUnreadKeys(clear, Side.Local);
             clear.ExecuteNonQuery();
         }
+        LeaveAside(c, p, added);
         foreach (var m in moves)
             if (c.Find(p, m.Key)?.LastError == nameof(TextKey.SettingsSaveFailed)) c.Exec(SqlKey.ClearNotice, ("p", p), ("k", m.Key));
         return true;
@@ -173,9 +175,14 @@ internal sealed class PairStore(Db db) : IPairStore
         var pair = One(c, pairId); var rules = pair.Rules;
         var key = PathNames.Key(range.Path);
         ObservedStore.Scope(c, pairId);
+        static bool Under(string at, string top) => top.Length == 0 ? at.Length != 0 : PathNames.IsUnderKey(at, top);
+        bool Works(string at) => (long)c.Scalar(SqlKey.RangeDirty, ("p", pairId), ("k", at))! != 0;
+        // A plain range decides as no first sync does. Its one job is to keep the choices of those above it away, so it ends after them,
+        // and holds them only by its work, never by being open.
+        static bool Plain(FirstSyncRange r) => r is { Differs: FirstRunPolicy.NewestWins, OneSide: OneSidePolicy.KeepEverything };
         // A later Save may have replaced the range or added one inside it; either keeps it pending.
-        if (!rules.FirstSyncs.Any(range.SameAction) || rules.FirstSyncs.Any(r => !r.SameAction(range) && (key.Length == 0 ? r.Path.Length != 0 : PathNames.IsUnderKey(PathNames.Key(r.Path), key)))
-            || (long)c.Scalar(SqlKey.RangeDirty, ("p", pairId), ("k", key))! != 0) return false;
+        if (!rules.FirstSyncs.Any(range.SameAction) || Plain(range) && rules.FirstSyncs.Any(r => Under(key, PathNames.Key(r.Path))) || Works(key) ||
+            rules.FirstSyncs.Any(r => Under(PathNames.Key(r.Path), key) && !(Plain(r) && r.Scanned && !Works(PathNames.Key(r.Path))))) return false;
         ClearNames(c, pairId, key);
         Save(c, pair with { Rules = rules with { FirstSyncs = rules.FirstSyncs.Where(r => !r.SameAction(range)).ToArray(), FirstSynced = rules.FirstSynced || key.Length == 0 } });
         DropFinished(c);
@@ -252,9 +259,11 @@ internal sealed class PairStore(Db db) : IPairStore
         var (rules, effects, result) = plan(pair, find, visible);
         var next = pair with { Rules = rules };
         Save(c, next);
+        var added = rules.Exclusions.Except(pair.Rules.Exclusions).ToArray();
         // A rule's own root is never decided again, so a note left on it by the old state would never clear.
-        foreach (var e in rules.Exclusions.Except(pair.Rules.Exclusions)) c.Exec(SqlKey.ClearNotice, ("p", pairId), ("k", PathNames.Key(e.Path)));
+        foreach (var e in added) c.Exec(SqlKey.ClearNotice, ("p", pairId), ("k", PathNames.Key(e.Path)));
         PathScope? scope = null;
+        var due = new PrefixSet();
         // The records of a removal that has started tell what may still go, until it has finished.
         var removing = new PrefixSet();
         foreach (var removal in rules.Removals.Where(r => r.Started)) removing.Add(PathNames.Key(removal.Path));
@@ -265,10 +274,19 @@ internal sealed class PairStore(Db db) : IPairStore
             var range = effect.MarkDue ? scope!.Range(effect.Key) : null;
             if (effect.Clear != BaseClear.None) BaseStore.ClearBase(c, pairId, effect.Key, effect.Clear == BaseClear.All,
                 key => removing.Covers(key) || effect.MarkDue && (scope!.CoversKey(Side.Remote, key) || scope.Range(key) != range));
-            if (effect.MarkDue) c.Exec(SqlKey.MarkDue, ("p", pairId), ("k", effect.Key));
+            if (!effect.MarkDue) continue;
+            c.Exec(SqlKey.MarkDue, ("p", pairId), ("k", effect.Key));
+            due.Add(effect.Key);
         }
+        LeaveAside(c, pairId, scope == null ? added : rules.Exclusions.Where(e => due.Covers(PathNames.Key(e.Path))).Union(added));
         return result;
     }, ct, publish);
+    // Nothing decides about what is left out. What only one side has there without a record is not due, or every read of due items would pass it. The
+    // Save or the move that ends its rule makes it due.
+    private static void LeaveAside(StoreConnection c, string p, IEnumerable<Exclusion> leftOut)
+    {
+        foreach (var rule in leftOut) c.Exec(SqlKey.LeaveAside, ("p", p), ("k", PathNames.Key(rule.Path)));
+    }
     /// <summary>Files and bytes Sync Shark recorded on one side: the file at key, or else those under key, from one indexed range aggregate.</summary>
     public (long Files, long Bytes) Counts(string pairId, string key, Side side)
     {
@@ -281,7 +299,7 @@ internal sealed class PairStore(Db db) : IPairStore
         ObservedStore.Scope(c, pair);
         return [.. keys.Select(key => c.Rows(SqlKey.RangeWaits, r => (r.GetInt64(ToPcColumn), r.GetInt64(ToDropboxColumn)), ("p", pair.Id), ("k", key)).Single())];
     }
-    public IReadOnlySet<string> StillToSync(string pairId, IReadOnlyCollection<string> keys)
+    public IReadOnlySet<string> StillToSync(string pairId, IReadOnlyCollection<string> keys, bool starting = false)
     {
         using var c = db.Connect();
         var pair = One(c, pairId);
@@ -293,7 +311,7 @@ internal sealed class PairStore(Db db) : IPairStore
         if (waits.Count == keys.Count) return waits;
         var asked = keys.ToHashSet(StringComparer.Ordinal);
         c.Connection.CreateFunction<string, string?>("asked_folder", key => asked.Contains(key) ? key : PathNames.Ancestors(key).FirstOrDefault(asked.Contains), isDeterministic: true);
-        foreach (var hit in c.Rows(SqlKey.StillToSync, r => (string)r["folder"], ("p", pairId)))
+        foreach (var hit in c.Rows(SqlKey.StillToSync, r => (string)r["folder"], ("p", pairId), ("starting", starting)))
             waits.UnionWith(PathNames.Ancestors(hit).Prepend(hit).Where(asked.Contains));
         return waits;
     }

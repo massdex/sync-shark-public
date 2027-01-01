@@ -103,6 +103,8 @@ internal static class BatchPlanner
             var range = batch.Scope.Range(r.Key);
             if (range is { Scanned: false }) continue; // Held until its range is scanned.
             if (Unread(r)) { unread.Add(r); continue; }
+            // The store leaves these out of what is due; one can still come with the old name of a move.
+            if (r.Base == null && batch.Scope.StaysAlone(r.Key, r.Local != null, r.Remote != null)) continue;
             // Missing on the side that a waiting removal empties: new on the side that keeps the folder, whatever was saved or chosen before.
             var anew = batch.Scope.Keeps(r);
             if (anew) range = null;

@@ -275,14 +275,14 @@ public sealed partial class PairLoop
     {
         var waiting = current.Rules.Removals.Where(r => !r.Started).ToArray();
         if (waiting.Length == 0) return false;
-        var syncing = db.Pairs.StillToSync(current.Id, [.. waiting.Select(r => PathNames.Key(r.Path))]);
+        var syncing = db.Pairs.StillToSync(current.Id, [.. waiting.Select(r => PathNames.Key(r.Path))], starting: true);
         var ready = waiting.Select(r => r.Path).Where(path => !syncing.Contains(PathNames.Key(path))); // Only as far as the first one that can start.
         var caughtUp = await CaughtUpAsync(ready, ct);
         if ((caughtUp ?? ready).FirstOrDefault() is not { } path || waiting.FirstOrDefault(r => r.Path == path) is not { } next) return false;
         var started = await db.Pairs.SaveRulesAsync<PairRules?>(current.Id, null, (pair, find, _) =>
         {
             if (Volatile.Read(ref scope) != judged || !pair.Rules.Removals.Contains(next)) return (pair.Rules, [], null); // Saved since, whatever it says, or moved by a rename, which is no Save.
-            if (db.Pairs.StillToSync(pair.Id, [PathNames.Key(next.Path)]).Count != 0) return (pair.Rules, [], null); // No change is stored between this look and the start: this write holds the store.
+            if (db.Pairs.StillToSync(pair.Id, [PathNames.Key(next.Path)], starting: true).Count != 0) return (pair.Rules, [], null); // No change is stored between this look and the start: this write holds the store.
             // Nothing was observed under a rule that this one replaces.
             if (pair.Rules.Exclusions.Any(e => PathNames.IsUnderKey(PathNames.Key(e.Path), PathNames.Key(next.Path)))) caughtUp = null;
             var (saved, effect) = pair.Rules.KeepOneSide(next.Path, next.Kept, find(PathNames.Key(next.Path)));

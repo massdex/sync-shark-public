@@ -83,6 +83,8 @@ public sealed partial class Actor
             if(carries!=null && ChangedInDropbox(r)) { if(!(carried??=carries())) return false; continue; }
             if(SideUnread(r) && !ignored || removal && side==Side.Local && rootSeen && GoesByItem(r)) return false;
             if(r.Local==null && r.Remote==null && (arrival==null || r.Base==null)) continue;
+            // Only the side that keeps the folder has it, and it was never synced: nothing of it is in the folder that goes.
+            if(removal && r.Base==null && (side==Side.Local ? r.Local==null : r.Remote==null)) continue;
             if(!ignored && !Eligible(r,side,removal) && !(loses && r.Remote==null))
             {
                 if(root.Base is {IsFolder:true} || r.Base!=null || (side==Side.Local ? r.Remote!=null : r.Local!=null)) return false;

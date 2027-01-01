@@ -174,8 +174,8 @@ public sealed partial class Host
         }
         Index=new(files,Settings);
         started = true;
-        await AttendSender();
         Changes.Changed();
+        await AttendSender();
         LogFiles.Result(nameof(StartAsync), HostInfo.Ready);
         await EndRemovedLinks(ct);
         try

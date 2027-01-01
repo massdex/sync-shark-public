@@ -8,7 +8,7 @@ namespace SyncShark.Core.Tests.Store;
 internal static class RangeCostChecks
 {
     private const int Folder = 200;
-    private static readonly SqlKey[] Statements = [SqlKey.MarkDue, SqlKey.ClearBase, SqlKey.RangeDirty, SqlKey.FolderCounts, SqlKey.RangeWaits, SqlKey.RemovalTargets, SqlKey.Subtree, SqlKey.ClearNames, SqlKey.MarkMissed, SqlKey.ScannedChanged, SqlKey.ScannedBase, SqlKey.MovedInDropbox, SqlKey.RefusedNameGone];
+    private static readonly SqlKey[] Statements = [SqlKey.MarkDue, SqlKey.LeaveAside, SqlKey.ClearBase, SqlKey.RangeDirty, SqlKey.FolderCounts, SqlKey.RangeWaits, SqlKey.RemovalTargets, SqlKey.Subtree, SqlKey.ClearNames, SqlKey.MarkMissed, SqlKey.ScannedChanged, SqlKey.ScannedBase, SqlKey.MovedInDropbox, SqlKey.RefusedNameGone];
 
     public static async Task Run()
     {
@@ -20,8 +20,8 @@ internal static class RangeCostChecks
             Check.Require(small.Steps[key] > 0 && small.Found[key] > 0 && small.Found[key] == large.Found[key], $"{key} was not counted or found no work: {small.Steps[key]} steps, found {small.Found[key]} and {large.Found[key]}");
             Check.Require(small.Steps[key] == large.Steps[key], $"{key} work grew with rows outside the folder: {small.Steps[key]} -> {large.Steps[key]}");
         }
-        // A file found different on both sides, one found the same, one moved in Dropbox, and one whose refused new name is gone, with the folder above it.
-        foreach (var (key, found) in new[] { (SqlKey.MarkMissed, Folder + Folder + 1), (SqlKey.ScannedChanged, Folder + 1), (SqlKey.ScannedBase, Folder), (SqlKey.MovedInDropbox, Folder), (SqlKey.RefusedNameGone, Folder / 2 + 1) })
+        // A file that one side alone has, one found different on both sides, one found the same, one moved in Dropbox, and one whose refused new name is gone, with the folder above it.
+        foreach (var (key, found) in new[] { (SqlKey.LeaveAside, Folder), (SqlKey.MarkMissed, Folder + Folder + 1), (SqlKey.ScannedChanged, Folder + 1), (SqlKey.ScannedBase, Folder), (SqlKey.MovedInDropbox, Folder), (SqlKey.RefusedNameGone, Folder / 2 + 1) })
             Check.Require(small.Found[key] == found, $"{key} found {small.Found[key]} rows instead of {found}");
         Console.WriteLine($"RangeCost whole-pair settle with one failing tail row: VM steps 10k={small.Settle} 100k={large.Settle}");
         Check.Require(small.Settle > 0 && small.Settle == large.Settle, $"Settle work grew with clean rows: {small.Settle} -> {large.Settle}");
@@ -59,6 +59,9 @@ internal static class RangeCostChecks
                     INSERT INTO item(pair_id,key,path,local_exists,local_size,base_exists,base_remote_id,dirty,next_try) SELECT 'p','WORK/MOVED'||i,'Work/moved'||i,1,10,1,'moved'||i,1,9223372036854775807-1 FROM n;
                     WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < $folder)
                     INSERT INTO item(pair_id,key,path,remote_exists,remote_size,remote_id,dirty,next_try) SELECT 'p','ARRIVED/'||i,'Arrived/'||i,1,10,'moved'||i,1,9223372036854775807-1 FROM n;
+                    -- In the folder: files that only Dropbox has, without a record.
+                    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < $folder)
+                    INSERT INTO item(pair_id,key,path,remote_exists,remote_size,dirty,next_try) SELECT 'p','WORK/ALONE'||i,'Work/alone'||i,1,10,1,9223372036854775807-1 FROM n;
                     -- Files whose new name in Dropbox was refused; every second one still has that name there.
                     WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < $folder)
                     INSERT INTO item(pair_id,key,path,local_exists,local_size,base_exists,base_remote_id,dirty,last_error,next_try) SELECT 'p','REFUSED/'||i,'Refused/'||i,1,10,1,'refused'||i,1,$reason||char(9)||'Named/'||i,9223372036854775807-1 FROM n;

@@ -15,18 +15,16 @@ internal static class UntickChecks
 {
     private static readonly byte[] Newer = [4, 5, 6, 7];
 
-    /// <summary>Runs one case for each emptied side.</summary>
-    internal static async Task BothWays(Func<Case, Task> check)
+    /// <summary>Runs one case for each emptied side; the second one also when the first has failed.</summary>
+    internal static Task BothWays(Func<Case, Task> check) => Check.All([.. new[] { FolderStateChange.DropboxOnly, FolderStateChange.PcOnly }.Select(state => new Check(state, () => One(state, check)))]);
+    private static async Task One(string state, Func<Case, Task> check)
     {
-        foreach (var state in new[] { FolderStateChange.DropboxOnly, FolderStateChange.PcOnly })
-        {
-            GatedReader? gated = null;
-            var account = new FakeDropbox(TimeProvider.System);
-            var writer = DispatchProxy.Create<IRemoteWriter, HeldWriter>(); var held = (HeldWriter)(object)writer; held.Account = account;
-            await using var f = new HostContractChecks.Fixture(cloud => gated ??= new GatedReader(cloud), account, writer: writer);
-            await f.Start();
-            await check(new(f, state, () => gated!, held));
-        }
+        GatedReader? gated = null;
+        var account = new FakeDropbox(TimeProvider.System);
+        var writer = DispatchProxy.Create<IRemoteWriter, HeldWriter>(); var held = (HeldWriter)(object)writer; held.Account = account;
+        await using var f = new HostContractChecks.Fixture(cloud => gated ??= new GatedReader(cloud), account, writer: writer);
+        await f.Start();
+        await check(new(f, state, () => gated ??= new GatedReader(account), held));
     }
 
     /// <summary>The account's writer, whose uploads wait while they are held.</summary>
@@ -34,11 +32,16 @@ internal static class UntickChecks
     {
         internal IRemoteWriter Account = null!;
         internal volatile TaskCompletionSource? Hold;
+        internal volatile bool Waits;
         protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name == nameof(IRemoteWriter.UploadAsync)
             ? Upload((IReadOnlyList<UploadItem>)args![0]!, (CancellationToken)args[1]!) : method.Invoke(Account, BindingFlags.DoNotWrapExceptions, null, args, null);
         private async Task<IReadOnlyList<WriteResult>> Upload(IReadOnlyList<UploadItem> items, CancellationToken ct)
         {
-            if (Hold is { } hold) await hold.Task.WaitAsync(ct);
+            if (Hold is { } hold)
+            {
+                Waits = true;
+                await hold.Task.WaitAsync(ct);
+            }
             return await Account.UploadAsync(items, ct);
         }
     }
@@ -55,12 +58,24 @@ internal static class UntickChecks
         private string pc = "";
 
         /// <summary>Uploads and downloads that begin now wait until they are released.</summary>
-        internal void Hold() => writer.Hold = Reader.DownloadHold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal void Hold()
+        {
+            writer.Waits = Reader.DownloadWaits = false;
+            writer.Hold = Reader.DownloadHold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        /// <summary>A transfer waits at the hold, before it has opened its file.</summary>
+        internal Task UnderWay() => Until(() => writer.Waits || Reader.DownloadWaits, state + ": a transfer is under way");
         internal void Release() { var hold = writer.Hold!; writer.Hold = Reader.DownloadHold = null; hold.SetResult(); }
 
-        /// <summary>A pair that is created with F unticked on the kept side, on folders that hold these files.</summary>
+        /// <summary>A pair that is created with F unticked on the kept side, on folders that hold these files. It takes the place of the one before it.</summary>
         internal async Task New(string oneSide, string differs, string[] emptied, string[] kept, Func<bool, string, byte[]> content)
         {
+            if (Id != "")
+            {
+                await f.Host.Remove(Id, null, default);
+                Directory.Delete(pc, true);
+                f.Cloud.User.Delete("/" + Name);
+            }
             pc = f.Folder.CreateSubdirectory(Name).FullName; f.Cloud.User.CreateFolder("/" + Name);
             foreach (var path in emptied) Change(true, path, content(true, path));
             foreach (var path in kept) Change(false, path, content(false, path));
@@ -153,6 +168,19 @@ internal static class UntickChecks
         }
         /// <summary>Which copy the kept side holds: a file that went and came back is another one.</summary>
         internal string KeptCopy(string path) => PcEmptied ? f.Cloud.Snapshot("/" + Name).Entries.Single(e => PathNames.Same(e.Path, $"/{Name}/{path}")).Facts!.Rev! : Core.LocalFeed.LocalStat.Read(OnPc(path))!.FileId.ToString();
+        /// <summary>The logs of the pair tell of a transfer of this file to the emptied or to the kept side.</summary>
+        internal bool Crossed(bool toEmptied, string path) => Crossings(toEmptied, path) != 0;
+        /// <summary>How often the logs of the pair tell of it.</summary>
+        internal int Crossings(bool toEmptied, string path)
+        {
+            var op = toEmptied == PcEmptied ? nameof(Op.Download) : nameof(Op.Upload);
+            var effect = string.Join(LogLine.FieldSeparator, "", LogLine.EffectKind, op, path, "");
+            return Directory.EnumerateFiles(f.LogFolder, "*", SearchOption.AllDirectories).Sum(log =>
+            {
+                using var text = new StreamReader(File.Open(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                return text.ReadToEnd().Split(effect).Length - 1;
+            });
+        }
         internal void Reported(params string[] paths) { foreach (var path in paths) Check.Require(Row(f, Id, path)?.LastError == nameof(TextKey.FailRemovalLeftItems), $"{state}: {path} stayed without a notice"); }
     }
 

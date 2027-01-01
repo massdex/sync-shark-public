@@ -587,22 +587,39 @@ internal static class DeviceSendChecks
         await d.Host.SetRunnersHeldAsync(false, default);
         await Idle(d);
 
-        // Interrupt the next snapshot at its pair read, before it can write. No new line wakes it on release.
-        d.Elapse(d.Pause);
-        var query = Sql.Get(SqlKey.ListPairs);
-        var holding = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var before = d.Clouds[A].Uploads.Length;
-        await TraceOpened(sql => {
-            if (sql == query && !holding.Task.IsCompleted) holding.SetResult(d.Host.SetRunnersHeldAsync(true, default));
-        }, async () => {
-            d.Write("pair", run, A, Device.Uploaded("three.txt"));
-            await HostWaits.Comes("the sender was held before writing", holding.Task.Unwrap());
-        });
-        Check.Require(d.Clouds[A].Uploads.Length == before, "An upload started before the hold");
-        var lists = d.Clouds[A].Of(nameof(IRemoteReader.ChildrenAsync)).Count(path => path == d.Own);
+        // The first release was due by time, so the request still has to be heard and used.
+        d.Write("pair", run, A, Device.Uploaded("three.txt"));
+        await Idle(d);
+        var cloud = d.Clouds[A];
+        var before = cloud.Box.Snapshot(d.Own).Entries;
+        d.Write("pair", run, A, Device.Uploaded("four.txt"));
+        await d.Listens(A);
+        await Passed(d);
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        cloud.BeforeUpload = _ =>
+        {
+            if (DevicePaths.PieceOf(PathNames.Name(cloud.Uploads.Last()))?.Run != run) return Task.CompletedTask;
+            return started.TrySetResult() ? release.Task : Task.CompletedTask;
+        };
+        try
+        {
+            d.Lapse(A);
+            await HostWaits.Comes("the changed log piece was in flight", started.Task);
+            await HostWaits.Comes("the hold stopped the upload", d.Host.SetRunnersHeldAsync(true, default));
+        }
+        finally
+        {
+            cloud.BeforeUpload = null;
+            release.TrySetResult();
+        }
+        Check.Require(before.SequenceEqual(cloud.Box.Snapshot(d.Own).Entries), "The interrupted upload changed the device folder");
+        d.Elapse(d.Pause); // The cancelled upload counted as a try.
+        var lists = cloud.Of(nameof(IRemoteReader.ChildrenAsync)).Count(path => path == d.Own);
         await d.Host.SetRunnersHeldAsync(false, default);
         await d.Sent(A);
-        Check.Require(d.Clouds[A].Of(nameof(IRemoteReader.ChildrenAsync)).Count(path => path == d.Own) == lists + 1,
+        Check.Require(cloud.Of(nameof(IRemoteReader.ChildrenAsync)).Count(path => path == d.Own) == lists + 1,
             "The interrupted snapshot was not compared again on release");
     }
 

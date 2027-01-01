@@ -164,6 +164,57 @@ internal static class RemovalChecks
         }
     }
 
+    private sealed class Steps : ILog
+    {
+        internal readonly List<string> Seen = [];
+        public void Line(string text) => Seen.Add(text);
+    }
+
+    // What only the kept side has in the folder does not stand against the one step, as nothing of it can go. An item that could not be read does, and so
+    // does a file that was edited on the other side or is new there: it stays, and the folder with it.
+    private static async Task OneStepBesideKept(Db db, PairDef pair)
+    {
+        await Check.All([.. new[] { Side.Local, Side.Remote }.SelectMany(side => new[] { "nothing", "unread", "edited", "new" }.Select(also => new Check($"{side}, {also}", () => One(side, also))))]);
+
+        async Task One(Side side, string also)
+        {
+            var name = "beside-" + side + also;
+            var cloud = new FakeDropbox(TimeProvider.System);
+            foreach (var path in new[] { name, name + "/a.txt", name + "/b.txt" })
+            {
+                var remote = path == name ? cloud.User.CreateFolder("/" + path) : cloud.User.Create("/" + path, [1]);
+                await Synced(db, pair, path, OnPc(pair, path, remote.IsFolder), remote);
+            }
+            // The user writes a file on one side, and its feed tells of it.
+            async Task Write(Side at, string file, byte[] bytes)
+            {
+                var path = name + file;
+                if (at == Side.Local)
+                {
+                    File.WriteAllBytes(Path.Combine(pair.LocalRoot, path), bytes);
+                    await db.Observed.ApplyLocalAsync(pair.Id, [new(path, SyncShark.Core.LocalFeed.LocalStat.Read(Path.Combine(pair.LocalRoot, path)))], null, default);
+                    return;
+                }
+                var there = (await cloud.ReadOneAsync("/" + path, default)).Facts;
+                await db.Observed.ApplyRemoteAsync(pair.Id, [new(path, there == null ? cloud.User.Create("/" + path, bytes) : cloud.User.Edit("/" + path, bytes))], null, default);
+            }
+            var kept = side == Side.Local ? Side.Remote : Side.Local;
+            await Write(kept, "/kept.txt", [1]);
+            if (also == "unread" && kept == Side.Local) await db.Observed.ApplyLocalAsync(pair.Id, [new(name + "/unread.txt", LocalFacts.Unread(false))], null, default);
+            if (also == "unread" && kept == Side.Remote) await db.Observed.ApplyRemoteAsync(pair.Id, [new(name + "/unread.txt", new(false, "u", null, null, -1, 0))], null, default);
+            if (also == "edited") await Write(side, "/a.txt", [2, 3]);
+            if (also == "new") await Write(side, "/mine.txt", [4]);
+            var steps = new Steps();
+            var left = await Engine(db, pair, cloud, cloud, appLog: steps).RemoveAsync(Confirmed(db, pair, name, side), true, () => true, default);
+            async Task<bool> There(Side at, string file) => at == Side.Local ? File.Exists(Path.Combine(pair.LocalRoot, name + file)) : (await cloud.ReadOneAsync("/" + name + file, default)).Facts != null;
+            var whole = also == "nothing";
+            Check.Require(steps.Seen.Count == 1 == whole, $"{name}: {steps.Seen.Count} steps: {string.Join(" | ", steps.Seen)}");
+            Check.Require(await There(kept, "/a.txt") && await There(kept, "/b.txt") && await There(kept, "/kept.txt"), name + ": the kept side lost a file");
+            Check.Require(await There(side, "/a.txt") == (also == "edited") && await There(side, "/mine.txt") == (also == "new") && !await There(side, "/b.txt") && left == (also switch { "edited" => 2, "new" => 1, _ => 0 }),
+                $"{name}: on the other side a {await There(side, "/a.txt")}, b {await There(side, "/b.txt")}, new {await There(side, "/mine.txt")}, left {left}");
+        }
+    }
+
     // Three folders that cannot go whole although every known item in them is the same on both sides: the folder above was not listed, so a file nobody
     // has seen can lie inside; Dropbox refuses that many files at once; the PC does not move the folder. Item by item only the unseen file stays.
     private static async Task WholeIsRefused(Db db, PairDef pair)
@@ -568,7 +619,7 @@ internal static class RemovalChecks
         // Each check has a pair and a store of its own.
         static Check On(Func<Db, PairDef, Task> check) => new(check.Method.Name, () => ActorChecks.WithPair((pair, _, db, _, _, _) => check(db, pair)));
         return Check.All(On(CancelledRecycle), On(ReplacedRoot), On(ItemByItem), On(CleanFolderGoesWhole), On(FirstFileEndsTheLook), On(ReappearedFolder), On(UnreadableItem), On(ListedToTheEnd),
-            On(KeptSideDecides), On(WholeIsRefused), On(AskedAfterWaiting), On(ToldAsOneRemoval), On(ChangedWhileWaiting), On(FilledWhileWaiting), On(FilledAfterTheLook), On(LostFolderReply), On(BusyAndUnread),
+            On(KeptSideDecides), On(OneStepBesideKept), On(WholeIsRefused), On(AskedAfterWaiting), On(ToldAsOneRemoval), On(ChangedWhileWaiting), On(FilledWhileWaiting), On(FilledAfterTheLook), On(LostFolderReply), On(BusyAndUnread),
             new("The look at the folder is refused once", () => FolderLookRefused(false)), new("The look at the folder is refused for good", () => FolderLookRefused(true)),
             new("The pair's folder goes away at the look at the folder", () => RootGoesAway(true)), new("The pair's folder goes away at the second file", () => RootGoesAway(false)));
     }

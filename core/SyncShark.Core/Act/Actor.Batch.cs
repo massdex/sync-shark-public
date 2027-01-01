@@ -213,13 +213,15 @@ public sealed partial class Actor
     private bool Stale => !ReferenceEquals(scope().Rules,decided);
     private Task<bool> ConfirmDelete(CancellationToken _) => Task.FromResult(!Stale);
 
-    // A later turn still has to protect the copy a pending removal keeps.
+    // A later turn still has to protect the copy a pending removal keeps. What stays on the kept side alone is asked only of a batch, after a Save: a step
+    // of the rules in force was decided with them, and one that copies a synced item back comes without its record.
     private bool Excluded(Step s)
     {
         if((s.Op is Op.DeleteLocal or Op.DeleteRemote || s.Op==Op.Download && s.Row.Local!=null) && Stale) return true;
         var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
         var rules=scope();
-        return rules.Excludes(s.Row.Path,s.Row.Path,folder) || rules.Excludes(path,path,folder) || s.Op is Op.DeleteLocal or Op.DeleteRemote && rules.Keeps(s.Row);
+        return rules.Excludes(s.Row.Path,s.Row.Path,folder) || rules.Excludes(path,path,folder) || s.Op is Op.DeleteLocal or Op.DeleteRemote && rules.Keeps(s.Row) ||
+            decided!=null && Stale && s.Row.Base==null && rules.StaysAlone(s.Row.Key,s.Row.Local!=null,s.Row.Remote!=null);
     }
 
     /// <summary>Renames each target in Dropbox (<see cref="Op.RenameRemote"/> steps) through the effect gate and the move route, and returns
